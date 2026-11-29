@@ -1264,6 +1264,41 @@ interface RaveCamera {
   scale: number;
 }
 
+/** Cadrages de concert : chaque scène reçoit le sien, comme un vrai plan caméra. */
+interface ConcertShot {
+  zoom: number;
+  /** Décalage horizontal, en fraction de la largeur. */
+  panX: number;
+  /** Décalage vertical, en fraction de la hauteur. */
+  panY: number;
+  roll: number;
+}
+
+const CONCERT_SHOTS: readonly ConcertShot[] = [
+  // Plan large : toute la scène, le pont et la façade dans le cadre.
+  { zoom: 0.96, panX: 0, panY: 0, roll: 0 },
+  // Plan d'ensemble légèrement resserré, axe haut : on voit le pont.
+  { zoom: 1.04, panX: 0, panY: -0.05, roll: 0 },
+  // Serré à gauche, plongée : les têtes de gauche prennent le cadre.
+  { zoom: 1.14, panX: -0.06, panY: 0.035, roll: -0.012 },
+  // Serré à droite, contre-plongée.
+  { zoom: 1.12, panX: 0.065, panY: -0.03, roll: 0.014 },
+  // Plan bas : la façade et les faisceaux qui montent.
+  { zoom: 1.08, panX: 0, panY: 0.055, roll: 0.008 },
+  // Plan très large, presque théâtral.
+  { zoom: 0.9, panX: 0.02, panY: -0.01, roll: 0.004 },
+];
+
+/** Familles denses : elles ont besoin de plus de recul pour rester lisibles. */
+function isDenseConcertFamily(family: string): boolean {
+  return /cathedrale|aurore|arena|colisee|rideau|cascade|tunnel|helice/.test(family);
+}
+
+function concertShotAt(seed: number, index: number): ConcertShot {
+  const tirage = Math.floor(hash01(seed * 7919 + index * 131 + 17) * CONCERT_SHOTS.length);
+  return CONCERT_SHOTS[tirage % CONCERT_SHOTS.length] ?? CONCERT_SHOTS[0]!;
+}
+
 function raveCamera(f: FrameState, drop: number): RaveCamera | null {
   if (f.hard === true) {
     return {
@@ -1278,20 +1313,42 @@ function raveCamera(f: FrameState, drop: number): RaveCamera | null {
     };
   }
   if (f.dynamic === true) {
-    // Caméra de concert : très lente, elle avance sur les montées et s'ouvre
-    // au moment de l'impact. Aucun tremblement, juste une respiration.
+    // Chaque scène a son cadrage, comme un show filmé : plan large, serré à
+    // gauche, axe haut, plan bas. Le passage d'un cadrage au suivant se fait en
+    // douceur sur la première seconde, pour que la coupe soit un mouvement et
+    // pas un saut. Les familles denses reculent d'un cran pour tenir dans le
+    // cadre, au lieu de se tasser en un pâté de lumière.
+    const current = concertShotAt(f.seed, f.scene.index);
+    const previous = concertShotAt(f.seed, f.scene.index - 1);
+    const settle = smoothstep(0, 1, clamp01((f.t - f.scene.start) / 1.2));
+    const dense = isDenseConcertFamily(f.scene.family) ? 0.94 : 1;
+    const zoom = mix(previous.zoom, current.zoom, settle) * dense;
     return {
-      x: Math.sin(f.t * 0.16) * 0.008 * f.width,
-      y: Math.cos(f.t * 0.12) * 0.005 * f.height,
-      rotation: Math.sin(f.t * 0.1) * 0.007,
-      scale:
-        1.018 +
-        0.045 * clamp01(f.build) -
-        0.022 * clamp01(drop) +
-        0.008 * Math.sin(f.t * 0.22),
+      x:
+        mix(previous.panX, current.panX, settle) * f.width +
+        Math.sin(f.t * 0.16) * 0.006 * f.width,
+      y:
+        mix(previous.panY, current.panY, settle) * f.height +
+        Math.cos(f.t * 0.12) * 0.004 * f.height,
+      rotation: mix(previous.roll, current.roll, settle) + Math.sin(f.t * 0.1) * 0.005,
+      scale: zoom + 0.03 * clamp01(f.build) - 0.015 * clamp01(drop),
     };
   }
   return null;
+}
+
+/** Applique un cadrage caméra : zoom, décalage et rotation autour du centre. */
+function applyCamera(
+  ctx: CanvasRenderingContext2D,
+  camera: RaveCamera,
+  width: number,
+  height: number,
+): void {
+  ctx.save();
+  ctx.translate(width * 0.5 + camera.x, height * 0.5 + camera.y);
+  ctx.rotate(camera.rotation);
+  ctx.scale(camera.scale, camera.scale);
+  ctx.translate(-width * 0.5, -height * 0.5);
 }
 
 /**
@@ -1501,33 +1558,32 @@ export function renderFrame(input: RenderInput): void {
   // poids de la scène disparaît un instant et l'image plonge dans le noir.
   const permanent: FrameState = { ...base, alpha: 1 };
 
+  const camera = raveCamera(base, drop);
+  if (camera !== null) applyCamera(ctx, camera, width, height);
+
   // Structure fixe : ponts, totems et corps d'appareils. Elle est dessinée en
-  // source-over, avant la lumière, pour rester une silhouette métallique.
+  // source-over, avant la lumière, pour rester une silhouette métallique. Elle
+  // suit le même cadrage que les faisceaux, sinon les têtes ne seraient plus
+  // accrochées à leur traverse.
   ctx.globalCompositeOperation = "source-over";
   dessinerStructure(ctx, permanent);
   ctx.globalCompositeOperation = "lighter";
 
-  // Scène courante + scène sortante pendant le fondu (transition fluide).
-  // En plein strobe hard, la scène cède la place au plateau de lyres : c'est le
-  // mur de faisceaux qui doit clignoter, pas une nappe ou une figure seule.
+  // Scène courante. En plein strobe hard, la scène cède la place au plateau de
+  // lyres : c'est le mur de faisceaux qui doit clignoter, pas une nappe seule.
   const strobeFull = hard && hardStrobeAllowsFull(base);
   const sceneFamily = hardStrobeFamily(base, scene.family);
-  const camera = raveCamera(base, drop);
-  if (camera !== null) {
-    ctx.save();
-    ctx.translate(width * 0.5 + camera.x, height * 0.5 + camera.y);
-    ctx.rotate(camera.rotation);
-    ctx.scale(camera.scale, camera.scale);
-    ctx.translate(-width * 0.5, -height * 0.5);
-  }
   if (hard) {
     drawRaveFloor(ctx, base);
     drawRaveLyreWall(ctx, base, view);
   } else {
-    // Concert haut budget : plusieurs nappes de lumière restent allumées en
-    // même temps derrière la famille principale. Le plateau n'est jamais une
-    // seule rangée de têtes.
-    if (dynamic) {
+    // Concert haut budget : une scène de nappes fixes est complétée par une
+    // deuxième source pour tenir la salle. En revanche, une scène de lyres ou
+    // de barres se suffit à elle-même : superposer un PAR wash vertical à
+    // chaque tableau donnait le même fond de cônes d'une scène à l'autre et
+    // effaçait justement la différence entre les formations.
+    const plateau = sceneFamily.startsWith("lyres") || sceneFamily === "barres-led";
+    if (dynamic && !plateau) {
       if (sceneFamily !== "par-wash") {
         drawFamily(ctx, { ...base, alpha: base.alpha * 0.22 }, view, "par-wash");
       }
@@ -1662,7 +1718,9 @@ export function renderFrame(input: RenderInput): void {
       alpha: 1 - ratio,
       intensity: previous.intensity * settings.intensity,
     };
+    if (camera !== null) applyCamera(ctx, camera, width, height);
     drawFamily(ctx, outgoing, view, hardStrobeFamily(outgoing, previous.family));
+    if (camera !== null) ctx.restore();
   }
 
   // Fumée : les faisceaux ont été déposés dans deux nappes, l'une pour les
@@ -1703,10 +1761,13 @@ export function renderFrame(input: RenderInput): void {
   }
 
   // Blinders : couche permanente, elle ne suit pas le fondu de scène, sinon
-  // l'impact d'un drop s'éteindrait au moment précis où il doit frapper.
+  // l'impact d'un drop s'éteindrait au moment précis où il doit frapper. Elle
+  // suit en revanche le cadrage caméra, pour rester accrochée au pont.
   ctx.globalCompositeOperation = "lighter";
+  if (camera !== null) applyCamera(ctx, camera, width, height);
   dessinerBlinders(ctx, permanent, view, settings.flashes * sortie);
   dessinerGrosBlinders(ctx, permanent, view, settings.flashes * sortie);
+  if (camera !== null) ctx.restore();
 
   // Bordure LED : dessinée APRÈS la vignette (plus bas), pour ne pas être
   // assombrie sur les bords de l'écran.
@@ -1753,7 +1814,9 @@ export function renderFrame(input: RenderInput): void {
   // lavage d'impact et le strobe. Sinon le flash plein cadre du drop les
   // noierait au moment précis où ils doivent éblouir la salle.
   ctx.globalCompositeOperation = "lighter";
+  if (camera !== null) applyCamera(ctx, camera, width, height);
   dessinerBlindersFace(ctx, permanent, view, settings.flashes * sortie);
+  if (camera !== null) ctx.restore();
 
   // Le lavage blanc d'impact, le strobe et la vignette sont passés : les
   // confettis et le CO2 se dessinent maintenant au-dessus, sinon la vignette
