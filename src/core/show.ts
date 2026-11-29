@@ -65,7 +65,8 @@ export type FamilyId =
   | "tours-lumiere"
   | "rampe-facade"
   | "barres-projecteurs"
-  | "poursuites-croisees";
+  | "poursuites-croisees"
+  | "croisements-lateraux";
 
 /**
  * Rôle d'une scène dans la dramaturgie du concert.
@@ -327,6 +328,7 @@ export const FAMILY_LABELS: Record<FamilyId, string> = {
   "rampe-facade": "rampe de façade",
   "barres-projecteurs": "barres de projecteurs",
   "poursuites-croisees": "poursuites croisées",
+  "croisements-lateraux": "croisements latéraux",
 };
 
 export const MOOD_LABELS: Record<Mood, string> = {
@@ -438,6 +440,7 @@ export const CONCERT_FAMILIES: FamilyId[] = [
   "rampe-facade",
   "barres-projecteurs",
   "poursuites-croisees",
+  "croisements-lateraux",
 ];
 /** Familles de la branche « brillance » : passages clairs dans le spectre. */
 export const BRIGHT_FAMILIES: FamilyId[] = [

@@ -1538,6 +1538,7 @@ export function renderFrame(input: RenderInput): void {
     quality,
     seed: plan.seed,
     haze,
+    flashes: settings.flashes,
     frame,
   };
 
@@ -1584,13 +1585,22 @@ export function renderFrame(input: RenderInput): void {
     // chaque tableau donnait le même fond de cônes d'une scène à l'autre et
     // effaçait justement la différence entre les formations.
     const plateau = sceneFamily.startsWith("lyres") || sceneFamily === "barres-led";
-    if (dynamic && !plateau) {
+    const lateral =
+      sceneFamily === "croisements-lateraux" ||
+      sceneFamily === "poursuites-croisees" ||
+      sceneFamily === "tours-lumiere";
+    if (dynamic && !plateau && !lateral) {
       if (sceneFamily !== "par-wash") {
         drawFamily(ctx, { ...base, alpha: base.alpha * 0.22 }, view, "par-wash");
       }
-      if (sceneFamily !== "tours-lumiere") {
-        drawFamily(ctx, { ...base, alpha: base.alpha * 0.14 }, view, "tours-lumiere");
-      }
+      drawFamily(ctx, { ...base, alpha: base.alpha * 0.14 }, view, "tours-lumiere");
+    }
+    // Une scène de plateau reçoit parfois un croisement latéral discret : les
+    // faisceaux partent des montants et traversent la scène, au lieu de tout
+    // tomber du pont. Une scène sur deux environ, pour ne pas recréer un fond
+    // identique partout.
+    if (dynamic && plateau && hash01(base.seed * 31 + scene.index * 17) < 0.55) {
+      drawFamily(ctx, { ...base, alpha: base.alpha * 0.16 }, view, "tours-lumiere");
     }
     drawFamily(ctx, base, view, sceneFamily);
   }

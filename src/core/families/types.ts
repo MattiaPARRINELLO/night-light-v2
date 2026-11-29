@@ -54,6 +54,8 @@ export interface FrameState {
   seed: number;
   /** Surface de fumée de l'image, quand le rendu en fournit une. */
   haze?: HazeTarget;
+  /** Budget de flashs du réglage, pour les familles qui claquent. */
+  flashes?: number;
   /** Numéro d'image. */
   frame: number;
 }

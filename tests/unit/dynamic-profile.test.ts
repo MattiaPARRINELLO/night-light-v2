@@ -8,6 +8,7 @@ import {
 } from "../../src/core/show";
 import { dynamicStrobeAlpha, dynamicStrobeDivisions, flashAdmitted, concertRoomPulse, concertFlashBurst } from "../../src/core/render";
 import { forceGrosBlinders } from "../../src/core/families/concert-rig";
+import { dansGroupeFlash, flashGroupeLyres } from "../../src/core/families";
 import { motifBordure } from "../../src/core/families/bordure";
 import type { FrameState } from "../../src/core/families";
 import { TrackView } from "../../src/core/view";
@@ -171,6 +172,66 @@ describe("profil concert dynamique", () => {
     expect(couleurs.has("blanc")).toBe(true);
     expect(couleurs.size).toBeGreaterThan(1);
     expect(couleurs.has("hors palette")).toBe(false);
+  });
+
+  test("les flashs locaux n'allument qu'un groupe de lyres", () => {
+    const frame = (beat: number, overrides: Partial<FrameState> = {}) =>
+      ({
+        dynamic: true,
+        reduced: false,
+        energy: 0.9,
+        bass: 0.8,
+        beat: 0.6,
+        beatAge: 0.02,
+        beatIndex: beat,
+        beatPhase: 0.05,
+        seed: 7,
+        flashes: 0.9,
+        palette: { name: "test", hue: 190, accent: 40, spread: 40, saturation: 1, lightness: 0.6 },
+        scene: { index: 0, role: "couplet", start: 0, end: 120 },
+        ...overrides,
+      }) as unknown as FrameState;
+    const settings = { intensity: 1, flashes: 0.9, reduced: false, hard: "dynamic" } as RenderSettings;
+
+    // Le groupe est bien une partition des têtes.
+    expect(dansGroupeFlash("gauche", 0)).toBe(true);
+    expect(dansGroupeFlash("gauche", 7)).toBe(false);
+    expect(dansGroupeFlash("droite", 7)).toBe(true);
+    expect(dansGroupeFlash("pairs", 2)).toBe(true);
+    expect(dansGroupeFlash("impairs", 2)).toBe(false);
+
+    expect(flashGroupeLyres(frame(2, { dynamic: false })).alpha).toBe(0);
+    expect(flashGroupeLyres(frame(2, { reduced: true })).alpha).toBe(0);
+    expect(flashGroupeLyres(frame(2, { flashes: 0 })).alpha).toBe(0);
+    expect(
+      flashGroupeLyres(
+        frame(2, {
+          scene: { index: 0, role: "intro", start: 0, end: 120 } as unknown as FrameState["scene"],
+        }),
+      ).alpha,
+    ).toBe(0);
+
+    let run = 0;
+    let maxRun = 0;
+    let count = 0;
+    const groupes = new Set<string>();
+    for (let beat = 0; beat < 128; beat += 1) {
+      const courant = frame(beat);
+      const groupesActifs = flashGroupeLyres(courant);
+      if (groupesActifs.alpha > 0) {
+        run += 1;
+        maxRun = Math.max(maxRun, run);
+        count += 1;
+        groupes.add(groupesActifs.groupe);
+        // Un flash local ne part jamais en même temps qu'un flash plein écran.
+        expect(concertFlashBurst(courant, settings).alpha).toBe(0);
+      } else {
+        run = 0;
+      }
+    }
+    expect(count).toBeGreaterThan(0);
+    expect(maxRun).toBeLessThanOrEqual(2);
+    expect(groupes.size).toBeGreaterThan(1);
   });
 
   test("la signature du drop choisit le motif de strobe", () => {

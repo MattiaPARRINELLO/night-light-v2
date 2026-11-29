@@ -543,6 +543,85 @@ export function attaqueTempsFort(f: FrameState): number {
   return Math.max(clamp01(f.beat), frappeTempsFort(f));
 }
 
+/** Groupe de têtes qui claque ensemble lors d'un flash local. */
+export type GroupeFlash = "gauche" | "droite" | "pairs" | "impairs" | "centre" | "tous";
+
+const GROUPES_FLASH: readonly GroupeFlash[] = [
+  "gauche",
+  "droite",
+  "pairs",
+  "impairs",
+  "centre",
+];
+
+/** Vrai si la tête `index` appartient au groupe de flash. */
+export function dansGroupeFlash(groupe: GroupeFlash, index: number, total = NOMBRE_LYRES): boolean {
+  const i = Math.max(0, Math.floor(index));
+  const moitie = Math.max(1, Math.floor(total / 2));
+  switch (groupe) {
+    case "gauche":
+      return i < moitie;
+    case "droite":
+      return i >= moitie;
+    case "pairs":
+      return i % 2 === 0;
+    case "impairs":
+      return i % 2 === 1;
+    case "centre": {
+      const marge = Math.max(1, Math.floor(total / 4));
+      return i >= marge && i < total - marge;
+    }
+    case "tous":
+    default:
+      return true;
+  }
+}
+
+export interface FlashGroupe {
+  /** Opacité du flash sur les têtes du groupe, 0 si aucun. */
+  alpha: number;
+  /** Têtes concernées. */
+  groupe: GroupeFlash;
+  /** Vrai pour un flash blanc, faux pour un flash dans la teinte du faisceau. */
+  blanc: boolean;
+}
+
+const AUCUN_GROUPE: FlashGroupe = { alpha: 0, groupe: "tous", blanc: false };
+
+/**
+ * Flash local du concert : un groupe de lyres claque sans toucher au reste.
+ *
+ * Le flash plein écran fait monter toute la salle ; celui-ci ne blanchit qu'un
+ * ensemble de têtes (moitié gauche, moitié droite, têtes paires ou impaires,
+ * centre). Il tombe sur d'autres phrases que le flash plein écran : les deux
+ * gestes ne se superposent jamais. Une ou deux têtes de suite au maximum, puis
+ * au moins deux temps de respiration.
+ */
+export function flashGroupeLyres(f: FrameState): FlashGroupe {
+  const budget = f.flashes ?? 1;
+  if (f.dynamic !== true || f.reduced || budget <= 0) return AUCUN_GROUPE;
+  if (f.scene.role === "intro" || f.scene.role === "finale") return AUCUN_GROUPE;
+  const gate = smoothstep(0.25, 0.7, f.energy);
+  if (gate <= 0.01) return AUCUN_GROUPE;
+  const beat = Math.max(0, Math.floor(f.beatIndex));
+  const local = beat % 8;
+  const phrase = Math.floor(beat / 8);
+  // Plage disjointe du flash plein écran (qui occupe les tirages <= 0,42).
+  const tirage = hash01(f.seed * 6151 + phrase * 211 + f.scene.index * 419 + 89);
+  if (tirage < 0.55 || tirage > 0.88) return AUCUN_GROUPE;
+  const debut = tirage < 0.7 ? 2 : 6;
+  const longueur = hash01(f.seed * 37 + phrase * 71 + 11) < 0.45 ? 2 : 1;
+  if (local < debut || local >= debut + longueur) return AUCUN_GROUPE;
+  const age = f.beatAge;
+  if (!Number.isFinite(age) || age < 0 || age > 0.22) return AUCUN_GROUPE;
+  const envelope = Math.exp(-age / 0.1);
+  const groupe = GROUPES_FLASH[Math.floor(hash01(f.seed * 97 + phrase * 31 + 5) * GROUPES_FLASH.length)] ??
+    "tous";
+  const blanc = hash01(f.seed * 13 + phrase * 173 + 7) < 0.45;
+  const alpha = envelope * gate * Math.min(budget, 1.5) * (blanc ? 0.7 : 0.62);
+  return { alpha: clamp01(alpha), groupe, blanc };
+}
+
 /**
  * Couleur d'une cellule de blinder.
  *
@@ -1118,9 +1197,18 @@ export function dessinerBlinders(
   // Douze cellules au lieu de quatre : on baisse légèrement chaque source pour
   // que la barre complète reste dans la même plage de luminosité. En concert,
   // la barre est la source principale de la salle : elle éclaire plus fort.
-  // Une scène de lyres au sol garde la barre en retrait, sinon ses cônes
-  // descendants écrasent les faisceaux qui montent du plancher.
-  const gainBarre = (concert && !rave ? 0.86 : 0.68) * (f.scene.family === "lyres-sol" ? 0.15 : 1);
+  // Une scène latérale ou de lyres au sol garde la barre en retrait, sinon ses
+  // cônes descendants écrasent les faisceaux qui viennent des bords.
+  const famille = f.scene.family;
+  const retraitBarre =
+    famille === "lyres-sol"
+      ? 0.15
+      : famille === "croisements-lateraux" ||
+          famille === "poursuites-croisees" ||
+          famille === "tours-lumiere"
+        ? 0.12
+        : 1;
+  const gainBarre = (concert && !rave ? 0.86 : 0.68) * retraitBarre;
   // En rave, le mur claque : toute la barre sur les pics, chenillard rapide
   // sinon. Le motif n'est plus celui du rôle de scène. Le concert garde le même
   // geste, avec un gain un peu plus bas.
@@ -1694,6 +1782,11 @@ function dessinerLyres(
   const alpha = base * roleGain * f.alpha;
   if (alpha <= 0.002) return;
 
+  // Flash local : un groupe de têtes claque, le reste de la scène continue.
+  const flashGroupe = concert
+    ? flashGroupeLyres(f)
+    : { alpha: 0, groupe: "tous" as const, blanc: false };
+
   // La qualité réduit le nombre de têtes allumées, sans déplacer les autres :
   // au palier plein les huit lyres sont là, sur une machine qui souffle le
   // plateau s'allège au lieu de saccader.
@@ -1744,7 +1837,19 @@ function dessinerLyres(
     const pulse = concert
       ? 1 + 0.9 * attaqueTempsFort(f) * crete
       : 1;
-    const headAlpha = Math.min(1, alpha * orientation.intensite * pulse);
+    // Flash local : la tête du groupe s'embrase, les autres gardent leur niveau.
+    const partFlash = dansGroupeFlash(flashGroupe.groupe, index) ? flashGroupe.alpha : 0;
+    const headAlpha = Math.min(1, alpha * orientation.intensite * pulse + partFlash);
+    const saturation = mix(
+      f.palette.saturation,
+      flashGroupe.blanc ? 0.06 : Math.min(1, f.palette.saturation + 0.2),
+      partFlash,
+    );
+    const lightness = mix(
+      f.palette.lightness + (f.hard ? 0.04 : f.dynamic === true ? 0.02 : 0.08),
+      flashGroupe.blanc ? 0.95 : 0.86,
+      partFlash,
+    );
     const spec = {
       x,
       y,
@@ -1752,8 +1857,8 @@ function dessinerLyres(
       length: portee,
       width: largeur,
       hue: teinte,
-      saturation: f.palette.saturation,
-      lightness: f.palette.lightness + (f.hard ? 0.04 : f.dynamic === true ? 0.02 : 0.08),
+      saturation,
+      lightness,
       quality: f.quality,
       reduced: f.reduced,
       fumee: f.haze,
@@ -1794,7 +1899,12 @@ function dessinerLyres(
     // elle s'embrase sur le temps fort : c'est ce qui rend le mouvement des
     // têtes lisible depuis le fond de la salle.
     const lentille = headAlpha * (concert ? 2.6 + 1.6 * attaqueTempsFort(f) * crete : 1.9);
-    ctx.fillStyle = paint(teinte, 0.95, 0.88, lentille);
+    ctx.fillStyle = paint(
+      teinte,
+      mix(0.95, flashGroupe.blanc ? 0.1 : 0.85, partFlash),
+      mix(0.88, 0.98, partFlash),
+      lentille,
+    );
     ctx.beginPath();
     ctx.arc(x, y, 2.2 + f.energy * 1.4 + (concert ? 2.2 * attaqueTempsFort(f) * crete : 0), 0, Math.PI * 2);
     ctx.fill();
@@ -1820,6 +1930,7 @@ function dessinerBarres(ctx: CanvasRenderingContext2D, f: FrameState, view: Trac
   const local = clamp01((f.t - f.scene.start) / 1.2);
   const spectre = clamp01(0.65 * f.bass + 0.35 * f.mid);
   const temps = tempsTempsFort(f, view);
+  const flashBarres = f.dynamic === true ? flashGroupeLyres(f) : { alpha: 0, groupe: "tous" as const, blanc: false };
 
   const battens = activeSlots(
     NOMBRE_BATTENS,
@@ -1845,6 +1956,19 @@ function dessinerBarres(ctx: CanvasRenderingContext2D, f: FrameState, view: Trac
     const teinteRideau = lampHue(f, 0);
     const ecartTeinte = ((teinteRideau - teinteVague + 540) % 360) - 180;
     const teinte = shiftHue(teinteVague, ecartTeinte * rideau);
+    const partFlash = dansGroupeFlash(flashBarres.groupe, index, NOMBRE_BATTENS)
+      ? flashBarres.alpha
+      : 0;
+    const saturation = mix(
+      f.palette.saturation,
+      flashBarres.blanc ? 0.06 : Math.min(1, f.palette.saturation + 0.2),
+      partFlash,
+    );
+    const lightness = mix(
+      f.palette.lightness + (f.hard ? 0.05 : f.dynamic === true ? 0.04 : 0.1),
+      flashBarres.blanc ? 0.95 : 0.86,
+      partFlash,
+    );
 
     softBeam(ctx, {
       x,
@@ -1853,9 +1977,9 @@ function dessinerBarres(ctx: CanvasRenderingContext2D, f: FrameState, view: Trac
       length: portee,
       width: Math.tan(ouverture) * portee,
       hue: teinte,
-      saturation: f.palette.saturation,
-      lightness: f.palette.lightness + (f.hard ? 0.05 : f.dynamic === true ? 0.04 : 0.1),
-      alpha: alpha * modulation,
+      saturation,
+      lightness,
+      alpha: Math.min(1, alpha * modulation + partFlash),
       quality: f.quality,
       reduced: f.reduced,
       fumee: f.haze,
@@ -1866,7 +1990,12 @@ function dessinerBarres(ctx: CanvasRenderingContext2D, f: FrameState, view: Trac
       tailHue: shiftHue(teinte, 10),
     });
 
-    ctx.fillStyle = paint(teinte, 0.95, 0.88, alpha * modulation * 2.2);
+    ctx.fillStyle = paint(
+      teinte,
+      mix(0.95, flashBarres.blanc ? 0.1 : 0.85, partFlash),
+      mix(0.88, 0.98, partFlash),
+      Math.min(1, alpha * modulation * 2.2 + partFlash * 2),
+    );
     ctx.beginPath();
     ctx.arc(x, y, 1.8 + f.energy * 1.1, 0, Math.PI * 2);
     ctx.fill();
