@@ -431,8 +431,18 @@ la noirceur du hard. Il se force avec le réglage **Profil → Concert**, le bou
   croisées ;
 - aucune laser, aucun confetti, aucun CO2, aucune onde de choc : ces effets restent
   réservés au mode rave. Le concert se remplit uniquement par les lyres et le plateau ;
-- les refrains et les montées déploient le plateau complet ;
-- pas de flash à chaque temps : les lyres tiennent la salle ;
+- les refrains et les montées puisent dans tout le pool de formations de plateau —
+  lyres, pont, barres LED — au lieu de rejouer les deux mêmes tableaux ;
+- les blinders claquent sur **chaque temps fort** : toute la barre sur un impact, une
+  cellule sur deux en refrain, chenillard en montée et en couplet, avec une rangée de
+  face qui éblouit la salle ;
+- une nappe de salle additive fait monter la lumière de toute la surface projetée à
+  chaque temps fort, avec l'accent sur le premier temps de la mesure ; elle alterne les
+  deux couleurs du morceau et retombe en ~160 ms ;
+- les lyres portent une attaque en chenillard à chaque temps : une crête de lumière
+  court sur le pont, et leur puissance de base est plus élevée qu'en standard ;
+- le flash plein cadre reste réservé aux impacts et à un temps fort par phrase : la
+  barre et la nappe font le clignotement quotidien, sans saturer la salle ;
 - les gros blinders ne claquent que dans la demi-seconde qui suit un vrai impact, et
   éblouissent franchement la salle à ce moment-là ;
 - la bordure LED strobe rarement, à cadence lente (2 éclats par temps), et garde
