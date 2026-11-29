@@ -270,7 +270,7 @@ class LyricsAlignment:
 
     def snapshot(self, record_id: int) -> dict[str, Any]:
         data = self.load(record_id)
-        return {
+        result: dict[str, Any] = {
             "available": self.enabled,
             "recordId": int(record_id),
             "version": int((data or {}).get("version", 0)),
@@ -278,6 +278,9 @@ class LyricsAlignment:
             "model": (data or {}).get("model", self.model_size),
             "lines": (data or {}).get("lines", []),
         }
+        if data is not None and data.get("error"):
+            result["error"] = data["error"]
+        return result
 
     def apply_cached(self, payload: dict[str, Any]) -> bool:
         """Injecte les timings déjà alignés dans un payload de paroles."""
@@ -347,8 +350,22 @@ class LyricsAlignment:
                 record_id, audio_path, lines = self._queue.popleft()
             try:
                 self._run(record_id, audio_path, lines)
-            except Exception:  # noqa: BLE001 - un morceau ne tue pas la file
+            except Exception as error:  # noqa: BLE001 - un morceau ne tue pas la file
                 _LOGGER.exception("Alignement des paroles interrompu · %s", record_id)
+                # L'erreur est écrite dans le cache pour que le client arrête de
+                # sonder et que le diagnostic soit lisible dans l'endpoint.
+                state = self.load(record_id) or {
+                    "recordId": record_id,
+                    "version": 0,
+                    "lines": [],
+                    "model": self.model_size,
+                }
+                state["done"] = True
+                state["error"] = f"{type(error).__name__}: {error}"[:300]
+                try:
+                    self._save(record_id, state)
+                except OSError:
+                    _LOGGER.warning("Cache d'alignement non écrit après erreur")
             finally:
                 with self._lock:
                     self._queued.discard(record_id)

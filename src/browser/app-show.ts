@@ -492,10 +492,16 @@ export function installShow(Target: { prototype: App }): void {
           const data = (await response.json()) as {
             available?: boolean;
             done?: boolean;
+            error?: string;
             lines?: Array<{ index: number; words: Array<{ text: string; startMs: number; endMs: number }> }>;
           };
           if (this.lyricsAlignRecord !== recordId) return;
           if (data.available === false) {
+            this.stopLyricsAlignment();
+            return;
+          }
+          if (typeof data.error === "string" && data.error !== "") {
+            this.debug("analyse", "alignement des paroles en échec", data.error);
             this.stopLyricsAlignment();
             return;
           }

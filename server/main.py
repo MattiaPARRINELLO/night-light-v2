@@ -422,7 +422,13 @@ class AppState:
             apply_chorus_sections(schema, payload)
             # L'alignement mot à mot démarre en tâche de fond : le client garde
             # les timings LRCLIB tant que les premiers lots ne sont pas prêts.
-            if audio_path is not None and payload.get("lines"):
+            # Un morceau déjà synchronisé mot à mot par LRCLIB n'a rien à
+            # gagner à un passage Whisper : on garde ses timings.
+            if (
+                audio_path is not None
+                and payload.get("lines")
+                and not payload.get("wordSynced")
+            ):
                 try:
                     self.aligner.ensure(int(payload["recordId"]), audio_path, payload["lines"])
                 except Exception as error:  # noqa: BLE001 - l'alignement ne bloque rien
@@ -828,6 +834,10 @@ async def health() -> dict[str, Any]:
             "maxDurationSec": settings.max_duration_sec,
         },
         "formats": ["mp3", "wav", "ogg", "flac", "m4a", "aac", "aiff", "webm"],
+        "whisper": {
+            "available": state.aligner.enabled,
+            "model": state.aligner.model_size,
+        },
         "tools": {
             "librosa": package_version("librosa"),
             "soundfile": package_version("soundfile"),
