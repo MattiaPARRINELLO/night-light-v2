@@ -155,8 +155,17 @@ def suspect_word_timings(lines: Iterable[dict[str, Any]]) -> bool:
     return zero / total > 0.08 or equal / max(1, total - 1) > 0.5 or disorder > 0
 
 
-def plan_chunks(lines: Iterable[dict[str, Any]], max_ms: int = CHUNK_MS) -> list[Chunk]:
-    """Groupe les lignes datées en fenêtres d'environ 30 s."""
+def plan_chunks(
+    lines: Iterable[dict[str, Any]],
+    max_ms: int = CHUNK_MS,
+    start_ms: int = 0,
+) -> list[Chunk]:
+    """Groupe les lignes datées en fenêtres d'environ 12 s.
+
+    Quand `start_ms` est fourni, le lot qui contient cette position passe en
+    premier, puis les suivants, puis ceux d'avant. Un morceau lancé au milieu
+    sert donc ses paroles au milieu avant de remonter au début.
+    """
     timed: list[tuple[int, int, int]] = []
     for index, line in enumerate(lines):
         try:
@@ -179,7 +188,13 @@ def plan_chunks(lines: Iterable[dict[str, Any]], max_ms: int = CHUNK_MS) -> list
         current.append((index, start, end))
     if current:
         chunks.append(_chunk_from(current))
-    return chunks
+    if start_ms <= 0 or not chunks:
+        return chunks
+    first = next(
+        (position for position, chunk in enumerate(chunks) if chunk.end_ms >= start_ms),
+        len(chunks) - 1,
+    )
+    return chunks[first:] + chunks[:first]
 
 
 def _chunk_from(entries: list[tuple[int, int, int]]) -> Chunk:
@@ -289,7 +304,7 @@ class LyricsAlignment:
         self.model_size = model_size
         self.enabled = enabled and importlib.util.find_spec("faster_whisper") is not None
         self._lock = threading.Lock()
-        self._queue: deque[tuple[int, Path, list[dict[str, Any]]]] = deque()
+        self._queue: deque[tuple[int, Path, list[dict[str, Any]], int]] = deque()
         self._queued: set[int] = set()
         self._thread: threading.Thread | None = None
         self._model: Any = None
@@ -360,6 +375,8 @@ class LyricsAlignment:
         record_id: int,
         audio_path: Path,
         lines: list[dict[str, Any]],
+        *,
+        start_ms: int = 0,
     ) -> None:
         """Planifie l'alignement d'un morceau si ce n'est pas déjà fait."""
         if not self.enabled or record_id <= 0:
@@ -373,7 +390,7 @@ class LyricsAlignment:
             if record_id in self._queued:
                 return
             self._queued.add(record_id)
-            self._queue.append((record_id, Path(audio_path), lines))
+            self._queue.append((record_id, Path(audio_path), lines, max(0, int(start_ms))))
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(
                     target=self._worker, name="lyrics-align", daemon=True
@@ -385,9 +402,9 @@ class LyricsAlignment:
             with self._lock:
                 if not self._queue:
                     return
-                record_id, audio_path, lines = self._queue.popleft()
+                record_id, audio_path, lines, start_ms = self._queue.popleft()
             try:
-                self._run(record_id, audio_path, lines)
+                self._run(record_id, audio_path, lines, start_ms=start_ms)
             except Exception as error:  # noqa: BLE001 - un morceau ne tue pas la file
                 _LOGGER.exception("Alignement des paroles interrompu · %s", record_id)
                 # L'erreur est écrite dans le cache pour que le client arrête de
@@ -408,7 +425,14 @@ class LyricsAlignment:
                 with self._lock:
                     self._queued.discard(record_id)
 
-    def _run(self, record_id: int, audio_path: Path, lines: list[dict[str, Any]]) -> None:
+    def _run(
+        self,
+        record_id: int,
+        audio_path: Path,
+        lines: list[dict[str, Any]],
+        *,
+        start_ms: int = 0,
+    ) -> None:
         import librosa  # noqa: PLC0415 - dépendance déjà présente, import local
         from faster_whisper import WhisperModel  # noqa: PLC0415 - paquet optionnel
 
@@ -428,7 +452,11 @@ class LyricsAlignment:
             int(entry["index"]): list(entry.get("words", [])) for entry in state.get("lines", [])
         }
         language: str | None = None
-        for chunk in plan_chunks(lines):
+        for chunk in plan_chunks(lines, start_ms=start_ms):
+            # Un lot déjà aligné (reprise après une écoute au milieu) n'est pas
+            # recalculé : on garde son résultat et on avance.
+            if all(store.get(index) for index in chunk.line_indices):
+                continue
             start_sample = int(chunk.start_ms * sample_rate / 1000)
             end_sample = int(chunk.end_ms * sample_rate / 1000)
             if end_sample - start_sample < sample_rate // 2:
