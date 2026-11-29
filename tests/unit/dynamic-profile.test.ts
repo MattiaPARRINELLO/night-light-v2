@@ -6,7 +6,7 @@ import {
   familyBranchFor,
   resolveShowProfile,
 } from "../../src/core/show";
-import { dynamicStrobeAlpha, dynamicStrobeDivisions, flashAdmitted, concertRoomPulse } from "../../src/core/render";
+import { dynamicStrobeAlpha, dynamicStrobeDivisions, flashAdmitted, concertRoomPulse, concertFlashBurst } from "../../src/core/render";
 import { forceGrosBlinders } from "../../src/core/families/concert-rig";
 import { motifBordure } from "../../src/core/families/bordure";
 import type { FrameState } from "../../src/core/families";
@@ -120,6 +120,57 @@ describe("profil concert dynamique", () => {
     const premier = concertRoomPulse(frame({ beatIndex: 0 }), settings);
     const troisieme = concertRoomPulse(frame({ beatIndex: 2 }), settings);
     expect(premier).toBeGreaterThan(troisieme);
+  });
+
+  test("le concert ajoute des séries de un ou deux flashs, jamais un strobe", () => {
+    const settings = { intensity: 1, flashes: 0.9, reduced: false, hard: "dynamic" } as RenderSettings;
+    const frame = (beat: number, overrides: Partial<FrameState> = {}) =>
+      ({
+        dynamic: true,
+        reduced: false,
+        energy: 0.9,
+        bass: 0.8,
+        beat: 0.6,
+        beatAge: 0.02,
+        beatIndex: beat,
+        beatPhase: 0.05,
+        seed: 7,
+        palette: { name: "test", hue: 190, accent: 40, spread: 40, saturation: 1, lightness: 0.6 },
+        scene: { index: 0, role: "couplet", start: 0, end: 120 },
+        ...overrides,
+      }) as unknown as FrameState;
+    // Le geste est réservé au concert, au mode non réduit et au budget de flashs.
+    expect(concertFlashBurst(frame(0, { dynamic: false }), settings).alpha).toBe(0);
+    expect(concertFlashBurst(frame(0, { reduced: true }), settings).alpha).toBe(0);
+    expect(
+      concertFlashBurst(frame(0), { ...settings, flashes: 0 } as RenderSettings).alpha,
+    ).toBe(0);
+
+    // Sur 128 temps, les séries ne dépassent jamais deux temps d'affilée.
+    let run = 0;
+    let maxRun = 0;
+    let count = 0;
+    const couleurs = new Set<string>();
+    for (let beat = 0; beat < 128; beat += 1) {
+      const burst = concertFlashBurst(frame(beat), settings);
+      if (burst.alpha > 0) {
+        run += 1;
+        maxRun = Math.max(maxRun, run);
+        count += 1;
+        if (burst.hue === null) couleurs.add("blanc");
+        else if (burst.hue === 190) couleurs.add("principale");
+        else if (burst.hue === 40) couleurs.add("accent");
+        else couleurs.add("hors palette");
+      } else {
+        run = 0;
+      }
+    }
+    expect(count).toBeGreaterThan(0);
+    expect(maxRun).toBeLessThanOrEqual(2);
+    // Blanc et couleurs servent tous les deux, sans jamais sortir de la palette.
+    expect(couleurs.has("blanc")).toBe(true);
+    expect(couleurs.size).toBeGreaterThan(1);
+    expect(couleurs.has("hors palette")).toBe(false);
   });
 
   test("la signature du drop choisit le motif de strobe", () => {
