@@ -44,7 +44,12 @@ from .audio_capture import get_audio_capture
 from .config import Settings, is_loopback_host, load_settings
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
-from .lyrics import LyricsAlignment, LyricsService, apply_chorus_sections
+from .lyrics import (
+    LyricsAlignment,
+    LyricsService,
+    apply_chorus_sections,
+    suspect_word_timings,
+)
 from .mpris import (
     add_now_playing_listener,
     get_now_playing,
@@ -422,15 +427,18 @@ class AppState:
             apply_chorus_sections(schema, payload)
             # L'alignement mot à mot démarre en tâche de fond : le client garde
             # les timings LRCLIB tant que les premiers lots ne sont pas prêts.
-            # Un morceau déjà synchronisé mot à mot par LRCLIB n'a rien à
-            # gagner à un passage Whisper : on garde ses timings.
-            if (
-                audio_path is not None
-                and payload.get("lines")
-                and not payload.get("wordSynced")
-            ):
+            # Un morceau déjà synchronisé mot à mot par LRCLIB ne passe pas par
+            # Whisper par défaut : garder les timings d'origine évite un calcul
+            # inutile. On l'aligne quand même si l'utilisateur le force, ou si
+            # les timings fournis sentent le découpage artificiel.
+            lines = payload.get("lines") or []
+            word_synced = bool(payload.get("wordSynced"))
+            needs_alignment = (
+                not word_synced or self.settings.whisper_force or suspect_word_timings(lines)
+            )
+            if audio_path is not None and lines and needs_alignment:
                 try:
-                    self.aligner.ensure(int(payload["recordId"]), audio_path, payload["lines"])
+                    self.aligner.ensure(int(payload["recordId"]), audio_path, lines)
                 except Exception as error:  # noqa: BLE001 - l'alignement ne bloque rien
                     _LOGGER.warning("Alignement des paroles non démarré: %s", error)
             _LOGGER.info(

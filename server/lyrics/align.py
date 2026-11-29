@@ -117,6 +117,44 @@ class Chunk:
     line_indices: tuple[int, ...]
 
 
+def suspect_word_timings(lines: Iterable[dict[str, Any]]) -> bool:
+    """Vrai si les timings mot à mot fournis semblent artificiels ou cassés.
+
+    LRCLIB fournit parfois un découpage mot à mot de qualité inégale : durées
+    toutes identiques, mots de durée nulle, ou débuts qui reculent. Dans ces cas
+    seulement, Whisper vaut le détour même si le morceau est déjà « mot à mot ».
+    """
+    total = 0
+    zero = 0
+    equal = 0
+    disorder = 0
+    for line in lines:
+        words = line.get("words") or []
+        previous_start: int | None = None
+        previous_duration: int | None = None
+        for word in words:
+            try:
+                start = int(word.get("startMs", 0))
+                end = int(word.get("endMs", 0))
+            except (TypeError, ValueError, AttributeError):
+                zero += 1
+                total += 1
+                continue
+            duration = end - start
+            if duration <= 0:
+                zero += 1
+            if previous_duration is not None and abs(duration - previous_duration) <= 2:
+                equal += 1
+            if previous_start is not None and start < previous_start - 10:
+                disorder += 1
+            previous_start = start
+            previous_duration = duration
+            total += 1
+    if total == 0:
+        return True
+    return zero / total > 0.08 or equal / max(1, total - 1) > 0.5 or disorder > 0
+
+
 def plan_chunks(lines: Iterable[dict[str, Any]], max_ms: int = CHUNK_MS) -> list[Chunk]:
     """Groupe les lignes datées en fenêtres d'environ 30 s."""
     timed: list[tuple[int, int, int]] = []
