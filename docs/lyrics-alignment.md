@@ -25,7 +25,7 @@ WHISPER_MODEL=small
 
 - `WHISPER_MODEL=small` : premiers résultats en quelques secondes, environ 1 min
   pour un morceau de 4 min.
-- `WHISPER_MODEL=medium` : frontières de mots plus fines, environ 3 à 4 min pour
+- `WHISPER_MODEL=medium` : frontières de mots plus fines, environ 5 à 6 min pour
   un morceau de 4 min.
 - `WHISPER_ALIGN=0` : désactive complètement l'alignement, même si le paquet est
   installé.
@@ -58,7 +58,7 @@ Mesures sur la machine de développement (Core Ultra 7 258V, 8 threads,
 | Modèle | Premier lot | Fin | Vitesse |
 |---|---|---|---|
 | small | ~7 s | ~80 s | ~3x temps réel |
-| medium | ~10 s | ~3 à 4 min | ~1x temps réel |
+| medium | ~10 s | ~5 à 6 min | ~1x temps réel |
 
 Le calcul tourne dans un seul fil de fond, en série : il ne bloque ni l'analyse
 audio ni le rendu.
