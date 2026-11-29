@@ -1,5 +1,6 @@
 """Paroles synchronisées (LRCLIB) et mots marquants pour le show."""
 
+from .align import LyricsAlignment
 from .cache import CueCache, cue_cache_key
 from .groq import GroqClient, GroqError, GroqNotConfigured
 from .keywords import (
@@ -40,6 +41,7 @@ __all__ = [
     "LyricLine",
     "LyricWord",
     "Lyrics",
+    "LyricsAlignment",
     "LyricsService",
     "apply_chorus_sections",
     "build_messages",

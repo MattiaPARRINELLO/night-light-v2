@@ -44,7 +44,7 @@ from .audio_capture import get_audio_capture
 from .config import Settings, is_loopback_host, load_settings
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
-from .lyrics import LyricsService, apply_chorus_sections
+from .lyrics import LyricsAlignment, LyricsService, apply_chorus_sections
 from .mpris import (
     add_now_playing_listener,
     get_now_playing,
@@ -125,6 +125,11 @@ class AppState:
             max_bytes=settings.local_cache_max_bytes,
         )
         self.lyrics = LyricsService(Path(settings.cache_dir) / "lyrics")
+        self.aligner = LyricsAlignment(
+            Path(settings.cache_dir) / "lyrics-align",
+            model_size=settings.whisper_model,
+            enabled=settings.whisper_enabled,
+        )
         self.executor = ThreadPoolExecutor(
             max_workers=settings.workers, thread_name_prefix="analysis"
         )
@@ -357,7 +362,7 @@ class AppState:
                     )
                 except Exception as error:  # noqa: BLE001 - le cache ne casse pas l'analyse
                     _LOGGER.warning("Bibliothèque locale non écrite · %s", error)
-            self._attach_lyrics(schema, track)
+            self._attach_lyrics(schema, track, audio_path=job.audio_path)
             self.store.set_result(
                 job_id,
                 schema,
@@ -397,6 +402,7 @@ class AppState:
         track: TrackQuery | None,
         *,
         allow_network: bool = True,
+        audio_path: Path | None = None,
     ) -> None:
         """Ajoute le payload de paroles au résultat, sans jamais le bloquer."""
         if track is None:
@@ -408,9 +414,19 @@ class AppState:
             return
         if payload is not None:
             schema["lyrics"] = payload
+            # Un alignement déjà terminé est injecté tout de suite : le morceau
+            # réécouté n'a pas à repasser par les timings LRCLIB.
+            self.aligner.apply_cached(payload)
             # Le refrain des paroles pilote aussi les sections musicales : le
             # plan de show le traite alors comme un vrai refrain.
             apply_chorus_sections(schema, payload)
+            # L'alignement mot à mot démarre en tâche de fond : le client garde
+            # les timings LRCLIB tant que les premiers lots ne sont pas prêts.
+            if audio_path is not None and payload.get("lines"):
+                try:
+                    self.aligner.ensure(int(payload["recordId"]), audio_path, payload["lines"])
+                except Exception as error:  # noqa: BLE001 - l'alignement ne bloque rien
+                    _LOGGER.warning("Alignement des paroles non démarré: %s", error)
             _LOGGER.info(
                 "Paroles prêtes · %r · %s · %d lignes · %d mots marquants%s",
                 track.title,
@@ -452,7 +468,7 @@ class AppState:
             with suppress(OSError):
                 job.size_bytes = cached_upload.audio_path.stat().st_size
             self.resolve_pending = False
-            self._attach_lyrics(cached_upload.analysis, track)
+            self._attach_lyrics(cached_upload.analysis, track, audio_path=cached_upload.audio_path)
             self.store.set_result(
                 job_id,
                 cached_upload.analysis,
@@ -650,7 +666,7 @@ class AppState:
                 }
             )
             self.resolve_pending = False
-            self._attach_lyrics(cached_analysis, track)
+            self._attach_lyrics(cached_analysis, track, audio_path=resolved_job.audio_path)
             self.store.set_result(job_id, cached_analysis, timings=timings)
             _LOGGER.info(
                 "Analyse servie depuis le cache · %r · %s",
@@ -822,6 +838,12 @@ async def health() -> dict[str, Any]:
             f"(session expirée après ≈ {settings.session_ttl_sec / 60:.0f} min d'inactivité)"
         ),
     }
+
+
+@app.get("/api/lyrics/alignment/{record_id}")
+async def lyrics_alignment(record_id: int) -> JSONResponse:
+    """Timings mot à mot déjà alignés, ou état d'avancement du calcul."""
+    return JSONResponse(state.aligner.snapshot(record_id))
 
 
 async def read_upload(file: UploadFile) -> tuple[bytes, str]:
