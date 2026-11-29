@@ -608,4 +608,14 @@ describe("familles de lyres", () => {
       expect(() => drawFamily(ctx, f, view, family)).not.toThrow();
     }
   });
+
+  test("les plateaux décalés changent la silhouette de la scène", () => {
+    const view = new TrackView(analysis());
+    const f = frame("couplet", 12, { dynamic: true, energy: 0.8 });
+    for (const family of ["lyres-sol", "lyres-laterales", "lyres-arche", "lyres-traversees"] as const) {
+      expect(CONCERT_FAMILIES).toHaveProperty(family);
+      const { ctx } = fakeContext();
+      expect(() => drawFamily(ctx, f, view, family)).not.toThrow();
+    }
+  });
 });

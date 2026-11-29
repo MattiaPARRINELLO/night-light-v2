@@ -58,6 +58,15 @@ describe("profil concert dynamique", () => {
     }
   });
 
+  test("deux scènes voisines changent de couleur", () => {
+    const plan = buildShowPlan(energeticAnalysis(), false, 7, { hard: "dynamic" });
+    const hues = plan.scenes.map((scene) => scene.palette.hue);
+    expect(new Set(hues).size).toBeGreaterThan(1);
+    for (let index = 1; index < hues.length; index += 1) {
+      expect(hues[index]).not.toBe(hues[index - 1]);
+    }
+  });
+
   test("le strobe concert est réservé aux vrais impacts", () => {
     const settings = { intensity: 1, flashes: 0.9, reduced: false, hard: "dynamic" } as RenderSettings;
     const frame = (overrides: Partial<FrameState> = {}) =>
