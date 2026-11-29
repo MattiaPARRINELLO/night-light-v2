@@ -25,7 +25,7 @@ export const NOMBRE_DIODES_BORDURE = 240;
  */
 const MARGE_BORDURE = 0.003;
 /** Épaisseur relative du tube, en fraction du petit côté. */
-const TUBE_BORDURE = 0.011;
+const TUBE_BORDURE = 0.017;
 
 export type MotifBordure =
   | "rail"
@@ -567,7 +567,7 @@ function tracerTroncon(
 /** Épaisseur du tube de bordure pour une image. */
 export function epaisseurBordure(f: FrameState): number {
   const petitCote = Math.min(f.width, f.height);
-  return Math.max(5.5, petitCote * TUBE_BORDURE);
+  return Math.max(7, petitCote * TUBE_BORDURE);
 }
 
 /**
