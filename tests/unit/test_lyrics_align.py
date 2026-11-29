@@ -162,3 +162,21 @@ def test_detecte_les_timings_mot_a_mot_suspects() -> None:
     nuls = [{"text": "a b", "words": [{"text": "a", "startMs": 0, "endMs": 0}] * 2}]
     assert suspect_word_timings(nuls) is True
     assert suspect_word_timings([]) is True
+
+
+def test_priorise_le_lot_de_la_position_de_lecture() -> None:
+    lines_ = [
+        {"text": f"ligne {index}", "startMs": index * 4000, "endMs": index * 4000 + 3500}
+        for index in range(20)
+    ]
+    chunks = plan_chunks(lines_, start_ms=60_000)
+    # Le premier lot traité contient la position de lecture.
+    assert chunks[0].start_ms <= 60_000 <= chunks[0].end_ms
+    # Puis on avance vers la fin, avant de revenir au début.
+    assert chunks[0].line_indices[0] > 0
+    assert chunks[-1].line_indices[0] < chunks[0].line_indices[0]
+    assert sorted(index for chunk in chunks for index in chunk.line_indices) == list(range(20))
+    starts = [chunk.start_ms for chunk in chunks]
+    retour = starts.index(min(starts))
+    assert starts[:retour] == sorted(starts[:retour])
+    assert starts[retour:] == sorted(starts[retour:])
