@@ -198,6 +198,9 @@ export function installSync(Target: { prototype: App }): void {
     this.debugSync.match = "show lancé à la position du lecteur";
 
     this.syncedView = new TrackView(analysis);
+    if (analysis.lyrics !== undefined && analysis.lyrics.recordId > 0) {
+      this.watchLyricsAlignment(analysis.lyrics.recordId);
+    }
     this.pendingPlanAt = null;
     this.syncedPlan = this.buildPlan(analysis);
     this.pendingSynced = null;
@@ -449,6 +452,10 @@ export function installSync(Target: { prototype: App }): void {
       this.syncedView = pending.view;
       this.syncedPlan = pending.plan;
       this.pendingSynced = null;
+      const lyrics = pending.view.analysis.lyrics;
+      if (lyrics !== undefined && lyrics.recordId > 0) {
+        this.watchLyricsAlignment(lyrics.recordId);
+      }
       this.debug("sync", "plan final appliqué · fin de la scène partielle");
     }
     const view = this.syncedView;

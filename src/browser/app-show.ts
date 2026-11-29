@@ -21,6 +21,8 @@ declare module "./app" {
     effectiveReduced(): boolean;
     rebuildPlan(transition: boolean): void;
     paintLyricsBadge(analysis: Analysis): void;
+    watchLyricsAlignment(recordId: number): void;
+    stopLyricsAlignment(): void;
     refreshPlan(transition?: boolean): void;
     applyPendingPlanIfDue(time: number): void;
     togglePlay(): Promise<void>;
@@ -183,6 +185,10 @@ export function installShow(Target: { prototype: App }): void {
       startedAt: Date.now(),
     };
     this.view = new TrackView(analysis);
+    this.stopLyricsAlignment();
+    if (analysis.lyrics !== undefined && analysis.lyrics.recordId > 0) {
+      this.watchLyricsAlignment(analysis.lyrics.recordId);
+    }
     this.pendingPlanAt = null;
     this.plan = this.buildPlan(analysis);
     if (useCrossfade) this.startShowCrossfade();
@@ -455,6 +461,77 @@ export function installShow(Target: { prototype: App }): void {
           break;
       }
     });
+  };
+
+  Target.prototype.stopLyricsAlignment = function (this: App): void {
+    if (this.lyricsAlignTimer !== null) {
+      window.clearTimeout(this.lyricsAlignTimer);
+      this.lyricsAlignTimer = null;
+    }
+    this.lyricsAlignRecord = 0;
+  };
+
+  /**
+   * Suit l'alignement mot à mot calculé côté serveur.
+   *
+   * Le show démarre avec les timings LRCLIB. Toutes les deux secondes, le
+   * serveur renvoie les lignes déjà alignées ; on remplace leurs mots au fur
+   * et à mesure, sans toucher aux lignes pas encore prêtes.
+   */
+  Target.prototype.watchLyricsAlignment = function (this: App, recordId: number): void {
+    this.stopLyricsAlignment();
+    if (recordId <= 0) return;
+    this.lyricsAlignRecord = recordId;
+
+    const poll = async (): Promise<void> => {
+      if (this.lyricsAlignRecord !== recordId) return;
+      let delay = 2_000;
+      try {
+        const response = await fetch(`/api/lyrics/alignment/${recordId}`);
+        if (response.ok) {
+          const data = (await response.json()) as {
+            available?: boolean;
+            done?: boolean;
+            lines?: Array<{ index: number; words: Array<{ text: string; startMs: number; endMs: number }> }>;
+          };
+          if (this.lyricsAlignRecord !== recordId) return;
+          if (data.available === false) {
+            this.stopLyricsAlignment();
+            return;
+          }
+          if (Array.isArray(data.lines)) {
+            let changed = false;
+            for (const view of [this.view, this.syncedView]) {
+              if (view === null) continue;
+              const lyrics = view.analysis.lyrics;
+              if (lyrics === undefined || lyrics.recordId !== recordId) continue;
+              for (const entry of data.lines) {
+                const line = lyrics.lines[entry.index];
+                if (line === undefined || !Array.isArray(entry.words) || entry.words.length === 0) {
+                  continue;
+                }
+                line.words = entry.words;
+                changed = true;
+              }
+              if (changed) {
+                lyrics.wordSynced = true;
+                this.paintLyricsBadge(view.analysis);
+              }
+            }
+          }
+          if (data.done === true) {
+            this.stopLyricsAlignment();
+            return;
+          }
+        }
+      } catch {
+        delay = 3_000;
+      }
+      if (this.lyricsAlignRecord === recordId) {
+        this.lyricsAlignTimer = window.setTimeout(() => void poll(), delay);
+      }
+    };
+    this.lyricsAlignTimer = window.setTimeout(() => void poll(), 900);
   };
 
   Target.prototype.paintLyricsBadge = function (this: App, analysis: Analysis): void {

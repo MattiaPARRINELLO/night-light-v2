@@ -163,6 +163,7 @@ export function installLive(Target: { prototype: App }): void {
 
   Target.prototype.startLiveMode = async function (this: App): Promise<void> {
     this.liveMode = true;
+    this.stopLyricsAlignment();
     this.liveTimeStart = performance.now();
     // L'horloge du direct repart de zéro : la direction musicale aussi, sinon
     // elle comparerait les nouveaux échantillons à ses anciens horodatages.
