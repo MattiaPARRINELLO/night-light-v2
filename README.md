@@ -431,8 +431,11 @@ la noirceur du hard. Il se force avec le réglage **Profil → Concert**, le bou
 - la fumée s'épaissit dans les montées et les impacts, et les faisceaux s'élargissent
   sur les refrains et les drops (prisme, diffusion, zoom lent) ;
 - d'autres lumières de scène viennent compléter les lyres : PAR wash, découpes,
-  tours lumière latérales, rampe de façade, barres de projecteurs et poursuites
-  croisées ;
+  tours lumière latérales, rampe de façade, barres de projecteurs, poursuites
+  croisées et croisements latéraux ; plusieurs scènes de plateau reçoivent aussi un
+  croisement venu des montants, pour que tout ne tombe pas du pont ;
+- des flashs locaux allument un groupe de têtes ou de projecteurs (moitié gauche,
+  moitié droite, paires, impaires, centre), sans faire flasher le reste de la scène ;
 - aucune laser, aucun confetti, aucun CO2, aucune onde de choc : ces effets restent
   réservés au mode rave. Le concert se remplit uniquement par les lyres et le plateau ;
 - les refrains et les montées puisent dans tout le pool de formations de plateau —
