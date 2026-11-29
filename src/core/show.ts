@@ -52,6 +52,12 @@ export type FamilyId =
   | "lyres-cascade"
   | "lyres-colisee"
   | "lyres-arena"
+  // Autres dispositions de plateau : au sol, en échelles latérales, en arche
+  // suspendue ou en traversées horizontales.
+  | "lyres-sol"
+  | "lyres-laterales"
+  | "lyres-arche"
+  | "lyres-traversees"
   // Autres lumières de scène du mode concert : PAR wash, découpes, tours,
   // rampe, barres de projecteurs et poursuites croisées.
   | "par-wash"
@@ -311,6 +317,10 @@ export const FAMILY_LABELS: Record<FamilyId, string> = {
   "lyres-cascade": "cascade de lyres",
   "lyres-colisee": "colisée de lyres",
   "lyres-arena": "arène de lyres",
+  "lyres-sol": "lyres au sol",
+  "lyres-laterales": "lyres latérales",
+  "lyres-arche": "arche de lyres",
+  "lyres-traversees": "lyres en traversée",
   "par-wash": "PAR wash",
   decoupes: "découpes",
   "tours-lumiere": "tours lumière",
@@ -418,6 +428,10 @@ export const CONCERT_FAMILIES: FamilyId[] = [
   "lyres-cascade",
   "lyres-colisee",
   "lyres-arena",
+  "lyres-sol",
+  "lyres-laterales",
+  "lyres-arche",
+  "lyres-traversees",
   "par-wash",
   "decoupes",
   "tours-lumiere",

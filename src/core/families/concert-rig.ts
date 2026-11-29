@@ -1598,11 +1598,86 @@ function dessinerCelluleBlinder(
  * à haute énergie : trois sous-cônes décalés d'un angle fin qui oscille à
  * `sin(time · 4)`.
  */
+export type DispositionLyres = "pont" | "sol" | "laterales" | "arche" | "traversees";
+
+/** Longueur de rayon avant de sortir du cadre, depuis `(x, y)` dans `angle`. */
+function rayonJusquAuBord(
+  x: number,
+  y: number,
+  angle: number,
+  width: number,
+  height: number,
+): number {
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  let distance = Infinity;
+  if (dx > 1e-6) distance = Math.min(distance, (width - x) / dx);
+  else if (dx < -1e-6) distance = Math.min(distance, (0 - x) / dx);
+  if (dy > 1e-6) distance = Math.min(distance, (height - y) / dy);
+  else if (dy < -1e-6) distance = Math.min(distance, (0 - y) / dy);
+  return Number.isFinite(distance) && distance > 0 ? distance : Math.hypot(width, height);
+}
+
+/**
+ * Position et direction d'une lyre selon la disposition de la scène.
+ *
+ * Le plateau de concert n'est pas toujours le même pont de têtes : certaines
+ * scènes allument des lyres au sol, d'autres des échelles latérales, une arche
+ * suspendue ou des traversées horizontales. C'est ce qui fait qu'une scène ne
+ * ressemble pas à la précédente, même avec la même palette.
+ */
+function positionDisposee(
+  f: FrameState,
+  index: number,
+  disposition: DispositionLyres,
+): { x: number; y: number; angle: number } {
+  const { width: w, height: h } = f;
+  const i = borner(index, NOMBRE_LYRES);
+  const centre = (NOMBRE_LYRES - 1) / 2;
+  switch (disposition) {
+    case "sol":
+      // Rangée de lyres au sol, faisceaux qui montent et s'écartent.
+      return {
+        x: w * (0.06 + (0.88 * i) / (NOMBRE_LYRES - 1)),
+        y: h * 0.965,
+        angle: -Math.PI / 2 + ((i - centre) / Math.max(centre, 1)) * 0.55,
+      };
+    case "laterales": {
+      // Deux échelles latérales, faisceaux croisés vers le centre du plateau.
+      const cote = i < NOMBRE_LYRES / 2 ? 0 : 1;
+      const rang = i % (NOMBRE_LYRES / 2);
+      const x = w * (cote === 0 ? 0.045 : 0.955);
+      const y = h * (0.16 + rang * 0.13);
+      return { x, y, angle: Math.atan2(h * 0.86 - y, w * 0.5 - x) };
+    }
+    case "arche": {
+      // Arche suspendue : les têtes suivent une courbe, du bord gauche au bord
+      // droit, et piquent vers le centre du sol.
+      const theta = Math.PI * (1 - i / (NOMBRE_LYRES - 1));
+      const x = w * (0.5 + 0.46 * Math.cos(theta));
+      const y = h * (0.035 + 0.15 * (1 - Math.sin(theta)));
+      return { x, y, angle: Math.atan2(h * 0.98 - y, w * 0.5 - x) };
+    }
+    case "traversees": {
+      // Traversées : les têtes balaient latéralement, presque à l'horizontale.
+      const pair = i % 2 === 0;
+      return {
+        x: w * (0.08 + (0.84 * i) / (NOMBRE_LYRES - 1)),
+        y: h * 0.1,
+        angle: pair ? 0.18 : Math.PI - 0.18,
+      };
+    }
+    default:
+      return { x: 0, y: 0, angle: Math.PI / 2 };
+  }
+}
+
 function dessinerLyres(
   ctx: CanvasRenderingContext2D,
   f: FrameState,
   view: TrackView,
   geste: GesteLyre,
+  disposition: DispositionLyres = "pont",
 ): void {
   const { width: w, height: h } = f;
   // Pas de terme de beat global : les huit têtes ne clignotent pas ensemble sur
@@ -1622,12 +1697,32 @@ function dessinerLyres(
   // plateau s'allège au lieu de saccader.
   const lyres = activeSlots(NOMBRE_LYRES, count(NOMBRE_LYRES, f.quality, f.reduced), f.seed + 23);
   for (const index of lyres) {
-    const { x, y } = positionLyre(index, w, h);
     const orientation = orientationLyre(f, view, index, f.scene.role, geste);
-    const portee = Math.min(
-      Math.hypot(w, h) * 1.25,
-      (h * 1.04 - y) / Math.max(Math.sin(orientation.angle), 0.32),
-    );
+    let x: number;
+    let y: number;
+    let angle = orientation.angle;
+    let portee: number;
+    if (disposition === "pont") {
+      const point = positionLyre(index, w, h);
+      x = point.x;
+      y = point.y;
+      portee = Math.min(
+        Math.hypot(w, h) * 1.25,
+        (h * 1.04 - y) / Math.max(Math.sin(angle), 0.32),
+      );
+    } else {
+      // Disposition libre : la tête part de son nouvel ancrage et balaie
+      // lentement autour de sa direction de base.
+      const point = positionDisposee(f, index, disposition);
+      x = point.x;
+      y = point.y;
+      const balayage = Math.sin(f.t * 0.45 + index * 0.85) * 0.1 * (0.6 + 0.4 * f.energy);
+      angle = point.angle + balayage * (disposition === "traversees" ? 0.5 : 1);
+      portee = Math.min(
+        Math.hypot(w, h) * 1.5,
+        rayonJusquAuBord(x, y, angle, w, h) + Math.min(w, h) * 0.08,
+      );
+    }
     // Effet console : faisceau fin en couplet, plus large en refrain et en drop.
     // La brume des montées/impacts épaissit aussi le cône.
     const ouvertureRole =
@@ -1651,7 +1746,7 @@ function dessinerLyres(
     const spec = {
       x,
       y,
-      angle: orientation.angle,
+      angle,
       length: portee,
       width: largeur,
       hue: teinte,
@@ -1673,14 +1768,14 @@ function dessinerLyres(
       const force = prisme;
       softBeam(ctx, {
         ...spec,
-        angle: orientation.angle,
+        angle,
         alpha: central * (0.82 + 0.18 * force),
         width: largeur * 1.08,
       });
       for (const cote of [-1, 1] as const) {
         softBeam(ctx, {
           ...spec,
-          angle: orientation.angle + cote * delta,
+          angle: angle + cote * delta,
           alpha: central * 0.5 * force,
           width: largeur * 0.78,
           // Les lames latérales sont fines : une seule couche suffit, la nappe
@@ -1779,6 +1874,20 @@ function dessinerBarres(ctx: CanvasRenderingContext2D, f: FrameState, view: Trac
 /** Familles historiques : geste automatique, piloté par le rôle de la scène. */
 const lyresSuspendues: FamilyDraw = (ctx, f, view) => dessinerLyres(ctx, f, view, "auto");
 const barresLed: FamilyDraw = (ctx, f, view) => dessinerBarres(ctx, f, view);
+
+/** Lyres au sol : les faisceaux montent du plancher et s'écartent. */
+const lyresSol: FamilyDraw = (ctx, f, view) => dessinerLyres(ctx, f, view, "auto", "sol");
+
+/** Échelles latérales : deux colonnes de têtes croisent leurs faisceaux. */
+const lyresLaterales: FamilyDraw = (ctx, f, view) =>
+  dessinerLyres(ctx, f, view, "auto", "laterales");
+
+/** Arche suspendue : les têtes suivent une courbe au-dessus de la scène. */
+const lyresArche: FamilyDraw = (ctx, f, view) => dessinerLyres(ctx, f, view, "auto", "arche");
+
+/** Traversées : les faisceaux balaient latéralement, presque à l'horizontale. */
+const lyresTraversees: FamilyDraw = (ctx, f, view) =>
+  dessinerLyres(ctx, f, view, "auto", "traversees");
 
 /**
  * Lyres seules, geste éventail : brique du mur de lyres du mode rave.
@@ -2127,4 +2236,8 @@ export const CONCERT_FAMILIES = {
   "lyres-cascade": lyresCascade,
   "lyres-colisee": lyresColisee,
   "lyres-arena": lyresArena,
+  "lyres-sol": lyresSol,
+  "lyres-laterales": lyresLaterales,
+  "lyres-arche": lyresArche,
+  "lyres-traversees": lyresTraversees,
 } as const;
