@@ -450,6 +450,9 @@ la noirceur du hard. Il se force avec le réglage **Profil → Concert**, le bou
   court sur le pont, et leur puissance de base est plus élevée qu'en standard ;
 - le flash plein cadre reste réservé aux impacts et à un temps fort par phrase : la
   barre et la nappe font le clignotement quotidien, sans saturer la salle ;
+- sur certaines phrases, une série de un ou deux flashs plein écran part en blanc ou
+  dans une couleur du morceau, avec au moins deux temps de respiration avant la série
+  suivante : plus de flash, jamais un stroboscope ;
 - les gros blinders ne claquent que dans la demi-seconde qui suit un vrai impact, et
   éblouissent franchement la salle à ce moment-là ;
 - la bordure LED strobe rarement, à cadence lente (2 éclats par temps), et garde
