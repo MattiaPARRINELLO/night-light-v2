@@ -33,6 +33,27 @@ WHISPER_MODEL=small
 Sans `faster-whisper`, le serveur continue de servir les timings LRCLIB et
 l'endpoint répond `available: false`.
 
+Les morceaux dont LRCLIB fournit déjà des timings mot à mot ne passent pas par
+Whisper : leurs mots sont conservés tels quels.
+
+## Diagnostic
+
+`GET /api/health` expose :
+
+```json
+"whisper": { "available": true, "model": "small" }
+```
+
+Si `available` vaut `false`, le paquet n'est pas installé dans le `.venv` utilisé
+par le serveur, ou le serveur tourne encore avec l'ancien code. Dans ce cas :
+
+```bash
+uv sync --extra align
+```
+
+puis redémarrer le serveur. Un processus `uvicorn` démarré avant l'installation
+ne voit ni le paquet ni le nouveau module.
+
 ## Déroulement
 
 1. L'analyse complète attache les paroles LRCLIB au payload et démarre un travail
@@ -49,6 +70,12 @@ l'endpoint répond `available: false`.
 
 Le cache vit dans `$CACHE_DIR/lyrics-align/<recordId>.json`. Une fois `done`,
 l'analyse suivante du même morceau sert directement les timings alignés.
+
+Le texte ne vient jamais de Whisper : il reste à 100 % celui de LRCLIB. Seuls
+les timings sont précisés. Sur « DU RAP HARDCORE » (67 lignes, 625 mots connus),
+84,8 % des mots ont été appariés directement à un mot entendu et 15,2 % ont vu
+leur timing interpolé entre deux voisins, à cause d'un mot mal entendu ou d'une
+absence dans la transcription.
 
 ## Coût
 

@@ -115,3 +115,14 @@ def test_cache_deja_aligne_injecte_dans_le_payload(tmp_path) -> None:
     snapshot = aligner.snapshot(7)
     assert snapshot["version"] == 3
     assert snapshot["done"] is True
+
+
+def test_snapshot_expose_une_erreur_et_arrete_le_sondage(tmp_path) -> None:
+    aligner = LyricsAlignment(tmp_path, enabled=True)
+    (tmp_path / "9.json").write_text(
+        '{"recordId": 9, "version": 0, "done": true, "lines": [], "error": "boom"}',
+        encoding="utf-8",
+    )
+    snapshot = aligner.snapshot(9)
+    assert snapshot["done"] is True
+    assert snapshot["error"] == "boom"
