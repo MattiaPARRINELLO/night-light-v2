@@ -156,7 +156,7 @@ export function installLive(Target: { prototype: App }): void {
       builds: [],
     };
     this.liveView = new TrackView(analysis);
-    // Plan long et varié : une scène toutes les 24 à 42 s, palettes par blocs,
+    // Plan long et varié : une scène toutes les 14 à 26 s, palettes par blocs,
     // familles brassées. La direction musicale frappe ce plan en temps réel.
     this.livePlan = buildLivePlan();
   };

@@ -415,8 +415,13 @@ la noirceur du hard. Il se force avec le réglage **Profil → Concert**, le bou
   cathédrale, orbitales, rideau, aurore, hélice, tunnel, diagonale, respiration, zigzag,
   cascade, colisée et arène. Les plus denses empilent six étages de huit têtes plus deux
   colonnes latérales, soit jusqu'à 64 lyres par scène ;
-- plusieurs nappes restent allumées en même temps derrière la scène : PAR wash, découpes
-  et tours lumière, pour un plateau haut budget au lieu d'une seule rangée de têtes ;
+- quatre dispositions changent la silhouette du plateau : lyres au sol, échelles
+  latérales, arche suspendue et traversées horizontales ;
+- le plan est fixe : aucun mouvement de caméra en concert ;
+- hors impact, les scènes alternent les une à trois couleurs du morceau : deux couplets
+  voisins ne partagent ni la même teinte ni le même tableau ;
+- les scènes de nappes fixes (PAR wash, découpes, tours) se complètent entre elles ; une
+  scène de lyres ou de barres reste seule en scène, sans fond de cônes identique ;
 - le fond de scène est presque noir : en concert, ce sont les lyres et les barres LED qui
   éclairent la salle, avec une puissance et une lumière très au-dessus du standard ;
 - de nouveaux gestes de console : hélice, convergence en tunnel, balayage diagonal,
@@ -425,14 +430,29 @@ la noirceur du hard. Il se force avec le réglage **Profil → Concert**, le bou
   ensemble d'un éventail à un tunnel, un rideau ou une vague, comme un show programmé ;
 - la fumée s'épaissit dans les montées et les impacts, et les faisceaux s'élargissent
   sur les refrains et les drops (prisme, diffusion, zoom lent) ;
-- une caméra de concert très lente avance sur les montées et s'ouvre à l'impact ;
 - d'autres lumières de scène viennent compléter les lyres : PAR wash, découpes,
-  tours lumière latérales, rampe de façade, barres de projecteurs et poursuites
-  croisées ;
+  tours lumière latérales, rampe de façade, barres de projecteurs, poursuites
+  croisées et croisements latéraux ; plusieurs scènes de plateau reçoivent aussi un
+  croisement venu des montants, pour que tout ne tombe pas du pont ;
+- des flashs locaux allument un groupe de têtes ou de projecteurs (moitié gauche,
+  moitié droite, paires, impaires, centre), sans faire flasher le reste de la scène ;
 - aucune laser, aucun confetti, aucun CO2, aucune onde de choc : ces effets restent
   réservés au mode rave. Le concert se remplit uniquement par les lyres et le plateau ;
-- les refrains et les montées déploient le plateau complet ;
-- pas de flash à chaque temps : les lyres tiennent la salle ;
+- les refrains et les montées puisent dans tout le pool de formations de plateau —
+  lyres, pont, barres LED — au lieu de rejouer les deux mêmes tableaux ;
+- les blinders claquent sur **chaque temps fort** : toute la barre sur un impact, une
+  cellule sur deux en refrain, chenillard en montée et en couplet, avec une rangée de
+  face qui éblouit la salle ;
+- une nappe de salle additive fait monter la lumière de toute la surface projetée à
+  chaque temps fort, avec l'accent sur le premier temps de la mesure ; elle alterne les
+  deux couleurs du morceau et retombe en ~160 ms ;
+- les lyres portent une attaque en chenillard à chaque temps : une crête de lumière
+  court sur le pont, et leur puissance de base est plus élevée qu'en standard ;
+- le flash plein cadre reste réservé aux impacts et à un temps fort par phrase : la
+  barre et la nappe font le clignotement quotidien, sans saturer la salle ;
+- sur certaines phrases, une série de un ou deux flashs plein écran part en blanc ou
+  dans une couleur du morceau, avec au moins deux temps de respiration avant la série
+  suivante : plus de flash, jamais un stroboscope ;
 - les gros blinders ne claquent que dans la demi-seconde qui suit un vrai impact, et
   éblouissent franchement la salle à ce moment-là ;
 - la bordure LED strobe rarement, à cadence lente (2 éclats par temps), et garde

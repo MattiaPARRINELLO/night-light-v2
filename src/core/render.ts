@@ -11,6 +11,7 @@ import {
   drawCoreGlow,
   drawFamily,
   drawWash,
+  attaqueTempsFort,
   hazeFineRadiusPixels,
   hazeRadiusPixels,
 } from "./families";
@@ -152,6 +153,86 @@ export const CHORUS_ROOM_GLOW = 0.075;
  */
 export const CHORUS_ROOM_WASH = 0.3;
 /**
+ * Nappe de salle pulsée du mode concert.
+ *
+ * Le concert ne vit pas que sur les impacts : entre deux montées, c'est le
+ * temps fort qui doit faire monter et retomber la lumière de toute la surface
+ * projetée. Cette nappe est additive, colorée, et reste bien sous le plafond
+ * des flashs : elle ne blanchoie jamais l'image, elle fait respirer la salle.
+ */
+export function concertRoomPulse(f: FrameState, settings: RenderSettings): number {
+  if (f.dynamic !== true || f.reduced || settings.flashes <= 0) return 0;
+  // La salle doit battre même sur un couplet modéré, pas seulement sur un pic.
+  const gate = smoothstep(0.08, 0.55, f.energy);
+  if (gate <= 0.01) return 0;
+  const kick = attaqueTempsFort(f) * (0.55 + 0.45 * clamp01(f.bass));
+  if (kick <= 0.01) return 0;
+  const role = f.scene.role;
+  const focus =
+    role === "drop" ? 1 : role === "refrain" ? 0.92 : role === "montee" ? 0.86 : 0.8;
+  // Accent de phrase : le premier temps de la mesure pèse plus que les trois
+  // autres, sinon la salle pulse à plat et le rythme ne se lit pas.
+  const accent = [1, 0.7, 0.85, 0.72][((Math.floor(f.beatIndex) % 4) + 4) % 4] ?? 1;
+  return clamp01(kick * gate * focus * accent * Math.min(settings.flashes, 1.5) * 0.36);
+}
+
+/** Flash plein écran d'un concert : opacité et couleur. */
+export interface ConcertFlashBurst {
+  /** Opacité, 0 si aucun flash ne doit partir. */
+  alpha: number;
+  /** Teinte du flash, ou `null` pour un blanc pur. */
+  hue: number | null;
+}
+
+const AUCUN_FLASH: ConcertFlashBurst = { alpha: 0, hue: null };
+
+/**
+ * Séries de un ou deux flashs plein écran du mode concert.
+ *
+ * Le flash de temps fort du standard part une fois par phrase : trop rare pour
+ * une salle de concert. Ce tirage ajoute, sur certaines phrases seulement, une
+ * courte série d'un ou deux flashs consécutifs, en blanc ou dans une couleur du
+ * morceau. Deux flashs au maximum, puis au moins deux temps de respiration :
+ * c'est un geste, jamais un stroboscope. Le résultat ne dépend que du temps
+ * musical et de la graine, donc un saut ou une reprise rejoue exactement la
+ * même série.
+ */
+export function concertFlashBurst(
+  f: FrameState,
+  settings: RenderSettings,
+): ConcertFlashBurst {
+  if (f.dynamic !== true || f.reduced || settings.flashes <= 0) return AUCUN_FLASH;
+  // Ni à l'introduction ni à la sortie : une salle ne claque pas avant d'avoir
+  // commencé ni pendant qu'elle s'éteint.
+  if (f.scene.role === "intro" || f.scene.role === "finale") return AUCUN_FLASH;
+  // Réservé aux passages qui portent : un couplet mou ne claque pas.
+  const gate = smoothstep(0.3, 0.72, f.energy);
+  if (gate <= 0.01) return AUCUN_FLASH;
+  const beat = Math.max(0, Math.floor(f.beatIndex));
+  const local = beat % 8;
+  const phrase = Math.floor(beat / 8);
+  // Un peu moins d'une phrase sur deux porte une série.
+  const tirage = hash01(f.seed * 7919 + phrase * 131 + f.scene.index * 977 + 41);
+  if (tirage > 0.42) return AUCUN_FLASH;
+  // La série tombe sur le premier ou le troisième temps de la phrase, jamais
+  // collée à la fin : la phrase suivante garde de la place pour respirer.
+  const debut = tirage < 0.21 ? 0 : 4;
+  const longueur = hash01(f.seed * 53 + phrase * 97 + 7) < 0.4 ? 2 : 1;
+  if (local < debut || local >= debut + longueur) return AUCUN_FLASH;
+  const age = f.beatAge;
+  if (!Number.isFinite(age) || age < 0 || age > 0.24) return AUCUN_FLASH;
+  const envelope = Math.exp(-age / 0.11);
+  const blanc = hash01(f.seed * 17 + phrase * 211 + 3) < 0.38;
+  const hue = blanc
+    ? null
+    : hash01(f.seed * 29 + phrase * 59 + 5) < 0.5
+      ? f.palette.hue
+      : f.palette.accent;
+  const plafond = blanc ? 0.42 : 0.54;
+  const alpha = envelope * gate * Math.min(settings.flashes, 1.5) * plafond;
+  return { alpha: clamp01(alpha), hue };
+}
+/**
  * Poids d'un temps fort dans le flash, en profil hard.
  *
  * Le flash ordinaire est dosé pour une salle de soirée : il marque le temps sans
@@ -220,7 +301,7 @@ function drawBackground(ctx: CanvasRenderingContext2D, f: FrameState): void {
   const glow = f.hard
     ? 0.012 + f.energy * 0.032 + f.bass * 0.028
     : f.dynamic === true
-      ? 0.006 + f.energy * 0.016 + f.bass * 0.014 + chorus * CHORUS_ROOM_GLOW
+      ? 0.006 + f.energy * 0.016 + f.bass * 0.014 + f.beat * 0.022 + chorus * CHORUS_ROOM_GLOW
       : 0.02 + f.energy * 0.05 + f.bass * 0.05;
   // Le fond est bicolore : la teinte dominante en haut, la teinte de contraste
   // de l'accord en bas. C'est lui qui donnait son uniformité à toute l'image.
@@ -1233,6 +1314,7 @@ function drawGlitchCuts(ctx: CanvasRenderingContext2D, f: FrameState, drop: numb
  * fond, la vignette et la bordure restent fixes, donc l'image ne tremble pas
  * bêtement, elle « respire » comme une caméra de concert.
  */
+/** Cadrages de rave uniquement. Le concert, lui, reste sur un plan fixe. */
 interface RaveCamera {
   x: number;
   y: number;
@@ -1253,21 +1335,21 @@ function raveCamera(f: FrameState, drop: number): RaveCamera | null {
         0.012 * Math.sin(f.t * 0.8),
     };
   }
-  if (f.dynamic === true) {
-    // Caméra de concert : très lente, elle avance sur les montées et s'ouvre
-    // au moment de l'impact. Aucun tremblement, juste une respiration.
-    return {
-      x: Math.sin(f.t * 0.16) * 0.008 * f.width,
-      y: Math.cos(f.t * 0.12) * 0.005 * f.height,
-      rotation: Math.sin(f.t * 0.1) * 0.007,
-      scale:
-        1.018 +
-        0.045 * clamp01(f.build) -
-        0.022 * clamp01(drop) +
-        0.008 * Math.sin(f.t * 0.22),
-    };
-  }
   return null;
+}
+
+/** Applique un cadrage caméra : zoom, décalage et rotation autour du centre. */
+function applyCamera(
+  ctx: CanvasRenderingContext2D,
+  camera: RaveCamera,
+  width: number,
+  height: number,
+): void {
+  ctx.save();
+  ctx.translate(width * 0.5 + camera.x, height * 0.5 + camera.y);
+  ctx.rotate(camera.rotation);
+  ctx.scale(camera.scale, camera.scale);
+  ctx.translate(-width * 0.5, -height * 0.5);
 }
 
 /**
@@ -1456,6 +1538,7 @@ export function renderFrame(input: RenderInput): void {
     quality,
     seed: plan.seed,
     haze,
+    flashes: settings.flashes,
     frame,
   };
 
@@ -1477,39 +1560,47 @@ export function renderFrame(input: RenderInput): void {
   // poids de la scène disparaît un instant et l'image plonge dans le noir.
   const permanent: FrameState = { ...base, alpha: 1 };
 
+  const camera = raveCamera(base, drop);
+  if (camera !== null) applyCamera(ctx, camera, width, height);
+
   // Structure fixe : ponts, totems et corps d'appareils. Elle est dessinée en
-  // source-over, avant la lumière, pour rester une silhouette métallique.
+  // source-over, avant la lumière, pour rester une silhouette métallique. Elle
+  // suit le même cadrage que les faisceaux, sinon les têtes ne seraient plus
+  // accrochées à leur traverse.
   ctx.globalCompositeOperation = "source-over";
   dessinerStructure(ctx, permanent);
   ctx.globalCompositeOperation = "lighter";
 
-  // Scène courante + scène sortante pendant le fondu (transition fluide).
-  // En plein strobe hard, la scène cède la place au plateau de lyres : c'est le
-  // mur de faisceaux qui doit clignoter, pas une nappe ou une figure seule.
+  // Scène courante. En plein strobe hard, la scène cède la place au plateau de
+  // lyres : c'est le mur de faisceaux qui doit clignoter, pas une nappe seule.
   const strobeFull = hard && hardStrobeAllowsFull(base);
   const sceneFamily = hardStrobeFamily(base, scene.family);
-  const camera = raveCamera(base, drop);
-  if (camera !== null) {
-    ctx.save();
-    ctx.translate(width * 0.5 + camera.x, height * 0.5 + camera.y);
-    ctx.rotate(camera.rotation);
-    ctx.scale(camera.scale, camera.scale);
-    ctx.translate(-width * 0.5, -height * 0.5);
-  }
   if (hard) {
     drawRaveFloor(ctx, base);
     drawRaveLyreWall(ctx, base, view);
   } else {
-    // Concert haut budget : plusieurs nappes de lumière restent allumées en
-    // même temps derrière la famille principale. Le plateau n'est jamais une
-    // seule rangée de têtes.
-    if (dynamic) {
+    // Concert haut budget : une scène de nappes fixes est complétée par une
+    // deuxième source pour tenir la salle. En revanche, une scène de lyres ou
+    // de barres se suffit à elle-même : superposer un PAR wash vertical à
+    // chaque tableau donnait le même fond de cônes d'une scène à l'autre et
+    // effaçait justement la différence entre les formations.
+    const plateau = sceneFamily.startsWith("lyres") || sceneFamily === "barres-led";
+    const lateral =
+      sceneFamily === "croisements-lateraux" ||
+      sceneFamily === "poursuites-croisees" ||
+      sceneFamily === "tours-lumiere";
+    if (dynamic && !plateau && !lateral) {
       if (sceneFamily !== "par-wash") {
         drawFamily(ctx, { ...base, alpha: base.alpha * 0.22 }, view, "par-wash");
       }
-      if (sceneFamily !== "tours-lumiere") {
-        drawFamily(ctx, { ...base, alpha: base.alpha * 0.14 }, view, "tours-lumiere");
-      }
+      drawFamily(ctx, { ...base, alpha: base.alpha * 0.14 }, view, "tours-lumiere");
+    }
+    // Une scène de plateau reçoit parfois un croisement latéral discret : les
+    // faisceaux partent des montants et traversent la scène, au lieu de tout
+    // tomber du pont. Une scène sur deux environ, pour ne pas recréer un fond
+    // identique partout.
+    if (dynamic && plateau && hash01(base.seed * 31 + scene.index * 17) < 0.55) {
+      drawFamily(ctx, { ...base, alpha: base.alpha * 0.16 }, view, "tours-lumiere");
     }
     drawFamily(ctx, base, view, sceneFamily);
   }
@@ -1537,6 +1628,25 @@ export function renderFrame(input: RenderInput): void {
     drawFamily(ctx, variationState, view, scene.variant);
   }
   if (camera !== null) ctx.restore();
+
+  // Nappe de salle pulsée : la projection est la lumière de la soirée, donc le
+  // temps fort doit faire monter toute la surface, pas seulement les faisceaux.
+  // Elle est peinte hors caméra pour couvrir exactement le cadre, et alterne les
+  // deux couleurs du morceau à chaque temps sans sortir de la palette.
+  const roomPulse = concertRoomPulse(base, settings);
+  if (roomPulse > 0.002) {
+    const flip = base.beatIndex % 2 === 0;
+    const couleurA = flip ? base.palette.hue : base.palette.accent;
+    const couleurB = flip ? base.palette.accent : base.palette.hue;
+    ctx.globalCompositeOperation = "lighter";
+    const nappe = ctx.createLinearGradient(0, 0, width * 0.4, height);
+    nappe.addColorStop(0, paint(couleurA, 0.92, 0.58, roomPulse));
+    nappe.addColorStop(1, paint(couleurB, 0.92, 0.58, roomPulse * 0.72));
+    ctx.fillStyle = nappe;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = "source-over";
+  }
+
   drawGlitchCuts(ctx, base, drop);
   drawRaveShockwave(ctx, base);
   drawRavePanels(ctx, base);
@@ -1619,7 +1729,9 @@ export function renderFrame(input: RenderInput): void {
       alpha: 1 - ratio,
       intensity: previous.intensity * settings.intensity,
     };
+    if (camera !== null) applyCamera(ctx, camera, width, height);
     drawFamily(ctx, outgoing, view, hardStrobeFamily(outgoing, previous.family));
+    if (camera !== null) ctx.restore();
   }
 
   // Fumée : les faisceaux ont été déposés dans deux nappes, l'une pour les
@@ -1660,10 +1772,13 @@ export function renderFrame(input: RenderInput): void {
   }
 
   // Blinders : couche permanente, elle ne suit pas le fondu de scène, sinon
-  // l'impact d'un drop s'éteindrait au moment précis où il doit frapper.
+  // l'impact d'un drop s'éteindrait au moment précis où il doit frapper. Elle
+  // suit en revanche le cadrage caméra, pour rester accrochée au pont.
   ctx.globalCompositeOperation = "lighter";
+  if (camera !== null) applyCamera(ctx, camera, width, height);
   dessinerBlinders(ctx, permanent, view, settings.flashes * sortie);
   dessinerGrosBlinders(ctx, permanent, view, settings.flashes * sortie);
+  if (camera !== null) ctx.restore();
 
   // Bordure LED : dessinée APRÈS la vignette (plus bas), pour ne pas être
   // assombrie sur les bords de l'écran.
@@ -1678,7 +1793,9 @@ export function renderFrame(input: RenderInput): void {
   // direction musicale qui dit si un flash peut naître (impact toujours, temps
   // fort une fois sur deux).
   const admitted = liveMusic !== undefined ? liveMusic.admitted : flashAdmitted(view, featureTime, hard, dynamic);
-  if (flash > 0.002 && admitted) {
+  // Séries de un ou deux flashs plein écran du concert (voir concertFlashBurst).
+  const burst = dynamic ? concertFlashBurst(base, settings) : AUCUN_FLASH;
+  if (flash > 0.002 && admitted && burst.alpha <= 0.002) {
     const strength = flash * (0.5 + 0.5 * mix(0.7, 1, base.energy));
     // Flash de temps fort rave ou concert : la couleur principale du morceau,
     // jamais du blanc, et jamais une alternance d'une image à l'autre.
@@ -1686,6 +1803,17 @@ export function renderFrame(input: RenderInput): void {
       hard || dynamic
         ? paint(base.palette.hue, 1, 0.6, strength)
         : `rgba(255,255,255,${strength.toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (burst.alpha > 0.002) {
+    // Un flash de série prend tout l'écran, en blanc ou dans une des couleurs
+    // du morceau. Il remplace le flash de temps fort de la même image pour ne
+    // pas empiler deux voiles clairs.
+    const strength = clamp01(burst.alpha * sortie);
+    ctx.fillStyle =
+      burst.hue === null
+        ? `rgba(255,255,255,${strength.toFixed(3)})`
+        : paint(burst.hue, 1, 0.62, strength);
     ctx.fillRect(0, 0, width, height);
   }
   // Stroboscope hard ou concert : la couche qui fait vraiment « clignoter » le
@@ -1710,7 +1838,9 @@ export function renderFrame(input: RenderInput): void {
   // lavage d'impact et le strobe. Sinon le flash plein cadre du drop les
   // noierait au moment précis où ils doivent éblouir la salle.
   ctx.globalCompositeOperation = "lighter";
+  if (camera !== null) applyCamera(ctx, camera, width, height);
   dessinerBlindersFace(ctx, permanent, view, settings.flashes * sortie);
+  if (camera !== null) ctx.restore();
 
   // Le lavage blanc d'impact, le strobe et la vignette sont passés : les
   // confettis et le CO2 se dessinent maintenant au-dessus, sinon la vignette

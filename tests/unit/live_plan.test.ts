@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { buildLivePlan } from "../../src/core/livePlan";
+import { DROP_PLATEAU_FAMILIES } from "../../src/core/show";
 
 describe("plan du mode direct", () => {
   it("produit des scènes continues qui couvrent des heures", () => {
@@ -24,6 +25,16 @@ describe("plan du mode direct", () => {
     expect(families.size).toBeGreaterThan(15);
     for (let index = 1; index < plan.scenes.length; index += 1) {
       expect(plan.scenes[index]!.family).not.toBe(plan.scenes[index - 1]!.family);
+    }
+  });
+
+  it("un drop du direct déploie un plateau de concert", () => {
+    const plan = buildLivePlan(42);
+    const plateaux = new Set(Object.values(DROP_PLATEAU_FAMILIES));
+    const drops = plan.scenes.filter((scene) => scene.role === "drop");
+    expect(drops.length).toBeGreaterThan(0);
+    for (const scene of drops) {
+      expect(plateaux.has(scene.family)).toBe(true);
     }
   });
 

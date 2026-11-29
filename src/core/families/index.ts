@@ -42,8 +42,12 @@ export {
   dessinerGrosBlinders,
   dessinerLyresRave,
   dessinerStructure,
+  flashGroupeLyres,
+  dansGroupeFlash,
   intensiteBlinder,
   intensiteBlinderFace,
+  frappeTempsFort,
+  attaqueTempsFort,
   motifBlinder,
   motifBlinderFacade,
   NOMBRE_BATTENS,
@@ -53,6 +57,7 @@ export {
   NOMBRE_LYRES,
   orientationLyre,
   poidsBlinder,
+  poidsBlinderConcert,
   poidsBlinderFacade,
   positionBatten,
   positionBlinder,
@@ -63,6 +68,7 @@ export {
   tempsTempsFort,
 } from "./concert-rig";
 export type { CouleurFilament, GesteLyre, MotifBlinder, OrientationLyre, PointScene } from "./concert-rig";
+export type { FlashGroupe, GroupeFlash } from "./concert-rig";
 
 /**
  * Familles rangées par provenance.

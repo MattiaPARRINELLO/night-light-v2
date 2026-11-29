@@ -52,6 +52,12 @@ export type FamilyId =
   | "lyres-cascade"
   | "lyres-colisee"
   | "lyres-arena"
+  // Autres dispositions de plateau : au sol, en échelles latérales, en arche
+  // suspendue ou en traversées horizontales.
+  | "lyres-sol"
+  | "lyres-laterales"
+  | "lyres-arche"
+  | "lyres-traversees"
   // Autres lumières de scène du mode concert : PAR wash, découpes, tours,
   // rampe, barres de projecteurs et poursuites croisées.
   | "par-wash"
@@ -59,7 +65,8 @@ export type FamilyId =
   | "tours-lumiere"
   | "rampe-facade"
   | "barres-projecteurs"
-  | "poursuites-croisees";
+  | "poursuites-croisees"
+  | "croisements-lateraux";
 
 /**
  * Rôle d'une scène dans la dramaturgie du concert.
@@ -311,12 +318,17 @@ export const FAMILY_LABELS: Record<FamilyId, string> = {
   "lyres-cascade": "cascade de lyres",
   "lyres-colisee": "colisée de lyres",
   "lyres-arena": "arène de lyres",
+  "lyres-sol": "lyres au sol",
+  "lyres-laterales": "lyres latérales",
+  "lyres-arche": "arche de lyres",
+  "lyres-traversees": "lyres en traversée",
   "par-wash": "PAR wash",
   decoupes: "découpes",
   "tours-lumiere": "tours lumière",
   "rampe-facade": "rampe de façade",
   "barres-projecteurs": "barres de projecteurs",
   "poursuites-croisees": "poursuites croisées",
+  "croisements-lateraux": "croisements latéraux",
 };
 
 export const MOOD_LABELS: Record<Mood, string> = {
@@ -418,12 +430,17 @@ export const CONCERT_FAMILIES: FamilyId[] = [
   "lyres-cascade",
   "lyres-colisee",
   "lyres-arena",
+  "lyres-sol",
+  "lyres-laterales",
+  "lyres-arche",
+  "lyres-traversees",
   "par-wash",
   "decoupes",
   "tours-lumiere",
   "rampe-facade",
   "barres-projecteurs",
   "poursuites-croisees",
+  "croisements-lateraux",
 ];
 /** Familles de la branche « brillance » : passages clairs dans le spectre. */
 export const BRIGHT_FAMILIES: FamilyId[] = [
@@ -481,6 +498,18 @@ export const HARD_BACKDROPS: FamilyId[] = ["grid", "tunnel", "waves"];
  * une accumulation de têtes mobiles, pas une rave.
  */
 export const DYNAMIC_FAMILIES: FamilyId[] = [...CONCERT_FAMILIES];
+
+/**
+ * Formations réservées aux refrains et aux montées en concert.
+ *
+ * Ce sont de vraies scènes de plateau (lyres, pont, barres LED), pas un simple
+ * lavage fixe : le refrain doit se lire comme un moment de concert, alors que
+ * les nappes de façade et les découpes restent des accompagnements de couplet.
+ */
+const CONCERT_REFRAIN_FAMILIES: FamilyId[] = CONCERT_FAMILIES.filter(
+  (family) =>
+    family.startsWith("lyres") || family === "pont-concert" || family === "barres-led",
+);
 
 /**
  * Branche de l'arbre de décision de `familyFor`.
@@ -1666,16 +1695,23 @@ export function buildShowPlan(
     if (forceConcert) {
       // Le plateau complet est réservé aux vrais impacts ; une montée plus
       // douce alterne lyres suspendues et barres LED. En profil concert, les
-      // refrains et les montées déploient aussi le plateau. Un impact concert
-      // choisit en plus sa configuration : pont, cathédrale, arène, rideau…
-      family =
-        concertRole && dynamic && signature !== undefined
-          ? DROP_PLATEAU_FAMILIES[signature.plateau]
-          : concertRole && strength >= 0.6
+      // refrains et les montées puisent dans tout le réservoir de scène : deux
+      // refrains ne déploient donc pas la même formation, et la salle ne
+      // ressasse pas les deux mêmes tableaux pendant tout le morceau.
+      if (concertRole && dynamic && signature !== undefined) {
+        family = DROP_PLATEAU_FAMILIES[signature.plateau];
+      } else if (concertRole) {
+        family =
+          strength >= 0.6
             ? "pont-concert"
-            : (concertRole ? dropRank : turn) % 2 === 1
+            : dropRank % 2 === 1
               ? "lyres-suspendues"
               : "barres-led";
+      } else if (dynamic) {
+        family = pickFamily(CONCERT_REFRAIN_FAMILIES, seed, turn, excluded, familyUse);
+      } else {
+        family = turn % 2 === 1 ? "lyres-suspendues" : "barres-led";
+      }
     } else if (cachedFamily !== undefined) {
       // Un groupe est un matériau musical qui revient : il garde sa famille.
       family = cachedFamily;
@@ -1764,9 +1800,18 @@ export function buildShowPlan(
       // L'identité d'un groupe prime : deux refrains portent la même teinte.
       hue = cachedHue;
     } else {
-      // La couleur principale domine : on ne force plus une alternance à chaque
-      // scène. Seuls les impacts et refrains prennent la secondaire via `ancre`.
-      hue = ancre;
+      // En concert, les scènes hors impact alternent les couleurs du morceau :
+      // deux couplets ne se ressemblent pas, alors que le standard tenait une
+      // teinte unique. La teinte de la scène précédente est évitée.
+      const couleurs = track.colors !== undefined && track.colors.length > 0 ? track.colors : [track.hue];
+      if (dynamic && !fort) {
+        const precedente = scenes[scenes.length - 1]?.palette.hue;
+        const candidates = couleurs.filter((candidate) => candidate !== precedente);
+        const pool = candidates.length > 0 ? candidates : couleurs;
+        hue = pool[turn % pool.length] ?? ancre;
+      } else {
+        hue = ancre;
+      }
       if (grouped) groupHues.set(group, hue);
     }
     const compAccent =
