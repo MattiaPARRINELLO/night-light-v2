@@ -14,7 +14,7 @@
  */
 
 import type { FamilyId, Mood, Scene, SceneRole, ShowPlan } from "./show";
-import { CONCERT_FAMILIES, HARD_FAMILIES, dropSignature } from "./show";
+import { CONCERT_FAMILIES, DROP_PLATEAU_FAMILIES, HARD_FAMILIES, dropSignature } from "./show";
 import { hash01 } from "./series";
 
 /**
@@ -24,10 +24,10 @@ import { hash01 } from "./series";
  */
 const LIVE_PLAN_SECONDS = 12 * 60 * 60;
 /** Durée minimale et maximale d'une scène, en secondes. */
-const SCENE_MIN_SEC = 24;
-const SCENE_MAX_SEC = 42;
+const SCENE_MIN_SEC = 14;
+const SCENE_MAX_SEC = 26;
 /** Une palette tient plusieurs scènes : la salle change de couleur par bloc. */
-const PALETTE_BLOCK = 6;
+const PALETTE_BLOCK = 4;
 /** Longueur de l'arc d'énergie, en secondes : une respiration lente du plateau. */
 const ENERGY_ARC_SEC = 210;
 
@@ -155,13 +155,31 @@ export function buildLivePlan(seedOverride?: number): ShowPlan {
     const mood = moodAt(index, energy);
     const calm = mood === "calme";
 
+    // Un drop du direct déploie un vrai plateau de concert : le tirage du deck
+    // pouvait tomber sur une nappe ou une figure, alors que l'impact est
+    // précisément le moment où la scène doit se lire comme une salle de concert.
+    const secondary = index % 2 === 0 ? palette.accent : palette.hue;
+    const signature =
+      role === "drop"
+        ? dropSignature(seed, Math.floor(index / ROLE_CYCLE.length), Math.max(0.55, energy))
+        : undefined;
+
     // Une famille ne revient pas deux fois d'affilée, et le deck tourne pour que
     // toutes les figures passent. En scène calme, on préfère une nappe.
     const deck = calm
       ? shuffle<FamilyId>(["waves", "tunnel", "particles", "rings", "spiral", "pluie"], seed + index)
       : familyDeck;
-    let family = deck[index % deck.length]!;
-    if (family === previous) family = deck[(index + 1) % deck.length]!;
+    let family =
+      signature !== undefined ? DROP_PLATEAU_FAMILIES[signature.plateau] : deck[index % deck.length]!;
+    if (family === previous) {
+      // Un plateau est imposé par la signature : on prend un autre plateau
+      // plutôt qu'une figure du deck, sinon l'impact perd sa scène de concert.
+      family =
+        signature !== undefined
+          ? (Object.values(DROP_PLATEAU_FAMILIES).find((candidate) => candidate !== previous) ??
+            family)
+          : deck[(index + 1) % deck.length]!;
+    }
     if (family === previous) family = deck[(index + 2) % deck.length]!;
     previous = family;
 
@@ -171,12 +189,6 @@ export function buildLivePlan(seedOverride?: number): ShowPlan {
     const variantDeck = hardDeck;
     let variant = variantDeck[index % variantDeck.length]!;
     if (variant === family) variant = variantDeck[(index + 1) % variantDeck.length]!;
-
-    const secondary = index % 2 === 0 ? palette.accent : palette.hue;
-    const signature =
-      role === "drop"
-        ? dropSignature(seed, Math.floor(index / ROLE_CYCLE.length), Math.max(0.55, energy))
-        : undefined;
 
     scenes.push({
       index,
