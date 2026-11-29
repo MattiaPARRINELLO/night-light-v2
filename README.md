@@ -415,6 +415,13 @@ la noirceur du hard. Il se force avec le réglage **Profil → Concert**, le bou
   cathédrale, orbitales, rideau, aurore, hélice, tunnel, diagonale, respiration, zigzag,
   cascade, colisée et arène. Les plus denses empilent six étages de huit têtes plus deux
   colonnes latérales, soit jusqu'à 64 lyres par scène ;
+- quatre dispositions changent la silhouette du plateau : lyres au sol, échelles
+  latérales, arche suspendue et traversées horizontales ;
+- chaque scène reçoit son propre cadrage caméra (plan large, serré à gauche ou à droite,
+  axe haut, plan bas), interpolé en douceur sur la première seconde, et la structure
+  comme les blinders suivent ce cadrage ;
+- hors impact, les scènes alternent les une à trois couleurs du morceau : deux couplets
+  voisins ne partagent ni la même teinte ni le même tableau ;
 - plusieurs nappes restent allumées en même temps derrière la scène : PAR wash, découpes
   et tours lumière, pour un plateau haut budget au lieu d'une seule rangée de têtes ;
 - le fond de scène est presque noir : en concert, ce sont les lyres et les barres LED qui
