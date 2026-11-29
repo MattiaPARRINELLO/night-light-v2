@@ -1797,9 +1797,18 @@ export function buildShowPlan(
       // L'identité d'un groupe prime : deux refrains portent la même teinte.
       hue = cachedHue;
     } else {
-      // La couleur principale domine : on ne force plus une alternance à chaque
-      // scène. Seuls les impacts et refrains prennent la secondaire via `ancre`.
-      hue = ancre;
+      // En concert, les scènes hors impact alternent les couleurs du morceau :
+      // deux couplets ne se ressemblent pas, alors que le standard tenait une
+      // teinte unique. La teinte de la scène précédente est évitée.
+      const couleurs = track.colors !== undefined && track.colors.length > 0 ? track.colors : [track.hue];
+      if (dynamic && !fort) {
+        const precedente = scenes[scenes.length - 1]?.palette.hue;
+        const candidates = couleurs.filter((candidate) => candidate !== precedente);
+        const pool = candidates.length > 0 ? candidates : couleurs;
+        hue = pool[turn % pool.length] ?? ancre;
+      } else {
+        hue = ancre;
+      }
       if (grouped) groupHues.set(group, hue);
     }
     const compAccent =
