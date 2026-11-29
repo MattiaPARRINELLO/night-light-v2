@@ -6,7 +6,7 @@ import {
   familyBranchFor,
   resolveShowProfile,
 } from "../../src/core/show";
-import { dynamicStrobeAlpha, dynamicStrobeDivisions, flashAdmitted } from "../../src/core/render";
+import { dynamicStrobeAlpha, dynamicStrobeDivisions, flashAdmitted, concertRoomPulse } from "../../src/core/render";
 import { forceGrosBlinders } from "../../src/core/families/concert-rig";
 import { motifBordure } from "../../src/core/families/bordure";
 import type { FrameState } from "../../src/core/families";
@@ -84,6 +84,33 @@ describe("profil concert dynamique", () => {
     expect(
       dynamicStrobeAlpha(frame(), { ...settings, flashes: 0 } as RenderSettings, 0.8),
     ).toBe(0);
+  });
+
+  test("la salle pulse sur le temps fort, même hors impact", () => {
+    const settings = { intensity: 1, flashes: 0.9, reduced: false, hard: "dynamic" } as RenderSettings;
+    const frame = (overrides: Partial<FrameState> = {}) =>
+      ({
+        dynamic: true,
+        reduced: false,
+        energy: 0.6,
+        beat: 0.05,
+        bass: 0.6,
+        beatAge: 0.02,
+        beatIndex: 0,
+        scene: { role: "couplet" },
+        ...overrides,
+      }) as unknown as FrameState;
+    // La frappe du temps fort suffit : l'enveloppe `beat` du couplet est trop
+    // faible pour porter une nappe de salle à elle seule.
+    expect(concertRoomPulse(frame(), settings)).toBeGreaterThan(0.1);
+    expect(concertRoomPulse(frame({ beatAge: 2, beat: 0 }), settings)).toBe(0);
+    expect(concertRoomPulse(frame({ dynamic: false }), settings)).toBe(0);
+    expect(concertRoomPulse(frame({ reduced: true }), settings)).toBe(0);
+    expect(concertRoomPulse(frame(), { ...settings, flashes: 0 } as RenderSettings)).toBe(0);
+    // Le premier temps de la mesure pèse plus que les suivants.
+    const premier = concertRoomPulse(frame({ beatIndex: 0 }), settings);
+    const troisieme = concertRoomPulse(frame({ beatIndex: 2 }), settings);
+    expect(premier).toBeGreaterThan(troisieme);
   });
 
   test("la signature du drop choisit le motif de strobe", () => {

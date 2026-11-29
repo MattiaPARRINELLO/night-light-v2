@@ -18,6 +18,7 @@ import {
   NOMBRE_LYRES,
   orientationLyre,
   poidsBlinder,
+  poidsBlinderConcert,
   poidsBlinderFacade,
   positionBatten,
   positionBlinder,
@@ -257,6 +258,21 @@ describe("barre de blinders", () => {
     const f = frame("couplet", 12);
     const allumes = Array.from({ length: NOMBRE_BLINDERS }, (_, index) => poidsBlinder(f, index));
     expect(allumes.filter((poids) => poids > 0.6)).toHaveLength(NOMBRE_BLINDERS / 4);
+  });
+
+  test("le concert clignote vraiment : la zone allumée change à chaque temps", () => {
+    const zone = (f: FrameState) =>
+      Array.from({ length: NOMBRE_BLINDERS }, (_, index) => poidsBlinderConcert(f, index))
+        .map((poids, index) => (poids > 0.6 ? index : -1))
+        .filter((index) => index >= 0);
+    const premier = frame("refrain", 12, { dynamic: true, beatIndex: 0 });
+    const second = frame("refrain", 12, { dynamic: true, beatIndex: 1 });
+    expect(zone(premier).length).toBeGreaterThan(0);
+    expect(zone(second).length).toBeGreaterThan(0);
+    // Une cellule sur deux, mais ce n'est pas le même groupe d'un temps à l'autre.
+    expect(zone(premier)).not.toEqual(zone(second));
+    // Un impact allume toute la barre.
+    expect(zone(frame("drop", 12, { dynamic: true }))).toHaveLength(NOMBRE_BLINDERS);
   });
 
   test("le chenillard déplace la zone allumée", () => {
