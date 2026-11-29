@@ -1666,16 +1666,23 @@ export function buildShowPlan(
     if (forceConcert) {
       // Le plateau complet est réservé aux vrais impacts ; une montée plus
       // douce alterne lyres suspendues et barres LED. En profil concert, les
-      // refrains et les montées déploient aussi le plateau. Un impact concert
-      // choisit en plus sa configuration : pont, cathédrale, arène, rideau…
-      family =
-        concertRole && dynamic && signature !== undefined
-          ? DROP_PLATEAU_FAMILIES[signature.plateau]
-          : concertRole && strength >= 0.6
+      // refrains et les montées puisent dans tout le réservoir de scène : deux
+      // refrains ne déploient donc pas la même formation, et la salle ne
+      // ressasse pas les deux mêmes tableaux pendant tout le morceau.
+      if (concertRole && dynamic && signature !== undefined) {
+        family = DROP_PLATEAU_FAMILIES[signature.plateau];
+      } else if (concertRole) {
+        family =
+          strength >= 0.6
             ? "pont-concert"
-            : (concertRole ? dropRank : turn) % 2 === 1
+            : dropRank % 2 === 1
               ? "lyres-suspendues"
               : "barres-led";
+      } else if (dynamic) {
+        family = pickFamily(DYNAMIC_FAMILIES, seed, turn, excluded, familyUse);
+      } else {
+        family = turn % 2 === 1 ? "lyres-suspendues" : "barres-led";
+      }
     } else if (cachedFamily !== undefined) {
       // Un groupe est un matériau musical qui revient : il garde sa famille.
       family = cachedFamily;
