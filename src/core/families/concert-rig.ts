@@ -1118,7 +1118,9 @@ export function dessinerBlinders(
   // Douze cellules au lieu de quatre : on baisse légèrement chaque source pour
   // que la barre complète reste dans la même plage de luminosité. En concert,
   // la barre est la source principale de la salle : elle éclaire plus fort.
-  const gainBarre = concert && !rave ? 0.86 : 0.68;
+  // Une scène de lyres au sol garde la barre en retrait, sinon ses cônes
+  // descendants écrasent les faisceaux qui montent du plancher.
+  const gainBarre = (concert && !rave ? 0.86 : 0.68) * (f.scene.family === "lyres-sol" ? 0.15 : 1);
   // En rave, le mur claque : toute la barre sur les pics, chenillard rapide
   // sinon. Le motif n'est plus celui du rôle de scène. Le concert garde le même
   // geste, avec un gain un peu plus bas.
