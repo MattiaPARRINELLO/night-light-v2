@@ -483,6 +483,18 @@ export const HARD_BACKDROPS: FamilyId[] = ["grid", "tunnel", "waves"];
 export const DYNAMIC_FAMILIES: FamilyId[] = [...CONCERT_FAMILIES];
 
 /**
+ * Formations réservées aux refrains et aux montées en concert.
+ *
+ * Ce sont de vraies scènes de plateau (lyres, pont, barres LED), pas un simple
+ * lavage fixe : le refrain doit se lire comme un moment de concert, alors que
+ * les nappes de façade et les découpes restent des accompagnements de couplet.
+ */
+const CONCERT_REFRAIN_FAMILIES: FamilyId[] = CONCERT_FAMILIES.filter(
+  (family) =>
+    family.startsWith("lyres") || family === "pont-concert" || family === "barres-led",
+);
+
+/**
  * Branche de l'arbre de décision de `familyFor`.
  *
  * Le nom de la branche est une donnée d'instrumentation : il est exporté pour
@@ -1679,7 +1691,7 @@ export function buildShowPlan(
               ? "lyres-suspendues"
               : "barres-led";
       } else if (dynamic) {
-        family = pickFamily(DYNAMIC_FAMILIES, seed, turn, excluded, familyUse);
+        family = pickFamily(CONCERT_REFRAIN_FAMILIES, seed, turn, excluded, familyUse);
       } else {
         family = turn % 2 === 1 ? "lyres-suspendues" : "barres-led";
       }
