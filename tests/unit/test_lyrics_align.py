@@ -8,6 +8,7 @@ from server.lyrics.align import (
     match_tokens,
     normalize,
     plan_chunks,
+    suspect_word_timings,
     tokens,
 )
 
@@ -126,3 +127,38 @@ def test_snapshot_expose_une_erreur_et_arrete_le_sondage(tmp_path) -> None:
     snapshot = aligner.snapshot(9)
     assert snapshot["done"] is True
     assert snapshot["error"] == "boom"
+
+
+def test_detecte_les_timings_mot_a_mot_suspects() -> None:
+    bons = [
+        {
+            "text": "un deux trois",
+            "words": [
+                {"text": "un", "startMs": 0, "endMs": 210},
+                {"text": "deux", "startMs": 260, "endMs": 640},
+                {"text": "trois", "startMs": 700, "endMs": 880},
+            ],
+        },
+        {
+            "text": "quatre cinq",
+            "words": [
+                {"text": "quatre", "startMs": 900, "endMs": 1330},
+                {"text": "cinq", "startMs": 1380, "endMs": 1500},
+            ],
+        },
+    ]
+    assert suspect_word_timings(bons) is False
+    egaux = [
+        {
+            "text": "a b c",
+            "words": [
+                {"text": "a", "startMs": 0, "endMs": 200},
+                {"text": "b", "startMs": 200, "endMs": 400},
+                {"text": "c", "startMs": 400, "endMs": 600},
+            ],
+        }
+    ]
+    assert suspect_word_timings(egaux) is True
+    nuls = [{"text": "a b", "words": [{"text": "a", "startMs": 0, "endMs": 0}] * 2}]
+    assert suspect_word_timings(nuls) is True
+    assert suspect_word_timings([]) is True

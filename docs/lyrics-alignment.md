@@ -34,7 +34,35 @@ Sans `faster-whisper`, le serveur continue de servir les timings LRCLIB et
 l'endpoint répond `available: false`.
 
 Les morceaux dont LRCLIB fournit déjà des timings mot à mot ne passent pas par
-Whisper : leurs mots sont conservés tels quels.
+Whisper par défaut : leurs mots sont conservés tels quels. Trois exceptions :
+
+- `WHISPER_ALIGN_WORD_SYNCED=1` force l'alignement même dans ce cas ;
+- les timings LRCLIB manifestement artificiels (durées toutes identiques, mots
+  de durée nulle, débuts qui reculent) déclenchent l'alignement ;
+- `WHISPER_ALIGN=0` désactive tout.
+
+## Rentabilité
+
+Sur un morceau où LRCLIB ne donne que les lignes, l'alignement apporte
+réellement le mot à mot. Sur « DU RAP HARDCORE » : 84,8 % des mots appariés
+directement, 15,2 % interpolés. Sur « Minimum ! » : 70,2 % et 29,8 %.
+
+Sur un morceau déjà mot à mot, le gain est moins évident. En prenant un
+alignement `medium` comme référence sur les 60 premières secondes de « Focus » :
+
+| Source | Écart moyen | Médiane | p90 |
+|---|---|---|---|
+| LRCLIB | 85 ms | 60 ms | 199 ms |
+| Whisper small | 230 ms | 86 ms | 245 ms |
+
+Autrement dit, sur ce morceau, les timings LRCLIB sont plus proches de la
+référence que ceux du petit modèle. C'est pour cela qu'ils sont conservés par
+défaut. Si tu veux forcer Whisper sur ces morceaux, utilise plutôt `medium` :
+
+```dotenv
+WHISPER_ALIGN_WORD_SYNCED=1
+WHISPER_MODEL=medium
+```
 
 ## Diagnostic
 
