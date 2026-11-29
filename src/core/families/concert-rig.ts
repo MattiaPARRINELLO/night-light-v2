@@ -1133,7 +1133,8 @@ export function dessinerBlinders(
   // rythme vient de l'attaque du temps fort, la force de la basse et du rôle.
   const pulseConcert = concert
     ? attaqueTempsFort(f) * (0.5 + 0.5 * clamp01(f.bass)) *
-      (0.55 + 0.45 * FACTEUR_ROLE[f.scene.role])
+      (0.55 + 0.45 * FACTEUR_ROLE[f.scene.role]) *
+      budget
     : 0;
 
   // Intensité maximale de la barre : elle pilote la nappe d'ambiance colorée.
