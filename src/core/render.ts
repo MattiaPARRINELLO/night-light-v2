@@ -11,6 +11,7 @@ import {
   drawCoreGlow,
   drawFamily,
   drawWash,
+  attaqueTempsFort,
   hazeFineRadiusPixels,
   hazeRadiusPixels,
 } from "./families";
@@ -152,6 +153,29 @@ export const CHORUS_ROOM_GLOW = 0.075;
  */
 export const CHORUS_ROOM_WASH = 0.3;
 /**
+ * Nappe de salle pulsée du mode concert.
+ *
+ * Le concert ne vit pas que sur les impacts : entre deux montées, c'est le
+ * temps fort qui doit faire monter et retomber la lumière de toute la surface
+ * projetée. Cette nappe est additive, colorée, et reste bien sous le plafond
+ * des flashs : elle ne blanchoie jamais l'image, elle fait respirer la salle.
+ */
+export function concertRoomPulse(f: FrameState, settings: RenderSettings): number {
+  if (f.dynamic !== true || f.reduced || settings.flashes <= 0) return 0;
+  // La salle doit battre même sur un couplet modéré, pas seulement sur un pic.
+  const gate = smoothstep(0.08, 0.55, f.energy);
+  if (gate <= 0.01) return 0;
+  const kick = attaqueTempsFort(f) * (0.55 + 0.45 * clamp01(f.bass));
+  if (kick <= 0.01) return 0;
+  const role = f.scene.role;
+  const focus =
+    role === "drop" ? 1 : role === "refrain" ? 0.92 : role === "montee" ? 0.86 : 0.8;
+  // Accent de phrase : le premier temps de la mesure pèse plus que les trois
+  // autres, sinon la salle pulse à plat et le rythme ne se lit pas.
+  const accent = [1, 0.7, 0.85, 0.72][((Math.floor(f.beatIndex) % 4) + 4) % 4] ?? 1;
+  return clamp01(kick * gate * focus * accent * Math.min(settings.flashes, 1.5) * 0.36);
+}
+/**
  * Poids d'un temps fort dans le flash, en profil hard.
  *
  * Le flash ordinaire est dosé pour une salle de soirée : il marque le temps sans
@@ -220,7 +244,7 @@ function drawBackground(ctx: CanvasRenderingContext2D, f: FrameState): void {
   const glow = f.hard
     ? 0.012 + f.energy * 0.032 + f.bass * 0.028
     : f.dynamic === true
-      ? 0.006 + f.energy * 0.016 + f.bass * 0.014 + chorus * CHORUS_ROOM_GLOW
+      ? 0.006 + f.energy * 0.016 + f.bass * 0.014 + f.beat * 0.022 + chorus * CHORUS_ROOM_GLOW
       : 0.02 + f.energy * 0.05 + f.bass * 0.05;
   // Le fond est bicolore : la teinte dominante en haut, la teinte de contraste
   // de l'accord en bas. C'est lui qui donnait son uniformité à toute l'image.
@@ -1515,6 +1539,24 @@ export function renderFrame(input: RenderInput): void {
   }
   if (strobeFull) drawRaveLayers(ctx, base, view);
   drawCoreGlow(ctx, permanent);
+
+  // Nappe de salle pulsée : la projection est la lumière de la soirée, donc le
+  // temps fort doit faire monter toute la surface, pas seulement les faisceaux.
+  // Elle alterne les deux couleurs du morceau à chaque temps pour que la salle
+  // change de teinte avec le rythme, sans sortir de la palette.
+  const roomPulse = concertRoomPulse(base, settings);
+  if (roomPulse > 0.002) {
+    const flip = base.beatIndex % 2 === 0;
+    const couleurA = flip ? base.palette.hue : base.palette.accent;
+    const couleurB = flip ? base.palette.accent : base.palette.hue;
+    ctx.globalCompositeOperation = "lighter";
+    const nappe = ctx.createLinearGradient(0, 0, width * 0.4, height);
+    nappe.addColorStop(0, paint(couleurA, 0.92, 0.58, roomPulse));
+    nappe.addColorStop(1, paint(couleurB, 0.92, 0.58, roomPulse * 0.72));
+    ctx.fillStyle = nappe;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = "source-over";
+  }
 
   // (Plus de couche de fond permanente : seul le halo et la poussière subsistent.)
 
