@@ -13,6 +13,11 @@ dependencies = [
     "python-multipart>=0.0.9",
 ]
 
+[project.optional-dependencies]
+# Alignement mot à mot des paroles existantes. Lourd (CTranslate2 + modèles),
+# donc optionnel : sans lui, le serveur garde les timings LRCLIB.
+align = ["faster-whisper>=1.1.0"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",

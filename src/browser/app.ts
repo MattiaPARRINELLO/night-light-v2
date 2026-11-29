@@ -136,6 +136,9 @@ export class App {
   jobId = "";
   limits: Limits | null = null;
   analysisController: AbortController | null = null;
+  /** Morceau dont on suit l'alignement mot à mot, et sa boucle de sondage. */
+  lyricsAlignRecord = 0;
+  lyricsAlignTimer: number | null = null;
   /** Numéro de la résolution en cours : incrémenté à chaque nouvelle demande. */
   resolveSeq = 0;
   /** Vrai quand la résolution en cours suit le lecteur (et non une action manuelle). */

@@ -99,6 +99,9 @@ class Settings:
     sample_rate: int
     curve_rate_hz: float
     allow_network: bool
+    whisper_model: str
+    whisper_enabled: bool
+    whisper_force: bool
 
     @property
     def max_file_mb(self) -> float:
@@ -125,4 +128,7 @@ def load_settings() -> Settings:
         sample_rate=_int_env("ANALYSIS_SAMPLE_RATE", 22050),
         curve_rate_hz=_float_env("CURVE_RATE_HZ", 20),
         allow_network=_bool_env("ALLOW_NETWORK"),
+        whisper_model=(os.environ.get("WHISPER_MODEL") or "small").strip() or "small",
+        whisper_enabled=_bool_env("WHISPER_ALIGN", default=True),
+        whisper_force=_bool_env("WHISPER_ALIGN_WORD_SYNCED", default=False),
     )
