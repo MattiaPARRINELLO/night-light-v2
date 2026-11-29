@@ -526,6 +526,24 @@ export function decroissanceFilament(age: number): number {
 }
 
 /**
+ * Attaque du temps fort, 1 sur la frappe puis 0.
+ *
+ * Les blinders ne peuvent pas se contenter de l'enveloppe `beat` du mode
+ * analysé : sur un couplet, elle ne dépasse pas quelques pour cent et la barre
+ * restait éteinte. Cette attaque repart de 1 à chaque temps fort et retombe en
+ * ~160 ms, ce qui donne un vrai claquement, cadencé par la musique.
+ */
+export function frappeTempsFort(f: FrameState, tauSec = 0.16): number {
+  if (!Number.isFinite(f.beatAge) || f.beatAge < 0) return 0;
+  return clamp01(Math.exp(-f.beatAge / Math.max(tauSec, 0.01)));
+}
+
+/** Attaque de temps fort combinée : enveloppe du direct ou frappe analytique. */
+export function attaqueTempsFort(f: FrameState): number {
+  return Math.max(clamp01(f.beat), frappeTempsFort(f));
+}
+
+/**
  * Couleur d'une cellule de blinder.
  *
  * Un blinder de spectacle n'est pas une source « réaliste » : il remplit la
@@ -583,15 +601,22 @@ let dernierImpactCache: {
   view: TrackView;
   t: number;
   role: SceneRole;
+  concert: boolean;
   value: ImpactMajeur | null;
 } | null = null;
 
-function dernierImpactMajeur(view: TrackView, t: number, role: SceneRole): ImpactMajeur | null {
+function dernierImpactMajeur(
+  view: TrackView,
+  t: number,
+  role: SceneRole,
+  concert = false,
+): ImpactMajeur | null {
   if (
     dernierImpactCache !== null &&
     dernierImpactCache.view === view &&
     dernierImpactCache.t === t &&
-    dernierImpactCache.role === role
+    dernierImpactCache.role === role &&
+    dernierImpactCache.concert === concert
   ) {
     return dernierImpactCache.value;
   }
@@ -603,17 +628,23 @@ function dernierImpactMajeur(view: TrackView, t: number, role: SceneRole): Impac
     }
   }
 
-  const cadence = role === "drop" || role === "refrain" ? 1 : role === "montee" ? 2 : 4;
+  // En concert, la barre bat vraiment : un temps fort sur deux en couplet, et
+  // chaque temps dès qu'un refrain ou une montée tient la salle. Le seuil de
+  // basse descend aussi, sinon un morceau à basses douces laissait la barre
+  // éteinte alors que la frappe était parfaitement audible.
+  const cadence =
+    role === "drop" || role === "refrain" ? 1 : role === "montee" ? 1 : concert ? 2 : 4;
+  const seuilBasse = concert ? 0.18 : 0.3;
   for (const beat of view.beatsIn(t - FENETRE_IMPACT, t)) {
     const basse = view.bassAt(beat);
-    if (basse < 0.3) continue;
+    if (basse < seuilBasse) continue;
     if (view.beatIndexAt(beat) % cadence !== 0) continue;
     if (dernier === null || beat > dernier.temps) {
       dernier = { temps: beat, force: clamp01(0.35 + 0.65 * basse) };
     }
   }
 
-  dernierImpactCache = { view, t, role, value: dernier };
+  dernierImpactCache = { view, t, role, concert, value: dernier };
   return dernier;
 }
 
@@ -637,7 +668,8 @@ const FACTEUR_ROLE: Record<SceneRole, number> = {
 export function intensiteBlinder(f: FrameState, view: TrackView, index: number): number {
   const i = borner(index, NOMBRE_BLINDERS);
   const decalage = DECALAGES_BLINDERS[i] ?? 0;
-  const impact = dernierImpactMajeur(view, f.t, f.scene.role);
+  const concert = f.dynamic === true && !f.reduced;
+  const impact = dernierImpactMajeur(view, f.t, f.scene.role, concert);
   if (impact === null) {
     // Mode direct : il n'y a ni montée ni grille de temps forts. Le transient
     // live prend alors le relais, toujours à partir de l'état de l'image.
@@ -671,13 +703,16 @@ export type MotifBlinder = "tous" | "un-sur-deux" | "un-sur-quatre" | "chenillar
  * une cellule sur deux, un couplet n'en garde qu'une sur quatre et une montée
  * fait courir un chenillard. Le motif reste une fonction pure du temps musical.
  */
-export function motifBlinder(role: SceneRole, drop?: DropSignature): MotifBlinder {
+export function motifBlinder(role: SceneRole, drop?: DropSignature, concert = false): MotifBlinder {
   // Un drop n'allume plus systématiquement toute la barre : la signature du
   // plan choisit entre barre complète, une sur deux et chenillard.
   if (role === "drop") return drop?.blinders ?? "tous";
   if (role === "refrain") return "un-sur-deux";
   if (role === "montee") return "chenillard";
-  if (role === "couplet") return "un-sur-quatre";
+  // Le concert garde la barre plus vivante que le standard : deux cellules sur
+  // quatre au couplet au lieu d'une, sinon la barre s'éteint trop longtemps
+  // entre deux impacts et la salle retombe dans le noir.
+  if (role === "couplet") return concert ? "un-sur-deux" : "un-sur-quatre";
   return "un-sur-deux";
 }
 
@@ -693,7 +728,7 @@ export function poidsBlinder(
   f: FrameState,
   index: number,
   role: SceneRole = f.scene.role,
-  motif: MotifBlinder = motifBlinder(role, f.scene.drop),
+  motif: MotifBlinder = motifBlinder(role, f.scene.drop, f.dynamic === true && !f.reduced),
 ): number {
   const i = borner(index, NOMBRE_BLINDERS);
   const temps = f.beatIndex + clamp01(f.beatPhase);
@@ -730,6 +765,47 @@ export function poidsBlinder(
     }
   }
 
+  return clamp01(poids * entree + (1 - entree));
+}
+
+/**
+ * Poids d'une cellule de la barre en concert.
+ *
+ * Le motif historique est un fondu lent sur quatre temps : au milieu du cycle,
+ * toutes les cellules sont à moitié éteintes et la barre ne clignote pas. Le
+ * concert a besoin du contraire : un vrai claquement à chaque temps, avec un
+ * motif qui change d'un temps à l'autre (toute la barre sur un impact, une
+ * cellule sur deux en refrain, un chenillard en montée et en couplet).
+ */
+export function poidsBlinderConcert(f: FrameState, index: number): number {
+  const i = borner(index, NOMBRE_BLINDERS);
+  const beat = Math.max(0, Math.floor(f.beatIndex));
+  const role = f.scene.role;
+  let poids: number;
+
+  if (role === "drop") {
+    poids = 1;
+  } else if (role === "refrain") {
+    poids = i % 2 === beat % 2 ? 1 : 0.08;
+  } else if (role === "montee") {
+    // Chenillard rapide : deux cellules avancent à chaque temps.
+    const position = (beat * 2) % NOMBRE_BLINDERS;
+    const distance = Math.min(
+      Math.abs(i - position),
+      NOMBRE_BLINDERS - Math.abs(i - position),
+    );
+    poids = 1 - smoothstep(0.5, 2.5, distance);
+  } else {
+    // Couplet : la lumière court sur la barre au lieu de s'allumer partout.
+    const position = (beat * 3) % NOMBRE_BLINDERS;
+    const distance = Math.min(
+      Math.abs(i - position),
+      NOMBRE_BLINDERS - Math.abs(i - position),
+    );
+    poids = 1 - smoothstep(0.5, 2, distance);
+  }
+
+  const entree = smoothstep(0, 1, clamp01((f.t - f.scene.start) / 1.4));
   return clamp01(poids * entree + (1 - entree));
 }
 
@@ -1035,13 +1111,14 @@ export function dessinerBlinders(
 ): void {
   const { width: w, height: h } = f;
   const budget = clamp01(budgetFlash);
-  // Douze cellules au lieu de quatre : on baisse légèrement chaque source pour
-  // que la barre complète reste dans la même plage de luminosité.
-  const gainBarre = 0.68;
   // Le mur de blinders « rave » claque à chaque temps ; le concert garde le
   // motif de rôle et laisse les gros blinders frapper seuls sur les impacts.
   const rave = f.hard === true && !f.reduced;
   const concert = f.dynamic === true && !f.reduced;
+  // Douze cellules au lieu de quatre : on baisse légèrement chaque source pour
+  // que la barre complète reste dans la même plage de luminosité. En concert,
+  // la barre est la source principale de la salle : elle éclaire plus fort.
+  const gainBarre = concert && !rave ? 0.86 : 0.68;
   // En rave, le mur claque : toute la barre sur les pics, chenillard rapide
   // sinon. Le motif n'est plus celui du rôle de scène. Le concert garde le même
   // geste, avec un gain un peu plus bas.
@@ -1049,7 +1126,15 @@ export function dessinerBlinders(
     ? f.energy > 0.8
       ? "tous"
       : "chenillard"
-    : motifBlinder(f.scene.role, f.scene.drop);
+    : motifBlinder(f.scene.role, f.scene.drop, concert);
+
+  // En concert, la barre bat sur **chaque temps**, indépendamment d'un impact
+  // détecté : c'est elle qui fait clignoter la salle entre deux montées. Le
+  // rythme vient de l'attaque du temps fort, la force de la basse et du rôle.
+  const pulseConcert = concert
+    ? attaqueTempsFort(f) * (0.5 + 0.5 * clamp01(f.bass)) *
+      (0.55 + 0.45 * FACTEUR_ROLE[f.scene.role])
+    : 0;
 
   // Intensité maximale de la barre : elle pilote la nappe d'ambiance colorée.
   let nappe = 0;
@@ -1061,14 +1146,14 @@ export function dessinerBlinders(
     : 0;
 
   for (let index = 0; index < NOMBRE_BLINDERS; index += 1) {
-    const poids = poidsBlinder(f, index, f.scene.role, motif);
+    const poids = concert ? poidsBlinderConcert(f, index) : poidsBlinder(f, index, f.scene.role, motif);
     if (poids <= 0.02) continue;
     const ravePulse = rave ? clamp01(f.beat * (0.45 + 0.55 * f.bass)) : 0;
     const intensite =
-      Math.max(intensiteBlinder(f, view, index), ravePulse, veilleuse) *
+      Math.max(intensiteBlinder(f, view, index), ravePulse, pulseConcert, veilleuse) *
       poids *
       gainBarre *
-      (f.hard === true ? 1.35 : f.dynamic === true ? 1.18 : 1);
+      (f.hard === true ? 1.35 : f.dynamic === true ? 1.3 : 1);
     if (intensite <= 0.008) continue;
     nappe = Math.max(nappe, intensite);
     const { x, y } = positionBlinder(index, w, h);
@@ -1095,11 +1180,16 @@ export function dessinerBlinders(
       const projection = Math.round(
         (index * (NOMBRE_BLINDERS - 1)) / (NOMBRE_BLINDERS_FACADE - 1),
       );
+      const poidsLigne = Math.max(poids, poidsBlinderConcert(f, projection) * 0.7);
       const intensite =
-        Math.max(intensiteBlinder(f, view, projection), veilleuse * 0.8) *
-        poids *
+        Math.max(
+          intensiteBlinder(f, view, projection),
+          veilleuse * 0.8,
+          pulseConcert * 0.85,
+        ) *
+        poidsLigne *
         0.58 *
-        (f.dynamic === true ? 1.18 : 1);
+        (f.dynamic === true ? 1.3 : 1);
       if (intensite <= 0.008) continue;
       nappe = Math.max(nappe, intensite);
       const { x, y } = positionBlinderFacade(index, w, h);
@@ -1139,7 +1229,7 @@ export function intensiteBlinderFace(f: FrameState, view: TrackView, index: numb
   if (f.dynamic !== true || f.reduced) return 0;
   const role = FACTEUR_ROLE[f.scene.role];
   const veilleuse = clamp01(0.22 + 0.24 * f.energy) * (0.4 + 0.6 * role);
-  const kick = clamp01(f.beat * (0.55 + 0.45 * clamp01(f.bass)));
+  const kick = attaqueTempsFort(f) * (0.55 + 0.45 * clamp01(f.bass));
   // Léger écart entre cellules : la rangée claque ensemble sans être un aplat.
   const variation = 0.82 + 0.18 * hash01(index * 73 + f.seed);
   const projection = Math.round(
@@ -1150,9 +1240,9 @@ export function intensiteBlinderFace(f: FrameState, view: TrackView, index: numb
   const brut = Math.max(
     impact,
     veilleuse,
-    kick * (0.6 + 0.4 * role),
+    kick * (0.8 + 0.35 * role),
   );
-  return clamp01(brut * variation * (0.62 + 0.16 * f.energy));
+  return clamp01(brut * variation * (0.72 + 0.2 * f.energy));
 }
 
 /**
@@ -1211,7 +1301,9 @@ function dessinerFaceBlinder(
 ): void {
   const { width: w, height: h } = f;
   const alpha = intensite * f.alpha;
-  const rayon = Math.min(w, h) * (0.4 + 0.55 * intensite);
+  // Le halo frontal reste large, mais il ne doit pas blanchir tout le cadre :
+  // à pleine intensité, il éclaire la salle sans effacer les couleurs du show.
+  const rayon = Math.min(w, h) * (0.3 + 0.42 * intensite);
 
   // Halo frontal : la source regarde l'objectif, sa lumière s'étale dans tout
   // le cadre. Le dégradé est transparent au-delà de `rayon`, on ne remplit donc
@@ -1223,16 +1315,16 @@ function dessinerFaceBlinder(
       couleur.hue,
       couleur.saturation,
       Math.min(1, couleur.lightness + 0.16),
-      0.5 * alpha,
+      0.34 * alpha,
     ),
   );
   halo.addColorStop(
     0.24,
-    paint(couleur.hue, couleur.saturation, couleur.lightness, 0.28 * alpha),
+    paint(couleur.hue, couleur.saturation, couleur.lightness, 0.2 * alpha),
   );
   halo.addColorStop(
     0.6,
-    paint(couleur.hue, couleur.saturation, couleur.lightness * 0.9, 0.1 * alpha),
+    paint(couleur.hue, couleur.saturation, couleur.lightness * 0.9, 0.08 * alpha),
   );
   halo.addColorStop(
     1,
@@ -1357,13 +1449,16 @@ function dessinerCelluleBlinder(
     // son champ vers l'extérieur de la barre.
     const basX = x + (x - f.width * 0.5) * 0.1;
     const demiHaut = Math.max(1.4, w * 0.0036);
-    const demiBas = w * (0.03 + 0.075 * intensite);
+    const demiBas = w * (options.lame ? 0.04 + 0.09 * intensite : 0.03 + 0.075 * intensite);
     const alpha = intensite * f.alpha;
+    // Le faisceau concert pèse un peu plus : la barre doit se lire comme une
+    // vraie source de scène, pas comme une guirlande au-dessus du plateau.
+    const gainLame = options.lame ? 1.35 : 1;
 
     const couches = [
-      { largeur: 1.35, densite: 0.1, tete: 0.6 },
-      { largeur: 0.95, densite: 0.16, tete: 0.8 },
-      { largeur: 0.5, densite: 0.24, tete: 1 },
+      { largeur: 1.35, densite: 0.1 * gainLame, tete: 0.6 },
+      { largeur: 0.95, densite: 0.16 * gainLame, tete: 0.8 },
+      { largeur: 0.5, densite: 0.24 * gainLame, tete: 1 },
     ] as const;
     for (const couche of couches) {
       const dHaut = demiHaut * couche.tete;
@@ -1509,13 +1604,16 @@ function dessinerLyres(
   geste: GesteLyre,
 ): void {
   const { width: w, height: h } = f;
-  // Pas de terme de beat : les huit têtes ne clignotent pas ensemble sur le
-  // kick. Leur intensité est déjà modulée, tête par tête, lentement. En concert,
-  // les lyres sont la seule source : elles éclairent réellement la salle et
-  // prennent donc beaucoup plus de puissance.
-  const alpha = f.dynamic === true
-    ? (0.1 + 0.32 * f.energy) * f.alpha
-    : (0.08 + 0.3 * f.energy) * f.alpha;
+  // Pas de terme de beat global : les huit têtes ne clignotent pas ensemble sur
+  // le kick. Leur intensité est modulée tête par tête, en chenillard, pour que
+  // l'œil voie la lumière courir sur le pont. En concert, les lyres sont la
+  // seule source : elles éclairent réellement la salle et prennent donc
+  // beaucoup plus de puissance.
+  const concert = f.dynamic === true;
+  const role = f.scene.role;
+  const roleGain = role === "drop" ? 1.3 : role === "refrain" ? 1.16 : role === "montee" ? 1.08 : 1;
+  const base = concert ? 0.16 + 0.46 * f.energy : 0.08 + 0.3 * f.energy;
+  const alpha = base * roleGain * f.alpha;
   if (alpha <= 0.002) return;
 
   // La qualité réduit le nombre de têtes allumées, sans déplacer les autres :
@@ -1531,16 +1629,24 @@ function dessinerLyres(
     );
     // Effet console : faisceau fin en couplet, plus large en refrain et en drop.
     // La brume des montées/impacts épaissit aussi le cône.
-    const role = f.scene.role;
     const ouvertureRole =
       role === "drop" ? 1.55 : role === "refrain" ? 1.3 : role === "montee" ? 1.15 : 1;
     const brume = 1 + 0.12 * clamp01(f.build) + 0.2 * clamp01(f.drop);
     const largeur = Math.tan(orientation.ouverture) * portee * ouvertureRole * brume;
     const prisme = Math.max(
       orientation.prisme,
-      f.dynamic === true && (role === "refrain" || role === "drop") ? 0.45 : 0,
+      concert && (role === "refrain" || role === "drop") ? 0.45 : 0,
     );
     const teinte = lampHue(f, index);
+    // Chenillard de tête : sur chaque temps fort, une crête de lumière court du
+    // bord gauche au bord droit. Chaque tête garde ses 60 % de base, la crête
+    // ajoute le reste. Le geste est une fonction pure du temps musical.
+    const phase = (index / Math.max(NOMBRE_LYRES - 1, 1)) * Math.PI * 2;
+    const crete = 0.5 + 0.5 * Math.cos(phase - f.beatPhase * Math.PI * 2);
+    const pulse = concert
+      ? 1 + 0.9 * attaqueTempsFort(f) * crete
+      : 1;
+    const headAlpha = Math.min(1, alpha * orientation.intensite * pulse);
     const spec = {
       x,
       y,
@@ -1562,7 +1668,7 @@ function dessinerLyres(
       // largeur du faisceau, il la démultiplie en lames. Les lames latérales
       // s'allument avec `prisme` (0..1) : jamais un interrupteur.
       const delta = 0.012 * prisme * Math.sin(f.t * 3);
-      const central = alpha * orientation.intensite;
+      const central = headAlpha;
       const force = prisme;
       softBeam(ctx, {
         ...spec,
@@ -1583,14 +1689,16 @@ function dessinerLyres(
         });
       }
     } else {
-      softBeam(ctx, { ...spec, alpha: alpha * orientation.intensite });
+      softBeam(ctx, { ...spec, alpha: headAlpha });
     }
 
-    // La lentille : sans ce point, le faisceau semble partir du vide. Son
-    // diamètre suit l'énergie, pas le beat — une lampe ne strobe pas.
-    ctx.fillStyle = paint(teinte, 0.95, 0.88, alpha * orientation.intensite * 1.9);
+    // La lentille : sans ce point, le faisceau semble partir du vide. En concert,
+    // elle s'embrase sur le temps fort : c'est ce qui rend le mouvement des
+    // têtes lisible depuis le fond de la salle.
+    const lentille = headAlpha * (concert ? 2.6 + 1.6 * attaqueTempsFort(f) * crete : 1.9);
+    ctx.fillStyle = paint(teinte, 0.95, 0.88, lentille);
     ctx.beginPath();
-    ctx.arc(x, y, 2.2 + f.energy * 1.4, 0, Math.PI * 2);
+    ctx.arc(x, y, 2.2 + f.energy * 1.4 + (concert ? 2.2 * attaqueTempsFort(f) * crete : 0), 0, Math.PI * 2);
     ctx.fill();
   }
 }
