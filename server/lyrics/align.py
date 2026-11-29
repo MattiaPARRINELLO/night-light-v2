@@ -34,6 +34,15 @@ _LOGGER = logging.getLogger(__name__)
 CHUNK_MS = 12_000
 PAD_MS = 500
 MIN_CHUNK_MS = 3_000
+# Retard estimé avant le premier résultat, pour viser le lot qui sera encore
+# à l'écran à ce moment-là plutôt que celui qui vient de se terminer.
+LEAD_SMALL_MS = 8_000
+LEAD_OTHER_MS = 12_000
+
+
+def lead_for_model(model_size: str) -> int:
+    return LEAD_SMALL_MS if model_size in {"tiny", "base", "small"} else LEAD_OTHER_MS
+
 
 _TOKEN_RE = re.compile(r"[0-9A-Za-zÀ-ÖØ-öø-ÿ'’\-]+")
 
@@ -159,12 +168,14 @@ def plan_chunks(
     lines: Iterable[dict[str, Any]],
     max_ms: int = CHUNK_MS,
     start_ms: int = 0,
+    lead_ms: int = 0,
 ) -> list[Chunk]:
     """Groupe les lignes datées en fenêtres d'environ 12 s.
 
     Quand `start_ms` est fourni, le lot qui contient cette position passe en
-    premier, puis les suivants, puis ceux d'avant. Un morceau lancé au milieu
-    sert donc ses paroles au milieu avant de remonter au début.
+    premier, puis les suivants, puis ceux d'avant. `lead_ms` avance le point de
+    départ du temps de calcul estimé : on traite le lot qui sera encore à
+    l'écran quand le premier résultat arrive, pas celui qui vient de finir.
     """
     timed: list[tuple[int, int, int]] = []
     for index, line in enumerate(lines):
@@ -190,8 +201,9 @@ def plan_chunks(
         chunks.append(_chunk_from(current))
     if start_ms <= 0 or not chunks:
         return chunks
+    target = start_ms + max(0, lead_ms)
     first = next(
-        (position for position, chunk in enumerate(chunks) if chunk.end_ms >= start_ms),
+        (position for position, chunk in enumerate(chunks) if chunk.end_ms >= target),
         len(chunks) - 1,
     )
     return chunks[first:] + chunks[:first]
@@ -452,7 +464,7 @@ class LyricsAlignment:
             int(entry["index"]): list(entry.get("words", [])) for entry in state.get("lines", [])
         }
         language: str | None = None
-        for chunk in plan_chunks(lines, start_ms=start_ms):
+        for chunk in plan_chunks(lines, start_ms=start_ms, lead_ms=lead_for_model(self.model_size)):
             # Un lot déjà aligné (reprise après une écoute au milieu) n'est pas
             # recalculé : on garde son résultat et on avance.
             if all(store.get(index) for index in chunk.line_indices):

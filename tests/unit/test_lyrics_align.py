@@ -180,3 +180,14 @@ def test_priorise_le_lot_de_la_position_de_lecture() -> None:
     retour = starts.index(min(starts))
     assert starts[:retour] == sorted(starts[:retour])
     assert starts[retour:] == sorted(starts[retour:])
+
+
+def test_avance_le_depart_du_temps_de_calcul() -> None:
+    lines_ = [
+        {"text": f"ligne {index}", "startMs": index * 4000, "endMs": index * 4000 + 3500}
+        for index in range(20)
+    ]
+    chunks = plan_chunks(lines_, start_ms=60_000, lead_ms=8_000)
+    # On vise le lot qui sera encore à l'écran quand le premier résultat arrive.
+    assert chunks[0].end_ms >= 68_000
+    assert chunks[0].start_ms <= 68_000

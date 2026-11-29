@@ -677,9 +677,7 @@ class AppState:
         try:
             playback = get_playback_state(title=title, artist=artist, duration_sec=duration_sec)
             if playback.available and playback.status in {"playing", "paused"}:
-                # Trois secondes de recul : la ligne en cours a pu commencer
-                # juste avant la position exacte du lecteur.
-                start_ms = max(0, int(playback.position_ms) - 3_000)
+                start_ms = max(0, int(playback.position_ms))
         except Exception:  # noqa: BLE001 - la passe complète suffit
             playback = None
 
