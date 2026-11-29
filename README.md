@@ -417,13 +417,11 @@ la noirceur du hard. Il se force avec le réglage **Profil → Concert**, le bou
   colonnes latérales, soit jusqu'à 64 lyres par scène ;
 - quatre dispositions changent la silhouette du plateau : lyres au sol, échelles
   latérales, arche suspendue et traversées horizontales ;
-- chaque scène reçoit son propre cadrage caméra (plan large, serré à gauche ou à droite,
-  axe haut, plan bas), interpolé en douceur sur la première seconde, et la structure
-  comme les blinders suivent ce cadrage ;
+- le plan est fixe : aucun mouvement de caméra en concert ;
 - hors impact, les scènes alternent les une à trois couleurs du morceau : deux couplets
   voisins ne partagent ni la même teinte ni le même tableau ;
-- plusieurs nappes restent allumées en même temps derrière la scène : PAR wash, découpes
-  et tours lumière, pour un plateau haut budget au lieu d'une seule rangée de têtes ;
+- les scènes de nappes fixes (PAR wash, découpes, tours) se complètent entre elles ; une
+  scène de lyres ou de barres reste seule en scène, sans fond de cônes identique ;
 - le fond de scène est presque noir : en concert, ce sont les lyres et les barres LED qui
   éclairent la salle, avec une puissance et une lumière très au-dessus du standard ;
 - de nouveaux gestes de console : hélice, convergence en tunnel, balayage diagonal,
@@ -432,7 +430,6 @@ la noirceur du hard. Il se force avec le réglage **Profil → Concert**, le bou
   ensemble d'un éventail à un tunnel, un rideau ou une vague, comme un show programmé ;
 - la fumée s'épaissit dans les montées et les impacts, et les faisceaux s'élargissent
   sur les refrains et les drops (prisme, diffusion, zoom lent) ;
-- une caméra de concert très lente avance sur les montées et s'ouvre à l'impact ;
 - d'autres lumières de scène viennent compléter les lyres : PAR wash, découpes,
   tours lumière latérales, rampe de façade, barres de projecteurs et poursuites
   croisées ;

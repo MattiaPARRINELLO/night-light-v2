@@ -1314,46 +1314,12 @@ function drawGlitchCuts(ctx: CanvasRenderingContext2D, f: FrameState, drop: numb
  * fond, la vignette et la bordure restent fixes, donc l'image ne tremble pas
  * bêtement, elle « respire » comme une caméra de concert.
  */
+/** Cadrages de rave uniquement. Le concert, lui, reste sur un plan fixe. */
 interface RaveCamera {
   x: number;
   y: number;
   rotation: number;
   scale: number;
-}
-
-/** Cadrages de concert : chaque scène reçoit le sien, comme un vrai plan caméra. */
-interface ConcertShot {
-  zoom: number;
-  /** Décalage horizontal, en fraction de la largeur. */
-  panX: number;
-  /** Décalage vertical, en fraction de la hauteur. */
-  panY: number;
-  roll: number;
-}
-
-const CONCERT_SHOTS: readonly ConcertShot[] = [
-  // Plan large : toute la scène, le pont et la façade dans le cadre.
-  { zoom: 0.96, panX: 0, panY: 0, roll: 0 },
-  // Plan d'ensemble légèrement resserré, axe haut : on voit le pont.
-  { zoom: 1.04, panX: 0, panY: -0.05, roll: 0 },
-  // Serré à gauche, plongée : les têtes de gauche prennent le cadre.
-  { zoom: 1.14, panX: -0.06, panY: 0.035, roll: -0.012 },
-  // Serré à droite, contre-plongée.
-  { zoom: 1.12, panX: 0.065, panY: -0.03, roll: 0.014 },
-  // Plan bas : la façade et les faisceaux qui montent.
-  { zoom: 1.08, panX: 0, panY: 0.055, roll: 0.008 },
-  // Plan très large, presque théâtral.
-  { zoom: 0.9, panX: 0.02, panY: -0.01, roll: 0.004 },
-];
-
-/** Familles denses : elles ont besoin de plus de recul pour rester lisibles. */
-function isDenseConcertFamily(family: string): boolean {
-  return /cathedrale|aurore|arena|colisee|rideau|cascade|tunnel|helice/.test(family);
-}
-
-function concertShotAt(seed: number, index: number): ConcertShot {
-  const tirage = Math.floor(hash01(seed * 7919 + index * 131 + 17) * CONCERT_SHOTS.length);
-  return CONCERT_SHOTS[tirage % CONCERT_SHOTS.length] ?? CONCERT_SHOTS[0]!;
 }
 
 function raveCamera(f: FrameState, drop: number): RaveCamera | null {
@@ -1367,28 +1333,6 @@ function raveCamera(f: FrameState, drop: number): RaveCamera | null {
         0.04 * clamp01(f.beat) +
         0.05 * clamp01(drop) +
         0.012 * Math.sin(f.t * 0.8),
-    };
-  }
-  if (f.dynamic === true) {
-    // Chaque scène a son cadrage, comme un show filmé : plan large, serré à
-    // gauche, axe haut, plan bas. Le passage d'un cadrage au suivant se fait en
-    // douceur sur la première seconde, pour que la coupe soit un mouvement et
-    // pas un saut. Les familles denses reculent d'un cran pour tenir dans le
-    // cadre, au lieu de se tasser en un pâté de lumière.
-    const current = concertShotAt(f.seed, f.scene.index);
-    const previous = concertShotAt(f.seed, f.scene.index - 1);
-    const settle = smoothstep(0, 1, clamp01((f.t - f.scene.start) / 1.2));
-    const dense = isDenseConcertFamily(f.scene.family) ? 0.94 : 1;
-    const zoom = mix(previous.zoom, current.zoom, settle) * dense;
-    return {
-      x:
-        mix(previous.panX, current.panX, settle) * f.width +
-        Math.sin(f.t * 0.16) * 0.006 * f.width,
-      y:
-        mix(previous.panY, current.panY, settle) * f.height +
-        Math.cos(f.t * 0.12) * 0.004 * f.height,
-      rotation: mix(previous.roll, current.roll, settle) + Math.sin(f.t * 0.1) * 0.005,
-      scale: zoom + 0.03 * clamp01(f.build) - 0.015 * clamp01(drop),
     };
   }
   return null;
