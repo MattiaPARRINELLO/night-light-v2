@@ -1540,24 +1540,6 @@ export function renderFrame(input: RenderInput): void {
   if (strobeFull) drawRaveLayers(ctx, base, view);
   drawCoreGlow(ctx, permanent);
 
-  // Nappe de salle pulsée : la projection est la lumière de la soirée, donc le
-  // temps fort doit faire monter toute la surface, pas seulement les faisceaux.
-  // Elle alterne les deux couleurs du morceau à chaque temps pour que la salle
-  // change de teinte avec le rythme, sans sortir de la palette.
-  const roomPulse = concertRoomPulse(base, settings);
-  if (roomPulse > 0.002) {
-    const flip = base.beatIndex % 2 === 0;
-    const couleurA = flip ? base.palette.hue : base.palette.accent;
-    const couleurB = flip ? base.palette.accent : base.palette.hue;
-    ctx.globalCompositeOperation = "lighter";
-    const nappe = ctx.createLinearGradient(0, 0, width * 0.4, height);
-    nappe.addColorStop(0, paint(couleurA, 0.92, 0.58, roomPulse));
-    nappe.addColorStop(1, paint(couleurB, 0.92, 0.58, roomPulse * 0.72));
-    ctx.fillStyle = nappe;
-    ctx.fillRect(0, 0, width, height);
-    ctx.globalCompositeOperation = "source-over";
-  }
-
   // (Plus de couche de fond permanente : seul le halo et la poussière subsistent.)
 
   // Variation au milieu de la phrase : une autre famille surgit brièvement,
@@ -1579,6 +1561,25 @@ export function renderFrame(input: RenderInput): void {
     drawFamily(ctx, variationState, view, scene.variant);
   }
   if (camera !== null) ctx.restore();
+
+  // Nappe de salle pulsée : la projection est la lumière de la soirée, donc le
+  // temps fort doit faire monter toute la surface, pas seulement les faisceaux.
+  // Elle est peinte hors caméra pour couvrir exactement le cadre, et alterne les
+  // deux couleurs du morceau à chaque temps sans sortir de la palette.
+  const roomPulse = concertRoomPulse(base, settings);
+  if (roomPulse > 0.002) {
+    const flip = base.beatIndex % 2 === 0;
+    const couleurA = flip ? base.palette.hue : base.palette.accent;
+    const couleurB = flip ? base.palette.accent : base.palette.hue;
+    ctx.globalCompositeOperation = "lighter";
+    const nappe = ctx.createLinearGradient(0, 0, width * 0.4, height);
+    nappe.addColorStop(0, paint(couleurA, 0.92, 0.58, roomPulse));
+    nappe.addColorStop(1, paint(couleurB, 0.92, 0.58, roomPulse * 0.72));
+    ctx.fillStyle = nappe;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = "source-over";
+  }
+
   drawGlitchCuts(ctx, base, drop);
   drawRaveShockwave(ctx, base);
   drawRavePanels(ctx, base);
