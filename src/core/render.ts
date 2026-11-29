@@ -175,6 +175,63 @@ export function concertRoomPulse(f: FrameState, settings: RenderSettings): numbe
   const accent = [1, 0.7, 0.85, 0.72][((Math.floor(f.beatIndex) % 4) + 4) % 4] ?? 1;
   return clamp01(kick * gate * focus * accent * Math.min(settings.flashes, 1.5) * 0.36);
 }
+
+/** Flash plein écran d'un concert : opacité et couleur. */
+export interface ConcertFlashBurst {
+  /** Opacité, 0 si aucun flash ne doit partir. */
+  alpha: number;
+  /** Teinte du flash, ou `null` pour un blanc pur. */
+  hue: number | null;
+}
+
+const AUCUN_FLASH: ConcertFlashBurst = { alpha: 0, hue: null };
+
+/**
+ * Séries de un ou deux flashs plein écran du mode concert.
+ *
+ * Le flash de temps fort du standard part une fois par phrase : trop rare pour
+ * une salle de concert. Ce tirage ajoute, sur certaines phrases seulement, une
+ * courte série d'un ou deux flashs consécutifs, en blanc ou dans une couleur du
+ * morceau. Deux flashs au maximum, puis au moins deux temps de respiration :
+ * c'est un geste, jamais un stroboscope. Le résultat ne dépend que du temps
+ * musical et de la graine, donc un saut ou une reprise rejoue exactement la
+ * même série.
+ */
+export function concertFlashBurst(
+  f: FrameState,
+  settings: RenderSettings,
+): ConcertFlashBurst {
+  if (f.dynamic !== true || f.reduced || settings.flashes <= 0) return AUCUN_FLASH;
+  // Ni à l'introduction ni à la sortie : une salle ne claque pas avant d'avoir
+  // commencé ni pendant qu'elle s'éteint.
+  if (f.scene.role === "intro" || f.scene.role === "finale") return AUCUN_FLASH;
+  // Réservé aux passages qui portent : un couplet mou ne claque pas.
+  const gate = smoothstep(0.3, 0.72, f.energy);
+  if (gate <= 0.01) return AUCUN_FLASH;
+  const beat = Math.max(0, Math.floor(f.beatIndex));
+  const local = beat % 8;
+  const phrase = Math.floor(beat / 8);
+  // Un peu moins d'une phrase sur deux porte une série.
+  const tirage = hash01(f.seed * 7919 + phrase * 131 + f.scene.index * 977 + 41);
+  if (tirage > 0.42) return AUCUN_FLASH;
+  // La série tombe sur le premier ou le troisième temps de la phrase, jamais
+  // collée à la fin : la phrase suivante garde de la place pour respirer.
+  const debut = tirage < 0.21 ? 0 : 4;
+  const longueur = hash01(f.seed * 53 + phrase * 97 + 7) < 0.4 ? 2 : 1;
+  if (local < debut || local >= debut + longueur) return AUCUN_FLASH;
+  const age = f.beatAge;
+  if (!Number.isFinite(age) || age < 0 || age > 0.24) return AUCUN_FLASH;
+  const envelope = Math.exp(-age / 0.11);
+  const blanc = hash01(f.seed * 17 + phrase * 211 + 3) < 0.38;
+  const hue = blanc
+    ? null
+    : hash01(f.seed * 29 + phrase * 59 + 5) < 0.5
+      ? f.palette.hue
+      : f.palette.accent;
+  const plafond = blanc ? 0.42 : 0.54;
+  const alpha = envelope * gate * Math.min(settings.flashes, 1.5) * plafond;
+  return { alpha: clamp01(alpha), hue };
+}
 /**
  * Poids d'un temps fort dans le flash, en profil hard.
  *
@@ -1782,7 +1839,9 @@ export function renderFrame(input: RenderInput): void {
   // direction musicale qui dit si un flash peut naître (impact toujours, temps
   // fort une fois sur deux).
   const admitted = liveMusic !== undefined ? liveMusic.admitted : flashAdmitted(view, featureTime, hard, dynamic);
-  if (flash > 0.002 && admitted) {
+  // Séries de un ou deux flashs plein écran du concert (voir concertFlashBurst).
+  const burst = dynamic ? concertFlashBurst(base, settings) : AUCUN_FLASH;
+  if (flash > 0.002 && admitted && burst.alpha <= 0.002) {
     const strength = flash * (0.5 + 0.5 * mix(0.7, 1, base.energy));
     // Flash de temps fort rave ou concert : la couleur principale du morceau,
     // jamais du blanc, et jamais une alternance d'une image à l'autre.
@@ -1790,6 +1849,17 @@ export function renderFrame(input: RenderInput): void {
       hard || dynamic
         ? paint(base.palette.hue, 1, 0.6, strength)
         : `rgba(255,255,255,${strength.toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (burst.alpha > 0.002) {
+    // Un flash de série prend tout l'écran, en blanc ou dans une des couleurs
+    // du morceau. Il remplace le flash de temps fort de la même image pour ne
+    // pas empiler deux voiles clairs.
+    const strength = clamp01(burst.alpha * sortie);
+    ctx.fillStyle =
+      burst.hue === null
+        ? `rgba(255,255,255,${strength.toFixed(3)})`
+        : paint(burst.hue, 1, 0.62, strength);
     ctx.fillRect(0, 0, width, height);
   }
   // Stroboscope hard ou concert : la couche qui fait vraiment « clignoter » le
