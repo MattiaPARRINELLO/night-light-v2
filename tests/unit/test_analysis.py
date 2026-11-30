@@ -42,6 +42,23 @@ def test_temps_forts_reguliers(tmp_path: Path) -> None:
     assert abs(float(np.median(spacing)) - 0.5) < 0.15
 
 
+def test_pulses_suivent_les_kicks_et_ignorent_les_charleys(tmp_path: Path) -> None:
+    """La lumière bat sur les coups graves, pas sur chaque attaque.
+
+    La piste synthétique frappe un kick toutes les 0,5 s, une caisse claire
+    toutes les secondes et une charley toutes les 0,25 s. Si `pulses` prenait
+    tous les onsets, on verrait une attaque par charley : c'est le défaut
+    observé sur les morceaux chantés.
+    """
+    result = make_analysis(tmp_path, duration=20.0, bpm=120.0)
+    pulses = np.array(result.pulses)
+    assert len(pulses) > 20, f"seulement {len(pulses)} coups"
+    spacing = np.diff(pulses)
+    assert abs(float(np.median(spacing)) - 0.5) < 0.08, f"écart médian {np.median(spacing)}"
+    # Les onsets comptent aussi charleys et mélodie : ils sont plus nombreux.
+    assert len(result.pulses) < len(result.onsets)
+
+
 def test_courbes_non_vides(tmp_path: Path) -> None:
     """Régression : np.hanning(2) vaut [0, 0] et annulait toutes les courbes."""
     result = make_analysis(tmp_path, duration=20.0)
