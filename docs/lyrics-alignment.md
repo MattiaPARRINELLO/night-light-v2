@@ -87,6 +87,11 @@ ne voit ni le paquet ni le nouveau module.
 1. L'analyse complète attache les paroles LRCLIB au payload et démarre un travail
    de fond.
 2. Le morceau est découpé en lots d'environ 12 s, calés sur les lignes de paroles.
+   Si la lecture démarre au milieu, le lot qui contient la position de lecture passe
+   en premier. Le départ est avancé du temps de calcul estimé (8 s avec `small`,
+   12 s avec `medium`) pour viser le lot qui sera encore à l'écran quand le premier
+   résultat arrive. Les lots suivants viennent ensuite, puis ceux d'avant. Les
+   lignes déjà alignées ne sont pas recalculées lors d'une reprise.
 3. Chaque lot est transcrit avec `word_timestamps`, puis les mots entendus sont
    appariés au texte connu par programmation dynamique. Un mot mal entendu reste
    apparié si sa forme est proche ; sinon son timing est interpolé entre ses

@@ -237,6 +237,7 @@ class AppState:
         track_key: str | None = None,
         window: tuple[float, float] | None = None,
         track: TrackQuery | None = None,
+        start_ms: int = 0,
     ) -> None:
         job = self.store.get(job_id)
         if job is None or job.audio_path is None:
@@ -367,7 +368,7 @@ class AppState:
                     )
                 except Exception as error:  # noqa: BLE001 - le cache ne casse pas l'analyse
                     _LOGGER.warning("Bibliothèque locale non écrite · %s", error)
-            self._attach_lyrics(schema, track, audio_path=job.audio_path)
+            self._attach_lyrics(schema, track, audio_path=job.audio_path, start_ms=start_ms)
             self.store.set_result(
                 job_id,
                 schema,
@@ -408,6 +409,7 @@ class AppState:
         *,
         allow_network: bool = True,
         audio_path: Path | None = None,
+        start_ms: int = 0,
     ) -> None:
         """Ajoute le payload de paroles au résultat, sans jamais le bloquer."""
         if track is None:
@@ -438,7 +440,9 @@ class AppState:
             )
             if audio_path is not None and lines and needs_alignment:
                 try:
-                    self.aligner.ensure(int(payload["recordId"]), audio_path, lines)
+                    self.aligner.ensure(
+                        int(payload["recordId"]), audio_path, lines, start_ms=start_ms
+                    )
                 except Exception as error:  # noqa: BLE001 - l'alignement ne bloque rien
                     _LOGGER.warning("Alignement des paroles non démarré: %s", error)
             _LOGGER.info(
@@ -665,6 +669,18 @@ class AppState:
             )
             return
 
+        # Position de lecture : elle sert à la fois à la fenêtre d'analyse
+        # rapide et à l'ordre des lots d'alignement des paroles. Si le morceau
+        # démarre au milieu, Whisper commence par le passage en cours.
+        playback = None
+        start_ms = 0
+        try:
+            playback = get_playback_state(title=title, artist=artist, duration_sec=duration_sec)
+            if playback.available and playback.status in {"playing", "paused"}:
+                start_ms = max(0, int(playback.position_ms))
+        except Exception:  # noqa: BLE001 - la passe complète suffit
+            playback = None
+
         # Le cache d'analyse évite complètement `run_analysis` à la réécoute.
         analysis_key = audio_cache_key(query)
         cached_analysis = self.analysis_cache.get(analysis_key)
@@ -680,7 +696,12 @@ class AppState:
                 }
             )
             self.resolve_pending = False
-            self._attach_lyrics(cached_analysis, track, audio_path=resolved_job.audio_path)
+            self._attach_lyrics(
+                cached_analysis,
+                track,
+                audio_path=resolved_job.audio_path,
+                start_ms=start_ms,
+            )
             self.store.set_result(job_id, cached_analysis, timings=timings)
             _LOGGER.info(
                 "Analyse servie depuis le cache · %r · %s",
@@ -692,13 +713,9 @@ class AppState:
         _LOGGER.info("Analyse lancée · %r — %r", title, artist)
         self.resolve_pending = False
         partial_window: tuple[float, float] | None = None
-        try:
-            playback = get_playback_state(title=title, artist=artist, duration_sec=duration_sec)
-            if playback.available and playback.status in {"playing", "paused"}:
-                position = max(0.0, playback.position_ms / 1000.0)
-                partial_window = (max(0.0, position - 5.0), position + 40.0)
-        except Exception as error:  # noqa: BLE001 - la passe complète suffit
-            _LOGGER.warning("Position MPRIS indisponible pour la passe rapide: %s", error)
+        if playback is not None and playback.available and playback.status in {"playing", "paused"}:
+            position = max(0.0, playback.position_ms / 1000.0)
+            partial_window = (max(0.0, position - 5.0), position + 40.0)
         self.run_analysis(
             job_id,
             analysis_key=analysis_key,
@@ -706,6 +723,7 @@ class AppState:
             track_key=used_key,
             window=partial_window,
             track=query,
+            start_ms=start_ms,
         )
 
     async def shutdown(self) -> None:
