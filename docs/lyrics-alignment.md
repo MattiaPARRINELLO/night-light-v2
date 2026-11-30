@@ -23,8 +23,8 @@ WHISPER_ALIGN=1
 WHISPER_MODEL=small
 ```
 
-- `WHISPER_MODEL=small` : premiers résultats en quelques secondes, environ 2 min
-  pour un morceau de 4 min sur un portable qui chauffe.
+- `WHISPER_MODEL=small` : premiers résultats en quelques secondes, moins d'une
+  minute pour un morceau de 4 min.
 - `WHISPER_MODEL=medium` : frontières de mots plus fines, avec un modèle plus
   lourd à charger et à faire tourner.
 - `WHISPER_ALIGN=0` : désactive complètement l'alignement, même si le paquet est
@@ -110,7 +110,7 @@ et le calcul saute directement au passage chanté.
 
 Autrement dit, l'alignement ne cherche plus à traiter le morceau du début à la fin
 dans l'ordre, il cherche à être **devant** la lecture. Tant que le calcul suit le
-temps réel (`small` tourne autour de 2 fois le temps réel sur un vrai morceau), rien
+temps réel (`small` tourne autour de 6 fois le temps réel sur un vrai morceau), rien
 n'est sauté. Quand le portable chauffe ou que le modèle est plus gros, une partie
 des lots est abandonnée, mais ceux qui restent arrivent à temps : les paroles
 affichées sont alignées sur ce qui se chante, pas sur ce qui est déjà passé.
@@ -131,19 +131,20 @@ absence dans la transcription.
 ## Coût
 
 Mesures sur la machine de développement (Core Ultra 7 258V, 8 threads,
-`faster-whisper` int8), sur 60 s d'un morceau réel :
+`faster-whisper` int8), sur les 60 premières secondes de « Focus » :
 
-| Contexte | Vitesse |
-|---|---|
-| `small`, sans prompt initial | ~6x le temps réel |
-| `small`, avec le prompt du lot | ~2x le temps réel |
-| `medium`, avec le prompt du lot | ~2x le temps réel |
+| Réglage | Vitesse | Mots appariés |
+|---|---|---|
+| paroles du lot passées en `initial_prompt` | ~2x le temps réel | 36 % |
+| sans prompt | ~6x le temps réel | 74 % |
 
-Le prompt initial coûte cher : Whisper le repasse dans son décodeur à chaque
-lot. Il reste borné à 300 caractères pour cette raison.
+Donner au modèle les paroles exactes du lot ne l'aide pas : il les recopie, avec
+des timings qui décrochent de l'audio, et il met presque trois fois plus de
+temps. L'alignement n'envoie donc plus de prompt : Whisper transcrit ce qu'il
+entend, le texte de LRCLIB reste la seule référence.
 
-Le portable chauffe : après quelques minutes de calcul continu, le débit peut
-s'effondrer d'un facteur 3. C'est pour cela que l'alignement ne suppose jamais
-qu'il avancera au même rythme : il mesure, et saute quand il faut (voir
+Le portable chauffe : après plusieurs minutes de calcul continu, le débit peut
+s'effondrer d'un facteur 3 ou plus. C'est pour cela que l'alignement ne suppose
+jamais qu'il avancera au même rythme : il mesure, et saute quand il faut (voir
 « Suivi du morceau »). Le calcul tourne dans un seul fil de fond, en série : il
 ne bloque ni l'analyse audio ni le rendu.
