@@ -148,3 +148,21 @@ s'effondrer d'un facteur 3 ou plus. C'est pour cela que l'alignement ne suppose
 jamais qu'il avancera au même rythme : il mesure, et saute quand il faut (voir
 « Suivi du morceau »). Le calcul tourne dans un seul fil de fond, en série : il
 ne bloque ni l'analyse audio ni le rendu.
+
+## Choisir le modèle
+
+Comparaison `small` / `base` sur 60 s, mêmes lots, démarrages des mots communs
+comparés :
+
+| Modèle | Mots appariés | « Focus » (chanté) | « Les Dieux et les Rois » (rap dense) |
+|---|---|---|---|
+| small | 75 % et 85 % | 7x le temps réel | 2,7x le temps réel |
+| base | 69 % et 79 % | 6x le temps réel | 6x le temps réel |
+
+`base` place les mots à 20 ms près de `small` quand il les entend, mais laisse
+5 à 6 points de mots de plus interpolés entre deux voisins. Sur un morceau
+chanté l'écart de vitesse disparaît ; sur du rap dense le décodeur domine et
+`base` va deux fois plus vite.
+
+`small` reste le défaut. Passer à `base` si la machine n'arrive pas à suivre :
+le recalage sur la lecture absorbe le reste.
