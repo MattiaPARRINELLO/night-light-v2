@@ -487,7 +487,16 @@ export function installShow(Target: { prototype: App }): void {
       if (this.lyricsAlignRecord !== recordId) return;
       let delay = 2_000;
       try {
-        const response = await fetch(`/api/lyrics/alignment/${recordId}`);
+        // Le show sait où en est la lecture, y compris pour un fichier lu dans
+        // la page : le serveur saute les lots déjà dépassés au lieu de courir
+        // après la musique.
+        const positionMs = Math.max(
+          0,
+          Math.round(this.syncedMode ? this.showTimeMs(Date.now()) : this.audio.currentTime * 1000),
+        );
+        const response = await fetch(
+          `/api/lyrics/alignment/${recordId}?positionMs=${positionMs}`,
+        );
         if (response.ok) {
           const data = (await response.json()) as {
             available?: boolean;

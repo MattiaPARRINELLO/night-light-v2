@@ -23,7 +23,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -877,8 +877,18 @@ async def health() -> dict[str, Any]:
 
 
 @app.get("/api/lyrics/alignment/{record_id}")
-async def lyrics_alignment(record_id: int) -> JSONResponse:
-    """Timings mot à mot déjà alignés, ou état d'avancement du calcul."""
+async def lyrics_alignment(
+    record_id: int,
+    position_ms: int | None = Query(None, alias="positionMs"),
+) -> JSONResponse:
+    """Timings mot à mot déjà alignés, ou état d'avancement du calcul.
+
+    `positionMs`, envoyé par le show à chaque sondage, dit où en est la lecture :
+    le calcul s'en sert pour abandonner les lots déjà dépassés au lieu de
+    courir après la musique.
+    """
+    if position_ms is not None:
+        state.aligner.report_position(record_id, position_ms)
     return JSONResponse(state.aligner.snapshot(record_id))
 
 

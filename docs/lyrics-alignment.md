@@ -23,10 +23,10 @@ WHISPER_ALIGN=1
 WHISPER_MODEL=small
 ```
 
-- `WHISPER_MODEL=small` : premiers résultats en quelques secondes, environ 1 min
-  pour un morceau de 4 min.
-- `WHISPER_MODEL=medium` : frontières de mots plus fines, environ 5 à 6 min pour
-  un morceau de 4 min.
+- `WHISPER_MODEL=small` : premiers résultats en quelques secondes, moins d'une
+  minute pour un morceau de 4 min.
+- `WHISPER_MODEL=medium` : frontières de mots plus fines, avec un modèle plus
+  lourd à charger et à faire tourner.
 - `WHISPER_ALIGN=0` : désactive complètement l'alignement, même si le paquet est
   installé.
 
@@ -88,21 +88,39 @@ ne voit ni le paquet ni le nouveau module.
    de fond.
 2. Le morceau est découpé en lots d'environ 12 s, calés sur les lignes de paroles.
    Si la lecture démarre au milieu, le lot qui contient la position de lecture passe
-   en premier. Le départ est avancé du temps de calcul estimé (8 s avec `small`,
-   12 s avec `medium`) pour viser le lot qui sera encore à l'écran quand le premier
-   résultat arrive. Les lots suivants viennent ensuite, puis ceux d'avant. Les
-   lignes déjà alignées ne sont pas recalculées lors d'une reprise.
+   en premier. Le départ est avancé du temps de calcul estimé pour viser le lot qui
+   sera encore à l'écran quand le premier résultat arrive. Les lots suivants viennent
+   ensuite, puis ceux d'avant. Les lignes déjà alignées ne sont pas recalculées lors
+   d'une reprise.
 3. Chaque lot est transcrit avec `word_timestamps`, puis les mots entendus sont
    appariés au texte connu par programmation dynamique. Un mot mal entendu reste
    apparié si sa forme est proche ; sinon son timing est interpolé entre ses
    voisins.
 4. Dès qu'un lot est aligné, le cache est réécrit et sa version augmente.
-5. Le client interroge `GET /api/lyrics/alignment/{recordId}` toutes les deux
-   secondes. Il remplace les mots des lignes déjà alignées et garde les timings
-   d'origine pour les autres. Rien n'attend la fin du morceau.
+5. Le client interroge `GET /api/lyrics/alignment/{recordId}?positionMs=…` toutes
+   les deux secondes. Il remplace les mots des lignes déjà alignées et garde les
+   timings d'origine pour les autres. Rien n'attend la fin du morceau.
 
-Le cache vit dans `$CACHE_DIR/lyrics-align/<recordId>.json`. Une fois `done`,
-l'analyse suivante du même morceau sert directement les timings alignés.
+## Suivi du morceau
+
+Le calcul mesure son propre coût (temps de calcul rapporté au temps d'audio). Avant
+chaque lot, il compare la fin de ce lot à la position de lecture plus ce coût : si
+le lot sera déjà derrière la musique quand son résultat arrivera, il est abandonné
+et le calcul saute directement au passage chanté.
+
+Autrement dit, l'alignement ne cherche plus à traiter le morceau du début à la fin
+dans l'ordre, il cherche à être **devant** la lecture. Tant que le calcul suit le
+temps réel (`small` tourne autour de 6 fois le temps réel sur un vrai morceau), rien
+n'est sauté. Quand le portable chauffe ou que le modèle est plus gros, une partie
+des lots est abandonnée, mais ceux qui restent arrivent à temps : les paroles
+affichées sont alignées sur ce qui se chante, pas sur ce qui est déjà passé.
+
+Les lignes abandonnées gardent leurs timings LRCLIB. Leur cache est marqué
+`partial` : la prochaine écoute du morceau reprend les trous au lieu de considérer
+le travail terminé.
+
+Le cache vit dans `$CACHE_DIR/lyrics-align/<recordId>.json`. Une fois `done` et
+complet, l'analyse suivante du même morceau sert directement les timings alignés.
 
 Le texte ne vient jamais de Whisper : il reste à 100 % celui de LRCLIB. Seuls
 les timings sont précisés. Sur « DU RAP HARDCORE » (67 lignes, 625 mots connus),
@@ -113,12 +131,63 @@ absence dans la transcription.
 ## Coût
 
 Mesures sur la machine de développement (Core Ultra 7 258V, 8 threads,
-`faster-whisper` int8), morceau de 4 min 06 :
+`faster-whisper` int8), sur les 60 premières secondes de « Focus » :
 
-| Modèle | Premier lot | Fin | Vitesse |
+| Réglage | Vitesse | Mots appariés |
+|---|---|---|
+| paroles du lot passées en `initial_prompt` | ~2x le temps réel | 36 % |
+| sans prompt | ~6x le temps réel | 74 % |
+
+Donner au modèle les paroles exactes du lot ne l'aide pas : il les recopie, avec
+des timings qui décrochent de l'audio, et il met presque trois fois plus de
+temps. L'alignement n'envoie donc plus de prompt : Whisper transcrit ce qu'il
+entend, le texte de LRCLIB reste la seule référence.
+
+Le portable chauffe : après plusieurs minutes de calcul continu, le débit peut
+s'effondrer d'un facteur 3 ou plus. C'est pour cela que l'alignement ne suppose
+jamais qu'il avancera au même rythme : il mesure, et saute quand il faut (voir
+« Suivi du morceau »). Le calcul tourne dans un seul fil de fond, en série : il
+ne bloque ni l'analyse audio ni le rendu.
+
+## Choisir le modèle
+
+Comparaison `small` / `base` sur 60 s, mêmes lots, démarrages des mots communs
+comparés :
+
+| Modèle | Mots appariés | « Focus » (chanté) | « Les Dieux et les Rois » (rap dense) |
 |---|---|---|---|
-| small | ~7 s | ~80 s | ~3x temps réel |
-| medium | ~10 s | ~5 à 6 min | ~1x temps réel |
+| small | 75 % et 86 % | 6,7x le temps réel | 2,2x le temps réel |
+| base | 69 % et 79 % | 6x le temps réel | 6x le temps réel |
 
-Le calcul tourne dans un seul fil de fond, en série : il ne bloque ni l'analyse
-audio ni le rendu.
+`base` place les mots à 20 ms près de `small` quand il les entend, mais laisse
+5 à 6 points de mots de plus interpolés entre deux voisins. Sur un morceau
+chanté l'écart de vitesse disparaît ; sur du rap dense le décodeur domine et
+`base` va deux fois plus vite.
+
+`small` reste le défaut. Passer à `base` si la machine n'arrive pas à suivre :
+le recalage sur la lecture absorbe le reste.
+
+## Pourquoi pas un aligneur forcé
+
+Un aligneur forcé (wav2vec2 CTC, MMS_FA, Montreal Forced Aligner) paraît plus
+adapté : le texte est connu, il suffit de le caler sur l'audio, et un encodeur
+seul n'a pas de décodeur autoregressif à faire tourner.
+
+Mesuré avec MMS_FA (300 M paramètres, `torchaudio`), 60 s, même découpage :
+
+| | Mots appariés | Débuts de ligne | Vitesse |
+|---|---|---|---|
+| Whisper `small`, « Focus » | 75 % | 0 ms médian | 6,7x |
+| MMS forcé, « Focus » | tous, par construction | 48 ms médian | 6,5x |
+| Whisper `small`, rap dense | 86 % | 230 ms médian | 2,2x |
+| MMS forcé, rap dense | tous, par construction | 410 ms médian, jusqu'à 1,9 s | 6,7x (15,5x en lots de 30 s) |
+
+Sur un morceau chanté, l'aligneur forcé est très bon. Sur du rap dense, il
+dérive : **il ne peut pas sauter un mot**. Un ad-lib, un mot du texte non chanté
+ou un refrain différent reçoit quand même des frames, et tout ce qui suit est
+décalé. Whisper entend ce qui est réellement là, l'appariement flou écarte le
+reste et les mots manquants sont interpolés entre leurs voisins : sur le même
+morceau il conserve 86 % de mots appariés sans dérive.
+
+L'aligneur forcé n'est donc pas retenu. Il faudrait ajouter `torch` et 1,2 Go de
+modèle pour une régression sur le répertoire dense.
