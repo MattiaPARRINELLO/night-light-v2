@@ -755,6 +755,7 @@ def to_schema(result: AnalysisResult) -> dict[str, Any]:
         "beatPeriod": beat_period,
         "beats": result.beats,
         "onsets": result.onsets,
+        "pulses": result.pulses,
         "energy": result.energy,
         "bass": result.bass,
         "mid": result.mid,
