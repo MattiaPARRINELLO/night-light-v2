@@ -41,6 +41,11 @@ et sérialisées par `curve_to_points`.
   seulement 8,8 % dans `[0,40 ; 0,60]`. C'est une propriété connue du serveur,
   pas du plan.
 - **onsets** : instants d'attaque, en secondes.
+- **pulses** : coups graves, en secondes. Séparation percussive (HPSS), flux
+  spectral de la bande 30–160 Hz, pics francs. C'est cette liste, et non
+  `onsets`, qui bat la lumière : une voix, un piano tenu ou une charley ne
+  doivent pas allumer la salle. Absent d'une analyse ancienne : le rendu
+  retombe alors sur `onsets`, puis sur `beats`.
 - **beats** : grille de temps forts ; `barStarts` en garde un sur un cycle
   (`meter × 4` temps), avec une grille régulière de secours si aucun temps
   n'est détecté.
@@ -291,7 +296,7 @@ vocabulaire agressif.
 - fond plus noir (`drawBackground`) et halo central réduit ;
 - attaque de flash de temps fort à 20 ms, de drop à 80 ms, gain d'opacité de 12 %
   (`FLASH_ATTACK_*_HARD_SEC`, `HARD_FLASH_BOOST`) ;
-- **stroboscope hard** (`hardStrobeAlpha`) : chaque temps fort est admis
+- **stroboscope hard** (`hardStrobeAlpha`) : chaque coup grave est admis
   (`flashAdmitted(..., hard)`), puis le clignotement suit `hardStrobeDivisions`, de 4 à
   12 éclats **par temps** selon l'énergie et l'impact, soit ~9 à 28 Hz à 140 BPM. Chaque
   éclat alterne entre la teinte principale et la complémentaire, et les flashs de temps
