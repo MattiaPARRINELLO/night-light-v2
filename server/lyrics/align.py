@@ -388,6 +388,9 @@ class LyricsAlignment:
         self._pace = Pace(initial_ratio(model_size))
         # Dernière position de lecture connue par morceau : (position, instant).
         self._positions: dict[int, tuple[int, float]] = {}
+        # Morceau réellement en cours de lecture : les autres n'ont plus besoin
+        # d'être alignés dès qu'on passe au suivant.
+        self._current = 0
 
     # ------------------------------------------------------------------ cache
 
@@ -496,8 +499,14 @@ class LyricsAlignment:
         # savoir depuis combien de temps la musique avance.
         origin_ms = int(time.time() * 1000) - max(0, int(start_ms))
         with self._lock:
+            self._current = record_id
             if record_id in self._queued:
                 return
+            # Un morceau remplacé n'a plus besoin d'être aligné : la file ne
+            # garde que le morceau qu'on écoute, et le worker en cours s'arrête
+            # au lot suivant.
+            self._queued.clear()
+            self._queue.clear()
             self._queued.add(record_id)
             self._queue.append(
                 (record_id, Path(audio_path), lines, max(0, int(start_ms)), origin_ms)
@@ -527,7 +536,7 @@ class LyricsAlignment:
                     "model": self.model_size,
                 }
                 state["done"] = True
-                state["error"] = f"{type(error).__name__}: {error}"[:300]
+                state["error"] = f"{type(error).__name__}: {error}"[:900]
                 try:
                     self._save(record_id, state)
                 except OSError:
@@ -571,6 +580,9 @@ class LyricsAlignment:
         behind = False
         index = 0
         while index < len(plan):
+            if self._current != record_id:
+                _LOGGER.info("Alignement abandonné · %s · morceau remplacé", record_id)
+                return
             chunk = plan[index]
             # Un lot déjà aligné (reprise après une écoute au milieu) n'est pas
             # recalculé : on garde son résultat et on avance.
