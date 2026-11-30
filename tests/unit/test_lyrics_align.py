@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from server.lyrics.align import (
     LyricsAlignment,
+    Pace,
     align_lines,
     match_tokens,
+    next_live_chunk,
     normalize,
     plan_chunks,
     suspect_word_timings,
@@ -191,3 +193,67 @@ def test_avance_le_depart_du_temps_de_calcul() -> None:
     # On vise le lot qui sera encore à l'écran quand le premier résultat arrive.
     assert chunks[0].end_ms >= 68_000
     assert chunks[0].start_ms <= 68_000
+
+
+def test_estime_le_cout_d_un_lot_sur_les_mesures() -> None:
+    pace = Pace(0.35)
+    assert pace.estimate_ms(12_000) == 4_200
+    # Un lot de 12 s calculé en 12 s : le calcul suit à peine le temps réel.
+    pace.record(12_000, 12_000)
+    assert pace.estimate_ms(12_000) == 12_000
+    # Le coût retenu est le médian : une mesure aberrante ne fait pas dériver.
+    pace.record(12_000, 1_000_000)
+    pace.record(12_000, 12_000)
+    assert pace.estimate_ms(12_000) == 12_000
+
+
+def test_saute_les_lots_deja_depasses_par_la_lecture() -> None:
+    lines_ = [
+        {"text": f"ligne {index}", "startMs": index * 4000, "endMs": index * 4000 + 3500}
+        for index in range(20)
+    ]
+    chunks = plan_chunks(lines_)
+    # Lecture à 60 s, 4 s de calcul : on vise 64 s, donc on abandonne les lots
+    # qui se terminent avant.
+    jump = next_live_chunk(chunks, 0, 60_000, 4_000)
+    assert jump is not None
+    assert chunks[jump].end_ms >= 64_000
+    assert all(chunk.end_ms < 64_000 for chunk in chunks[:jump])
+    # Plus rien devant : le calcul s'arrête au lieu de courir après le son.
+    assert next_live_chunk(chunks, 0, 10_000_000, 4_000) is None
+    # Le lot courant est conservé tant qu'il finit après la cible.
+    assert next_live_chunk(chunks, 0, 0, 0) == 0
+
+
+def test_injecte_un_alignement_partiel_sans_attendre_la_fin(tmp_path) -> None:
+    aligner = LyricsAlignment(tmp_path, enabled=False)
+    payload = {
+        "recordId": 11,
+        "wordSynced": False,
+        "lines": [
+            {"text": "premier vers", "startMs": 0, "endMs": 2000, "words": []},
+            {"text": "second vers", "startMs": 2000, "endMs": 4000, "words": []},
+        ],
+    }
+    (tmp_path / "11.json").write_text(
+        '{"recordId": 11, "version": 1, "done": true, "partial": true, '
+        '"model": "small", '
+        '"lines": [{"index": 0, "words": [{"text": "premier", "startMs": 100, '
+        '"endMs": 400}]}]}',
+        encoding="utf-8",
+    )
+    # Les lignes déjà alignées servent tout de suite, même si le morceau a été
+    # quitté en cours de route.
+    assert aligner.apply_cached(payload) is True
+    assert payload["lines"][0]["words"][0]["startMs"] == 100
+    assert payload["lines"][1]["words"] == []
+
+
+def test_position_de_lecture_rapportee_par_le_client(tmp_path) -> None:
+    aligner = LyricsAlignment(tmp_path, enabled=False)
+    aligner.report_position(3, 45_000)
+    position = aligner._live_position(3, 0)
+    assert position is not None
+    assert 45_000 <= position < 46_000
+    # Sans relevé ni origine, aucune position n'est inventée.
+    assert aligner._live_position(4, 0) is None

@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import threading
+import time
 import unicodedata
 from collections import deque
 from collections.abc import Iterable
@@ -38,6 +39,70 @@ MIN_CHUNK_MS = 3_000
 # à l'écran à ce moment-là plutôt que celui qui vient de se terminer.
 LEAD_SMALL_MS = 8_000
 LEAD_OTHER_MS = 12_000
+# Rapport temps de calcul / temps d'audio supposé au démarrage, avant la
+# première mesure. Il sert à décider si un lot sera déjà dépassé à l'arrivée.
+INITIAL_RATIO = {"tiny": 0.12, "base": 0.18, "small": 0.35}
+DEFAULT_RATIO = 1.0
+# Position de lecture périmée au-delà : le client interroge toutes les 2 s, donc
+# au-delà de 6 s la mesure ne dit plus grand-chose.
+POSITION_TTL_S = 6.0
+PACE_WINDOW = 8
+
+
+def initial_ratio(model_size: str) -> float:
+    return INITIAL_RATIO.get(model_size, DEFAULT_RATIO)
+
+
+class Pace:
+    """Suit le coût réel des lots pour anticiper le retard par rapport au son.
+
+    Le rapport `calcul / audio` est appris sur les lots déjà transcrits : avec
+    `small` il tourne autour de 0,35, avec `medium` autour de 1. Quand il
+    dépasse 1, aucun ordre de traitement ne permet de suivre le morceau lot
+    après lot : il faut sauter du temps pour rester sur le passage chanté.
+    """
+
+    def __init__(self, ratio: float = DEFAULT_RATIO) -> None:
+        self._samples: deque[float] = deque(maxlen=PACE_WINDOW)
+        self._initial = max(0.01, ratio)
+
+    @property
+    def ratio(self) -> float:
+        if not self._samples:
+            return self._initial
+        ordered = sorted(self._samples)
+        middle = len(ordered) // 2
+        if len(ordered) % 2 == 1:
+            return ordered[middle]
+        return (ordered[middle - 1] + ordered[middle]) / 2
+
+    def record(self, audio_ms: int, compute_ms: int) -> None:
+        if audio_ms <= 0 or compute_ms < 0:
+            return
+        self._samples.append(compute_ms / audio_ms)
+
+    def estimate_ms(self, audio_ms: int) -> int:
+        """Temps de calcul probable d'un lot de `audio_ms` millisecondes."""
+        return int(max(0, audio_ms) * self.ratio)
+
+
+def next_live_chunk(
+    plan: list[Chunk],
+    index: int,
+    position_ms: int,
+    lead_ms: int,
+) -> int | None:
+    """Premier lot, à partir de `index`, qui ne sera pas fini quand arrive le son.
+
+    On vise la position de lecture plus le temps de calcul restant : le lot
+    choisi doit couvrir l'instant où son résultat sera disponible. `None` quand
+    tous les lots restants sont déjà derrière la lecture.
+    """
+    target = max(0, position_ms) + max(0, lead_ms)
+    for candidate in range(max(0, index), len(plan)):
+        if plan[candidate].end_ms >= target:
+            return candidate
+    return None
 
 
 def lead_for_model(model_size: str) -> int:
@@ -316,10 +381,13 @@ class LyricsAlignment:
         self.model_size = model_size
         self.enabled = enabled and importlib.util.find_spec("faster_whisper") is not None
         self._lock = threading.Lock()
-        self._queue: deque[tuple[int, Path, list[dict[str, Any]], int]] = deque()
+        self._queue: deque[tuple[int, Path, list[dict[str, Any]], int, int]] = deque()
         self._queued: set[int] = set()
         self._thread: threading.Thread | None = None
         self._model: Any = None
+        self._pace = Pace(initial_ratio(model_size))
+        # Dernière position de lecture connue par morceau : (position, instant).
+        self._positions: dict[int, tuple[int, float]] = {}
 
     # ------------------------------------------------------------------ cache
 
@@ -354,7 +422,7 @@ class LyricsAlignment:
         except (TypeError, ValueError):
             return False
         data = self.load(record_id)
-        if not data or not data.get("done"):
+        if not data:
             return False
         lines = payload.get("lines")
         if not isinstance(lines, list):
@@ -380,6 +448,31 @@ class LyricsAlignment:
         temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
         os.replace(temporary, path)
 
+    # --------------------------------------------------------------- position
+
+    def report_position(self, record_id: int, position_ms: int) -> None:
+        """Enregistre la position de lecture envoyée par le client.
+
+        Le show sait exactement où il en est, y compris pour un fichier lu dans
+        la page : c'est la meilleure source pour savoir quels lots sont déjà
+        derrière la musique.
+        """
+        with self._lock:
+            self._positions[int(record_id)] = (max(0, int(position_ms)), time.monotonic())
+
+    def _live_position(self, record_id: int, origin_ms: int) -> int | None:
+        """Position de lecture estimée : dernier relevé client, sinon horloge."""
+        with self._lock:
+            reported = self._positions.get(record_id)
+        if reported is not None:
+            position, measured_at = reported
+            age_s = time.monotonic() - measured_at
+            if 0 <= age_s <= POSITION_TTL_S:
+                return position + int(age_s * 1000)
+        if origin_ms <= 0:
+            return None
+        return max(0, int(time.time() * 1000) - origin_ms)
+
     # ------------------------------------------------------------------- file
 
     def ensure(
@@ -396,13 +489,19 @@ class LyricsAlignment:
         if not plan_chunks(lines):
             return
         existing = self.load(record_id)
-        if existing is not None and existing.get("done"):
+        if existing is not None and existing.get("done") and not existing.get("partial"):
             return
+        # `origin_ms` est l'instant où la position 0 du morceau a été atteinte :
+        # si le client n'envoie pas de position, l'horloge permet encore de
+        # savoir depuis combien de temps la musique avance.
+        origin_ms = int(time.time() * 1000) - max(0, int(start_ms))
         with self._lock:
             if record_id in self._queued:
                 return
             self._queued.add(record_id)
-            self._queue.append((record_id, Path(audio_path), lines, max(0, int(start_ms))))
+            self._queue.append(
+                (record_id, Path(audio_path), lines, max(0, int(start_ms)), origin_ms)
+            )
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(
                     target=self._worker, name="lyrics-align", daemon=True
@@ -414,9 +513,9 @@ class LyricsAlignment:
             with self._lock:
                 if not self._queue:
                     return
-                record_id, audio_path, lines, start_ms = self._queue.popleft()
+                record_id, audio_path, lines, start_ms, origin_ms = self._queue.popleft()
             try:
-                self._run(record_id, audio_path, lines, start_ms=start_ms)
+                self._run(record_id, audio_path, lines, start_ms=start_ms, origin_ms=origin_ms)
             except Exception as error:  # noqa: BLE001 - un morceau ne tue pas la file
                 _LOGGER.exception("Alignement des paroles interrompu · %s", record_id)
                 # L'erreur est écrite dans le cache pour que le client arrête de
@@ -444,6 +543,7 @@ class LyricsAlignment:
         lines: list[dict[str, Any]],
         *,
         start_ms: int = 0,
+        origin_ms: int = 0,
     ) -> None:
         import librosa  # noqa: PLC0415 - dépendance déjà présente, import local
         from faster_whisper import WhisperModel  # noqa: PLC0415 - paquet optionnel
@@ -466,61 +566,123 @@ class LyricsAlignment:
         store: dict[int, list[dict[str, Any]]] = {
             int(entry["index"]): list(entry.get("words", [])) for entry in state.get("lines", [])
         }
+        plan = plan_chunks(lines, start_ms=start_ms, lead_ms=lead_for_model(self.model_size))
         language: str | None = None
-        for chunk in plan_chunks(lines, start_ms=start_ms, lead_ms=lead_for_model(self.model_size)):
+        behind = False
+        index = 0
+        while index < len(plan):
+            chunk = plan[index]
             # Un lot déjà aligné (reprise après une écoute au milieu) n'est pas
             # recalculé : on garde son résultat et on avance.
-            if all(store.get(index) for index in chunk.line_indices):
+            if all(store.get(line) for line in chunk.line_indices):
+                index += 1
                 continue
-            start_sample = int(chunk.start_ms * sample_rate / 1000)
-            end_sample = int(chunk.end_ms * sample_rate / 1000)
-            if end_sample - start_sample < sample_rate // 2:
+            resynced = self._stay_on_song(record_id, plan, index, origin_ms)
+            if resynced is None:
+                behind = True
+                break
+            if resynced != index:
+                index = resynced
                 continue
-            prompt = " ".join(str(lines[index].get("text", "")) for index in chunk.line_indices)[
-                :900
-            ]
-            segments, info = self._model.transcribe(
-                audio[start_sample:end_sample],
-                language=language,
-                initial_prompt=prompt,
-                word_timestamps=True,
-                vad_filter=False,
-                # Le texte est déjà connu : le faisceau réduit et l'absence de
-                # contexte glissant doublent le débit sans dégrader l'alignement.
-                beam_size=1,
-                condition_on_previous_text=False,
+            chunk = plan[index]
+            started = time.monotonic()
+            result = self._transcribe(chunk, audio, sample_rate, lines, language)
+            self._pace.record(
+                chunk.end_ms - chunk.start_ms, int((time.monotonic() - started) * 1000)
             )
-            if language is None:
-                language = info.language or None
-            heard: list[dict[str, Any]] = []
-            for segment in segments:
-                for word in segment.words or []:
-                    heard.append(
-                        {
-                            "text": word.word,
-                            # Le morceau est décodé à 16 kHz : l'offset est exact.
-                            "startMs": chunk.start_ms + int(round(word.start * 1000)),
-                            "endMs": chunk.start_ms + int(round(word.end * 1000)),
-                        }
+            if result is not None:
+                heard, language = result
+                aligned = align_lines(lines, chunk.line_indices, heard)
+                if aligned:
+                    store.update(aligned)
+                    state["lines"] = self._stored_lines(store)
+                    state["version"] = int(state.get("version", 0)) + 1
+                    self._save(record_id, state)
+                    _LOGGER.info(
+                        "Alignement des paroles · %s · %d lignes · lot %.0f–%.0f s",
+                        record_id,
+                        len(state["lines"]),
+                        chunk.start_ms / 1000,
+                        chunk.end_ms / 1000,
                     )
-            aligned = align_lines(lines, chunk.line_indices, heard)
-            if not aligned:
-                continue
-            store.update(aligned)
-            state["lines"] = [
-                {"index": index, "words": words} for index, words in sorted(store.items())
-            ]
-            state["version"] = int(state.get("version", 0)) + 1
-            self._save(record_id, state)
-            _LOGGER.info(
-                "Alignement des paroles · %s · %d lignes · lot %.0f–%.0f s",
-                record_id,
-                len(state["lines"]),
-                chunk.start_ms / 1000,
-                chunk.end_ms / 1000,
-            )
+            index += 1
         state["done"] = True
-        state["lines"] = [
-            {"index": index, "words": words} for index, words in sorted(store.items())
-        ]
+        if behind:
+            # On a arrêté parce que la musique a dépassé le calcul : la
+            # prochaine écoute reprendra les lignes laissées de côté.
+            state["partial"] = True
+        state["lines"] = self._stored_lines(store)
         self._save(record_id, state)
+
+    def _stay_on_song(
+        self,
+        record_id: int,
+        plan: list[Chunk],
+        index: int,
+        origin_ms: int,
+    ) -> int | None:
+        """Recale le calcul sur la position de lecture quand il a pris du retard.
+
+        Un lot dont la fin est déjà passée ne servira à rien quand son résultat
+        arrivera : on saute directement au lot que le son est en train de vivre.
+        `None` quand il ne reste plus rien devant.
+        """
+        position = self._live_position(record_id, origin_ms)
+        if position is None:
+            return index
+        chunk = plan[index]
+        lead = self._pace.estimate_ms(chunk.end_ms - chunk.start_ms)
+        if chunk.end_ms >= position + lead:
+            return index
+        jump = next_live_chunk(plan, index, position, lead)
+        if jump is None:
+            return None
+        _LOGGER.info(
+            "Alignement en retard · %s · %d lot(s) sauté(s) · lecture à %.0f s",
+            record_id,
+            jump - index,
+            position / 1000,
+        )
+        return jump
+
+    def _transcribe(
+        self,
+        chunk: Chunk,
+        audio: Any,
+        sample_rate: int,
+        lines: list[dict[str, Any]],
+        language: str | None,
+    ) -> tuple[list[dict[str, Any]], str | None] | None:
+        start_sample = int(chunk.start_ms * sample_rate / 1000)
+        end_sample = int(chunk.end_ms * sample_rate / 1000)
+        if end_sample - start_sample < sample_rate // 2:
+            return None
+        prompt = " ".join(str(lines[index].get("text", "")) for index in chunk.line_indices)[:900]
+        # `beam_size=1` et pas de contexte glissant : le texte est déjà connu,
+        # l'alignement tolère des mots approchés, et le débit double. C'est ce
+        # qui permet de suivre un vrai morceau au lieu de courir derrière.
+        segments, info = self._model.transcribe(
+            audio[start_sample:end_sample],
+            language=language,
+            initial_prompt=prompt,
+            word_timestamps=True,
+            vad_filter=False,
+            beam_size=1,
+            condition_on_previous_text=False,
+        )
+        heard: list[dict[str, Any]] = []
+        for segment in segments:
+            for word in segment.words or []:
+                heard.append(
+                    {
+                        "text": word.word,
+                        # Le morceau est décodé à 16 kHz : l'offset est exact.
+                        "startMs": chunk.start_ms + int(round(word.start * 1000)),
+                        "endMs": chunk.start_ms + int(round(word.end * 1000)),
+                    }
+                )
+        return heard, info.language or None
+
+    @staticmethod
+    def _stored_lines(store: dict[int, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+        return [{"index": index, "words": words} for index, words in sorted(store.items())]
