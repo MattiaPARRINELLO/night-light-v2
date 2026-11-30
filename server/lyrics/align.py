@@ -598,7 +598,7 @@ class LyricsAlignment:
                 continue
             chunk = plan[index]
             started = time.monotonic()
-            result = self._transcribe(chunk, audio, sample_rate, lines, language)
+            result = self._transcribe(chunk, audio, sample_rate, language)
             self._pace.record(
                 chunk.end_ms - chunk.start_ms, int((time.monotonic() - started) * 1000)
             )
@@ -662,21 +662,19 @@ class LyricsAlignment:
         chunk: Chunk,
         audio: Any,
         sample_rate: int,
-        lines: list[dict[str, Any]],
         language: str | None,
     ) -> tuple[list[dict[str, Any]], str | None] | None:
         start_sample = int(chunk.start_ms * sample_rate / 1000)
         end_sample = int(chunk.end_ms * sample_rate / 1000)
         if end_sample - start_sample < sample_rate // 2:
             return None
-        prompt = " ".join(str(lines[index].get("text", "")) for index in chunk.line_indices)[:300]
-        # `beam_size=1` et pas de contexte glissant : le texte est déjà connu,
-        # l'alignement tolère des mots approchés, et le calcul s'allège. C'est
-        # ce qui permet de suivre un vrai morceau au lieu de courir derrière.
+        # Pas d'`initial_prompt` : donner les paroles du lot à Whisper le pousse
+        # à les recopier, avec des timings qui ne suivent plus l'audio, et
+        # presque triple le calcul. Sans prompt, il entend mieux et le texte
+        # connu reste la seule référence.
         segments, info = self._model.transcribe(
             audio[start_sample:end_sample],
             language=language,
-            initial_prompt=prompt,
             word_timestamps=True,
             vad_filter=False,
             beam_size=1,
