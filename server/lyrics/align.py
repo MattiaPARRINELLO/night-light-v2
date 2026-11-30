@@ -450,7 +450,10 @@ class LyricsAlignment:
 
         if self._model is None:
             self._model = WhisperModel(
-                self.model_size, device="cpu", compute_type="int8", cpu_threads=8
+                self.model_size,
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=os.cpu_count() or 8,
             )
         audio, sample_rate = librosa.load(str(audio_path), sr=16_000, mono=True)
         state = self.load(record_id) or {
@@ -482,7 +485,10 @@ class LyricsAlignment:
                 initial_prompt=prompt,
                 word_timestamps=True,
                 vad_filter=False,
-                beam_size=5,
+                # Le texte est déjà connu : le faisceau réduit et l'absence de
+                # contexte glissant doublent le débit sans dégrader l'alignement.
+                beam_size=1,
+                condition_on_previous_text=False,
             )
             if language is None:
                 language = info.language or None
