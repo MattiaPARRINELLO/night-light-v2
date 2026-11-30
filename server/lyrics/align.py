@@ -536,7 +536,7 @@ class LyricsAlignment:
                     "model": self.model_size,
                 }
                 state["done"] = True
-                state["error"] = f"{type(error).__name__}: {error}"[:900]
+                state["error"] = f"{type(error).__name__}: {error}"[:300]
                 try:
                     self._save(record_id, state)
                 except OSError:
@@ -669,7 +669,7 @@ class LyricsAlignment:
         end_sample = int(chunk.end_ms * sample_rate / 1000)
         if end_sample - start_sample < sample_rate // 2:
             return None
-        prompt = " ".join(str(lines[index].get("text", "")) for index in chunk.line_indices)[:900]
+        prompt = " ".join(str(lines[index].get("text", "")) for index in chunk.line_indices)[:300]
         # `beam_size=1` et pas de contexte glissant : le texte est déjà connu,
         # l'alignement tolère des mots approchés, et le débit double. C'est ce
         # qui permet de suivre un vrai morceau au lieu de courir derrière.
