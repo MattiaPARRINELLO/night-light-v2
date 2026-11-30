@@ -1777,6 +1777,20 @@ describe("pulse en accord avec la musique", () => {
     expect(view.attackPulse(10.62, 0.45)).toBeLessThan(0.05);
   });
 
+  test("les coups graves fournis par l'analyse priment sur les onsets", () => {
+    // `onsets` contient tout ce qui attaque (voix, piano, charley) ; `pulses`
+    // ne garde que ce qui frappe dans le grave. La lumière doit suivre les
+    // seconds, sinon chaque syllabe allume la salle.
+    const view = new TrackView(
+      analysis({ onsets: [8.25, 8.5, 8.75], pulses: [8.0, 9.0], bass: [[0, 0.9], [60, 0.9]] }),
+    );
+    expect(view.attacks).toEqual([8.0, 9.0]);
+    expect(view.lastAttackAt(8.6)).toBe(8.0);
+    expect(view.attackPulse(8.02)).toBeGreaterThan(0.8);
+    // L'onset non grave à 8,25 n'allume plus rien.
+    expect(view.attackPulse(8.26)).toBeLessThan(0.1);
+  });
+
   test("sans attaque, un passage tenu ne flashe pas", () => {
     // Breakdown : la grille de tempo continue, mais plus rien n'est frappé.
     // Avant ce correctif, chaque temps de la grille allumait quand même.
