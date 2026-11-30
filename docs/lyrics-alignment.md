@@ -23,10 +23,9 @@ WHISPER_ALIGN=1
 WHISPER_MODEL=small
 ```
 
-- `WHISPER_MODEL=small` : premiers résultats en quelques secondes, environ 1 min
-  pour un morceau de 4 min.
-- `WHISPER_MODEL=medium` : frontières de mots plus fines, environ 5 à 6 min pour
-  un morceau de 4 min.
+- `WHISPER_MODEL=small` : premiers résultats en quelques secondes, environ 2 min
+  pour un morceau de 4 min sur un portable qui chauffe.
+- `WHISPER_MODEL=medium` : frontières de mots plus fines, mais le double du calcul.
 - `WHISPER_ALIGN=0` : désactive complètement l'alignement, même si le paquet est
   installé.
 
@@ -88,21 +87,39 @@ ne voit ni le paquet ni le nouveau module.
    de fond.
 2. Le morceau est découpé en lots d'environ 12 s, calés sur les lignes de paroles.
    Si la lecture démarre au milieu, le lot qui contient la position de lecture passe
-   en premier. Le départ est avancé du temps de calcul estimé (8 s avec `small`,
-   12 s avec `medium`) pour viser le lot qui sera encore à l'écran quand le premier
-   résultat arrive. Les lots suivants viennent ensuite, puis ceux d'avant. Les
-   lignes déjà alignées ne sont pas recalculées lors d'une reprise.
+   en premier. Le départ est avancé du temps de calcul estimé pour viser le lot qui
+   sera encore à l'écran quand le premier résultat arrive. Les lots suivants viennent
+   ensuite, puis ceux d'avant. Les lignes déjà alignées ne sont pas recalculées lors
+   d'une reprise.
 3. Chaque lot est transcrit avec `word_timestamps`, puis les mots entendus sont
    appariés au texte connu par programmation dynamique. Un mot mal entendu reste
    apparié si sa forme est proche ; sinon son timing est interpolé entre ses
    voisins.
 4. Dès qu'un lot est aligné, le cache est réécrit et sa version augmente.
-5. Le client interroge `GET /api/lyrics/alignment/{recordId}` toutes les deux
-   secondes. Il remplace les mots des lignes déjà alignées et garde les timings
-   d'origine pour les autres. Rien n'attend la fin du morceau.
+5. Le client interroge `GET /api/lyrics/alignment/{recordId}?positionMs=…` toutes
+   les deux secondes. Il remplace les mots des lignes déjà alignées et garde les
+   timings d'origine pour les autres. Rien n'attend la fin du morceau.
 
-Le cache vit dans `$CACHE_DIR/lyrics-align/<recordId>.json`. Une fois `done`,
-l'analyse suivante du même morceau sert directement les timings alignés.
+## Suivi du morceau
+
+Le calcul mesure son propre coût (temps de calcul rapporté au temps d'audio). Avant
+chaque lot, il compare la fin de ce lot à la position de lecture plus ce coût : si
+le lot sera déjà derrière la musique quand son résultat arrivera, il est abandonné
+et le calcul saute directement au passage chanté.
+
+Autrement dit, l'alignement ne cherche plus à traiter le morceau du début à la fin
+dans l'ordre, il cherche à être **devant** la lecture. Tant que le calcul suit le
+temps réel (`small` tourne autour de 2 fois le temps réel sur un vrai morceau), rien
+n'est sauté. Quand le portable chauffe ou que le modèle est plus gros, une partie
+des lots est abandonnée, mais ceux qui restent arrivent à temps : les paroles
+affichées sont alignées sur ce qui se chante, pas sur ce qui est déjà passé.
+
+Les lignes abandonnées gardent leurs timings LRCLIB. Leur cache est marqué
+`partial` : la prochaine écoute du morceau reprend les trous au lieu de considérer
+le travail terminé.
+
+Le cache vit dans `$CACHE_DIR/lyrics-align/<recordId>.json`. Une fois `done` et
+complet, l'analyse suivante du même morceau sert directement les timings alignés.
 
 Le texte ne vient jamais de Whisper : il reste à 100 % celui de LRCLIB. Seuls
 les timings sont précisés. Sur « DU RAP HARDCORE » (67 lignes, 625 mots connus),
@@ -113,12 +130,19 @@ absence dans la transcription.
 ## Coût
 
 Mesures sur la machine de développement (Core Ultra 7 258V, 8 threads,
-`faster-whisper` int8), morceau de 4 min 06 :
+`faster-whisper` int8), sur 60 s d'un morceau réel :
 
-| Modèle | Premier lot | Fin | Vitesse |
-|---|---|---|---|
-| small | ~7 s | ~80 s | ~3x temps réel |
-| medium | ~10 s | ~5 à 6 min | ~1x temps réel |
+| Contexte | Vitesse |
+|---|---|
+| `small`, sans prompt initial | ~6x le temps réel |
+| `small`, avec le prompt du lot | ~2x le temps réel |
+| `medium`, avec le prompt du lot | ~2x le temps réel |
 
-Le calcul tourne dans un seul fil de fond, en série : il ne bloque ni l'analyse
-audio ni le rendu.
+Le prompt initial coûte cher : Whisper le repasse dans son décodeur à chaque
+lot. Il reste borné à 300 caractères pour cette raison.
+
+Le portable chauffe : après quelques minutes de calcul continu, le débit peut
+s'effondrer d'un facteur 3. C'est pour cela que l'alignement ne suppose jamais
+qu'il avancera au même rythme : il mesure, et saute quand il faut (voir
+« Suivi du morceau »). Le calcul tourne dans un seul fil de fond, en série : il
+ne bloque ni l'analyse audio ni le rendu.
