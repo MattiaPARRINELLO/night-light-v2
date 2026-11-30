@@ -36,6 +36,17 @@ export class TrackView {
   readonly beatPeriod: number;
   readonly beats: number[];
   readonly onsets: number[];
+  /**
+   * Déclencheurs du rythme lumineux : les attaques réelles, jamais la grille.
+   *
+   * `beats` sort de `beat_track`, qui lisse le morceau sur une grille de tempo :
+   * sur un rythme syncopé (tac-tac-tac-tata), la grille reste régulière alors
+   * que la musique frappe à contretemps. Un flash calé sur cette grille tombe
+   * donc « sur le tempo » et non sur les coups. `onsets`, lui, marque chaque
+   * attaque détectée. On s'en sert pour le battement lumineux, et on retombe
+   * sur `beats` seulement si l'analyse n'a fourni aucune attaque.
+   */
+  readonly attacks: number[];
 
   /** Montées triées par début, pour trouver la montée courante en binaire. */
   private readonly buildsByStart: Build[];
@@ -53,6 +64,7 @@ export class TrackView {
     this.beatPeriod = analysis.beatPeriod;
     this.beats = analysis.beats;
     this.onsets = analysis.onsets;
+    this.attacks = analysis.onsets.length > 0 ? analysis.onsets : analysis.beats;
 
     // Les reprises de production sont des impacts pour le rendu : sans elles,
     // un drop détecté par la structure ne déclencherait ni la courbe `drop`
@@ -172,6 +184,27 @@ export class TrackView {
   }
 
   /**
+   * Attaques réelles (ou temps forts en repli) comprises dans `[from, to]`.
+   *
+   * Contrairement à `onsetsIn`, la borne gauche est inclusive : le premier
+   * coup d'une phrase doit compter, sinon un flash pile sur le temps serait
+   * oublié.
+   */
+  attacksIn(from: number, to: number): number[] {
+    const out: number[] = [];
+    let index = lowerBoundNumbers(this.attacks, from);
+    if (index < 0) index = 0;
+    else if ((this.attacks[index] ?? Infinity) < from) index += 1;
+    while (index < this.attacks.length) {
+      const attack = this.attacks[index];
+      if (attack === undefined || attack > to) break;
+      out.push(attack);
+      index += 1;
+    }
+    return out;
+  }
+
+  /**
    * Impulsion de temps fort : 1 immédiatement après un temps, décroissance
    * exponentielle sur `window` secondes, 0 en dehors.
    */
@@ -190,6 +223,48 @@ export class TrackView {
   lastBeatAt(t: number): number {
     const beats = this.beatsIn(t - 10, t);
     return beats.length > 0 ? (beats[beats.length - 1] ?? -Infinity) : -Infinity;
+  }
+
+  /**
+   * Impulsion d'attaque : 1 immédiatement après une attaque réelle, décroissance
+   * exponentielle sur `window` secondes, 0 en dehors.
+   *
+   * C'est ce qui fait vivre la lumière sur ce qui est joué, pas sur le métronome.
+   * Sur un rythme syncopé, la grille de tempo reste régulière : le pulse de
+   * `beatPulse` tombe alors à côté des coups. Ici il naît sur chaque attaque.
+   */
+  attackPulse(t: number, window = 0.45): number {
+    const attacks = this.attacksIn(t - window, t);
+    let peak = 0;
+    for (const attack of attacks) {
+      const age = t - attack;
+      const value = Math.exp(-age / BEAT_TAU);
+      if (value > peak) peak = value;
+    }
+    return peak;
+  }
+
+  /** Dernière attaque réelle à ou avant `t`, `-Infinity` s'il n'y en a aucune. */
+  lastAttackAt(t: number): number {
+    const attacks = this.attacksIn(t - 10, t);
+    return attacks.length > 0 ? (attacks[attacks.length - 1] ?? -Infinity) : -Infinity;
+  }
+
+  /**
+   * Début de la phrase (mesure de `lengthBeats` temps) qui contient `t`, en
+   * secondes. `null` sans grille de tempo.
+   *
+   * Sert à espacer les flashs ordinaires : un seul par phrase, mais posé sur
+   * une vraie attaque. La grille ne décide que de la frontière de phrase, jamais
+   * de l'instant du flash.
+   */
+  phraseStartAt(t: number, lengthBeats: number): number | null {
+    if (this.beats.length === 0) return null;
+    const span = Math.max(1, Math.round(lengthBeats));
+    const index = lowerBoundNumbers(this.beats, t);
+    if (index < 0) return this.beats[0] ?? null;
+    const block = Math.floor(index / span);
+    return this.beats[block * span] ?? null;
   }
 
   /** Battement du morceau (phase 0..1 dans la mesure), utile pour les motifs. */
