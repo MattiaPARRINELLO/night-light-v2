@@ -133,6 +133,14 @@ export interface Analysis {
   beats: number[];
   /** Attaques détectées, en secondes, triées. */
   onsets: number[];
+  /**
+   * Coups qui portent réellement des basses (kick), en secondes, triés.
+   *
+   * Optionnel : un serveur antérieur n'en fournit pas. C'est cette liste, et
+   * non `onsets`, qui doit battre la lumière, sinon une voix ou un piano
+   * allument la salle.
+   */
+  pulses?: number[];
   /** Courbe d'énergie globale, 0..1. */
   energy: Point[];
   /** Courbe des basses (30-150 Hz), 0..1. */

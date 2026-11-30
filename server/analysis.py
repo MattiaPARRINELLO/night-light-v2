@@ -34,10 +34,20 @@ HOP = 512
 NFFT = 2048
 # Version du résultat d'analyse. À incrémenter dès que l'algorithme change :
 # le cache d'analyse est indexé dessus, donc les entrées périmées sont ignorées.
-ANALYZER_VERSION = "7"
+ANALYZER_VERSION = "8"
 # Retard de groupe d'une STFT : le pic de flux spectral précède le transitoire
 # d'environ n_fft/2 échantillons. On le corrige explicitement.
 GROUP_DELAY_SEC = (NFFT / 2) / SR_DEFAULT
+
+# Bande du kick : c'est elle qui décide si une attaque « frappe » assez pour
+# allumer la salle. Une voix, un piano ou une charley n'y ont presque rien.
+PULSE_LOW_HZ = 30.0
+PULSE_HIGH_HZ = 160.0
+# Hauteur minimale d'un pic de flux grave, rapportée au 90e centile du morceau.
+# Sous ce seuil, c'est une ondulation de basse, pas un coup.
+PULSE_DELTA = 0.08
+# Deux coups plus rapprochés que ça ne sont qu'un seul geste.
+PULSE_MIN_SPACING_SEC = 0.11
 
 # Métrique : un pic d'autocorrélation ternaire doit dépasser ce seuil, et
 # devancer le pic binaire de cette marge, pour renverser la préférence 4/4.
@@ -79,6 +89,7 @@ class AnalysisResult:
     high: list[list[float]]
     sections: list[dict]
     builds: list[dict]
+    pulses: list[float] = field(default_factory=list)
     drops: list[dict] = field(default_factory=list)
     coverage: tuple[float, float] | None = None
     phase_timings: dict[str, float] = field(default_factory=dict)
@@ -281,6 +292,60 @@ def band_energy(
     if not mask.any():
         return np.zeros(spectrum.shape[1])
     return spectrum[mask].sum(axis=0)
+
+
+def detect_pulses(
+    spectrum: np.ndarray,
+    frequencies: np.ndarray,
+    sr: int,
+    hop_length: int = HOP,
+) -> list[float]:
+    """Attaques qui portent réellement des basses : les coups du morceau.
+
+    Un onset plein spectre marque aussi bien une syllabe qu'un accord de piano
+    ou une charley. Utilisé tel quel pour la lumière, il fait battre la salle
+    sur tout ce qui bouge : c'est exactement le défaut observé sur les morceaux
+    chantés. Ici on sépare d'abord la part percussive (HPSS), on mesure le flux
+    spectral de la seule bande du kick (30-160 Hz), on le normalise, puis on ne
+    garde que les pics francs. Une voix, un piano tenu ou une nappe de basse
+    continue n'ont aucun flux percussif : ils n'allument rien.
+    """
+    mask = (frequencies >= PULSE_LOW_HZ) & (frequencies < PULSE_HIGH_HZ)
+    if not mask.any() or spectrum.shape[1] < 3:
+        return []
+    # HPSS classique sur le spectre déjà calculé : la composante percussive
+    # isole les coups des instruments tenus. Le coût reste modéré et l'analyse
+    # est mise en cache par morceau.
+    _harmonic, percussive = librosa.decompose.hpss(spectrum)
+    band = percussive[mask]
+    # `onset_strength` convertit lui-même en décibels puis mesure le flux
+    # positif entre deux images : aucune normalisation préalable n'est requise.
+    envelope = librosa.onset.onset_strength(
+        S=band,
+        sr=sr,
+        hop_length=hop_length,
+    )
+    envelope = np.clip(np.asarray(envelope, dtype=float), 0.0, None)
+    if envelope.size == 0:
+        return []
+    # Le centile borne les pics isolés (un gros drop) : les coups ordinaires
+    # gardent leur hauteur relative au lieu d'être écrasés par un seul événement.
+    reference = float(np.percentile(envelope, 90))
+    if reference <= 1e-9:
+        return []
+    envelope = envelope / reference
+    wait = max(1, int(round(PULSE_MIN_SPACING_SEC * sr / float(hop_length))))
+    frames = librosa.onset.onset_detect(
+        onset_envelope=envelope,
+        sr=sr,
+        hop_length=hop_length,
+        units="frames",
+        backtrack=False,
+        delta=PULSE_DELTA,
+        wait=wait,
+    )
+    times = librosa.frames_to_time(frames, sr=sr, hop_length=hop_length) + GROUP_DELAY_SEC
+    return sorted({round(float(moment), 3) for moment in times if np.isfinite(moment)})
 
 
 # ----------------------------------------------------------------- rythme
@@ -987,6 +1052,9 @@ def analyze_file(
     tempo, beats, onsets, meter = detect_rhythm(
         y, sample_rate, progress, phases[2], timings=phase_timings
     )
+    # Coups audibles : le flux grave du spectre déjà calculé. C'est ce signal,
+    # et non la liste complète des onsets, qui doit battre la lumière.
+    pulses = detect_pulses(spectrum, frequencies, sample_rate)
     check_cancel(0.7)
 
     coverage: tuple[float, float] | None = None
@@ -994,6 +1062,7 @@ def analyze_file(
         coverage = (round(offset, 3), round(min(full_duration, offset + duration), 3))
         beats = [round(float(beat) + offset, 3) for beat in beats]
         onsets = [round(float(onset) + offset, 3) for onset in onsets]
+        pulses = [round(float(pulse) + offset, 3) for pulse in pulses]
         frame_times = frame_times + offset
         # Hors fenêtre, la grille de beats est extrapolée avec le tempo trouvé :
         # le rendu live peut pulser correctement en attendant l'analyse finale.
@@ -1069,6 +1138,7 @@ def analyze_file(
         high=high_points,
         sections=sections,
         builds=builds,
+        pulses=pulses,
         drops=drops,
         coverage=coverage,
         phase_timings=phase_timings,

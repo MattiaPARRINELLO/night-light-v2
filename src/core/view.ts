@@ -37,14 +37,15 @@ export class TrackView {
   readonly beats: number[];
   readonly onsets: number[];
   /**
-   * Déclencheurs du rythme lumineux : les attaques réelles, jamais la grille.
+   * Déclencheurs du rythme lumineux : les coups réels, jamais la grille.
    *
    * `beats` sort de `beat_track`, qui lisse le morceau sur une grille de tempo :
    * sur un rythme syncopé (tac-tac-tac-tata), la grille reste régulière alors
-   * que la musique frappe à contretemps. Un flash calé sur cette grille tombe
-   * donc « sur le tempo » et non sur les coups. `onsets`, lui, marque chaque
-   * attaque détectée. On s'en sert pour le battement lumineux, et on retombe
-   * sur `beats` seulement si l'analyse n'a fourni aucune attaque.
+   * que la musique frappe à contretemps. `onsets`, lui, marque chaque attaque,
+   * y compris une voix, un piano ou une charley : utilisé tel quel, il allume la
+   * salle sur tout ce qui bouge. `pulses` ne garde que les attaques qui portent
+   * des basses, donc les coups audibles. On s'en sert en priorité, puis on
+   * retombe sur `onsets` puis sur `beats` pour les analyses plus anciennes.
    */
   readonly attacks: number[];
 
@@ -64,7 +65,10 @@ export class TrackView {
     this.beatPeriod = analysis.beatPeriod;
     this.beats = analysis.beats;
     this.onsets = analysis.onsets;
-    this.attacks = analysis.onsets.length > 0 ? analysis.onsets : analysis.beats;
+    // Coups graves d'abord : c'est eux qui doivent battre la lumière. Les
+    // analyses antérieures à ce champ retombent sur les attaques puis la grille.
+    const pulses = analysis.pulses ?? [];
+    this.attacks = pulses.length > 0 ? pulses : analysis.onsets.length > 0 ? analysis.onsets : analysis.beats;
 
     // Les reprises de production sont des impacts pour le rendu : sans elles,
     // un drop détecté par la structure ne déclencherait ni la courbe `drop`
@@ -184,7 +188,7 @@ export class TrackView {
   }
 
   /**
-   * Attaques réelles (ou temps forts en repli) comprises dans `[from, to]`.
+   * Coups retenus (ou onsets/temps forts en repli) compris dans `[from, to]`.
    *
    * Contrairement à `onsetsIn`, la borne gauche est inclusive : le premier
    * coup d'une phrase doit compter, sinon un flash pile sur le temps serait
@@ -226,12 +230,13 @@ export class TrackView {
   }
 
   /**
-   * Impulsion d'attaque : 1 immédiatement après une attaque réelle, décroissance
+   * Impulsion de coup : 1 immédiatement après un coup réel, décroissance
    * exponentielle sur `window` secondes, 0 en dehors.
    *
-   * C'est ce qui fait vivre la lumière sur ce qui est joué, pas sur le métronome.
+   * C'est ce qui fait vivre la lumière sur ce qui frappe, pas sur le métronome.
    * Sur un rythme syncopé, la grille de tempo reste régulière : le pulse de
-   * `beatPulse` tombe alors à côté des coups. Ici il naît sur chaque attaque.
+   * `beatPulse` tombe alors à côté des coups. Ici il naît sur chaque attaque
+   * retenue (les coups graves quand l'analyse les fournit).
    */
   attackPulse(t: number, window = 0.45): number {
     const attacks = this.attacksIn(t - window, t);
@@ -244,7 +249,7 @@ export class TrackView {
     return peak;
   }
 
-  /** Dernière attaque réelle à ou avant `t`, `-Infinity` s'il n'y en a aucune. */
+  /** Dernier coup retenu à ou avant `t`, `-Infinity` s'il n'y en a aucun. */
   lastAttackAt(t: number): number {
     const attacks = this.attacksIn(t - 10, t);
     return attacks.length > 0 ? (attacks[attacks.length - 1] ?? -Infinity) : -Infinity;
