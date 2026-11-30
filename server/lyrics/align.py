@@ -671,8 +671,8 @@ class LyricsAlignment:
             return None
         prompt = " ".join(str(lines[index].get("text", "")) for index in chunk.line_indices)[:300]
         # `beam_size=1` et pas de contexte glissant : le texte est déjà connu,
-        # l'alignement tolère des mots approchés, et le débit double. C'est ce
-        # qui permet de suivre un vrai morceau au lieu de courir derrière.
+        # l'alignement tolère des mots approchés, et le calcul s'allège. C'est
+        # ce qui permet de suivre un vrai morceau au lieu de courir derrière.
         segments, info = self._model.transcribe(
             audio[start_sample:end_sample],
             language=language,

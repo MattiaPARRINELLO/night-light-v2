@@ -25,7 +25,8 @@ WHISPER_MODEL=small
 
 - `WHISPER_MODEL=small` : premiers résultats en quelques secondes, environ 2 min
   pour un morceau de 4 min sur un portable qui chauffe.
-- `WHISPER_MODEL=medium` : frontières de mots plus fines, mais le double du calcul.
+- `WHISPER_MODEL=medium` : frontières de mots plus fines, avec un modèle plus
+  lourd à charger et à faire tourner.
 - `WHISPER_ALIGN=0` : désactive complètement l'alignement, même si le paquet est
   installé.
 
