@@ -156,7 +156,7 @@ comparés :
 
 | Modèle | Mots appariés | « Focus » (chanté) | « Les Dieux et les Rois » (rap dense) |
 |---|---|---|---|
-| small | 75 % et 85 % | 7x le temps réel | 2,7x le temps réel |
+| small | 75 % et 86 % | 6,7x le temps réel | 2,2x le temps réel |
 | base | 69 % et 79 % | 6x le temps réel | 6x le temps réel |
 
 `base` place les mots à 20 ms près de `small` quand il les entend, mais laisse
@@ -166,3 +166,28 @@ chanté l'écart de vitesse disparaît ; sur du rap dense le décodeur domine et
 
 `small` reste le défaut. Passer à `base` si la machine n'arrive pas à suivre :
 le recalage sur la lecture absorbe le reste.
+
+## Pourquoi pas un aligneur forcé
+
+Un aligneur forcé (wav2vec2 CTC, MMS_FA, Montreal Forced Aligner) paraît plus
+adapté : le texte est connu, il suffit de le caler sur l'audio, et un encodeur
+seul n'a pas de décodeur autoregressif à faire tourner.
+
+Mesuré avec MMS_FA (300 M paramètres, `torchaudio`), 60 s, même découpage :
+
+| | Mots appariés | Débuts de ligne | Vitesse |
+|---|---|---|---|
+| Whisper `small`, « Focus » | 75 % | 0 ms médian | 6,7x |
+| MMS forcé, « Focus » | tous, par construction | 48 ms médian | 6,5x |
+| Whisper `small`, rap dense | 86 % | 230 ms médian | 2,2x |
+| MMS forcé, rap dense | tous, par construction | 410 ms médian, jusqu'à 1,9 s | 6,7x (15,5x en lots de 30 s) |
+
+Sur un morceau chanté, l'aligneur forcé est très bon. Sur du rap dense, il
+dérive : **il ne peut pas sauter un mot**. Un ad-lib, un mot du texte non chanté
+ou un refrain différent reçoit quand même des frames, et tout ce qui suit est
+décalé. Whisper entend ce qui est réellement là, l'appariement flou écarte le
+reste et les mots manquants sont interpolés entre leurs voisins : sur le même
+morceau il conserve 86 % de mots appariés sans dérive.
+
+L'aligneur forcé n'est donc pas retenu. Il faudrait ajouter `torch` et 1,2 Go de
+modèle pour une régression sur le répertoire dense.
