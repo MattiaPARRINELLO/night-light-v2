@@ -656,14 +656,15 @@ export function visibleEnergy(energy: number): number {
  * Force de l'évènement musical à l'instant `t` : 0 quand rien ne se passe, 1 sur
  * un kick franc dans un passage soutenu.
  *
- * Un temps fort ne compte que s'il porte des **basses** (30-150 Hz, la bande du
- * kick) : sinon c'est une charley, un temps mort ou une pédale, et le show n'a
- * rien à célébrer. C'est ce qui aligne les pulses sur la musique au lieu de les
- * multiplier — sur un morceau clair là où ça compte, muet là où la musique ne
- * demande rien.
+ * Un coup ne compte que s'il porte des **basses** (30-150 Hz, la bande du kick) :
+ * sinon c'est une charley, un temps mort ou une pédale, et le show n'a rien à
+ * célébrer. C'est ce qui aligne les pulses sur la musique au lieu de les
+ * multiplier : sur un morceau clair là où ça compte, muet là où la musique ne
+ * demande rien. Le trigger est l'attaque réelle (`view.attackPulse`), pas la
+ * grille de tempo.
  */
 export function beatStrength(view: TrackView, t: number): number {
-  const pulse = view.beatPulse(t, 0.45);
+  const pulse = view.attackPulse(t, 0.45);
   if (pulse < 0.05) return 0;
   // Porte douce sur les basses : une coupure dure à 0,12 faisait passer le
   // pulse de 0 à sa valeur pleine en une image. On multiplie le niveau par un
@@ -693,7 +694,7 @@ export function beatStrength(view: TrackView, t: number): number {
 export function beatDrive(view: TrackView, t: number, builds: number): number {
   const attenuation = clamp01(1 - (builds - BEAT_DRIVE_MAX_BUILDS) / BEAT_DRIVE_FADE_BUILDS);
   if (attenuation <= 0) return 0;
-  const pulse = view.beatPulse(t, 0.45);
+  const pulse = view.attackPulse(t, 0.45);
   if (pulse < 0.05) return 0;
   // L'énergie locale dose l'impulsion : un temps fort sur un passage creux
   // reste discret.
@@ -878,11 +879,12 @@ export function sceneHue(
  * réponse, ce qui garde le spectacle identique après une pause ou un saut.
  *
  * La cadence est musicale, plus métronomique :
- * 1. il faut naître sur l'attaque d'un évènement (pas pendant la décroissance) ;
- * 2. un impact de montée est toujours admis — c'est le moment que le spectacle
+ * 1. il faut naître sur une attaque réelle jouée (pas pendant la décroissance) ;
+ * 2. un impact de montée est toujours admis, c'est le moment que le spectacle
  *    doit montrer ;
- * 3. pendant un drop, chaque temps fort peut flasher (la salle suit la musique) ;
- * 4. hors drop, un seul temps fort par phrase porte un flash.
+ * 3. pendant un drop, chaque attaque peut flasher (la salle suit la musique) ;
+ * 4. hors drop, seule la première attaque d'une phrase porte un flash ; la
+ *    grille de tempo délimite la phrase, elle ne place jamais le flash.
  *
  * Aucun état n'est conservé : `t` seul décide.
  */
@@ -890,35 +892,42 @@ export function flashAdmitted(view: TrackView, t: number, hard = false, _dynamic
   // Fenêtre d'éligibilité : latence nulle + la plus longue des montées. Un
   // flash reste admis pendant toute son attaque, jamais au-delà.
   const window = FLASH_LATENCY_SEC + Math.max(FLASH_ATTACK_BEAT_SEC, FLASH_ATTACK_DROP_SEC) + 0.05;
-  const beats = view.beatsIn(t - window, t);
-  const lastBeat = beats.length > 0 ? (beats[beats.length - 1] ?? -Infinity) : -Infinity;
+  // On part des attaques réelles, pas de la grille : un flash doit naître sur un
+  // coup joué. La grille de tempo ne sert plus qu'à découper les phrases.
+  const attacks = view.attacksIn(t - window, t);
+  const lastAttack = attacks.length > 0 ? (attacks[attacks.length - 1] ?? -Infinity) : -Infinity;
   const lastDrop = view.lastBuildEnd(t);
-  const current = Math.max(lastBeat, lastDrop);
+  const current = Math.max(lastAttack, lastDrop);
   if (current === -Infinity) return false;
 
   const age = t - current;
   if (age < -0.02 || age > window) return false;
 
   // Impact de montée : toujours, et sans attendre la cadence.
-  if (lastDrop >= lastBeat) return true;
+  if (lastDrop >= lastAttack) return true;
 
-  // Profil hard : chaque temps fort claque, y compris dans la traîne d'un
-  // impact. C'est exactement le geste d'un strobe de club.
+  // Profil hard : chaque attaque claque, y compris dans la traîne d'un impact.
+  // C'est exactement le geste d'un strobe de club.
   if (hard) return true;
 
-  // Le concert ne flashe pas à chaque temps : la salle est tenue par les lyres.
-  // Les impacts restent admis par la branche du dessus, et les temps forts
-  // gardent la cadence espacée du standard.
+  // Le concert ne flashe pas à chaque coup : la salle est tenue par les lyres.
+  // Les impacts restent admis par la branche du dessus, et les attaques gardent
+  // la cadence espacée du standard.
 
-  // Dans les 1,5 s qui suivent un impact, aucun flash de temps fort : l'impact
-  // lui-même est déjà admis par `lastDrop >= lastBeat` juste au-dessus. Sans
+  // Dans les 1,5 s qui suivent un impact, aucun flash d'attaque : l'impact
+  // lui-même est déjà admis par `lastDrop >= lastAttack` juste au-dessus. Sans
   // cette garde, la salle « battait » encore avec le drop et enchaînait un
   // flash par temps fort, au-delà du budget de sécurité.
   if (view.buildsEndingIn(t - 1.5, t).length > 0) return false;
 
-  // Hors drop : un seul temps fort par phrase, calé sur l'index du temps fort
-  // pour rester stable quel que soit le moment où l'image est calculée.
-  return view.beatIndexAt(current) % PHRASE_BEATS === 0;
+  // Hors drop : un seul flash par phrase, mais posé sur la première attaque de
+  // cette phrase. La grille décide de la frontière, jamais de l'instant : si le
+  // morceau frappe à contretemps, le flash suit le coup et non le métronome.
+  const phraseStart = view.phraseStartAt(current, PHRASE_BEATS);
+  if (phraseStart === null) return false;
+  const phraseSpan = PHRASE_BEATS * Math.max(view.beatPeriod, 0.001);
+  const firstAttack = view.attacksIn(phraseStart, phraseStart + phraseSpan)[0];
+  return firstAttack !== undefined && Math.abs(current - firstAttack) <= 1e-3;
 }
 
 /**
@@ -1430,8 +1439,10 @@ export function renderFrame(input: RenderInput): void {
   const buildNow = liveMusic !== undefined ? null : view.buildAt(featureTime);
   // Flash : le trigger est l'instant de naissance (latence nulle). On expose
   // l'âge des deux déclencheurs pour que l'attaque puisse être dosée.
+  // En analysé, le battement suit les attaques réelles (`lastAttackAt`) et non
+  // la grille de tempo : un rythme syncopé clignote sur ses coups.
   const lastBeat =
-    liveMusic !== undefined || liveAudio !== undefined ? -Infinity : view.lastBeatAt(featureTime);
+    liveMusic !== undefined || liveAudio !== undefined ? -Infinity : view.lastAttackAt(featureTime);
   const lastImpact =
     liveMusic !== undefined || liveAudio !== undefined ? -Infinity : view.lastBuildEnd(featureTime);
   const beatAge =

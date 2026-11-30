@@ -152,7 +152,7 @@ function analyseFlashes(analysis: Analysis, settings: RenderSettings = DEFAULT_S
   };
   for (let t = 0; t < analysis.duration; t += 1 / 30) {
     const energy = visibleEnergy(view.energyAt(t));
-    const lastBeat = view.lastBeatAt(t);
+    const lastBeat = view.lastAttackAt(t);
     const lastImpact = view.lastBuildEnd(t);
     const state = {
       reduced: false,

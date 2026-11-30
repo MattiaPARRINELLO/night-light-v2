@@ -64,7 +64,9 @@ function analysis(overrides: Partial<Analysis> = {}): Analysis {
     beatCount: beats.length,
     beatPeriod: 0.5,
     beats,
-    onsets: beats.map((beat) => beat + 0.25),
+    // Le kick tombe sur le temps : attaques et grille coïncident dans ce
+    // fixture. Le cas syncopé (attaques à contretemps) a son propre test.
+    onsets: [...beats],
     energy: [
       [0, 0.2],
       [20, 0.5],
@@ -1756,6 +1758,39 @@ describe("pulse en accord avec la musique", () => {
     const fort = new TrackView(analysis({ energy: [[0, 1], [60, 1]] }));
     const faible = new TrackView(analysis({ energy: [[0, 0.2], [60, 0.2]] }));
     expect(beatStrength(fort, 42.02)).toBeGreaterThan(beatStrength(faible, 42.02) * 1.4);
+  });
+
+  test("un rythme syncopé pulse sur les attaques, pas sur la grille", () => {
+    // Grille régulière à 120 BPM, mais les coups tombent à contretemps :
+    // 0, 0,75, 1,25, 1,75, 2,25… (tac-tac-tac-tata). Le pulse doit suivre les
+    // attaques réelles ; aux temps de la grille sans attaque, il doit se taire.
+    const grille: number[] = [];
+    for (let t = 0; t <= 60; t += 0.5) grille.push(Number(t.toFixed(3)));
+    const attaques = [9.75, 10.25, 10.75, 11.25, 11.75, 12.25];
+    const view = new TrackView(analysis({ beats: grille, onsets: attaques, bass: [[0, 0.9], [60, 0.9]] }));
+    for (const coup of attaques) {
+      expect(beatStrength(view, coup + 0.01)).toBeGreaterThan(0.3);
+    }
+    // 10,5 est un temps de la grille mais aucun coup n'y tombe : la grille
+    // pulse encore, le battement lumineux non.
+    expect(view.beatPulse(10.52, 0.45)).toBeGreaterThan(0.8);
+    expect(view.attackPulse(10.62, 0.45)).toBeLessThan(0.05);
+  });
+
+  test("sans attaque, un passage tenu ne flashe pas", () => {
+    // Breakdown : la grille de tempo continue, mais plus rien n'est frappé.
+    // Avant ce correctif, chaque temps de la grille allumait quand même.
+    const grille: number[] = [];
+    for (let t = 0; t <= 60; t += 0.5) grille.push(Number(t.toFixed(3)));
+    const view = new TrackView(
+      analysis({ beats: grille, onsets: [8.0], bass: [[0, 0.9], [60, 0.9]], energy: [[0, 0.8], [60, 0.8]] }),
+    );
+    expect(beatStrength(view, 8.02)).toBeGreaterThan(0.3);
+    // 9,5 / 12,5 / 20,5 : des temps de la grille, mais aucune attaque.
+    for (const t of [9.52, 12.52, 20.52, 30.52]) {
+      expect(beatStrength(view, t)).toBe(0);
+      expect(flashAdmitted(view, t)).toBe(false);
+    }
   });
 });
 
