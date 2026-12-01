@@ -176,7 +176,7 @@ def test_capture_auto_replie_sur_none() -> None:
 
 
 def test_capture_system_sans_backend_est_indisponible_sans_exception() -> None:
-    provider = get_capture_provider(settings_for("system"), platform_name="Windows")
+    provider = get_capture_provider(settings_for("system"), platform_name="FreeBSD")
     assert provider.name == "system"
     assert provider.available() is False
     provider.acquire()

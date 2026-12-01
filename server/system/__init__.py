@@ -14,6 +14,7 @@ from typing import Any
 from .capture.base import AudioLevel, CaptureProvider
 from .capture.none import NoneCaptureProvider
 from .capture.pulse import PulseCaptureProvider
+from .capture.wasapi import WasapiCaptureProvider
 from .media.base import (
     MediaProvider,
     NowPlaying,
@@ -59,9 +60,11 @@ def _platform_media_candidates(system_name: str) -> list[MediaProvider]:
 
 
 def _platform_capture_candidates(system_name: str) -> list[CaptureProvider]:
-    # Point d'extension : #130 (WASAPI loopback) et #131 (ScreenCaptureKit).
+    # Point d'extension : #131 (macOS ScreenCaptureKit) ajoutera la sienne.
     if system_name == "Linux":
         return [PulseCaptureProvider()]
+    if system_name == "Windows":
+        return [WasapiCaptureProvider()]
     return []
 
 
