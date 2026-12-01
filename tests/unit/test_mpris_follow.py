@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from server import main, mpris
+from server import main
+from server.system.media import mpris
 
 
 def test_publish_notifies_sse_subscribers_and_listeners() -> None:
