@@ -13,7 +13,7 @@ src/core/families` est vide (vérifié en fin de parcours).
 
 | tâche | statut | pourquoi |
 | --- | --- | --- |
-| **D0** environnement reproductible | fait | `bun install`, baseline chiffrée, `scripts/check.sh`, `docs/baseline.md` |
+| **D0** environnement reproductible | fait | `bun install`, baseline chiffrée, `bun run check`, `docs/baseline.md` |
 | **D1** corpus réaliste | fait | 10 pistes déterministes + manifeste, régénération < 2 s, hash stable |
 | **D2** harnais de métriques | fait | `scripts/measure.ts`, `scripts/compare-metrics.ts`, `docs/metrics/baseline.json` **commité en premier**, reproductible hors temps |
 | **D3** robustesse entrées dégénérées | fait | tests Python (durées, formats, silence, NaN/inf) + tests TS (plan + 5 images). Gardes serveur ajoutées : tempo non fini, courbes NaN/inf |
