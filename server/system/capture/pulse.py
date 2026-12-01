@@ -8,20 +8,23 @@ Les fournisseurs des autres plateformes (#130, #131) exposent le même contrat
 from __future__ import annotations
 
 import contextlib
-import math
 import shutil
-import struct
 import subprocess
 import threading
 import time
 
 from .base import AudioLevel
+from .levels import (
+    SAMPLE_RATE,
+    SILENCE_RMS_THRESHOLD,
+    SILENCE_STATE_SEC,
+    analyze,
+    pcm16le_to_samples,
+    smooth,
+)
 
-SAMPLE_RATE = 16000
 CHANNELS = 1
 CHUNK_BYTES = 2048
-SILENCE_RMS_THRESHOLD = 0.006
-SILENCE_STATE_SEC = 1.5
 
 
 class SystemAudioCapture:
@@ -193,57 +196,15 @@ class SystemAudioCapture:
             chunk = proc.stdout.read(CHUNK_BYTES)
             if not chunk:
                 break
-            if len(chunk) < 2:
+            samples = pcm16le_to_samples(chunk)
+            if not samples:
                 continue
-            count = len(chunk) // 2
-            samples = struct.unpack(f"<{count}h", chunk[: count * 2])
-            square = sum(sample * sample for sample in samples)
-            rms = math.sqrt(square / count) / 32768.0 if count else 0.0
-            energy = rms
-            transient = 0.0
-            bass = mid = high = 0.0
-            try:
-                import numpy as np
-
-                array = np.asarray(samples, dtype=np.float32) / 32768.0
-                n = min(512, len(array))
-                if n >= 32:
-                    spectrum = np.abs(np.fft.rfft(array[-n:], n=n))
-                    freqs = np.fft.rfftfreq(n, d=1.0 / SAMPLE_RATE)
-                    energy_low = (
-                        float(np.mean(spectrum[(freqs >= 20) & (freqs < 250)]))
-                        if np.any((freqs >= 20) & (freqs < 250))
-                        else 0.0
-                    )
-                    energy_mid = (
-                        float(np.mean(spectrum[(freqs >= 250) & (freqs < 2000)]))
-                        if np.any((freqs >= 250) & (freqs < 2000))
-                        else 0.0
-                    )
-                    energy_high = (
-                        float(np.mean(spectrum[freqs >= 2000])) if np.any(freqs >= 2000) else 0.0
-                    )
-                    total = energy_low + energy_mid + energy_high
-                    if total > 0:
-                        bass = energy_low / total
-                        mid = energy_mid / total
-                        high = energy_high / total
-                    with self._lock:
-                        previous_energy = self._level.energy
-                    transient = max(0.0, energy - previous_energy)
-                    transient = min(1.0, transient * 4.0)
-            except Exception:
-                bass = mid = high = 0.0
             with self._lock:
-                self._level.rms = self._level.rms * 0.35 + rms * 0.65
-                self._level.energy = self._level.energy * 0.35 + energy * 0.65
-                self._level.bass = self._level.bass * 0.4 + bass * 0.6
-                self._level.mid = self._level.mid * 0.4 + mid * 0.6
-                self._level.high = self._level.high * 0.4 + high * 0.6
-                self._level.transient = self._level.transient * 0.3 + transient * 0.7
-                self._level.active = True
-                self._level.updated_at = time.time()
-                if self._level.rms < SILENCE_RMS_THRESHOLD:
+                previous = AudioLevel(**self._level.to_dict())
+            level = smooth(previous, analyze(samples, previous_energy=previous.energy))
+            with self._lock:
+                self._level = level
+                if level.rms < SILENCE_RMS_THRESHOLD:
                     if self._silent_since is None:
                         self._silent_since = time.time()
                     elif time.time() - self._silent_since >= SILENCE_STATE_SEC:
