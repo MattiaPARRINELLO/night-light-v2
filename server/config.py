@@ -102,6 +102,8 @@ def _clean_session_dir(raw: str | None) -> Path:
         return fallback
     if resolved == Path.home().resolve():  # le répertoire personnel lui-même
         return fallback
+    if resolved.name != SESSION_DIR_NAME:  # garde de purge des sessions
+        return fallback
     return resolved
 
 
@@ -376,7 +378,16 @@ EDITABLE_KEYS = (
     "logLevel",
 )
 RESTART_KEYS = frozenset(
-    {"dataDir", "cacheDir", "sessionDir", "analyzeWorkers", "analysisSampleRate"}
+    {
+        "dataDir",
+        "cacheDir",
+        "sessionDir",
+        "analyzeWorkers",
+        "analysisSampleRate",
+        "audioBackend",
+        "logLevel",
+        "openBrowser",
+    }
 )
 AUDIO_BACKENDS = ("auto", "system", "manual")
 LOG_LEVELS = ("critical", "error", "warning", "info", "debug")
@@ -425,10 +436,17 @@ def _require_bool(value: Any, label: str) -> bool:
 
 def _validated_value(key: str, value: Any) -> Any:
     """Valide et normalise une valeur de `PATCH /api/settings`."""
-    if key in {"dataDir", "cacheDir", "sessionDir"}:
+    if key in {"dataDir", "cacheDir"}:
         text = _text(value)
         if text == "":
             raise ValueError(f"{key} ne peut pas être vide.")
+        return text
+    if key == "sessionDir":
+        text = _text(value)
+        if text == "":
+            raise ValueError("sessionDir ne peut pas être vide.")
+        if Path(text).expanduser().name != SESSION_DIR_NAME:
+            raise ValueError(f"sessionDir doit se terminer par « {SESSION_DIR_NAME} ».")
         return text
     if key == "maxFileMb":
         return _require_int(value, 1, 4096, "La taille maximale")

@@ -79,6 +79,25 @@ def test_patch_repertoire_demande_un_redemarrage(configured, tmp_path: Path) -> 
     assert body["restartRequired"] == ["dataDir"]
 
 
+def test_patch_refuse_session_dir_sans_le_nom_attendu(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    response = client.patch("/api/settings", json={"sessionDir": str(tmp_path / "ailleurs")})
+    assert response.status_code == 400, response.text
+    assert "night-light-sessions" in response.text
+
+
+def test_patch_signale_les_reglages_qui_exigent_un_redemarrage(configured) -> None:
+    client, _ = configured
+    for key, value in (
+        ("logLevel", "debug"),
+        ("openBrowser", False),
+        ("audioBackend", "manual"),
+    ):
+        response = client.patch("/api/settings", json={key: value})
+        assert response.status_code == 200, response.text
+        assert response.json()["restartRequired"] == [key]
+
+
 @pytest.mark.parametrize(
     "payload",
     [

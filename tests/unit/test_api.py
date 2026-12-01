@@ -224,16 +224,21 @@ def test_repertoire_session_dangereux_refuse(tmp_path: Path) -> None:
 
 
 def test_session_dir_vide_retombe_sur_le_defaut(monkeypatch) -> None:
+    defaut = str(config.default_session_dir().resolve())
 
     monkeypatch.setenv("SESSION_DIR", "")
-    assert load_settings().session_dir == "/tmp/night-light-sessions"
+    assert load_settings().session_dir == defaut
     monkeypatch.setenv("SESSION_DIR", "   ")
-    assert load_settings().session_dir == "/tmp/night-light-sessions"
+    assert load_settings().session_dir == defaut
     # Le répertoire personnel lui-même ne peut pas servir d'espace de sessions.
     monkeypatch.setenv("SESSION_DIR", str(Path.home()))
-    assert load_settings().session_dir == "/tmp/night-light-sessions"
+    assert load_settings().session_dir == defaut
     monkeypatch.setenv("SESSION_DIR", "/")
-    assert load_settings().session_dir == "/tmp/night-light-sessions"
+    assert load_settings().session_dir == defaut
+    # Un dossier qui ne porte pas le nom attendu ne doit pas être accepté :
+    # la purge des sessions s'appuie sur ce nom.
+    monkeypatch.setenv("SESSION_DIR", str(Path.home() / "Documents"))
+    assert load_settings().session_dir == defaut
 
 
 def test_session_dir_valide_est_conserve(monkeypatch, tmp_path: Path) -> None:
