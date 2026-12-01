@@ -89,6 +89,7 @@ def test_health_expose_les_fournisseurs(client: TestClient) -> None:
         assert isinstance(backend["name"], str) and backend["name"]
         assert isinstance(backend["available"], bool)
         assert isinstance(backend["detail"], str) and backend["detail"]
+    assert isinstance(body["backends"]["capture"]["error"], str)
 
 
 def test_health_n_expose_pas_le_home(client: TestClient) -> None:
