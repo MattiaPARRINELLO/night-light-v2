@@ -167,13 +167,10 @@ def test_demarrage_health_accueil_arret(tmp_path: Path) -> None:
         code = stop_server(process)
         process.stdout.close()
 
-    # Uvicorn relaie le signal reçu après l'arrêt pour restituer le code attendu
-    # par le shell : -SIGTERM sous Unix. Ce qui compte ici, c'est que le
-    # processus se soit arrêté et que les sessions aient été purgées.
-    if os.name != "nt":
-        assert code in (0, -int(signal.SIGTERM))
-    else:
-        assert code is not None
+    # Le signal est absorbé après l'arrêt : le processus sort en 0, sans
+    # laisser de verrou ni de session.
+    assert code == 0
+    assert not (tmp_path / "instance.lock").exists()
     sessions = tmp_path / "night-light-sessions"
     assert sessions.is_dir()
     assert list(sessions.iterdir()) == []

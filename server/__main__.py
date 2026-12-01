@@ -88,12 +88,17 @@ def _bind_socket(host: str, port: int) -> socket.socket:
 
 
 def _install_shutdown_handlers(server: uvicorn.Server) -> None:
-    """Arrêt propre en plus de SIGINT/SIGTERM déjà gérés par uvicorn."""
+    """Arrêt propre pour tous les signaux de fermeture.
+
+    Uvicorn installe les siens pendant `run`, puis restaure ceux-ci et relance
+    le signal reçu. Notre gestionnaire absorbe ce signal relancé : `run` rend
+    la main, `main` sort en 0 et le verrou d'instance est libéré.
+    """
 
     def request_exit(_signum: int, _frame: object) -> None:
         server.should_exit = True
 
-    for name in ("SIGBREAK", "SIGHUP"):
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
         registered = getattr(signal, name, None)
         if registered is None:
             continue
