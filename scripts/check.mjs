@@ -15,20 +15,21 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
+// `process.execPath` est Bun quand le script est lancé par `bun run check`.
+// Sans shell, un chemin contenant un espace reste un seul argument.
+const bun = process.versions.bun ? process.execPath : "bun";
 const steps = [
-  { name: "dépendances (bun install)", command: "bun", args: ["install"] },
-  { name: "types (tsc)", command: "bun", args: ["run", "typecheck"] },
-  { name: "lint (oxlint + ruff)", command: "bun", args: ["run", "lint"] },
-  { name: "tests (front + serveur)", command: "bun", args: ["run", "test"] },
+  { name: "dépendances (bun install)", command: bun, args: ["install"] },
+  { name: "types (tsc)", command: bun, args: ["run", "typecheck"] },
+  { name: "lint (oxlint + ruff)", command: bun, args: ["run", "lint"] },
+  { name: "tests (front + serveur)", command: bun, args: ["run", "test"] },
 ];
 
-const shell = process.platform === "win32";
 for (const step of steps) {
   process.stdout.write(`\n== ${step.name} ==\n`);
   const result = spawnSync(step.command, step.args, {
     cwd: root,
     stdio: "inherit",
-    shell,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
