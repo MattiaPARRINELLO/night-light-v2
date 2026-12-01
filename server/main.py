@@ -41,7 +41,13 @@ from .analysis import (
 )
 from .analysis_cache import AnalysisCache
 from .audio_capture import get_audio_capture
-from .config import Settings, is_loopback_host, load_settings
+from .config import (
+    Settings,
+    apply_settings,
+    is_loopback_host,
+    load_settings,
+    settings_view,
+)
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -875,6 +881,35 @@ async def health() -> dict[str, Any]:
             f"(session expirée après ≈ {settings.session_ttl_sec / 60:.0f} min d'inactivité)"
         ),
     }
+
+
+@app.get("/api/settings")
+async def read_settings() -> dict[str, Any]:
+    """Réglages effectifs : chemins, valeurs modifiables et secrets configurés."""
+    return settings_view(state.settings)
+
+
+@app.patch("/api/settings")
+async def update_settings(request: Request) -> JSONResponse:
+    """Persiste une partie des réglages puis renvoie la vue effective.
+
+    Les dossiers et le nombre de workers ne s'appliquent qu'au prochain
+    démarrage : `restartRequired` le dit sans ambiguïté.
+    """
+    global settings
+    try:
+        payload = await request.json()
+    except Exception as error:  # noqa: BLE001 - on renvoie une erreur lisible
+        raise HTTPException(status_code=400, detail="JSON invalide.") from error
+    try:
+        updated, restart = apply_settings(state.settings, payload)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    settings = updated
+    state.settings = updated
+    view = settings_view(updated)
+    view["restartRequired"] = restart
+    return JSONResponse(view)
 
 
 @app.get("/api/lyrics/alignment/{record_id}")
