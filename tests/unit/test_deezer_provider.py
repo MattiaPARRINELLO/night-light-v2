@@ -212,7 +212,7 @@ def test_search_maps_results_and_downloads_at_lowest_quality(
 
     assert [candidate.source_id for candidate in candidates] == ["7", "9"]
     command = commands[0]
-    assert command[1:3] == ["--config-path", "/tmp/c.toml"]
+    assert command[1:3] == ["--config-path", str(Path("/tmp/c.toml"))]
     # Le niveau de qualité le plus bas est demandé, pas le plus haut.
     assert command[command.index("--quality") + 1] == str(DEEZER_QUALITY) == "0"
     assert command[command.index("deezer") : command.index("deezer") + 2] == [
