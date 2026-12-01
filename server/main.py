@@ -11,8 +11,11 @@ import atexit
 import json
 import logging
 import os
+import platform
 import queue
 import shutil
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -41,7 +44,14 @@ from .analysis import (
 )
 from .analysis_cache import AnalysisCache
 from .audio_capture import get_audio_capture
-from .config import Settings, is_loopback_host, load_settings
+from .config import (
+    Settings,
+    apply_settings,
+    frontend_dist_dir,
+    is_loopback_host,
+    load_settings,
+    settings_view,
+)
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -70,6 +80,8 @@ from .retrieve.models import Candidate, TrackQuery, audio_cache_key, normalize_t
 from .retrieve.resolver import RetrievalError, resolve_track
 from .store import SessionStore
 
+APP_VERSION = "2.0.0"
+APP_TITLE = "Night Light · analyse audio"
 MAX_ACTIVE_JOBS = 24
 _LOGGER = logging.getLogger("night-light.resolve")
 configure_logging()
@@ -322,8 +334,10 @@ class AppState:
             payload["analysisMs"] = round((now - started_at) * 1000)
             payload["analyzedMs"] = round(now * 1000 - detected)
             payload["totalMs"] = payload["analyzedMs"]
-            with suppress(OSError):
-                payload["loadavg"] = [round(value, 2) for value in os.getloadavg()]
+            loadavg = getattr(os, "getloadavg", None)
+            if loadavg is not None:
+                with suppress(OSError):
+                    payload["loadavg"] = [round(value, 2) for value in loadavg()]
             payload["activeJobs"] = self.store.count_active()
             if extra:
                 payload.update(extra)
@@ -828,8 +842,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="Night Light — analyse audio",
-    version="2.0.0",
+    title=APP_TITLE,
+    version=APP_VERSION,
     description="Analyse audio locale pour un light show musical personnel.",
     lifespan=lifespan,
 )
@@ -852,13 +866,133 @@ async def unhandled_error(_: Request, error: Exception) -> JSONResponse:
     )
 
 
+def _display_path(path: Path) -> str:
+    """Chemin lisible sans exposer le nom complet de l'utilisateur."""
+    try:
+        home = str(Path.home())
+    except (RuntimeError, OSError):
+        return str(path)
+    text = str(path)
+    return f"~{text[len(home) :]}" if home and text.startswith(home) else text
+
+
+def _dir_writable(path: Path) -> bool:
+    """Vrai si le dossier accepte réellement une écriture, pas seulement s'il existe."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=str(path), prefix=".night-light-"):
+            return True
+    except OSError:
+        return False
+
+
+def _free_disk_bytes(path: Path) -> int:
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return 0
+
+
+def _media_backend() -> tuple[bool, str]:
+    """Backend des métadonnées du lecteur : MPRIS/playerctl ou mode manuel."""
+    if platform.system() == "Linux":
+        if shutil.which("playerctl") is not None:
+            return True, "MPRIS via playerctl"
+        return False, "playerctl introuvable, mode manuel"
+    return False, f"backend MPRIS indisponible sous {platform.system()}, mode manuel"
+
+
+def _capture_backend() -> tuple[bool, str]:
+    """Capture du niveau audio système : PipeWire/Pulse ou mode manuel."""
+    if platform.system() == "Linux":
+        if shutil.which("parec") is not None and shutil.which("pactl") is not None:
+            return True, "PipeWire/PulseAudio via parec"
+        return False, "parec/pactl introuvables, niveau audio indisponible"
+    return False, f"capture système non prise en charge sous {platform.system()}"
+
+
+def _health_check(
+    check_id: str, ok: bool, detail: str, remediation: str | None = None
+) -> dict[str, Any]:
+    check: dict[str, Any] = {"id": check_id, "ok": ok, "detail": detail}
+    if not ok and remediation:
+        check["remediation"] = remediation
+    return check
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
+    """Diagnostic complet : forme stable `{ ok, checks }` plus champs historiques."""
+    current = state.settings
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    session_dir = Path(current.session_dir)
+    cache_dir = Path(current.cache_dir)
+    session_ok = _dir_writable(session_dir)
+    cache_ok = _dir_writable(cache_dir)
+    free_bytes = _free_disk_bytes(cache_dir)
+    media_available, media_detail = _media_backend()
+    capture_available, capture_detail = _capture_backend()
+
+    checks = [
+        _health_check("version", True, APP_VERSION),
+        _health_check(
+            "platform",
+            True,
+            f"{platform.system()} {platform.release()}"
+            f" · Python {sys.version_info.major}.{sys.version_info.minor}",
+        ),
+        _health_check(
+            "ffmpeg",
+            ffmpeg is not None,
+            _display_path(Path(ffmpeg)) if ffmpeg is not None else "introuvable",
+            "Installe ffmpeg et relance Night Light.",
+        ),
+        _health_check(
+            "ffprobe",
+            ffprobe is not None,
+            _display_path(Path(ffprobe)) if ffprobe is not None else "introuvable",
+            "Installe ffprobe (paquet ffmpeg) et relance Night Light.",
+        ),
+        _health_check(
+            "session-dir",
+            session_ok,
+            _display_path(session_dir),
+            "Choisis un dossier temporaire inscriptible dans les réglages.",
+        ),
+        _health_check(
+            "cache-dir",
+            cache_ok,
+            _display_path(cache_dir),
+            "Choisis un dossier de cache inscriptible dans les réglages.",
+        ),
+        _health_check(
+            "disk-space",
+            free_bytes >= 200 * 1024 * 1024,
+            f"{free_bytes / (1024**3):.1f} Go libres",
+            "Libère de l'espace disque : le cache audio en a besoin.",
+        ),
+        _health_check("media-backend", True, media_detail),
+        _health_check("capture-backend", True, capture_detail),
+        _health_check("analysis-workers", True, str(current.workers)),
+    ]
+    ok = all(check["ok"] for check in checks)
+
     return {
-        "status": "ok",
+        "ok": ok,
+        "checks": checks,
+        # Champs conservés pour les clients existants du diagnostic.
+        "status": "ok" if ok else "degraded",
+        "version": APP_VERSION,
+        "platform": {"system": platform.system(), "release": platform.release()},
+        "backends": {
+            "media": {"available": media_available, "detail": media_detail},
+            "capture": {"available": capture_available, "detail": capture_detail},
+        },
+        "workers": current.workers,
         "limits": {
-            "maxFileBytes": settings.max_file_bytes,
-            "maxDurationSec": settings.max_duration_sec,
+            "maxFileBytes": current.max_file_bytes,
+            "maxDurationSec": current.max_duration_sec,
         },
         "formats": ["mp3", "wav", "ogg", "flac", "m4a", "aac", "aiff", "webm"],
         "whisper": {
@@ -868,13 +1002,43 @@ async def health() -> dict[str, Any]:
         "tools": {
             "librosa": package_version("librosa"),
             "soundfile": package_version("soundfile"),
-            "ffmpeg": shutil.which("ffmpeg") is not None,
+            "ffmpeg": ffmpeg is not None,
+            "ffprobe": ffprobe is not None,
         },
         "audioRetention": (
             "le fichier audio reste le temps de la session puis est supprimé "
-            f"(session expirée après ≈ {settings.session_ttl_sec / 60:.0f} min d'inactivité)"
+            f"(session expirée après ≈ {current.session_ttl_sec / 60:.0f} min d'inactivité)"
         ),
     }
+
+
+@app.get("/api/settings")
+async def read_settings() -> dict[str, Any]:
+    """Réglages effectifs : chemins, valeurs modifiables et secrets configurés."""
+    return settings_view(state.settings)
+
+
+@app.patch("/api/settings")
+async def update_settings(request: Request) -> JSONResponse:
+    """Persiste une partie des réglages puis renvoie la vue effective.
+
+    Les dossiers et le nombre de workers ne s'appliquent qu'au prochain
+    démarrage : `restartRequired` le dit sans ambiguïté.
+    """
+    global settings
+    try:
+        payload = await request.json()
+    except Exception as error:  # noqa: BLE001 - on renvoie une erreur lisible
+        raise HTTPException(status_code=400, detail="JSON invalide.") from error
+    try:
+        updated, restart = apply_settings(state.settings, payload)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    settings = updated
+    state.settings = updated
+    view = settings_view(updated)
+    view["restartRequired"] = restart
+    return JSONResponse(view)
 
 
 @app.get("/api/lyrics/alignment/{record_id}")
@@ -1213,7 +1377,7 @@ async def audio_levels(request: Request) -> StreamingResponse:
 
 def mount_frontend() -> None:
     """Sert le build statique si l'API est utilisée sans proxy (mode léger)."""
-    dist = Path(__file__).resolve().parent.parent / "dist"
+    dist = frontend_dist_dir()
     if not dist.is_dir():
         return
 

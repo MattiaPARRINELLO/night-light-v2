@@ -11,6 +11,7 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
+    "platformdirs>=4.0",
 ]
 
 [project.optional-dependencies]
@@ -39,6 +40,10 @@ ignore = ["B008"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "integration: démarrage réel du serveur, plus lent que les tests unitaires",
+    "linux: dépend d'un mécanisme propre à Linux",
+]
 
 [tool.uv]
 package = false

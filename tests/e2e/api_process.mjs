@@ -6,15 +6,15 @@
  * machine fraîchement clonée ne doit pas échouer sur un chemin absent.
  */
 
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+
+import { venvExecutable } from "../../scripts/python.mjs";
 
 const HOST = "127.0.0.1";
 
 export function spawnApi(root, port, env = {}) {
-  const local = join(root, ".venv", "bin", "uvicorn");
-  const useLocal = existsSync(local);
+  const local = venvExecutable(root, "uvicorn");
+  const useLocal = local !== null;
   const debug = Boolean(process.env.CHECK_DEBUG);
   const child = spawn(
     useLocal ? local : "uv",
@@ -48,4 +48,28 @@ export function spawnApi(root, port, env = {}) {
   child.output = () => tail.join("\n");
 
   return child;
+}
+
+/**
+ * Arrête l'API et ses enfants : groupe de processus sous Unix, `taskkill /T`
+ * sous Windows. Remplace `pkill`, absent de macOS moderne et de Windows.
+ */
+export function stopApi(child) {
+  if (child === null || child === undefined) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+      stdio: "ignore",
+    });
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Déjà terminé.
+    }
+  }
 }

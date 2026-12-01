@@ -1,10 +1,49 @@
-"""Configuration: validation des variables d'environnement et chemins sûrs."""
+"""Configuration : validation, précédence et chemins par système d'exploitation."""
 
+import json
 import math
+import tempfile
+from pathlib import Path
 
 import pytest
 
+from server import config
 from server.config import load_settings
+
+
+@pytest.fixture()
+def isolated(monkeypatch, tmp_path: Path):
+    """Isole la configuration de la machine : aucun réglage ambiant ne fuit."""
+    for name in (
+        "HOST",
+        "PORT",
+        "MAX_FILE_MB",
+        "MAX_DURATION_SEC",
+        "ANALYZE_TIMEOUT_SEC",
+        "SESSION_TTL_SEC",
+        "SESSION_DIR",
+        "DATA_DIR",
+        "CACHE_DIR",
+        "CONFIG_DIR",
+        "CONFIG_FILE",
+        "XDG_DATA_HOME",
+        "ANALYZE_WORKERS",
+        "AUDIO_BACKEND",
+        "LANGUAGE",
+        "NIGHTLIGHT_OPEN_BROWSER",
+        "LOG_LEVEL",
+        "ALLOW_NETWORK",
+        "DEEZER_ARL",
+        "GROQ_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+    monkeypatch.setattr(config.platformdirs, "user_data_dir", lambda _app: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        config.platformdirs, "user_config_dir", lambda _app: str(tmp_path / "config")
+    )
+    monkeypatch.setattr(config.platformdirs, "user_cache_dir", lambda _app: str(tmp_path / "cache"))
+    return tmp_path
 
 
 @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "nan", "inf"])
@@ -33,3 +72,89 @@ def test_session_dir_vide_retombe_sur_defaut(monkeypatch):
     monkeypatch.setenv("SESSION_DIR", "")
     settings = load_settings()
     assert settings.session_dir.endswith("night-light-sessions")
+
+
+def test_dossiers_par_defaut_suivent_platformdirs(isolated: Path) -> None:
+    settings = load_settings(config_path=isolated / "config" / "settings.json")
+    assert settings.data_dir == str((isolated / "data").resolve())
+    assert settings.cache_dir == str((isolated / "cache").resolve())
+    assert settings.config_dir == str((isolated / "config").resolve())
+    assert settings.session_dir == str(
+        (Path(tempfile.gettempdir()) / "night-light-sessions").resolve()
+    )
+    assert settings.settings_file.endswith("settings.json")
+
+
+def test_chemins_windows(monkeypatch, tmp_path: Path) -> None:
+    """Les dossiers Windows viennent de platformdirs, sans chemin codé en dur."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
+    monkeypatch.delenv("CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CONFIG_FILE", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+    monkeypatch.setattr(
+        config.platformdirs,
+        "user_data_dir",
+        lambda _app: str(tmp_path / "LocalAppData" / "night-light"),
+    )
+    monkeypatch.setattr(
+        config.platformdirs,
+        "user_config_dir",
+        lambda _app: str(tmp_path / "AppData" / "night-light"),
+    )
+    monkeypatch.setattr(
+        config.platformdirs,
+        "user_cache_dir",
+        lambda _app: str(tmp_path / "LocalAppData" / "night-light" / "Cache"),
+    )
+    settings = load_settings()
+    assert settings.data_dir.endswith("night-light")
+    assert "LocalAppData" in settings.data_dir
+    assert settings.config_dir.endswith("night-light")
+    assert "AppData" in settings.config_dir
+
+
+def test_precedence_env_fichier_defauts(isolated: Path, monkeypatch) -> None:
+    path = isolated / "settings.json"
+    path.write_text(json.dumps({"maxFileMb": 10, "maxDurationSec": 111}), encoding="utf-8")
+
+    depuis_fichier = load_settings(config_path=path)
+    assert depuis_fichier.max_file_mb == 10
+    assert depuis_fichier.max_duration_sec == 111
+
+    monkeypatch.setenv("MAX_FILE_MB", "20")
+    depuis_env = load_settings(config_path=path)
+    assert depuis_env.max_file_mb == 20
+    # L'environnement ne concerne que sa variable : le fichier reste prioritaire
+    # pour les autres valeurs.
+    assert depuis_env.max_duration_sec == 111
+
+
+def test_fichier_corrompu_retombe_sur_les_defauts(isolated: Path) -> None:
+    path = isolated / "settings.json"
+    path.write_text("{ pas du json", encoding="utf-8")
+    settings = load_settings(config_path=path)
+    assert settings.max_file_mb == 40
+    assert settings.port == 8787
+
+
+def test_fichier_vide_retombe_sur_les_defauts(isolated: Path) -> None:
+    path = isolated / "settings.json"
+    path.write_text("   \n", encoding="utf-8")
+    assert load_settings(config_path=path).max_file_mb == 40
+
+
+def test_ecriture_atomique(isolated: Path) -> None:
+    path = isolated / "profond" / "settings.json"
+    config.write_settings_file(path, {"version": 1, "maxFileMb": 12})
+    assert json.loads(path.read_text(encoding="utf-8"))["maxFileMb"] == 12
+    assert [entry.name for entry in path.parent.iterdir()] == ["settings.json"]
+
+
+def test_cache_ancien_repris_si_nouveau_vide(isolated: Path, monkeypatch) -> None:
+    legacy = isolated / "xdg-data" / "night-light" / "cache"
+    legacy.mkdir(parents=True)
+    (legacy / "morceau.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("XDG_DATA_HOME", str(isolated / "xdg-data"))
+    settings = load_settings(config_path=isolated / "settings.json")
+    assert Path(settings.cache_dir) == legacy.resolve()

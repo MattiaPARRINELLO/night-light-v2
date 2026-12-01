@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 import queue
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -12,6 +15,9 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 PLAYERCTL = "playerctl"
+# Commande de remplacement pour les tests : un faux lecteur injecté par
+# l'environnement, portable (aucun script shell à rendre exécutable).
+PLAYERCTL_ENV = "NIGHTLIGHT_PLAYERCTL"
 # Le nom du lecteur est le premier champ : `--follow` écoute TOUS les lecteurs,
 # et sans lui une métadonnée d'onglet de navigateur était attribuée au lecteur
 # suivi (voir `_follow_once`).
@@ -56,6 +62,26 @@ _LISTENERS: list[Callable[[NowPlaying], None]] = []
 _LISTENERS_LOCK = threading.Lock()
 
 
+def playerctl_command() -> list[str]:
+    """Commande playerctl effective, remplaçable pour les tests.
+
+    `NIGHTLIGHT_PLAYERCTL` accepte une liste JSON, seule forme qui préserve
+    les chemins Windows contenant des espaces et des antislashs. Une chaîne
+    simple reste acceptée pour compatibilité.
+    """
+    raw = (os.environ.get(PLAYERCTL_ENV) or "").strip()
+    if raw == "":
+        return [PLAYERCTL]
+    if raw.startswith("["):
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, list) and all(isinstance(part, str) for part in payload):
+            return payload
+    return shlex.split(raw, posix=os.name != "nt")
+
+
 def _run(args: list[str], timeout: float = 3.0) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
@@ -71,7 +97,7 @@ def _run(args: list[str], timeout: float = 3.0) -> subprocess.CompletedProcess[s
 
 def _playerctl_available() -> bool:
     try:
-        cp = _run([PLAYERCTL, "--version"], timeout=2.0)
+        cp = _run([*playerctl_command(), "--version"], timeout=2.0)
         return cp.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -111,7 +137,7 @@ def _parse_info(line: str) -> dict[str, Any]:
 
 def _position_for(player: str) -> float | None:
     """Position du lecteur donné, ou `None` si elle est illisible."""
-    args = [PLAYERCTL]
+    args = playerctl_command()
     if player:
         args.extend(["-p", player])
     args.append("position")
@@ -143,7 +169,7 @@ def _same_state(left: NowPlaying, right: NowPlaying) -> bool:
 def _metadata_for(player: str) -> dict[str, Any]:
     cp = _run(
         [
-            PLAYERCTL,
+            *playerctl_command(),
             "-p",
             player,
             "metadata",
@@ -158,7 +184,7 @@ def _metadata_for(player: str) -> dict[str, Any]:
 
 
 def _list_players() -> list[str]:
-    cp = _run([PLAYERCTL, "-l"], timeout=2.0)
+    cp = _run([*playerctl_command(), "-l"], timeout=2.0)
     if cp.returncode != 0:
         return []
     return [line.strip() for line in cp.stdout.splitlines() if line.strip()]
@@ -283,7 +309,7 @@ def _follow_once(previous: NowPlaying) -> tuple[bool, NowPlaying]:
     started_at = time.monotonic()
     try:
         process = subprocess.Popen(
-            [PLAYERCTL, "--follow", "metadata", "--format", FOLLOW_FORMAT],
+            [*playerctl_command(), "--follow", "metadata", "--format", FOLLOW_FORMAT],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,

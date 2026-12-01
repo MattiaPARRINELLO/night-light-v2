@@ -1,0 +1,121 @@
+"""Endpoints de réglages : lecture, écriture, validation et absence de secrets."""
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import pytest
+from fastapi.testclient import TestClient
+
+from server import main
+
+
+@pytest.fixture()
+def configured(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "cle-groq-tres-secrete")
+    previous_state = main.state
+    previous_settings = main.settings
+    settings_file = tmp_path / "config" / "settings.json"
+    main.settings = replace(
+        previous_settings,
+        session_dir=str(tmp_path / "night-light-sessions"),
+        cache_dir=str(tmp_path / "night-light-cache"),
+        data_dir=str(tmp_path / "data"),
+        config_dir=str(settings_file.parent),
+        settings_file=str(settings_file),
+        deezer_arl="cookie-arl-tres-secret",
+    )
+    main.state = main.AppState(main.settings)
+    with TestClient(main.app) as test_client:
+        yield test_client, settings_file
+    main.state.executor.shutdown(wait=False)
+    main.state = previous_state
+    main.settings = previous_settings
+
+
+def test_lecture_des_reglages_sans_secret(configured) -> None:
+    client, _ = configured
+    response = client.get("/api/settings")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["precedence"] == ["env", "settings.json", "defaults"]
+    assert body["values"]["maxFileMb"] == 40
+    assert body["secrets"]["deezerArl"] == {"configured": True}
+    assert body["secrets"]["groqApiKey"] == {"configured": True}
+    # Aucune valeur de secret ne doit apparaître, même sous forme de clé.
+    assert "cookie-arl-tres-secret" not in response.text
+    assert "cle-groq-tres-secrete" not in response.text
+    assert "deezer_arl" not in response.text
+
+
+def test_patch_persiste_et_applique(configured) -> None:
+    client, settings_file = configured
+    response = client.patch("/api/settings", json={"maxFileMb": 12, "language": "en"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["values"]["maxFileMb"] == 12
+    assert body["values"]["language"] == "en"
+    assert body["restartRequired"] == []
+
+    stored = json.loads(settings_file.read_text(encoding="utf-8"))
+    assert stored["version"] == 1
+    assert stored["maxFileMb"] == 12
+    # Les limites modifiées servent tout de suite au serveur.
+    assert main.settings.max_file_mb == 12
+
+
+def test_patch_repertoire_demande_un_redemarrage(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    nouveau = tmp_path / "ailleurs"
+    response = client.patch("/api/settings", json={"dataDir": str(nouveau)})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["values"]["dataDir"] == str(nouveau.resolve())
+    assert body["restartRequired"] == ["dataDir"]
+
+
+def test_patch_refuse_session_dir_sans_le_nom_attendu(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    response = client.patch("/api/settings", json={"sessionDir": str(tmp_path / "ailleurs")})
+    assert response.status_code == 400, response.text
+    assert "night-light-sessions" in response.text
+
+
+def test_patch_signale_les_reglages_qui_exigent_un_redemarrage(configured) -> None:
+    client, _ = configured
+    for key, value in (
+        ("logLevel", "debug"),
+        ("openBrowser", False),
+        ("audioBackend", "manual"),
+    ):
+        response = client.patch("/api/settings", json={key: value})
+        assert response.status_code == 200, response.text
+        assert response.json()["restartRequired"] == [key]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"inconnu": 1},
+        {"maxFileMb": 0},
+        {"maxFileMb": "beaucoup"},
+        {"audioBackend": "magique"},
+        {"openBrowser": "peut-être"},
+        {"dataDir": "   "},
+    ],
+)
+def test_patch_refuse_les_valeurs_invalides(configured, payload) -> None:
+    client, _ = configured
+    response = client.patch("/api/settings", json=payload)
+    assert response.status_code == 400, response.text
+
+
+def test_patch_refuse_un_corps_non_objet(configured) -> None:
+    client, _ = configured
+    response = client.patch("/api/settings", json=["maxFileMb", 4])
+    assert response.status_code == 400, response.text

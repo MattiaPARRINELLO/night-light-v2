@@ -59,28 +59,89 @@ Quatre décisions qui expliquent le reste :
 - **aucun état accumulé dans le rendu** : tout dérive de la position du lecteur, donc une
   pause, un seek ou un changement de morceau n'a rien à corriger.
 
-## Lancer en local
+## Démarrer
+
+Quatre commandes pour utiliser Night Light, sans laisser de terminal ouvert :
+
+```bash
+bun install       # 1. dépendances de l'interface
+uv sync           # 2. environnement Python (.venv)
+bun run build     # 3. compile l'interface dans dist/
+uv run python -m server  # 4. sert l'interface et l'API, puis ouvre le navigateur
+```
+
+`uv run python -m server` sert `dist/` et l'API sur **un seul port**, écoute sur `127.0.0.1`
+uniquement, et ouvre `http://127.0.0.1:8787/` dans le navigateur par défaut. Il utilise
+le venv créé par `uv sync`, donc aucun paquet Python n'a besoin d'être installé dans le
+Python système.
+
+Options utiles :
+
+```bash
+python -m server --no-open          # ne pas ouvrir le navigateur
+python -m server --port 0           # choisir un port libre et l'afficher
+python -m server --data-dir ./data  # cache et données dans un dossier choisi
+python -m server --config mon-settings.json
+python -m server --log-level debug
+```
+
+Un second lancement ne casse pas le premier : il affiche « Night Light tourne déjà »
+et sort avec le code 3. Sans `dist/`, le serveur explique qu'il faut lancer
+`bun run build` et sort avec le code 2.
+
+### Windows
+
+Dans PowerShell, à la racine du dépôt :
+
+```powershell
+bun install
+uv sync
+bun run build
+uv run python -m server
+```
+
+`uv sync` crée `.venv\Scripts\python.exe`. Pour l'utiliser directement :
+`.venv\Scripts\Activate.ps1`, puis `python -m server`. Si le navigateur ne s'ouvre pas
+automatiquement, va sur l'adresse affichée dans la console.
+
+### Fichier de configuration
+
+Les réglages vivent dans `settings.json`, dans le dossier de configuration de l'OS.
+La précédence est **variables d'environnement > `settings.json` > défauts**. Les
+secrets (`DEEZER_ARL`, `GROQ_API_KEY`) ne sont jamais écrits dans ce fichier : ils
+restent dans l'environnement. `GET /api/settings` les signale seulement par un
+booléen `configured`.
+
+| contenu | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| données | `~/.local/share/night-light` | `%LOCALAPPDATA%\night-light` | `~/Library/Application Support/night-light` |
+| configuration | `~/.config/night-light` | `%APPDATA%\night-light` | `~/Library/Application Support/night-light` |
+| cache | `~/.cache/night-light` | `%LOCALAPPDATA%\night-light\Cache` | `~/Library/Caches/night-light` |
+| sessions | `$TMPDIR/night-light-sessions` | `%TEMP%\night-light-sessions` | `$TMPDIR/night-light-sessions` |
+
+`GET /api/settings` renvoie ces chemins, les valeurs effectives et les clés
+modifiables. `PATCH /api/settings` persiste un sous-ensemble (`maxFileMb`,
+`maxDurationSec`, `audioBackend`, `language`, `openBrowser`, `logLevel`…). Les
+dossiers et le nombre de workers ne changent qu'au redémarrage, indiqué par
+`restartRequired`. Un cache existant à l'ancien emplacement
+`~/.local/share/night-light/cache` est repris automatiquement s'il est non vide.
+
+## Développer
 
 ```bash
 bun install            # dépendances de l'interface (Vite)
-bun run dev            # API + interface via Portless → https://nightlight.localhost
+uv sync                # environnement Python (.venv via uv)
+bun run dev            # API + interface de développement
 ```
 
-`bun run dev` lance deux processus :
-
-- l'API d'analyse (`uvicorn`, **127.0.0.1 uniquement** — elle n'est pas exposée sur le réseau) ;
-- l'interface (`vite`) publiée par Portless sur `https://nightlight.localhost`, qui relaie `/api` vers l'API.
-
-Sans Portless : `bun run api` (API) et `bunx vite` (interface) séparément, puis ouvrir
-l'adresse affichée par Vite.
-
-Pour le mode direct, il faut un lecteur qui expose MPRIS et `playerctl` (voir
-[Synchronisation Show / lecture externe](#synchronisation-show--lecture-externe)).
-Sans lecteur, le dépôt de fichier reste disponible.
+`bun run dev` lance l'API (`uvicorn`, **127.0.0.1 uniquement**) et Vite. Si Portless
+est installé, l'interface est publiée sur `https://nightlight.localhost`, qui relaie
+`/api` vers l'API ; sinon Vite est lancé directement sur `WEB_PORT` (5173). Pour forcer
+ce repli : `NIGHTLIGHT_NO_PORTLESS=1 bun run dev`.
 
 Pour ne lancer que l'API (par exemple derrière un proxy existant), `bun run api` démarre
-`uvicorn` sur `127.0.0.1:8787`. Les autres réglages (`DEEZER_ARL`, limites, chemins…) se
-lisent dans l'environnement, à définir dans ton shell ou via un `.env` sourcé par lui.
+`uvicorn` sur `127.0.0.1:8787`. Un `.env` est **optionnel** : utile pour les secrets et
+les réglages ponctuels, jamais nécessaire au démarrage.
 
 ## Utiliser
 
@@ -526,8 +587,9 @@ Pour lancer uniquement l'API d'analyse :
 uv run uvicorn server.main:app --host 127.0.0.1 --port 8787
 ```
 
-`bun scripts/check.sh` (ou `bun run check`) enchaîne installation, typecheck,
-lint et tests, et s'arrête au premier problème. La mesure de référence
+`bun run check` enchaîne installation, typecheck, lint et tests, et s'arrête au
+premier problème. Le script est un programme Bun, sans `bash` : il fonctionne sous
+Windows comme sous Linux et macOS, avec le Python du venv résolu selon l'OS. La mesure de référence
 (nombre de tests, durée, versions d'outils) est dans
 [`docs/baseline.md`](docs/baseline.md).
 
@@ -563,11 +625,15 @@ bun run check:dashboard # écran de show + dashboard, de bout en bout
 Les vérifications navigateur (`check:*`) exigent un environnement préparé :
 
 ```bash
-uv sync                                 # crée .venv (le serveur est lancé via .venv/bin/uvicorn)
-bun add -D playwright                   # client Playwright
-bunx playwright install chromium        # navigateur
-bun run build                           # l'API sert dist/ pour ce type de test
+uv sync                          # crée .venv (uvicorn y est résolu selon l'OS)
+bun add -D playwright            # client Playwright
+bunx playwright install chromium # navigateur
+bun run build                    # l'API sert dist/ pour ce type de test
 ```
+
+Les vérifications navigateur (`check:*`) ne tournent qu'en intégration continue
+Ubuntu : elles demandent Chromium et un environnement graphique. Les tests
+unitaires, le lint et le typecheck tournent sur les trois systèmes.
 
 Les tests couvrent le cœur pur (courbes, scènes, couleurs, rendu déterministe), le serveur
 (détection de format, limites, cycle d'analyse, suppression de session) et un parcours
@@ -578,7 +644,8 @@ au dépôt, absence d'erreur console.
 
 `bun run check:sync` fabrique un faux `playerctl` (`tests/support/fake_playerctl.py`, piloté par
 `tests/support/fake_player.py`) qui joue un morceau de 12 s dont on choisit la position et le titre.
-Le serveur est lancé avec ce faux binaire en tête de `PATH`, puis le test dépose le fichier
+Le serveur reçoit la commande dans `NIGHTLIGHT_PLAYERCTL` (aucun script shell, aucun
+`chmod`), puis le test dépose le fichier
 correspondant et vérifie, via l'overlay de debug :
 
 1. que le show démarre à la position du lecteur (écart mesuré, pas une fourchette) ;
@@ -667,19 +734,35 @@ docs/                   spec et audit des effets, harnais de tests, mesures, rap
 
 ## Variables d'environnement
 
+Toutes ces variables sont optionnelles. Elles priment sur `settings.json`, qui prime
+sur les défauts. Un `.env` est un simple confort pour les secrets : rien n'oblige à
+en créer un.
+
 | variable | défaut | rôle |
 | --- | --- | --- |
-| `SESSION_DIR` | `/tmp/night-light-sessions` | répertoire des sessions (fichiers audio de lecture) |
-| `CACHE_DIR` | `~/.local/share/night-light/cache` | cache persistant des morceaux récupérés et déposés (survit au redémarrage) |
+| `DATA_DIR` | dossier de données de l'OS | données persistantes ; un `DATA_DIR` explicite porte aussi son `cache/` |
+| `CONFIG_DIR` | `~/.config/night-light` (selon l'OS) | dossier de `settings.json` |
+| `CONFIG_FILE` | `CONFIG_DIR/settings.json` | chemin explicite du fichier de réglages |
+| `SESSION_DIR` | `$TMPDIR/night-light-sessions` | répertoire des sessions (fichiers audio de lecture) |
+| `CACHE_DIR` | cache de l'OS | cache persistant des morceaux récupérés et déposés (survit au redémarrage) |
 | `LOCAL_CACHE_MAX_MB` | `2048` | taille maximale du cache des fichiers déposés à la main |
+| `ANALYSIS_CACHE_MAX_MB` | `256` | taille maximale du cache des analyses |
 | `MAX_FILE_MB` | `40` | taille d'envoi maximale |
 | `MAX_DURATION_SEC` | `900` | durée de morceau maximale |
 | `ANALYZE_TIMEOUT_SEC` | `240` | limite dure d'une analyse (le process est interrompu et l'erreur `timeout` renvoyée) |
 | `SESSION_TTL_SEC` | `1800` | durée de vie d'une session inactive |
+| `ANALYZE_WORKERS` | `1` | nombre de workers d'analyse (redémarrage requis) |
+| `AUDIO_BACKEND` | `auto` | backend audio : `auto`, `system` ou `manual` |
+| `LANGUAGE` | `fr` | langue de l'interface |
+| `NIGHTLIGHT_OPEN_BROWSER` | `1` | `python -m server` ouvre le navigateur sauf si `0` |
+| `LOG_LEVEL` | `info` | niveau de journal (`critical`, `error`, `warning`, `info`, `debug`) |
 | `DEEZER_ARL` | *(vide)* | cookie ARL Deezer pour la récupération d'un morceau (vide : récupération désactivée) |
-| `API_PORT` | `8787` | port de l'API |
-| `WEB_PORT` | `5173` | port de l'interface |
+| `GROQ_API_KEY` | *(vide)* | clé Groq pour les mots marquants des paroles (facultative) |
+| `API_PORT` | `8787` | port de l'API en développement |
+| `WEB_PORT` | `5173` | port de l'interface en développement |
 | `NIGHTLIGHT_LAN` | *(vide)* | `1` publie l'interface sur le réseau local (mode `dev:lan`, téléphone) |
+| `NIGHTLIGHT_NO_PORTLESS` | *(vide)* | `1` force Vite direct, sans Portless |
+| `NIGHTLIGHT_PLAYERCTL` | `playerctl` | commande de lecture remplacée (utilisée par les tests) |
 | `ALLOW_NETWORK` | *(vide)* | lève le refus de démarrer sur une adresse non locale (voir Sécurité) |
 
 ## Le tableau de bord (`/dashboard`)

@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint && uv run ruff check .",
     "test": "bun scripts/test.mjs",
-    "check": "bash scripts/check.sh",
+    "check": "bun scripts/check.mjs",
     "measure": "bun scripts/measure.ts",
     "compare-metrics": "bun scripts/compare-metrics.ts",
     "report": "bun tools/plan-report.ts",
