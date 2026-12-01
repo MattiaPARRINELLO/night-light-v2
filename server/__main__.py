@@ -77,7 +77,14 @@ def _apply_arguments(args: argparse.Namespace) -> None:
 def _bind_socket(host: str, port: int) -> socket.socket:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     sock = socket.socket(family, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # SO_REUSEADDR sous Windows autorise deux sockets à se lier au même port :
+    # le port occupé ne serait plus détecté. SO_EXCLUSIVEADDRUSE est le
+    # comportement attendu pour une instance unique.
+    exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    if exclusive is not None:
+        sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+    else:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind((host, port))
         sock.listen(2048)
@@ -165,7 +172,11 @@ def main(argv: list[str] | None = None) -> int:
 
         # Import tardif : le verrou et la présence de dist/ échouent vite, sans
         # payer le chargement de librosa ni créer les caches.
-        from .main import app
+        try:
+            from .main import app
+        except ValueError as error:
+            print(f"Configuration invalide : {error}", file=sys.stderr)
+            return EXIT_START_FAILED
 
         config = uvicorn.Config(
             app,
@@ -176,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         server = uvicorn.Server(config)
         _install_shutdown_handlers(server)
-        if not args.no_open:
+        if settings.open_browser and not args.no_open:
             threading.Thread(
                 target=_open_browser_when_ready, args=(server, url), daemon=True
             ).start()
