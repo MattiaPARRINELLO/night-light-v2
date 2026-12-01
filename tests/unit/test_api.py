@@ -13,7 +13,7 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
-from server import main
+from server import config, main
 from server.config import load_settings
 from tests.support.make_fixture import write_synthetic_track
 
@@ -54,6 +54,60 @@ def test_health(client: TestClient) -> None:
     assert body["limits"]["maxFileBytes"] > 0
     assert body["limits"]["maxDurationSec"] > 0
     assert "mp3" in body["formats"]
+    assert body["tools"]["ffmpeg"] is True
+
+
+def test_health_forme_stable(client: TestClient) -> None:
+    body = client.get("/api/health").json()
+    assert isinstance(body["ok"], bool)
+    assert body["version"]
+    assert body["platform"]["system"]
+    assert body["workers"] >= 1
+    identifiants = {check["id"] for check in body["checks"]}
+    assert {
+        "version",
+        "platform",
+        "ffmpeg",
+        "ffprobe",
+        "session-dir",
+        "cache-dir",
+        "disk-space",
+        "media-backend",
+        "capture-backend",
+        "analysis-workers",
+    } <= identifiants
+    for check in body["checks"]:
+        assert isinstance(check["ok"], bool)
+        assert isinstance(check["detail"], str)
+        assert set(check) <= {"id", "ok", "detail", "remediation"}
+
+
+def test_health_n_expose_pas_le_home(client: TestClient) -> None:
+    body = client.get("/api/health").json()
+    home = str(Path.home())
+    assert home not in str(body)
+
+
+def test_health_ffmpeg_absent(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(
+        main.shutil,
+        "which",
+        lambda name: None if name in {"ffmpeg", "ffprobe"} else f"/usr/bin/{name}",
+    )
+    body = client.get("/api/health").json()
+    assert body["ok"] is False
+    check = next(item for item in body["checks"] if item["id"] == "ffmpeg")
+    assert check["ok"] is False
+    assert "Installe ffmpeg" in check["remediation"]
+    assert body["tools"]["ffmpeg"] is False
+
+
+def test_health_ffmpeg_present(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(main.shutil, "which", lambda name: f"/usr/bin/{name}")
+    body = client.get("/api/health").json()
+    check = next(item for item in body["checks"] if item["id"] == "ffmpeg")
+    assert check["ok"] is True
+    assert check["detail"] == "/usr/bin/ffmpeg"
     assert body["tools"]["ffmpeg"] is True
 
 
@@ -189,22 +243,20 @@ def test_session_dir_valide_est_conserve(monkeypatch, tmp_path: Path) -> None:
     assert load_settings().session_dir == str(target)
 
 
-def test_cache_dir_par_defaut_survit_au_redemarrage(monkeypatch) -> None:
+def test_cache_dir_par_defaut_survit_au_redemarrage(monkeypatch, tmp_path: Path) -> None:
     """Le cache persistant ne doit pas vivre sous /tmp : tmpfs vidé au reboot."""
     monkeypatch.delenv("CACHE_DIR", raising=False)
-    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    # Ancien emplacement vide : aucun cache à reprendre, le défaut OS s'applique.
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "ancien"))
+    cache_os = Path.home() / "night-light-cache-os"
+    monkeypatch.setattr(config.platformdirs, "user_cache_dir", lambda _app: str(cache_os))
     cache_dir = Path(load_settings().cache_dir)
     assert cache_dir.is_absolute()
     assert not cache_dir.is_relative_to(Path("/tmp"))
-    assert cache_dir == (Path.home() / ".local" / "share" / "night-light" / "cache").resolve()
+    assert cache_dir == cache_os.resolve()
 
 
-def test_cache_dir_respecte_xdg_et_override(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("CACHE_DIR", raising=False)
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    assert (
-        Path(load_settings().cache_dir) == (tmp_path / "data" / "night-light" / "cache").resolve()
-    )
-
+def test_cache_dir_override_respecte(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("CACHE_DIR", str(tmp_path / "custom-cache"))
     assert Path(load_settings().cache_dir) == tmp_path / "custom-cache"
