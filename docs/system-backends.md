@@ -185,7 +185,33 @@ Lancer une musique dans Spotify, VLC puis un navigateur, et vérifier avec
 `/dashboard` que les niveaux bougent. Tester aussi un casque ou un périphérique
 virtuel : la capture suit la sortie par défaut du système.
 
-## Ajouter un backend (#131)
+## macOS : mode dégradé assumé
+
+macOS démarre, analyse les fichiers déposés et joue le show, mais sans suivi du
+lecteur ni capture audio système. La sélection renvoie explicitement :
+
+| domaine | fournisseur | nom exposé | disponible |
+| --- | --- | --- | --- |
+| médias | `media/manual.py` | `macos` | `false` |
+| capture | `capture/none.py` | `macos` | `false` |
+
+`/api/health` expose la raison lisible dans `backends.media.detail` et
+`backends.capture.detail`. Aucun module macOS fragile n'est chargé, donc aucun
+plantage si les API changent.
+
+Pistes ultérieures, volontairement écartées de la v1 :
+
+- **MediaRemote** : API privée, non documentée et susceptible de disparaître
+  d'une version de macOS à l'autre ; l'utiliser demanderait de la rétro-ingénierie
+  et empêcherait une distribution propre.
+- **ScreenCaptureKit** : capture audio système possible depuis macOS 13, mais il
+  faut une autorisation utilisateur, une signature de l'application et un
+  processus auxiliaire ; cela relève du lot packaging (#122).
+- **Périphérique audio virtuel** (BlackHole, Loopback) : solution de contournement
+  documentable, à condition que l'utilisateur l'installe lui-même. Rien n'est
+  automatisé pour l'instant.
+
+## Ajouter un backend
 
 1. Créer le module dans `server/system/media/` ou `server/system/capture/`.
 2. Y implémenter le protocole, et confiner les appels système au module.

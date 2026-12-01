@@ -120,6 +120,24 @@ lecteurs est suivi, ou pourquoi aucun ne l'est.
 Le détail du contrat et des diagnostics est dans
 [`docs/system-backends.md`](docs/system-backends.md).
 
+### macOS
+
+macOS fonctionne en mode dégradé explicite : dépôt de fichier, analyse et show
+sont disponibles, mais ni le lecteur ni l'audio système ne sont suivis. Le
+diagnostic ne prétend jamais le contraire :
+
+```bash
+uv run python -m server
+curl http://127.0.0.1:8787/api/health
+# backends.media  : { "name": "manual", "available": false, "detail": "macOS : …" }
+# backends.capture: { "name": "macos",  "available": false, "detail": "macOS : …" }
+```
+
+Les pistes MediaRemote (API privée) et ScreenCaptureKit (autorisation et
+signature) sont documentées dans
+[`docs/system-backends.md`](docs/system-backends.md#macos--mode-dégradé-assumé)
+et restent hors v1.
+
 ### Fichier de configuration
 
 Les réglages vivent dans `settings.json`, dans le dossier de configuration de l'OS.
