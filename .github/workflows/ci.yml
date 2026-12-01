@@ -11,8 +11,12 @@ concurrency:
 
 jobs:
   core:
-    name: lint, types, tests front & serveur, build
-    runs-on: ubuntu-latest
+    name: core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -40,7 +44,16 @@ jobs:
         run: uv sync
 
       - name: Outils système (ffmpeg)
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Outils système (ffmpeg)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Outils système (ffmpeg)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: Lint (oxlint + ruff)
         run: bun run lint
@@ -52,10 +65,10 @@ jobs:
         run: bunx playwright install --with-deps chromium
 
       - name: Tests front
-        run: bun test tests/
+        run: bun test tests
 
       - name: Tests serveur
-        run: uv run pytest tests/ -q
+        run: uv run pytest tests -q
 
       - name: Build de production
         run: bun run build
