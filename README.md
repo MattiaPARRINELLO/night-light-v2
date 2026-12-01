@@ -31,7 +31,7 @@ L'image est une **fonction du temps musical**, pas une réaction au volume :
 ```
 musique qui joue sur le PC
    │
-   ├─ audio système (PipeWire/PulseAudio) ──► ambiance live immédiate (Canvas)
+   ├─ audio système (PipeWire/PulseAudio, WASAPI loopback) ──► ambiance live immédiate (Canvas)
    │
    └─ MPRIS (Linux) / SMTC (Windows) : titre, artiste, position
          │
@@ -114,7 +114,7 @@ lecteurs est suivi, ou pourquoi aucun ne l'est.
 | plateforme | médias | capture audio |
 | --- | --- | --- |
 | Linux | MPRIS via `playerctl` | PulseAudio/PipeWire via `parec` |
-| Windows | SMTC via PowerShell WinRT | non livrée (voir #130) |
+| Windows | SMTC via PowerShell WinRT | WASAPI loopback via `soundcard` |
 | macOS | mode manuel explicite (voir #131) | aucune (voir #131) |
 
 Le détail du contrat et des diagnostics est dans

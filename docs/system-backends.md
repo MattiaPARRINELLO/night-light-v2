@@ -80,12 +80,14 @@ dépendre de la machine.
 | médias | Linux | `server/system/media/mpris.py` | `mpris` | `playerctl` |
 | médias | Windows | `server/system/media/smtc.py` | `smtc` | PowerShell 5.1, WinRT |
 | capture | Linux | `server/system/capture/pulse.py` | `pulse` | `parec`, `pactl` |
+| capture | Windows | `server/system/capture/wasapi.py` | `wasapi` | `soundcard`, WASAPI |
 | médias | partout | `server/system/media/manual.py` | `manual` ou `system` | aucune |
 | capture | partout | `server/system/capture/none.py` | `none` ou `system` | aucune |
 
-Seuls `media/mpris.py`, `media/smtc.py` et `capture/pulse.py` exécutent des
-commandes système (`playerctl`, `parec`, `pactl`, PowerShell). Aucun autre module
-du serveur ne les référence.
+Seuls `media/mpris.py`, `media/smtc.py`, `capture/pulse.py` et
+`capture/wasapi.py` exécutent des commandes ou des bibliothèques système
+(`playerctl`, `parec`, `pactl`, PowerShell, `soundcard`). Aucun autre module du
+serveur ne les référence.
 
 ## Windows : SMTC
 
@@ -146,7 +148,44 @@ Les checks `media-backend` et `capture-backend` reprennent ce détail. Ils
 restent `ok: true` : l'absence d'un backend dégrade le confort, pas le mode
 fichier local.
 
-## Ajouter un backend (#130, #131)
+## Windows : capture WASAPI loopback
+
+`server/system/capture/wasapi.py` capture le périphérique de sortie par défaut
+avec `soundcard`, en WASAPI loopback : aucune activation manuelle de « Stereo
+Mix » n'est nécessaire. La dépendance est conditionnelle à Windows dans
+`pyproject.toml`, donc Linux et macOS ne l'installent pas.
+
+Le calcul du niveau, les bandes et le lissage vivent dans
+`server/system/capture/levels.py`, partagés avec Pulse : mêmes coefficients,
+même RMS, même transitoire. Seul l'approvisionnement en échantillons change
+(blocs `soundcard` en flottants au lieu de PCM 16 bits de `parec`).
+
+Erreurs couvertes, remontées dans `backends.capture.detail` et `error` de
+`/api/health` :
+
+| cas | message |
+| --- | --- |
+| aucun périphérique de sortie | `Aucun périphérique de sortie utilisable` |
+| périphérique occupé | `Périphérique de sortie déjà occupé` |
+| permission refusée | `Accès refusé au périphérique de sortie` |
+| module absent | `Module soundcard indisponible` |
+
+Une capture qui échoue ne bloque rien : le mode fichier local et le show
+continuent, et le front retombe sur son niveau neutre.
+
+### Vérifier sous Windows
+
+```powershell
+uv run python -m server
+curl http://127.0.0.1:8787/api/health
+```
+
+Le champ `backends.capture.name` doit valoir `wasapi` et `available` être `true`.
+Lancer une musique dans Spotify, VLC puis un navigateur, et vérifier avec
+`/dashboard` que les niveaux bougent. Tester aussi un casque ou un périphérique
+virtuel : la capture suit la sortie par défaut du système.
+
+## Ajouter un backend (#131)
 
 1. Créer le module dans `server/system/media/` ou `server/system/capture/`.
 2. Y implémenter le protocole, et confiner les appels système au module.
