@@ -78,12 +78,58 @@ dépendre de la machine.
 | Domaine | Plateforme | Module | Nom | Dépendances |
 | --- | --- | --- | --- | --- |
 | médias | Linux | `server/system/media/mpris.py` | `mpris` | `playerctl` |
+| médias | Windows | `server/system/media/smtc.py` | `smtc` | PowerShell 5.1, WinRT |
 | capture | Linux | `server/system/capture/pulse.py` | `pulse` | `parec`, `pactl` |
 | médias | partout | `server/system/media/manual.py` | `manual` ou `system` | aucune |
 | capture | partout | `server/system/capture/none.py` | `none` ou `system` | aucune |
 
-Seuls `media/mpris.py` et `capture/pulse.py` exécutent `playerctl`, `parec` ou
-`pactl`. Aucun autre module du serveur ne référence ces commandes.
+Seuls `media/mpris.py`, `media/smtc.py` et `capture/pulse.py` exécutent des
+commandes système (`playerctl`, `parec`, `pactl`, PowerShell). Aucun autre module
+du serveur ne les référence.
+
+## Windows : SMTC
+
+`server/system/media/smtc.py` interroge
+`Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager` par
+PowerShell WinRT. Un seul processus PowerShell vit le temps du suivi et publie
+une ligne JSON par seconde : le coût de démarrage de PowerShell n'est pas payé à
+chaque sondage.
+
+Choix du lecteur :
+
+- le lecteur courant de Windows (`GetCurrentSession()`) est prioritaire tant
+  qu'il joue ;
+- sinon, la lecture active gagne, puis la présence de métadonnées ;
+- deux lecteurs qui jouent en même temps donnent `ambiguous: true` ;
+- à égalité, le lecteur déjà suivi reste affiché, pour éviter les oscillations.
+
+La position vient de `GetTimelineProperties()`. Les limites connues :
+
+- certaines applications ne publient pas SMTC (lecteurs anciens, jeux qui
+  utilisent un moteur audio direct) : sans session, l'état est `available: true`
+  mais vide, ou le mode manuel s'applique ;
+- la position peut rester à zéro pour un lecteur qui ne renseigne pas la
+  timeline : le repli énergie du front prend alors le relais ;
+- PowerShell 5.1 (Windows 10 et 11) est requis ; PowerShell 7 fonctionne aussi ;
+- une session qui disparaît en cours de route est simplement retirée du flux,
+  jamais une exception.
+
+Diagnostic : `GET /api/health` renvoie `backends.media` avec `name: "smtc"`, la
+disponibilité et la raison lisible. `NIGHTLIGHT_SMTC` remplace la commande de
+lecture pour les tests (liste d'arguments JSON), comme `NIGHTLIGHT_PLAYERCTL`.
+
+### Vérifier sous Windows
+
+```powershell
+uv run python -m server
+curl http://127.0.0.1:8787/api/health
+curl http://127.0.0.1:8787/api/now-playing
+```
+
+Lancer Spotify, VLC ou un navigateur, vérifier que le titre et l'artiste
+changent, puis tester deux lecteurs en lecture simultanée pour voir
+`ambiguous: true`.
+
 
 ## Diagnostic
 
@@ -100,13 +146,15 @@ Les checks `media-backend` et `capture-backend` reprennent ce détail. Ils
 restent `ok: true` : l'absence d'un backend dégrade le confort, pas le mode
 fichier local.
 
-## Ajouter un backend (#129, #130, #131)
+## Ajouter un backend (#130, #131)
 
 1. Créer le module dans `server/system/media/` ou `server/system/capture/`.
 2. Y implémenter le protocole, et confiner les appels système au module.
 3. L'ajouter à `_platform_media_candidates` ou `_platform_capture_candidates`
    dans `server/system/__init__.py`, selon `platform.system()`.
 4. Ajouter des tests avec un faux backend : disponible, indisponible, panne.
+   Une commande injectée par variable d'environnement rend les tests portables ;
+   un test marqué `windows` ou `macos` couvre le backend réel.
 5. Vérifier `bun run check` sous Linux et la CI Windows et macOS.
 
 Les modules historiques `server/mpris.py`, `server/playback_position.py` et
