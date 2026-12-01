@@ -1,7 +1,21 @@
 import subprocess
+import sys
 from unittest.mock import patch
 
+import pytest
+
 from server.audio_capture import SystemAudioCapture
+
+# La capture système de Night Light repose sur PipeWire/PulseAudio (parec,
+# pactl) : ces tests décrivent un backend qui n'existe pas sous Windows ni
+# macOS. Ils restent marqués et explicitement ignorés ailleurs, plutôt que de
+# faire croire à une couverture cross-platform.
+pytestmark = [
+    pytest.mark.linux,
+    pytest.mark.skipif(
+        sys.platform != "linux", reason="capture système PipeWire/PulseAudio, Linux uniquement"
+    ),
+]
 
 
 def test_level_is_inactive_without_clients() -> None:
