@@ -61,17 +61,19 @@ Quatre décisions qui expliquent le reste :
 
 ## Démarrer
 
-Trois étapes pour utiliser Night Light, sans laisser de terminal ouvert :
+Quatre commandes pour utiliser Night Light, sans laisser de terminal ouvert :
 
 ```bash
 bun install       # 1. dépendances de l'interface
-bun run build     # 2. compile l'interface dans dist/
-python -m server  # 3. sert l'interface et l'API, puis ouvre le navigateur
+uv sync           # 2. environnement Python (.venv)
+bun run build     # 3. compile l'interface dans dist/
+uv run python -m server  # 4. sert l'interface et l'API, puis ouvre le navigateur
 ```
 
-`python -m server` sert `dist/` et l'API sur **un seul port**, écoute sur `127.0.0.1`
-uniquement, et ouvre `http://127.0.0.1:8787/` dans le navigateur par défaut. Si Python
-n'est pas dans le `PATH`, utilise `uv run python -m server`.
+`uv run python -m server` sert `dist/` et l'API sur **un seul port**, écoute sur `127.0.0.1`
+uniquement, et ouvre `http://127.0.0.1:8787/` dans le navigateur par défaut. Il utilise
+le venv créé par `uv sync`, donc aucun paquet Python n'a besoin d'être installé dans le
+Python système.
 
 Options utiles :
 
@@ -128,7 +130,7 @@ dossiers et le nombre de workers ne changent qu'au redémarrage, indiqué par
 
 ```bash
 bun install            # dépendances de l'interface (Vite)
-uv sync                # environnement Python et ffmpeg côté serveur
+uv sync                # environnement Python (.venv via uv)
 bun run dev            # API + interface de développement
 ```
 
