@@ -28,7 +28,7 @@ def test_level_is_inactive_without_clients() -> None:
 
 def test_acquire_unavailable_sets_error() -> None:
     capture = SystemAudioCapture()
-    with patch("server.audio_capture.shutil.which", return_value=None):
+    with patch("server.system.capture.pulse.shutil.which", return_value=None):
         capture.acquire()
         level = capture.level()
         assert level.available is False
@@ -40,8 +40,8 @@ def test_acquire_unavailable_sets_error() -> None:
 def test_refcount_releases_process() -> None:
     capture = SystemAudioCapture()
     with (
-        patch("server.audio_capture.shutil.which", return_value="/usr/bin/fake"),
-        patch("server.audio_capture.subprocess.Popen") as popen,
+        patch("server.system.capture.pulse.shutil.which", return_value="/usr/bin/fake"),
+        patch("server.system.capture.pulse.subprocess.Popen") as popen,
         patch.object(capture, "_default_monitor", return_value="sink.monitor"),
     ):
         popen.return_value.stdout = None
@@ -67,7 +67,7 @@ def test_default_monitor_prefers_running_sink() -> None:
             stderr="",
         )
 
-    with patch("server.audio_capture.subprocess.run", side_effect=fake_run):
+    with patch("server.system.capture.pulse.subprocess.run", side_effect=fake_run):
         assert capture._default_monitor() == "alsa_output.pci.monitor.monitor"
 
 
