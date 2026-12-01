@@ -14,31 +14,27 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { spawnApi } from "./api_process.mjs";
+import { spawnApi, stopApi } from "./api_process.mjs";
+import { fakePlayerEnv } from "./fake_player.mjs";
 
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const API_PORT = 8797;
 const API = `http://127.0.0.1:${API_PORT}`;
 const TITLE = "Neon Skyline";
-const FAKE_SOURCE = join(root, "tests", "support", "fake_playerctl.py");
 
 const { loadChromium } = await import("./playwright.mjs");
 const chromium = await loadChromium();
 
 const failures = [];
 
-function buildFakePlayer(binDir, statePath) {
-  mkdirSync(binDir, { recursive: true });
-  const wrapper = join(binDir, "playerctl");
-  writeFileSync(wrapper, `#!/bin/sh\nexec python3 ${FAKE_SOURCE} "$@"\n`, { mode: 0o755 });
-  chmodSync(wrapper, 0o755);
+function buildFakePlayer(_binDir, statePath) {
   return {
-    path: `${binDir}:${process.env.PATH ?? ""}`,
+    env: fakePlayerEnv(root, statePath),
     state: (state) => {
       writeFileSync(statePath, JSON.stringify({ ...state, updated_at: Date.now() / 1000 }));
     },
@@ -90,8 +86,7 @@ fake.state({ status: "Playing", title: TITLE, artist: "", album: "", length_us: 
 
 const api = spawnApi(root, API_PORT, {
   SESSION_DIR: join(workspace, "night-light-sessions"),
-  PATH: fake.path,
-  FAKE_PLAYER_STATE: join(workspace, "player-state.json"),
+  ...fake.env,
 });
 
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -343,11 +338,7 @@ try {
   failures.push(`exception : ${error && error.stack ? error.stack : String(error)}`);
 } finally {
   await browser.close().catch(() => {});
-  try {
-    process.kill(-api.pid);
-  } catch {
-    api.kill();
-  }
+  stopApi(api);
 }
 
 if (failures.length > 0) {

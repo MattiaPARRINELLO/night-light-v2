@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { spawnApi } from "./api_process.mjs";
+import { spawnApi, stopApi } from "./api_process.mjs";
 
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const API_PORT = 8849;
@@ -144,11 +144,7 @@ try {
 } catch (error) {
   failures.push(`exception : ${error && error.stack ? error.stack : String(error)}`);
 } finally {
-  try {
-    process.kill(-api.pid);
-  } catch {
-    api.kill();
-  }
+  stopApi(api);
 }
 
 if (failures.length > 0) {

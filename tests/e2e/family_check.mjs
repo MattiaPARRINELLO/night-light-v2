@@ -3,17 +3,17 @@
  * concentration dans un coin. On force le plan sur une seule scène.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { spawnApi } from "./api_process.mjs";
+import { spawnApi, stopApi } from "./api_process.mjs";
+import { fakePlayerEnv } from "./fake_player.mjs";
 
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const API_PORT = 8842;
 const API = `http://127.0.0.1:${API_PORT}`;
-const FAKE_SOURCE = join(root, "tests", "support", "fake_playerctl.py");
 const { loadChromium } = await import("./playwright.mjs");
 const chromium = await loadChromium();
 
@@ -27,18 +27,12 @@ const workspace = mkdtempSync(join(tmpdir(), "night-light-famille-"));
 const track = join(workspace, "Riche.wav");
 spawnSync("uv", ["run", "python", "tests/support/make_fixture.py", track, "rich"], { cwd: root, encoding: "utf8" });
 
-const binDir = join(workspace, "bin");
-mkdirSync(binDir, { recursive: true });
-const wrapper = join(binDir, "playerctl");
-writeFileSync(wrapper, `#!/bin/sh\nexec python3 ${FAKE_SOURCE} "$@"\n`, { mode: 0o755 });
-chmodSync(wrapper, 0o755);
 const statePath = join(workspace, "player-state.json");
 writeFileSync(statePath, JSON.stringify({ status: "Playing", title: "Riche", artist: "", album: "", length_us: 60_000_000, position: 34.0, updated_at: Date.now() / 1000 }));
 
 const api = spawnApi(root, API_PORT, {
   SESSION_DIR: join(workspace, "night-light-sessions"),
-  PATH: `${binDir}:${process.env.PATH}`,
-  FAKE_PLAYER_STATE: statePath,
+  ...fakePlayerEnv(root, statePath),
 });
 
 async function waitForApi(url, timeout = 60000) {
@@ -202,6 +196,5 @@ try {
   process.exitCode = 1;
 } finally {
   if (browser !== null) await browser.close().catch(() => {});
-  try { process.kill(-api.pid, "SIGKILL"); } catch { api.kill("SIGKILL"); }
-  spawnSync("pkill", ["-9", "-f", `--port ${API_PORT}`]);
+  stopApi(api);
 }
