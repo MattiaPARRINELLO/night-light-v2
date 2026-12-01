@@ -9,9 +9,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+import pytest
+
 from server import analysis
 
 
+@pytest.mark.linux
+@pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="_numba_compile_lock utilise fcntl.flock, absent sous Windows",
+)
 def test_le_verrou_serialise_les_compilations() -> None:
     """Deux compilations simultanées ne doivent jamais se chevaucher."""
     journal: list[tuple[str, str]] = []
