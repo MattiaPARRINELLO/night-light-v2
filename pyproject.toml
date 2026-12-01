@@ -12,6 +12,8 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
     "platformdirs>=4.0",
+    # Capture audio système Windows : WASAPI loopback, sans Stereo Mix.
+    "soundcard>=0.4.3; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
