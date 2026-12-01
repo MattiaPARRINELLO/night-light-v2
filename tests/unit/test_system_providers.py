@@ -122,10 +122,10 @@ def test_system_garde_le_backend_meme_indisponible() -> None:
 
 
 def test_system_sans_backend_de_plateforme_est_indisponible_sans_exception() -> None:
-    provider = get_media_provider(settings_for("system"), platform_name="Darwin")
+    provider = get_media_provider(settings_for("system"), platform_name="FreeBSD")
     assert provider.name == "system"
     assert provider.available() is False
-    assert "Darwin" in provider.detail()
+    assert "FreeBSD" in provider.detail()
     assert provider.now_playing().available is False
     assert provider.playback_state().available is False
 
@@ -182,6 +182,36 @@ def test_capture_system_sans_backend_est_indisponible_sans_exception() -> None:
     provider.acquire()
     provider.release()
     assert provider.level().available is False
+
+
+def test_macos_demarre_en_mode_degrade_explicite() -> None:
+    media = get_media_provider(settings_for("auto"), platform_name="Darwin")
+    assert isinstance(media, ManualMediaProvider)
+    assert media.available() is False
+    assert "macOS" in media.detail()
+    assert "MediaRemote" in media.detail()
+    assert media.playback_state(title="x").available is False
+
+    capture = get_capture_provider(settings_for("auto"), platform_name="Darwin")
+    assert isinstance(capture, NoneCaptureProvider)
+    assert capture.available() is False
+    assert "macOS" in capture.detail()
+    assert "ScreenCaptureKit" in capture.detail()
+    capture.acquire()
+    capture.release()
+    level = capture.level()
+    assert level.active is False
+    assert level.available is False
+
+
+def test_macos_en_mode_system_explique_aussi_l_indisponibilite() -> None:
+    media = get_media_provider(settings_for("system"), platform_name="Darwin")
+    assert media.name == "macos"
+    assert media.available() is False
+    assert "macOS" in media.detail()
+    capture = get_capture_provider(settings_for("system"), platform_name="Darwin")
+    assert capture.name == "macos"
+    assert capture.available() is False
 
 
 def test_capture_manual_desactive_sans_erreur() -> None:
