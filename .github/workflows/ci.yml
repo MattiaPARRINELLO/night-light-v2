@@ -48,7 +48,9 @@ jobs:
 
       - name: Outils système (ffmpeg)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        # L'image ubuntu-24.04 livre déjà ffmpeg : installer seulement s'il
+        # manque évite un apt-get qui a bloqué plusieurs runs sur le miroir.
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
 
       - name: Outils système (ffmpeg)
         if: runner.os == 'macOS'

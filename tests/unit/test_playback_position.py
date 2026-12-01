@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-import server.playback_position as pp
+import server.system.media.mpris as pp
 from server.playback_position import (
     get_playback_state,
     match_playback,
@@ -43,7 +43,7 @@ def test_choose_prefers_playing_player() -> None:
         patch.object(pp, "_list_players", return_value=["dead", "live"]),
         patch.object(
             pp,
-            "_metadata_for",
+            "_playback_metadata_for",
             side_effect=lambda p: {
                 "dead": {
                     "status": "paused",

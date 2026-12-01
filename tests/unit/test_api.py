@@ -82,6 +82,15 @@ def test_health_forme_stable(client: TestClient) -> None:
         assert set(check) <= {"id", "ok", "detail", "remediation"}
 
 
+def test_health_expose_les_fournisseurs(client: TestClient) -> None:
+    body = client.get("/api/health").json()
+    assert set(body["backends"]) == {"media", "capture"}
+    for backend in body["backends"].values():
+        assert isinstance(backend["name"], str) and backend["name"]
+        assert isinstance(backend["available"], bool)
+        assert isinstance(backend["detail"], str) and backend["detail"]
+
+
 def test_health_n_expose_pas_le_home(client: TestClient) -> None:
     body = client.get("/api/health").json()
     home = str(Path.home())

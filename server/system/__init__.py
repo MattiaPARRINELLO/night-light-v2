@@ -1,0 +1,132 @@
+"""Sélection des fournisseurs système (médias et capture audio).
+
+Un seul point de décision : `AUDIO_BACKEND` / `settings.audio_backend` vaut
+`auto`, `system` ou `manual`. Les modules de plateforme ne sont importés ici et
+dans les fournisseurs : le reste du serveur ne connaît que le contrat.
+"""
+
+from __future__ import annotations
+
+import platform
+from collections.abc import Sequence
+from typing import Any
+
+from .capture.base import AudioLevel, CaptureProvider
+from .capture.none import NoneCaptureProvider
+from .capture.pulse import PulseCaptureProvider
+from .media.base import (
+    MediaProvider,
+    NowPlaying,
+    PlaybackState,
+    match_playback,
+    normalize_text,
+    text_similarity,
+)
+from .media.manual import ManualMediaProvider
+from .media.mpris import MprisMediaProvider
+
+__all__ = [
+    "AudioLevel",
+    "CaptureProvider",
+    "MediaProvider",
+    "NowPlaying",
+    "PlaybackState",
+    "get_capture_provider",
+    "get_media_provider",
+    "match_playback",
+    "normalize_text",
+    "text_similarity",
+]
+
+MODES = ("auto", "system", "manual")
+
+
+def _mode_from(settings: Any) -> str:
+    raw = getattr(settings, "audio_backend", "auto") if settings is not None else "auto"
+    mode = str(raw or "auto").strip().lower()
+    return mode if mode in MODES else "auto"
+
+
+def _platform_media_candidates(system_name: str) -> list[MediaProvider]:
+    # Point d'extension : #129 (Windows SMTC) et #131 (macOS MediaRemote)
+    # ajoutent leur fournisseur ici, sans toucher au reste du serveur.
+    if system_name == "Linux":
+        return [MprisMediaProvider()]
+    return []
+
+
+def _platform_capture_candidates(system_name: str) -> list[CaptureProvider]:
+    # Point d'extension : #130 (WASAPI loopback) et #131 (ScreenCaptureKit).
+    if system_name == "Linux":
+        return [PulseCaptureProvider()]
+    return []
+
+
+def get_media_provider(
+    settings: Any = None,
+    *,
+    platform_name: str | None = None,
+    candidates: Sequence[MediaProvider] | None = None,
+) -> MediaProvider:
+    """Fournisseur média effectif pour le mode demandé.
+
+    - `auto` : premier backend système disponible, sinon mode manuel ;
+    - `system` : backend système uniquement, même indisponible (jamais d'exception) ;
+    - `manual` : aucun backend système, état explicite `available: false`.
+
+    `platform_name` et `candidates` existent pour les tests : ils rendent la
+    sélection indépendante de la machine qui exécute la suite.
+    """
+    system_name = platform_name or platform.system()
+    mode = _mode_from(settings)
+    if mode == "manual":
+        return ManualMediaProvider()
+    providers = (
+        list(candidates) if candidates is not None else _platform_media_candidates(system_name)
+    )
+    if mode == "system":
+        if providers:
+            return providers[0]
+        return ManualMediaProvider(
+            name="system",
+            reason=f"Aucun backend média système sous {system_name}.",
+        )
+    for provider in providers:
+        if provider.available():
+            return provider
+    if providers:
+        reason = f"{providers[0].detail()}, mode manuel."
+    else:
+        reason = f"Aucun backend média disponible sous {system_name}, mode manuel."
+    return ManualMediaProvider(reason=reason)
+
+
+def get_capture_provider(
+    settings: Any = None,
+    *,
+    platform_name: str | None = None,
+    candidates: Sequence[CaptureProvider] | None = None,
+) -> CaptureProvider:
+    """Fournisseur de capture audio effectif pour le mode demandé."""
+    system_name = platform_name or platform.system()
+    mode = _mode_from(settings)
+    if mode == "manual":
+        return NoneCaptureProvider()
+    providers = (
+        list(candidates) if candidates is not None else _platform_capture_candidates(system_name)
+    )
+    if mode == "system":
+        if providers:
+            return providers[0]
+        return NoneCaptureProvider(
+            name="system",
+            reason=f"Aucun backend de capture audio système sous {system_name}.",
+        )
+    for provider in providers:
+        if provider.available():
+            return provider
+    if providers:
+        reason = f"{providers[0].detail()}, capture désactivée."
+    else:
+        reason = f"Aucun backend de capture audio sous {system_name}, capture désactivée."
+    return NoneCaptureProvider(reason=reason)
