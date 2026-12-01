@@ -40,6 +40,10 @@ ignore = ["B008"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "integration: démarrage réel du serveur, plus lent que les tests unitaires",
+    "linux: dépend d'un mécanisme propre à Linux",
+]
 
 [tool.uv]
 package = false

@@ -165,6 +165,14 @@ def is_loopback_host(host: str) -> bool:
     return host.strip().lower() in {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
+def frontend_dist_dir() -> Path:
+    """Build statique servi par l'API ; `NIGHTLIGHT_DIST` le remplace pour les tests."""
+    override = (os.environ.get("NIGHTLIGHT_DIST") or "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    return (Path(__file__).resolve().parent.parent / "dist").resolve()
+
+
 def settings_path(config_dir: Path, override: str | None = None) -> Path:
     """Chemin du fichier de réglages : `--config`, CONFIG_FILE, puis le défaut OS."""
     explicit = (override or os.environ.get("CONFIG_FILE") or "").strip()

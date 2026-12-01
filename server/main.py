@@ -47,6 +47,7 @@ from .audio_capture import get_audio_capture
 from .config import (
     Settings,
     apply_settings,
+    frontend_dist_dir,
     is_loopback_host,
     load_settings,
     settings_view,
@@ -1374,7 +1375,7 @@ async def audio_levels(request: Request) -> StreamingResponse:
 
 def mount_frontend() -> None:
     """Sert le build statique si l'API est utilisée sans proxy (mode léger)."""
-    dist = Path(__file__).resolve().parent.parent / "dist"
+    dist = frontend_dist_dir()
     if not dist.is_dir():
         return
 
