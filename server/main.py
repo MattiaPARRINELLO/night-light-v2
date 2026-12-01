@@ -943,13 +943,13 @@ async def health() -> dict[str, Any]:
         _health_check(
             "ffmpeg",
             ffmpeg is not None,
-            ffmpeg or "introuvable",
+            _display_path(Path(ffmpeg)) if ffmpeg is not None else "introuvable",
             "Installe ffmpeg et relance Night Light.",
         ),
         _health_check(
             "ffprobe",
             ffprobe is not None,
-            ffprobe or "introuvable",
+            _display_path(Path(ffprobe)) if ffprobe is not None else "introuvable",
             "Installe ffprobe (paquet ffmpeg) et relance Night Light.",
         ),
         _health_check(
