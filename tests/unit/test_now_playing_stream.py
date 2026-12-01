@@ -8,7 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from server import main, mpris
+from server import main
+from server.system.media import mpris
 
 
 class _FakeRequest:
