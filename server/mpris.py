@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import re
@@ -62,10 +63,22 @@ _LISTENERS_LOCK = threading.Lock()
 
 
 def playerctl_command() -> list[str]:
-    """Commande playerctl effective, remplaçable pour les tests."""
+    """Commande playerctl effective, remplaçable pour les tests.
+
+    `NIGHTLIGHT_PLAYERCTL` accepte une liste JSON, seule forme qui préserve
+    les chemins Windows contenant des espaces et des antislashs. Une chaîne
+    simple reste acceptée pour compatibilité.
+    """
     raw = (os.environ.get(PLAYERCTL_ENV) or "").strip()
     if raw == "":
         return [PLAYERCTL]
+    if raw.startswith("["):
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, list) and all(isinstance(part, str) for part in payload):
+            return payload
     return shlex.split(raw, posix=os.name != "nt")
 
 

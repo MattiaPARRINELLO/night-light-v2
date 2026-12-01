@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import sys
 import time
 from pathlib import Path
@@ -27,16 +26,10 @@ DEFAULT_STATE = {
 }
 
 
-def _quote(part: str) -> str:
-    if os.name == "nt":
-        return f'"{part}"'
-    return shlex.quote(part)
-
-
 def playerctl_command() -> str:
-    """Ligne de commande complète du faux lecteur, portable."""
+    """Commande complète du faux lecteur, en liste JSON portable."""
     source = Path(__file__).with_name("fake_playerctl.py")
-    return f"{_quote(sys.executable)} {_quote(str(source))}"
+    return json.dumps([sys.executable, str(source)])
 
 
 class FakePlayer:
