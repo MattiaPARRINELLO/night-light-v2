@@ -33,7 +33,7 @@ musique qui joue sur le PC
    │
    ├─ audio système (PipeWire/PulseAudio) ──► ambiance live immédiate (Canvas)
    │
-   └─ MPRIS / playerctl : titre, artiste, position
+   └─ MPRIS (Linux) / SMTC (Windows) : titre, artiste, position
          │
          ▼
       résolution du morceau (Deezer, streamrip, 128 kbps)
@@ -103,6 +103,22 @@ uv run python -m server
 `uv sync` crée `.venv\Scripts\python.exe`. Pour l'utiliser directement :
 `.venv\Scripts\Activate.ps1`, puis `python -m server`. Si le navigateur ne s'ouvre pas
 automatiquement, va sur l'adresse affichée dans la console.
+
+Sous Windows, le lecteur est suivi par SMTC (`GlobalSystemMediaTransportControlsSessionManager`),
+lu par PowerShell : Spotify, VLC et les navigateurs compatibles sont reconnus sans
+installation supplémentaire. `bun run check` et `GET /api/health` disent lequel des
+lecteurs est suivi, ou pourquoi aucun ne l'est.
+
+### Suivi du lecteur par plateforme
+
+| plateforme | médias | capture audio |
+| --- | --- | --- |
+| Linux | MPRIS via `playerctl` | PulseAudio/PipeWire via `parec` |
+| Windows | SMTC via PowerShell WinRT | non livrée (voir #130) |
+| macOS | mode manuel explicite (voir #131) | aucune (voir #131) |
+
+Le détail du contrat et des diagnostics est dans
+[`docs/system-backends.md`](docs/system-backends.md).
 
 ### Fichier de configuration
 
@@ -763,6 +779,7 @@ en créer un.
 | `NIGHTLIGHT_LAN` | *(vide)* | `1` publie l'interface sur le réseau local (mode `dev:lan`, téléphone) |
 | `NIGHTLIGHT_NO_PORTLESS` | *(vide)* | `1` force Vite direct, sans Portless |
 | `NIGHTLIGHT_PLAYERCTL` | `playerctl` | commande de lecture remplacée (utilisée par les tests) |
+| `NIGHTLIGHT_SMTC` | *(vide)* | flux JSON SMTC remplacé, liste d'arguments JSON (utilisé par les tests) |
 | `ALLOW_NETWORK` | *(vide)* | lève le refus de démarrer sur une adresse non locale (voir Sécurité) |
 
 ## Le tableau de bord (`/dashboard`)

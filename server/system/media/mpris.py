@@ -17,7 +17,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .base import NowPlaying, PlaybackState, text_similarity
+from .base import NowPlaying, PlaybackState, same_now_playing, text_similarity
+from .hub import NowPlayingHub
 
 PLAYERCTL = "playerctl"
 # Commande de remplacement pour les tests : un faux lecteur injecté par
@@ -34,15 +35,11 @@ FOLLOW_FORMAT = (
 # téléchargeables, on les ignore.
 _DEEZER_TRACK_URL = re.compile(r"deezer\.com/track/([^/?#\s]+)")
 
-_STATE = NowPlaying(available=False, error="non démarré")
+_HUB = NowPlayingHub()
 _LOCK = threading.Lock()
 _THREAD: threading.Thread | None = None
 _STOP = threading.Event()
 _FOLLOW_PROC: subprocess.Popen[str] | None = None
-_SUBSCRIBERS: set[queue.Queue[dict[str, Any]]] = set()
-_SUBSCRIBERS_LOCK = threading.Lock()
-_LISTENERS: list[Callable[[NowPlaying], None]] = []
-_LISTENERS_LOCK = threading.Lock()
 
 
 def playerctl_command() -> list[str]:
@@ -137,16 +134,7 @@ def _same_state(left: NowPlaying, right: NowPlaying) -> bool:
     La position et l'horodatage sont exclus : ils changent à chaque lecture et
     ne justifient pas de republier un morceau identique sur le flux SSE.
     """
-    return (
-        left.player == right.player
-        and left.status == right.status
-        and left.title == right.title
-        and left.artist == right.artist
-        and left.album == right.album
-        and left.duration_sec == right.duration_sec
-        and left.ambiguous == right.ambiguous
-        and left.deezer_id == right.deezer_id
-    )
+    return same_now_playing(left, right)
 
 
 def _metadata_for(player: str) -> dict[str, Any]:
@@ -211,52 +199,24 @@ def _choose_player(players: list[str], previous: NowPlaying) -> tuple[str, bool]
 
 def _publish(state: NowPlaying) -> None:
     """Met à jour l'état partagé, notifie les abonnés SSE et les écouteurs."""
-    global _STATE
-    with _LOCK:
-        _STATE = state
-    with _SUBSCRIBERS_LOCK:
-        subscribers = list(_SUBSCRIBERS)
-    if subscribers:
-        payload = state.to_dict()
-        for subscriber in subscribers:
-            try:
-                if subscriber.full():
-                    subscriber.get_nowait()
-                subscriber.put_nowait(payload)
-            except (queue.Full, queue.Empty):
-                continue
-    with _LISTENERS_LOCK:
-        listeners = list(_LISTENERS)
-    for listener in listeners:
-        try:
-            listener(state)
-        except Exception:  # noqa: BLE001 - un abonné ne doit pas casser le moniteur
-            continue
+    _HUB.publish(state)
 
 
 def subscribe_now_playing() -> queue.Queue[dict[str, Any]]:
     """File d'attente recevant chaque changement de morceau (SSE)."""
-    subscriber: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=32)
-    with _SUBSCRIBERS_LOCK:
-        _SUBSCRIBERS.add(subscriber)
-    return subscriber
+    return _HUB.subscribe()
 
 
 def unsubscribe_now_playing(subscriber: queue.Queue[dict[str, Any]]) -> None:
-    with _SUBSCRIBERS_LOCK:
-        _SUBSCRIBERS.discard(subscriber)
+    _HUB.unsubscribe(subscriber)
 
 
 def add_now_playing_listener(listener: Callable[[NowPlaying], None]) -> None:
-    with _LISTENERS_LOCK:
-        if listener not in _LISTENERS:
-            _LISTENERS.append(listener)
+    _HUB.add_listener(listener)
 
 
 def remove_now_playing_listener(listener: Callable[[NowPlaying], None]) -> None:
-    with _LISTENERS_LOCK:
-        if listener in _LISTENERS:
-            _LISTENERS.remove(listener)
+    _HUB.remove_listener(listener)
 
 
 def _snapshot(previous: NowPlaying) -> NowPlaying:
@@ -407,8 +367,7 @@ def stop_mpris_monitor() -> None:
 
 
 def get_now_playing() -> NowPlaying:
-    with _LOCK:
-        return NowPlaying(**_STATE.__dict__)
+    return _HUB.snapshot()
 
 
 # --- Position de lecture ---------------------------------------------------

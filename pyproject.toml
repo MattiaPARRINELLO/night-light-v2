@@ -43,6 +43,8 @@ pythonpath = ["."]
 markers = [
     "integration: démarrage réel du serveur, plus lent que les tests unitaires",
     "linux: dépend d'un mécanisme propre à Linux",
+    "windows: dépend d'un mécanisme propre à Windows",
+    "macos: dépend d'un mécanisme propre à macOS",
 ]
 
 [tool.uv]

@@ -106,10 +106,10 @@ def test_auto_replie_sur_manuel_quand_aucun_backend_ne_repond() -> None:
 
 
 def test_auto_sans_backend_de_plateforme_reste_manuel() -> None:
-    provider = get_media_provider(settings_for("auto"), platform_name="Windows")
+    provider = get_media_provider(settings_for("auto"), platform_name="FreeBSD")
     assert isinstance(provider, ManualMediaProvider)
     assert provider.available() is False
-    assert "Windows" in provider.detail()
+    assert "FreeBSD" in provider.detail()
 
 
 def test_system_garde_le_backend_meme_indisponible() -> None:

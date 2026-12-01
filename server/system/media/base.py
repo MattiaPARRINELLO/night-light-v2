@@ -91,6 +91,24 @@ class MediaProvider(Protocol):
     def remove_listener(self, listener: Callable[[NowPlaying], None]) -> None: ...
 
 
+def same_now_playing(left: NowPlaying, right: NowPlaying) -> bool:
+    """Deux états décrivent-ils le même morceau ?
+
+    La position et l'horodatage sont exclus : ils changent à chaque lecture et
+    ne justifient pas de republier un morceau identique sur le flux SSE.
+    """
+    return (
+        left.player == right.player
+        and left.status == right.status
+        and left.title == right.title
+        and left.artist == right.artist
+        and left.album == right.album
+        and left.duration_sec == right.duration_sec
+        and left.ambiguous == right.ambiguous
+        and left.deezer_id == right.deezer_id
+    )
+
+
 def normalize_text(value: str | None) -> str:
     if not value:
         return ""

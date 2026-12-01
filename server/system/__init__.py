@@ -24,6 +24,7 @@ from .media.base import (
 )
 from .media.manual import ManualMediaProvider
 from .media.mpris import MprisMediaProvider
+from .media.smtc import SmtcMediaProvider
 
 __all__ = [
     "AudioLevel",
@@ -48,10 +49,12 @@ def _mode_from(settings: Any) -> str:
 
 
 def _platform_media_candidates(system_name: str) -> list[MediaProvider]:
-    # Point d'extension : #129 (Windows SMTC) et #131 (macOS MediaRemote)
-    # ajoutent leur fournisseur ici, sans toucher au reste du serveur.
+    # Point d'extension : chaque plateforme ajoute son fournisseur ici, sans
+    # toucher au reste du serveur.
     if system_name == "Linux":
         return [MprisMediaProvider()]
+    if system_name == "Windows":
+        return [SmtcMediaProvider()]
     return []
 
 
