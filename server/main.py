@@ -334,8 +334,10 @@ class AppState:
             payload["analysisMs"] = round((now - started_at) * 1000)
             payload["analyzedMs"] = round(now * 1000 - detected)
             payload["totalMs"] = payload["analyzedMs"]
-            with suppress(OSError):
-                payload["loadavg"] = [round(value, 2) for value in os.getloadavg()]
+            loadavg = getattr(os, "getloadavg", None)
+            if loadavg is not None:
+                with suppress(OSError):
+                    payload["loadavg"] = [round(value, 2) for value in loadavg()]
             payload["activeJobs"] = self.store.count_active()
             if extra:
                 payload.update(extra)
