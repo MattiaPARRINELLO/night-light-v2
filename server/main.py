@@ -911,6 +911,11 @@ async def health() -> dict[str, Any]:
     media_detail = state.media.detail()
     capture_available = state.capture.available()
     capture_detail = state.capture.detail()
+    # Une capture qui a démarré puis échoué (périphérique occupé, débranché,
+    # permission refusée) reste « disponible » : l'erreur courante doit remonter.
+    capture_error = state.capture.level().error
+    if capture_error and capture_error not in capture_detail:
+        capture_detail = f"{capture_detail} · {capture_error}"
 
     checks = [
         _health_check("version", True, APP_VERSION),
@@ -973,6 +978,7 @@ async def health() -> dict[str, Any]:
                 "name": state.capture.name,
                 "available": capture_available,
                 "detail": capture_detail,
+                "error": capture_error,
             },
         },
         "workers": current.workers,
@@ -1339,7 +1345,7 @@ async def deezer_queue(request: Request) -> dict[str, Any]:
 
 @app.get("/api/audio-levels")
 async def audio_levels(request: Request) -> StreamingResponse:
-    """Flux SSE du niveau audio système capturé via PipeWire/PulseAudio."""
+    """Flux SSE du niveau audio système capturé par le backend de la plateforme."""
 
     async def stream() -> asyncio.AsyncIterator[str]:
         capture = state.capture
