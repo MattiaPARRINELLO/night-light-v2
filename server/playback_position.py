@@ -10,7 +10,8 @@ from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
 from typing import Any
 
-PLAYERCTL = "playerctl"
+from .mpris import playerctl_command
+
 _MPRIS_PREFIX = "org.mpris.MediaPlayer2."
 
 
@@ -51,14 +52,14 @@ def _run(args: list[str], timeout: float = 3.0) -> subprocess.CompletedProcess[s
 
 
 def _playerctl_available() -> bool:
-    completed = _run([PLAYERCTL, "--version"], timeout=2.0)
+    completed = _run([*playerctl_command(), "--version"], timeout=2.0)
     return completed.returncode == 0
 
 
 def _list_players() -> list[str]:
     if not _playerctl_available():
         return []
-    completed = _run([PLAYERCTL, "-l"], timeout=2.0)
+    completed = _run([*playerctl_command(), "-l"], timeout=2.0)
     if completed.returncode != 0:
         return []
     return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
@@ -73,7 +74,7 @@ def _metadata_for(player: str) -> dict[str, Any]:
     position = 0.0
     cp = _run(
         [
-            PLAYERCTL,
+            *playerctl_command(),
             "-p",
             player,
             "metadata",
@@ -98,7 +99,7 @@ def _metadata_for(player: str) -> dict[str, Any]:
         duration_ms = None
     try:
         read_started = time.time()
-        cp_pos = _run([PLAYERCTL, "-p", player, "position"], timeout=2.0)
+        cp_pos = _run([*playerctl_command(), "-p", player, "position"], timeout=2.0)
         position = float((cp_pos.stdout or "").strip())
         read_finished = time.time()
         position_read_at = (read_started + read_finished) / 2
@@ -126,9 +127,7 @@ def normalize_text(value: str | None) -> str:
     if isinstance(value, list):
         value = " ".join(str(v) for v in value)
     value = str(value)
-    value = (
-        unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
-    )
+    value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
     value = value.lower()
     # Variantes courantes enlevées sans distinguer les versions (least-impact).
     value = re.sub(r"\([^)]*\)", " ", value)
@@ -165,9 +164,7 @@ def _source_for(player: str) -> str:
     return "mpris"
 
 
-def _choose_player(
-    players: list[str], title: str, artist: str
-) -> tuple[str, dict[str, Any]]:
+def _choose_player(players: list[str], title: str, artist: str) -> tuple[str, dict[str, Any]]:
     if not players:
         return "", {}
     infos = [(player, _metadata_for(player)) for player in players]
@@ -239,9 +236,7 @@ def match_playback(
         "accepted": accepted,
         "title_similarity": round(title_similarity, 4),
         "artist_similarity": round(artist_similarity, 4),
-        "duration_delta_sec": None
-        if duration_delta is None
-        else round(duration_delta, 3),
+        "duration_delta_sec": None if duration_delta is None else round(duration_delta, 3),
         "reasons": tuple(reasons),
     }
 
