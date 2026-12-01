@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from server import main
 from server.system.media import mpris
+from server.system.media.mpris import MprisMediaProvider
 
 
 class _FakeRequest:
@@ -47,6 +48,9 @@ def test_le_flux_bat_quand_aucun_morceau_ne_change(monkeypatch) -> None:
 
 def test_le_flux_transmet_les_changements_de_morceau(monkeypatch) -> None:
     monkeypatch.setattr(main, "NOW_PLAYING_HEARTBEAT_SEC", 0.05)
+    # Le flux lit l'état du fournisseur média sélectionné : on force MPRIS pour
+    # que `_publish` alimente les abonnés du module Linux.
+    monkeypatch.setattr(main.state, "media", MprisMediaProvider())
     # Titre unique : l'état MPRIS est global et d'autres tests ont pu y laisser
     # un morceau identique, que le flux ne renverrait alors pas (même payload).
     titre = "Morceau SSE de test"
