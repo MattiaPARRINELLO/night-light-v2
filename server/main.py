@@ -43,7 +43,6 @@ from .analysis import (
     warmup,
 )
 from .analysis_cache import AnalysisCache
-from .audio_capture import get_audio_capture
 from .config import (
     Settings,
     apply_settings,
@@ -60,16 +59,6 @@ from .lyrics import (
     apply_chorus_sections,
     suspect_word_timings,
 )
-from .mpris import (
-    add_now_playing_listener,
-    get_now_playing,
-    remove_now_playing_listener,
-    start_mpris_monitor,
-    stop_mpris_monitor,
-    subscribe_now_playing,
-    unsubscribe_now_playing,
-)
-from .playback_position import get_playback_state, match_playback
 from .queue.deezer import lookup_for_queue_track, track_query
 from .queue.manager import QueueManager
 from .queue.models import QueueTrack
@@ -79,6 +68,7 @@ from .retrieve.deezer import DeezerProvider
 from .retrieve.models import Candidate, TrackQuery, audio_cache_key, normalize_text
 from .retrieve.resolver import RetrievalError, resolve_track
 from .store import SessionStore
+from .system import get_capture_provider, get_media_provider, match_playback
 
 APP_VERSION = "2.0.0"
 APP_TITLE = "Night Light · analyse audio"
@@ -165,8 +155,10 @@ class AppState:
         self._resolve_thread: threading.Thread | None = None
         self.now_playing_key = ""
         self.active_analyses = 0
+        self.media = get_media_provider(settings)
+        self.capture = get_capture_provider(settings)
         self.queue = QueueManager(settings, self)
-        add_now_playing_listener(self._on_now_playing)
+        self.media.add_listener(self._on_now_playing)
 
     @staticmethod
     def _same_track(left: str, right: str) -> bool:
@@ -689,7 +681,9 @@ class AppState:
         playback = None
         start_ms = 0
         try:
-            playback = get_playback_state(title=title, artist=artist, duration_sec=duration_sec)
+            playback = self.media.playback_state(
+                title=title, artist=artist, duration_sec=duration_sec
+            )
             if playback.available and playback.status in {"playing", "paused"}:
                 start_ms = max(0, int(playback.position_ms))
         except Exception:  # noqa: BLE001 - la passe complète suffit
@@ -741,7 +735,7 @@ class AppState:
         )
 
     async def shutdown(self) -> None:
-        remove_now_playing_listener(self._on_now_playing)
+        self.media.remove_listener(self._on_now_playing)
         self.queue.stop()
         stop_analysis_worker()
         with self._resolve_cond:
@@ -826,7 +820,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     state.executor.submit(warmup)
     state.queue.start()
     state.purge_task = asyncio.create_task(purge_loop())
-    start_mpris_monitor()
+    state.media.start()
     atexit.register(state.store.purge_all)
     _LOGGER.info(
         "Serveur prêt · http://%s:%s · Deezer %s",
@@ -837,7 +831,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        stop_mpris_monitor()
+        state.media.stop()
         await state.shutdown()
 
 
@@ -893,24 +887,6 @@ def _free_disk_bytes(path: Path) -> int:
         return 0
 
 
-def _media_backend() -> tuple[bool, str]:
-    """Backend des métadonnées du lecteur : MPRIS/playerctl ou mode manuel."""
-    if platform.system() == "Linux":
-        if shutil.which("playerctl") is not None:
-            return True, "MPRIS via playerctl"
-        return False, "playerctl introuvable, mode manuel"
-    return False, f"backend MPRIS indisponible sous {platform.system()}, mode manuel"
-
-
-def _capture_backend() -> tuple[bool, str]:
-    """Capture du niveau audio système : PipeWire/Pulse ou mode manuel."""
-    if platform.system() == "Linux":
-        if shutil.which("parec") is not None and shutil.which("pactl") is not None:
-            return True, "PipeWire/PulseAudio via parec"
-        return False, "parec/pactl introuvables, niveau audio indisponible"
-    return False, f"capture système non prise en charge sous {platform.system()}"
-
-
 def _health_check(
     check_id: str, ok: bool, detail: str, remediation: str | None = None
 ) -> dict[str, Any]:
@@ -931,8 +907,10 @@ async def health() -> dict[str, Any]:
     session_ok = _dir_writable(session_dir)
     cache_ok = _dir_writable(cache_dir)
     free_bytes = _free_disk_bytes(cache_dir)
-    media_available, media_detail = _media_backend()
-    capture_available, capture_detail = _capture_backend()
+    media_available = state.media.available()
+    media_detail = state.media.detail()
+    capture_available = state.capture.available()
+    capture_detail = state.capture.detail()
 
     checks = [
         _health_check("version", True, APP_VERSION),
@@ -986,8 +964,16 @@ async def health() -> dict[str, Any]:
         "version": APP_VERSION,
         "platform": {"system": platform.system(), "release": platform.release()},
         "backends": {
-            "media": {"available": media_available, "detail": media_detail},
-            "capture": {"available": capture_available, "detail": capture_detail},
+            "media": {
+                "name": state.media.name,
+                "available": media_available,
+                "detail": media_detail,
+            },
+            "capture": {
+                "name": state.capture.name,
+                "available": capture_available,
+                "detail": capture_detail,
+            },
         },
         "workers": current.workers,
         "limits": {
@@ -1243,11 +1229,11 @@ async def track(job_id: str) -> FileResponse:
 async def playback_position(
     title: str = "", artist: str = "", duration_sec: float = 0.0
 ) -> dict[str, Any]:
-    state = get_playback_state(title=title, artist=artist, duration_sec=duration_sec)
-    payload = state.to_dict()
+    playback = state.media.playback_state(title=title, artist=artist, duration_sec=duration_sec)
+    payload = playback.to_dict()
     if title.strip() or artist.strip() or duration_sec > 0:
         payload["match"] = match_playback(
-            state,
+            playback,
             title=title,
             artist=artist,
             duration_sec=duration_sec,
@@ -1258,7 +1244,7 @@ async def playback_position(
 
 @app.get("/api/now-playing")
 async def now_playing() -> dict[str, Any]:
-    return get_now_playing().to_dict()
+    return state.media.now_playing().to_dict()
 
 
 # Le flux now-playing n'émet que sur changement de métadonnée MPRIS : sans
@@ -1271,9 +1257,9 @@ NOW_PLAYING_HEARTBEAT_SEC = 2.0
 async def now_playing_stream(request: Request) -> StreamingResponse:
 
     async def stream() -> asyncio.AsyncIterator[str]:
-        subscriber = subscribe_now_playing()
+        subscriber = state.media.subscribe()
         try:
-            last = json.dumps(get_now_playing().to_dict(), ensure_ascii=False)
+            last = json.dumps(state.media.now_playing().to_dict(), ensure_ascii=False)
             yield f"data: {last}\n\n"
             last_sent = time.monotonic()
             wait = min(1.0, NOW_PLAYING_HEARTBEAT_SEC)
@@ -1295,7 +1281,7 @@ async def now_playing_stream(request: Request) -> StreamingResponse:
                     last_sent = time.monotonic()
                     yield f"data: {body}\n\n"
         finally:
-            unsubscribe_now_playing(subscriber)
+            state.media.unsubscribe(subscriber)
 
     return StreamingResponse(
         stream(),
@@ -1356,7 +1342,7 @@ async def audio_levels(request: Request) -> StreamingResponse:
     """Flux SSE du niveau audio système capturé via PipeWire/PulseAudio."""
 
     async def stream() -> asyncio.AsyncIterator[str]:
-        capture = get_audio_capture()
+        capture = state.capture
         capture.acquire()
         try:
             while True:
