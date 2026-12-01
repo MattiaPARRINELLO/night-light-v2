@@ -107,7 +107,7 @@ def test_health_ffmpeg_present(client: TestClient, monkeypatch) -> None:
     body = client.get("/api/health").json()
     check = next(item for item in body["checks"] if item["id"] == "ffmpeg")
     assert check["ok"] is True
-    assert check["detail"] == "/usr/bin/ffmpeg"
+    assert check["detail"] == str(Path("/usr/bin/ffmpeg"))
     assert body["tools"]["ffmpeg"] is True
 
 
