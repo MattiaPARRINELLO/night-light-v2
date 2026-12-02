@@ -136,7 +136,9 @@ let patch: Patch = loadPatch();
 let selectedId: string | null = patch.fixtures[0]?.id ?? null;
 /** Univers local : point de départ du test et source du moniteur. */
 const universe = new Uint8Array(UNIVERSE_SIZE);
-const transport = new DmxTransport();
+// La page de setup est un pilote de test : elle ne doit jamais déloger le show,
+// qui reste la source de vérité de la salle.
+const transport = new DmxTransport({ source: "test" });
 
 /* ------------------------------------------------------- Effets manuels */
 
