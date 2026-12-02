@@ -43,8 +43,13 @@ const FUNCTIONS: readonly ChannelFunction[] = [
   "macro",
 ];
 
-/** Canaux qui composent une couleur par synthèse additive. */
-const RGBW_FUNCTIONS: readonly ChannelFunction[] = ["rouge", "vert", "bleu", "blanc"];
+/**
+ * Canaux qui composent une couleur par synthèse additive.
+ *
+ * `blanc` en est exclu : sur une lyre, c'est souvent un segment blanc dédié qui
+ * coexiste avec la roue de couleurs, pas un quatrième canal de mélange RVB.
+ */
+const COLOR_MIX_FUNCTIONS: readonly ChannelFunction[] = ["rouge", "vert", "bleu"];
 
 /** Canaux de mouvement, présents ou absents selon la catégorie. */
 const DIRECTION_FUNCTIONS: readonly ChannelFunction[] = ["pan", "pan-fin", "tilt", "tilt-fin"];
@@ -293,7 +298,7 @@ function validateCategoryRules(
     errors.push(`${label} : la catégorie ${category} exige pan et tilt`);
   }
 
-  const rgbw = RGBW_FUNCTIONS.filter((fn) => functions.has(fn));
+  const rgbw = COLOR_MIX_FUNCTIONS.filter((fn) => functions.has(fn));
   const hasWheel = functions.has("couleur");
   if (rgbw.length > 0 && hasWheel) {
     errors.push(`${label} : couleur contrôlée à la fois par ${rgbw.join(", ")} et par la roue`);
