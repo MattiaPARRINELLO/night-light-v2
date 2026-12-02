@@ -36,6 +36,7 @@ import {
   createSimulatorView,
   drawSimulator,
   orbitView,
+  resetView,
   zoomView,
 } from "./simulator";
 import type {
@@ -1162,6 +1163,13 @@ simulator.addEventListener(
   // `preventDefault` serait ignoré et le zoom ferait aussi défiler la page.
   { passive: false },
 );
+
+simulator.addEventListener("dblclick", () => {
+  // Un cadrage perdu se retrouve d'un geste, sans bouton dédié qui encombrerait
+  // la page de setup.
+  simulatorView = resetView(simulatorView);
+  paintSimulator();
+});
 
 let lastSimulatorPaint = -Infinity;
 
