@@ -32,6 +32,9 @@ DMX_FPS = 40
 SEND_INTERVAL_SEC = 1 / DMX_FPS
 STATUS_INTERVAL_SEC = 1.0
 BLACKOUT_FRAMES = 3
+# Code de fermeture propriétaire : `WebSocket` réserve 4000-4999 aux
+# applications, et le client sait ainsi qu'il ne doit pas se reconnecter.
+REPLACED_CLOSE_CODE = 4001
 
 # Le simulateur n'a pas besoin de la cadence matérielle : 20 Hz suffisent pour
 # l'œil et divisent par deux le trafic quand plusieurs pages observent le show.
@@ -67,11 +70,14 @@ class DmxSession:
         self._last_status_at = time.monotonic()
         self._closed = False
         self._stopping = False
+        # Le show est prioritaire sur la page de test : seule une session
+        # « show » alimente la prévisualisation et peut remplacer un pilote test.
+        self._source = "show"
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._send_loop())
 
-    async def stop(self, *, close_socket: bool = False) -> None:
+    async def stop(self, *, close_socket: bool = False, replaced: bool = False) -> None:
         """Arrête la boucle, éteint la sortie puis ferme éventuellement le socket."""
         if self._stopping:
             return
@@ -86,7 +92,15 @@ class DmxSession:
         await self._blackout_and_close()
         if close_socket:
             with contextlib.suppress(Exception):
-                await self._websocket.close()
+                if replaced:
+                    # Un client remplacé doit cesser de se reconnecter : sans ce
+                    # code, les deux pilotes se renverraient la main en boucle.
+                    await self._websocket.close(
+                        code=REPLACED_CLOSE_CODE,
+                        reason="remplacé par un autre pilote",
+                    )
+                else:
+                    await self._websocket.close()
 
     async def ingest(self, frame: bytes) -> None:
         """Accepte une trame binaire de 512 octets, ignore et signale le reste."""
@@ -98,8 +112,11 @@ class DmxSession:
             await self.send_status()
             return
         # Seules les trames acceptées sont publiées : une trame tronquée ne doit
-        # pas remplacer le dernier univers vu par les simulateurs.
-        self._preview.publish(frame)
+        # pas remplacer le dernier univers vu par les simulateurs. La page de
+        # setup peut piloter le câble, mais ses valeurs de test ne sont pas le
+        # show : les publier ferait clignoter le simulateur entre deux mondes.
+        if self._source == "show":
+            self._preview.publish(frame)
         if self._frame_error:
             self._frame_error = False
             self._error = ""
@@ -123,7 +140,12 @@ class DmxSession:
                 self._error = "configure incomplet : protocole manquant"
                 await self.send_status()
                 return
-            await self.configure(protocol, device if isinstance(device, str) else "")
+            source = payload.get("source", "show")
+            if source not in ("show", "test"):
+                self._error = "source inconnue : show ou test attendu"
+                await self.send_status()
+                return
+            await self.configure(protocol, device if isinstance(device, str) else "", source)
             return
         if kind == "blackout":
             await self._blackout_and_close()
@@ -133,12 +155,33 @@ class DmxSession:
         self._error = f"message inconnu : {kind!r}"
         await self.send_status()
 
-    async def configure(self, protocol: str, device: str) -> None:
+    async def configure(self, protocol: str, device: str, source: str = "show") -> None:
         """Ouvre la sortie demandée. Un échec ne ferme jamais le WebSocket."""
+        global _active
+
+        # Le show est la source de vérité de la salle. Une page de test ne doit
+        # jamais le déloger : sinon les deux clients se remplacent en boucle et
+        # le simulateur alterne entre deux univers.
+        active = _active
+        if (
+            source == "test"
+            and active is not None
+            and active is not self
+            and active._source == "show"
+        ):
+            self._error = "le show pilote déjà le câble DMX"
+            await self.send_status()
+            return
+
+        # Prendre la main ferme l'ancien pilote avant d'ouvrir le port : deux
+        # ouvertures simultanées du même câble échoueraient.
+        self._source = source
+        _active = self
+        if active is not None and active is not self:
+            await active.stop(close_socket=True, replaced=True)
+
         self._error = ""
         self._frame_error = False
-        # Fermer l'ancienne sortie avant d'ouvrir la nouvelle : sur un même
-        # port série, deux ouvertures simultanées échouent.
         self._close_output()
         output: protocols.DmxOutput | None = None
         try:
@@ -229,9 +272,11 @@ class DmxSession:
     async def _blackout_and_close(self) -> None:
         """Zéro, trois trames noires, puis fermeture : la salle s'éteint proprement."""
         self._universe.blackout()
-        # Le simulateur doit voir l'extinction comme le câble : sans cette
-        # publication, il resterait bloqué sur le dernier univers éclairé.
-        self._preview.publish(self._universe.snapshot())
+        # Le simulateur doit voir l'extinction du show comme le câble : sans
+        # cette publication, il resterait bloqué sur le dernier univers éclairé.
+        # Un pilote de test, lui, ne parle pas au nom du show.
+        if self._source == "show":
+            self._preview.publish(self._universe.snapshot())
         output = self._output
         self._output = None
         if output is None:
@@ -255,15 +300,11 @@ _active: DmxSession | None = None
 
 @router.websocket("/ws/dmx")
 async def dmx_socket(websocket: WebSocket) -> None:
-    """Un seul client actif : un nouveau remplace l'ancien et ferme sa sortie."""
+    """Un seul client actif : `configure` arbitre entre le show et le test."""
     global _active
     await websocket.accept()
 
     session = DmxSession(websocket)
-    previous = _active
-    _active = session
-    if previous is not None:
-        await previous.stop(close_socket=True)
     session.start()
 
     try:
