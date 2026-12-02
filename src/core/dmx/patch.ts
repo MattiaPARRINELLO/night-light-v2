@@ -14,6 +14,7 @@ import type {
   ChannelFunction,
   FixtureCategory,
   FixtureMount,
+  FixtureRole,
   Patch,
   ProjectionScreen,
   Room,
@@ -571,6 +572,7 @@ function validateFixture(
   }
 
   const category = readCategory(value.category, label, errors);
+  readRole(value.role, label, errors);
 
   const functions = new Set<ChannelFunction>();
   if (Array.isArray(value.channels)) {
@@ -598,6 +600,16 @@ function readCategory(
     return null;
   }
   return value as FixtureCategory;
+}
+
+/** Rôle optionnel : son absence vaut `ambiance` et n'est pas une erreur. */
+function readRole(value: unknown, label: string, errors: string[]): FixtureRole | null {
+  if (value === undefined) return null;
+  if (value !== "ambiance" && value !== "accent") {
+    errors.push(`${label} : rôle ambiance ou accent attendu`);
+    return null;
+  }
+  return value;
 }
 
 function validateCategoryRules(

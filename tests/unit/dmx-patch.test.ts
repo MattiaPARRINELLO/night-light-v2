@@ -442,7 +442,30 @@ describe("validatePatch", () => {
 
     expect(result.ok).toBe(false);
   });
-});
+
+  test("accepte les rôles ambiance et accent", () => {
+    for (const role of ["ambiance", "accent"] as const) {
+      const appareil = wash("a", 1);
+      appareil.role = role;
+
+      expect(validatePatch(patchWith(appareil)).ok).toBe(true);
+    }
+  });
+
+  test("accepte un appareil sans rôle : ambiance par défaut", () => {
+    expect(validatePatch(patchWith(wash("a", 1))).ok).toBe(true);
+  });
+
+  test("refuse un rôle inconnu", () => {
+    const patch = patchWith(wash("a", 1));
+    (patch.fixtures[0] as unknown as Record<string, unknown>).role = "strobe";
+
+    const result = validatePatch(patch);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("rôle");
+  });});
 
 describe("allocateAddress", () => {
   test("évite les intervalles occupés", () => {

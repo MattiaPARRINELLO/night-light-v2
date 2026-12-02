@@ -335,7 +335,7 @@ describe("direct : mouvement", () => {
     const lyre = fixture("lyre", "lyre", [
       { address: 1, fn: "pan" },
       { address: 2, fn: "tilt" },
-    ]);
+    ], { placement: aimedPlacement() });
 
     const neutre = run({ patch: patchWith(lyre), frame: frame({ build: 0, drop: 0 }) });
     const montee = run({ patch: patchWith(lyre), frame: frame({ build: 1, drop: 0 }) });
