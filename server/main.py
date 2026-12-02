@@ -1425,6 +1425,13 @@ def mount_frontend() -> None:
         async def effets_page() -> FileResponse:
             return FileResponse(effets)
 
+    dmx = dist / "dmx.html"
+    if dmx.is_file():
+
+        @app.get("/dmx", include_in_schema=False)
+        async def dmx_page() -> FileResponse:
+            return FileResponse(dmx)
+
     app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
 
 
