@@ -36,6 +36,8 @@ import { ControlLink, type EffectOverride, type TrackTimings } from "../shared/c
 import { DEFAULT_SETTINGS, type Analysis, type RenderSettings } from "../types";
 import { el, setStatus, setUploadState, showScreen } from "./ui";
 import { detectRenderBackend, type RenderBackend } from "./renderBackend";
+import { AppDmx } from "./app-dmx";
+import { setFrameObserver } from "../core/render";
 
 import { installControl } from "./app-control";
 import { installDrop } from "./app-drop";
@@ -126,6 +128,15 @@ export class App {
   };
   haze: HazeTarget | undefined = undefined;
   readonly audio = new AudioEngine();
+  /**
+   * Pont DMX, monté uniquement sur la page de show.
+   *
+   * Le tableau de bord et les autres pages n'ont pas de toile `#stage` : y
+   * instancier `AppDmx` ouvrirait un WebSocket et lirait un patch pour rien.
+   */
+  readonly dmx: AppDmx | null = shouldMountDmx()
+    ? new AppDmx({ setFrameObserver }, { settings: () => this.settings })
+    : null;
 
   view: TrackView | null = null;
   plan: ShowPlan | null = null;
@@ -342,6 +353,8 @@ export class App {
     this.bindControl();
     window.addEventListener("resize", this.resize);
     this.resize();
+    // Après l'initialisation du rendu : le DMX lit des frames qui existent.
+    this.dmx?.start();
     void this.loadHealth();
   }
 
@@ -407,6 +420,7 @@ export class App {
     if (this.crossfade?.timer != null) window.clearTimeout(this.crossfade.timer);
     this.crossfade = null;
     this.stopLoop();
+    this.dmx?.stop();
     this.audio.dispose();
   }
 
@@ -530,6 +544,19 @@ export class App {
       return null;
     }
   }
+}
+
+/**
+ * Le DMX ne concerne que la page de show.
+ *
+ * `data-page` fait foi quand il existe ; sinon on se fie à la toile du
+ * spectacle (`#stage`), absente du tableau de bord, du studio d'effets et de la
+ * future page de setup DMX.
+ */
+function shouldMountDmx(): boolean {
+  const page = document.body.dataset.page;
+  if (page !== undefined) return page === "show";
+  return document.getElementById("stage") !== null;
 }
 
 // Greffe les méthodes de chaque domaine sur le prototype, avant toute création.
