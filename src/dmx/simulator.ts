@@ -18,6 +18,7 @@ import {
   type ScreenPoint,
   type Vec3,
 } from "../core/dmx/scene";
+import { projectScreenQuad, type ScreenQuad } from "../core/dmx/screen";
 import type { AimZone, ChannelSlot, Fixture, Patch, Room, ZoneCircle } from "../core/dmx/types";
 import { zoneCenterPoint } from "../core/dmx/zone";
 
@@ -64,14 +65,6 @@ const BEAM_ALPHA = 0.6;
 /** Côté du carré qui représente le corps d'un appareil, en pixels CSS. */
 const BODY_SIZE = 6;
 
-/** Marge entre l'écran et le mur du fond : les deux arêtes ne se confondent pas. */
-const SCREEN_WALL_MARGIN_M = 0.02;
-/** Largeur de l'écran par rapport à la salle, avant de le faire tenir en hauteur. */
-const SCREEN_WIDTH_RATIO = 0.6;
-/** Part maximale de la hauteur de salle occupée par l'écran. */
-const SCREEN_MAX_HEIGHT_RATIO = 0.7;
-/** Format de projection : un écran 16/9, comme une toile de cinéma. */
-const SCREEN_ASPECT_RATIO = 16 / 9;
 /** Surface neutre quand aucun show n'est chargé : l'écran reste lisible. */
 const SCREEN_SURFACE = "#101218";
 const SCREEN_STROKE = "rgba(214, 232, 255, 0.28)";
@@ -262,105 +255,6 @@ function movedCircle(circle: ZoneCircle, dx: number, dz: number, room: Room): Zo
 }
 
 /**
- * Écran de projection dans la salle (issue #161).
- *
- * Il n'appartient pas au patch : sa place se déduit de la salle pour rester
- * juste quand les dimensions changent. Le centre et l'orientation suffisent à
- * le placer, sa largeur et sa hauteur sont exprimées en mètres.
- */
-export interface ProjectionScreen {
-  center: Vec3;
-  width: number;
-  height: number;
-  /** Rotation autour de la verticale. 0 : l'écran regarde le public (+z). */
-  yawDeg: number;
-}
-
-/** Quatre coins de l'écran dans la salle, dans l'ordre du tour. */
-export interface ScreenCorners {
-  topLeft: Vec3;
-  topRight: Vec3;
-  bottomRight: Vec3;
-  bottomLeft: Vec3;
-}
-
-/** Les quatre coins de l'écran projetés sur la toile, ou `null` si l'un est derrière. */
-export type ScreenQuad = Record<keyof ScreenCorners, ScreenPoint>;
-
-/**
- * Écran par défaut : centré sur le mur du fond, à mi-hauteur.
- *
- * Sa largeur suit celle de la salle sans dépasser ce que la hauteur permet à
- * un 16/9 : une salle basse reçoit un écran plus petit plutôt qu'une toile qui
- * traverse le plafond.
- */
-export function projectionScreen(room: Room): ProjectionScreen {
-  const maxHeight = room.height * SCREEN_MAX_HEIGHT_RATIO;
-  const width = Math.min(room.width * SCREEN_WIDTH_RATIO, maxHeight * SCREEN_ASPECT_RATIO);
-  const height = width / SCREEN_ASPECT_RATIO;
-
-  return {
-    center: { x: 0, y: room.height / 2, z: -room.depth / 2 + SCREEN_WALL_MARGIN_M },
-    width,
-    height,
-    yawDeg: 0,
-  };
-}
-
-/** Coins de l'écran dans la salle, en appliquant son orientation. */
-export function screenCorners(screen: ProjectionScreen): ScreenCorners {
-  const yaw = degreesToRadians(screen.yawDeg);
-  // `right` parcourt la largeur, `up` la hauteur. À 0°, l'écran regarde +z et
-  // sa gauche est bien -x pour la caméra placée devant lui.
-  const right = { x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) };
-  const halfWidth = screen.width / 2;
-  const halfHeight = screen.height / 2;
-
-  const corner = (side: number, vertical: number): Vec3 => ({
-    x: screen.center.x + right.x * side * halfWidth,
-    y: screen.center.y + vertical * halfHeight,
-    z: screen.center.z + right.z * side * halfWidth,
-  });
-
-  return {
-    topLeft: corner(-1, 1),
-    topRight: corner(1, 1),
-    bottomRight: corner(1, -1),
-    bottomLeft: corner(-1, -1),
-  };
-}
-
-/**
- * Projette les coins de l'écran sur la toile.
- *
- * Un seul coin derrière la caméra invalide tout le quadrilatère : mieux vaut ne
- * rien peindre qu'une image dont la perspective part à l'infini.
- */
-export function projectScreenQuad(
-  screen: ProjectionScreen,
-  room: Room,
-  view: SceneView,
-  width: number,
-  height: number,
-): ScreenQuad | null {
-  const corners = screenCorners(screen);
-  const topLeft = projectPoint(corners.topLeft, room, view, width, height);
-  const topRight = projectPoint(corners.topRight, room, view, width, height);
-  const bottomRight = projectPoint(corners.bottomRight, room, view, width, height);
-  const bottomLeft = projectPoint(corners.bottomLeft, room, view, width, height);
-  if (topLeft === null || topRight === null || bottomRight === null || bottomLeft === null) {
-    return null;
-  }
-
-  return {
-    topLeft: { x: topLeft.x, y: topLeft.y },
-    topRight: { x: topRight.x, y: topRight.y },
-    bottomRight: { x: bottomRight.x, y: bottomRight.y },
-    bottomLeft: { x: bottomLeft.x, y: bottomLeft.y },
-  };
-}
-
-/**
  * Dessine la salle, les appareils et leurs faisceaux.
  *
  * `selectedId` met un appareil en avant et trace sa ligne de visée : c'est le
@@ -527,13 +421,7 @@ function drawProjectionScreen(
   height: number,
   source: CanvasImageSource | null,
 ): void {
-  const quad = projectScreenQuad(
-    projectionScreen(patch.room),
-    patch.room,
-    view,
-    width,
-    height,
-  );
+  const quad = projectScreenQuad(patch.screen, patch.room, view, width, height);
   if (quad === null) return;
 
   traceQuadPath(ctx, quad);

@@ -9,6 +9,11 @@
 import { describe, expect, test } from "bun:test";
 
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import {
+  defaultScreen,
+  projectScreenQuad,
+  screenCorners,
+} from "../../src/core/dmx/screen";
 import type { Fixture, Patch, ZoneCircle } from "../../src/core/dmx/types";
 import {
   MAX_DISTANCE_M,
@@ -23,10 +28,7 @@ import {
   moveZoneCenter,
   orbitView,
   projectPoint,
-  projectScreenQuad,
-  projectionScreen,
   resetView,
-  screenCorners,
   zoneHandleAt,
   zoomView,
 } from "../../src/dmx/simulator";
@@ -459,7 +461,7 @@ describe("dessin", () => {
 describe("écran de projection", () => {
   test("par défaut, l'écran est centré sur le mur du fond", () => {
     const room = createEmptyPatch().room;
-    const screen = projectionScreen(room);
+    const screen = defaultScreen(room);
 
     expect(screen.center.x).toBe(0);
     expect(screen.center.y).toBeCloseTo(room.height / 2, 6);
@@ -470,7 +472,7 @@ describe("écran de projection", () => {
 
   test("l'écran tient entier dans la salle", () => {
     const room = createEmptyPatch().room;
-    const corners = screenCorners(projectionScreen(room));
+    const corners = screenCorners(defaultScreen(room));
 
     for (const corner of Object.values(corners)) {
       expect(corner.x).toBeGreaterThanOrEqual(-room.width / 2);
@@ -482,7 +484,7 @@ describe("écran de projection", () => {
 
   test("les quatre coins se projettent en un quadrilatère face à la caméra", () => {
     const patch = createEmptyPatch();
-    const screen = projectionScreen(patch.room);
+    const screen = defaultScreen(patch.room);
 
     const quad = projectScreenQuad(
       screen,

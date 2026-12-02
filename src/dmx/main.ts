@@ -17,6 +17,7 @@ import {
   serializePatch,
   validatePatch,
 } from "../core/dmx/patch";
+import { defaultScreen } from "../core/dmx/screen";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import {
   addressRange,
@@ -125,6 +126,13 @@ const zoneDeadEnabled = byId<HTMLInputElement>("zone-dead-enabled");
 const zoneDeadX = byId<HTMLInputElement>("zone-dead-x");
 const zoneDeadZ = byId<HTMLInputElement>("zone-dead-z");
 const zoneDeadRadius = byId<HTMLInputElement>("zone-dead-radius");
+const screenWidth = byId<HTMLInputElement>("screen-width");
+const screenHeight = byId<HTMLInputElement>("screen-height");
+const screenX = byId<HTMLInputElement>("screen-x");
+const screenY = byId<HTMLInputElement>("screen-y");
+const screenZ = byId<HTMLInputElement>("screen-z");
+const screenYaw = byId<HTMLInputElement>("screen-yaw");
+const screenReset = byId<HTMLButtonElement>("screen-reset");
 const fixtureList = byId("fixture-list");
 const fixtureAdd = byId<HTMLButtonElement>("fixture-add");
 const templateSelect = byId<HTMLSelectElement>("fixture-template");
@@ -222,6 +230,7 @@ function renderAll(): void {
   roomHeight.value = String(patch.room.height);
   roomTruss.value = String(patch.room.trussHeight);
   renderZone();
+  renderScreen();
   renderFixtureList();
   renderFixtureDetail();
 }
@@ -248,6 +257,17 @@ function renderZone(): void {
   for (const input of [zoneDeadX, zoneDeadZ, zoneDeadRadius]) {
     input.disabled = dead === null;
   }
+}
+
+/** Réaffiche l'écran de projection dans le panneau. */
+function renderScreen(): void {
+  const screen = patch.screen;
+  screenWidth.value = String(screen.width);
+  screenHeight.value = String(screen.height);
+  screenX.value = String(screen.center.x);
+  screenY.value = String(screen.center.y);
+  screenZ.value = String(screen.center.z);
+  screenYaw.value = String(screen.yawDeg);
 }
 
 function renderFixtureList(): void {
@@ -769,6 +789,51 @@ zoneDeadEnabled.addEventListener("change", () => {
     };
   });
   renderZone();
+  paintSimulator();
+});
+
+/* ------------------------------------------------------ Écran de projection */
+
+/** Applique un champ numérique de l'écran, avec le même garde-fou que la zone. */
+function bindScreenNumber(
+  input: HTMLInputElement,
+  write: (screen: Patch["screen"], value: number) => void,
+): void {
+  input.addEventListener("input", () => {
+    if (input.value.trim() === "") return;
+    const value = readNumber(input);
+    if (Number.isNaN(value)) return;
+    commit(() => {
+      write(patch.screen, value);
+    });
+    paintSimulator();
+  });
+}
+
+bindScreenNumber(screenWidth, (screen, value) => {
+  screen.width = value;
+});
+bindScreenNumber(screenHeight, (screen, value) => {
+  screen.height = value;
+});
+bindScreenNumber(screenX, (screen, value) => {
+  screen.center.x = value;
+});
+bindScreenNumber(screenY, (screen, value) => {
+  screen.center.y = value;
+});
+bindScreenNumber(screenZ, (screen, value) => {
+  screen.center.z = value;
+});
+bindScreenNumber(screenYaw, (screen, value) => {
+  screen.yawDeg = value;
+});
+
+screenReset.addEventListener("click", () => {
+  commit(() => {
+    patch.screen = defaultScreen(patch.room);
+  });
+  renderScreen();
   paintSimulator();
 });
 
