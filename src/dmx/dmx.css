@@ -283,6 +283,13 @@ body {
   margin-top: 16px;
 }
 
+.aim-readout {
+  align-self: center;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
 .switches {
   display: flex;
   flex-wrap: wrap;
@@ -319,6 +326,15 @@ body {
 
 .btn:hover {
   border-color: var(--faint);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn:disabled:hover {
+  border-color: var(--control);
 }
 
 .btn-primary {
@@ -387,6 +403,14 @@ body {
   border-color: var(--accent);
 }
 
+.fixture-row.is-conflict {
+  border-color: var(--negative);
+}
+
+.fixture-row.is-conflict .fixture-meta {
+  color: var(--negative);
+}
+
 .fixture-row .fixture-name {
   font-weight: 600;
 }
@@ -425,9 +449,13 @@ body {
 
 /* --------------------------------------------------------------- Canaux */
 
+.channels-wrap {
+  margin-top: 16px;
+  overflow-x: auto;
+}
+
 .channels {
   width: 100%;
-  margin-top: 16px;
   border-collapse: collapse;
   font-size: 13px;
 }

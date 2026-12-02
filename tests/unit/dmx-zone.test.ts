@@ -36,7 +36,7 @@ function distance(circle: ZoneCircle, x: number, z: number): number {
 
 describe("defaultZone", () => {
   test("suit la règle de l'issue : un tiers du petit côté, 1,5 m de haut", () => {
-    const zone = defaultZone({ width: 10, depth: 8, height: 4 });
+    const zone = defaultZone({ width: 10, depth: 8, height: 4, trussHeight: 3.5 });
 
     expect(zone.area.center).toEqual({ x: 0, z: 0 });
     expect(zone.area.radius).toBeCloseTo(2.4, 6);
@@ -45,13 +45,13 @@ describe("defaultZone", () => {
   });
 
   test("ne vise pas au-dessus du plafond d'une salle basse", () => {
-    const zone = defaultZone({ width: 6, depth: 4, height: 1.2 });
+    const zone = defaultZone({ width: 6, depth: 4, height: 1.2, trussHeight: 0.7 });
 
     expect(zone.height).toBeCloseTo(1.2, 6);
   });
 
   test("la valeur par défaut tient dans la salle", () => {
-    const room: Room = { width: 3, depth: 3, height: 2 };
+    const room: Room = { width: 3, depth: 3, height: 2, trussHeight: 1.5 };
     const zone = defaultZone(room);
 
     expect(zone.area.radius + Math.abs(zone.area.center.x)).toBeLessThanOrEqual(room.width / 2);
@@ -148,7 +148,7 @@ describe("zoneAimPoint", () => {
   });
 
   test("deux appareils ne visent pas le même point au même instant", () => {
-    const zone = defaultZone({ width: 10, depth: 8, height: 4 });
+    const zone = defaultZone({ width: 10, depth: 8, height: 4, trussHeight: 3.5 });
 
     const first = zoneAimPoint(zone, 0, 12, 0.4);
     const second = zoneAimPoint(zone, 1, 12, 0.4);
@@ -157,19 +157,19 @@ describe("zoneAimPoint", () => {
   });
 
   test("deux appels avec les mêmes entrées donnent le même point", () => {
-    const zone = defaultZone({ width: 10, depth: 8, height: 4 });
+    const zone = defaultZone({ width: 10, depth: 8, height: 4, trussHeight: 3.5 });
 
     expect(zoneAimPoint(zone, 2, 7, 0.6)).toEqual(zoneAimPoint(zone, 2, 7, 0.6));
   });
 
   test("la phase de temps fait avancer le point sans saut à la jonction", () => {
-    const zone = defaultZone({ width: 10, depth: 8, height: 4 });
+    const zone = defaultZone({ width: 10, depth: 8, height: 4, trussHeight: 3.5 });
 
     expect(zoneAimPoint(zone, 0, 4, 1)).toEqual(zoneAimPoint(zone, 0, 5, 0));
   });
 
   test("borne une phase aberrante au lieu de sortir de la zone", () => {
-    const zone = defaultZone({ width: 10, depth: 8, height: 4 });
+    const zone = defaultZone({ width: 10, depth: 8, height: 4, trussHeight: 3.5 });
 
     for (const beatPhase of [-3, 42]) {
       const point = zoneAimPoint(zone, 0, 10, beatPhase);
@@ -180,7 +180,7 @@ describe("zoneAimPoint", () => {
   test("le trajet consomme tous les réglages de zone de tuning", () => {
     // Les rayons du parcours restent dans les bornes déclarées : c'est le seul
     // endroit où les constantes de tuning sont visibles depuis un test.
-    const zone = defaultZone({ width: 10, depth: 8, height: 4 });
+    const zone = defaultZone({ width: 10, depth: 8, height: 4, trussHeight: 3.5 });
     const radius = zone.area.radius;
     let min = Infinity;
     let max = -Infinity;

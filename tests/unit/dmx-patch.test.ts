@@ -12,7 +12,9 @@ import {
   allocateAddress,
   createEmptyPatch,
   loadPatch,
+  migratePatch,
   PATCH_STORAGE_KEY,
+  PATCH_VERSION,
   parsePatch,
   savePatch,
   serializePatch,
@@ -113,9 +115,10 @@ describe("createEmptyPatch", () => {
     const patch = createEmptyPatch();
 
     expect(validatePatch(patch)).toEqual({ ok: true, patch });
-    expect(patch.version).toBe(1);
+    expect(patch.version).toBe(2);
     expect(patch.fixtures).toEqual([]);
     expect(patch.room.width).toBeGreaterThan(0);
+    expect(patch.room.trussHeight).toBeLessThanOrEqual(patch.room.height);
     expect(patch.transport.protocol).toBe("open-dmx");
   });
 
@@ -287,7 +290,7 @@ describe("validatePatch", () => {
       { address: 0, fn: "dimmer" },
     ]);
 
-    const result = validatePatch({ ...patchWith(broken), version: 2 });
+    const result = validatePatch({ ...patchWith(broken), version: 3 });
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -403,7 +406,7 @@ describe("validatePatch : structures défensives", () => {
 
   test("cumule les erreurs de structure", () => {
     const errors = errorsOf({
-      version: 2,
+      version: 3,
       room: { width: 0, depth: -1, height: Number.NaN },
       fixtures: "aucun",
       transport: { protocol: "artnet", device: 5 },
@@ -540,12 +543,87 @@ describe("validatePatch : structures défensives", () => {
   });
 });
 
+describe("migration version 1 vers 2", () => {
+  /** Patch version 1 : ni hauteur de pont, ni type d'accroche. */
+  function versionOne(): Record<string, unknown> {
+    const current = patchWith(lyre("lyre-1", 10), wash("wash-1", 1));
+    const fixtures = current.fixtures.map((entry) => {
+      const copy = structuredClone(entry) as unknown as Record<string, unknown>;
+      delete (copy.placement as Record<string, unknown>).mount;
+      return copy;
+    });
+    return {
+      version: 1,
+      room: { width: 10, depth: 8, height: 4 },
+      fixtures,
+      transport: { protocol: "open-dmx", device: "" },
+    };
+  }
+
+  test("complète la hauteur de pont et l'accroche des appareils", () => {
+    const migrated = migratePatch(versionOne());
+    const result = validatePatch(migrated);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.version).toBe(PATCH_VERSION);
+    expect(result.patch.room.trussHeight).toBe(3.5);
+    // La lyre est à 3 m, au-dessus de 60 % de la hauteur : elle était au pont.
+    expect(result.patch.fixtures[0]?.placement.mount).toBe("pont");
+  });
+
+  test("parsePatch accepte un patch version 1", () => {
+    const result = parsePatch(JSON.stringify(versionOne()));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.version).toBe(PATCH_VERSION);
+  });
+
+  test("ne touche pas un patch déjà en version 2", () => {
+    const patch = createEmptyPatch();
+
+    expect(migratePatch(patch)).toBe(patch);
+  });
+
+  test("laisse une version inconnue à la validation", () => {
+    const value = { ...versionOne(), version: 7 };
+
+    expect(migratePatch(value)).toBe(value);
+    expect(validatePatch(value).ok).toBe(false);
+  });
+
+  test("refuse un pont au-dessus du plafond", () => {
+    const patch = createEmptyPatch();
+    patch.room.trussHeight = patch.room.height + 1;
+
+    const result = validatePatch(patch);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("trussHeight");
+  });
+
+  test("refuse une accroche inconnue", () => {
+    const patch = patchWith(wash("wash-1", 1));
+    const fixture = patch.fixtures[0];
+    if (fixture === undefined) throw new Error("appareil absent");
+    fixture.placement.mount = "plafond" as unknown as Fixture["placement"]["mount"];
+
+    const result = validatePatch(patch);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("placement.mount");
+  });
+});
+
 describe("persistance", () => {
   test("sérialise puis relit un patch identique", () => {
     const patch = patchWith(lyre("lyre-1", 10), wash("wash-1", 1));
     const json = serializePatch(patch);
 
-    expect(json).toContain('\n  "version": 1');
+    expect(json).toContain('\n  "version": 2');
     expect(parsePatch(json)).toEqual({ ok: true, patch });
   });
   test("parsePatch ne lève pas sur un JSON invalide", () => {

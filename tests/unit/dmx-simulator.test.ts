@@ -134,7 +134,7 @@ describe("projection", () => {
     const patch = createEmptyPatch();
     const view = createSimulatorView();
 
-    const projected = projectPoint({ x: 0, y: 2, z: 50 }, patch, view, 800, 450);
+    const projected = projectPoint({ x: 0, y: 2, z: 50 }, patch.room, view, 800, 450);
 
     expect(projected).toBeNull();
   });
@@ -145,7 +145,7 @@ describe("projection", () => {
 
     const projected = projectPoint(
       { x: 0, y: patch.room.height / 2, z: 0 },
-      patch,
+      patch.room,
       view,
       SIMULATOR_WIDTH,
       SIMULATOR_HEIGHT,
@@ -166,7 +166,7 @@ describe("projection", () => {
         for (const z of [-4, 4]) {
           const projected = projectPoint(
             { x, y, z },
-            patch,
+            patch.room,
             view,
             SIMULATOR_WIDTH,
             SIMULATOR_HEIGHT,
@@ -437,7 +437,7 @@ function screenOf(
 ): { x: number; y: number } {
   const projected = projectPoint(
     { x: circle.center.x, y: 0, z: circle.center.z },
-    patch,
+    patch.room,
     view,
     SIMULATOR_WIDTH,
     SIMULATOR_HEIGHT,
@@ -522,7 +522,7 @@ describe("zone au sol : déplacement", () => {
       height: 1.5,
     };
 
-    const moved = moveZoneCenter(zone, "area", 0.4, -0.2, { width: 10, depth: 8, height: 4 });
+    const moved = moveZoneCenter(zone, "area", 0.4, -0.2, { width: 10, depth: 8, height: 4, trussHeight: 3.5 });
 
     expect(moved.area.center).toEqual({ x: 0.4, z: -0.2 });
     expect(moved.dead).toEqual(zone.dead);
@@ -535,7 +535,7 @@ describe("zone au sol : déplacement", () => {
       height: 1.5,
     };
 
-    const moved = moveZoneCenter(zone, "area", 100, 100, { width: 10, depth: 8, height: 4 });
+    const moved = moveZoneCenter(zone, "area", 100, 100, { width: 10, depth: 8, height: 4, trussHeight: 3.5 });
 
     expect(moved.area.center).toEqual({ x: 3, z: 2 });
   });
@@ -547,6 +547,6 @@ describe("zone au sol : déplacement", () => {
       height: 1.5,
     };
 
-    expect(moveZoneCenter(zone, "dead", 1, 1, { width: 10, depth: 8, height: 4 })).toEqual(zone);
+    expect(moveZoneCenter(zone, "dead", 1, 1, { width: 10, depth: 8, height: 4, trussHeight: 3.5 })).toEqual(zone);
   });
 });

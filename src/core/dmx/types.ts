@@ -50,10 +50,20 @@ export interface ColorWheelStop {
   hue: number;
 }
 
+/**
+ * Surface d'accroche d'un appareil.
+ *
+ * `sol` et `mur` se déduisent de la position ; `pont` garde la hauteur du pont
+ * pour que déplacer l'appareil le long de la structure ne le fasse pas tomber.
+ */
+export type FixtureMount = "sol" | "mur" | "pont";
+
 /** Position et orientation d'un appareil dans la salle. */
 export interface FixturePlacement {
   /** Mètres. Origine au sol, centre de la salle. */
   position: { x: number; y: number; z: number };
+  /** Surface d'accroche. Absente : `sol`. */
+  mount?: FixtureMount;
   /** Orientation mécanique. */
   orientation: {
     /** Angle pan correspondant à la valeur DMX 0. */
@@ -111,6 +121,8 @@ export interface Room {
   width: number;
   depth: number;
   height: number;
+  /** Hauteur du pont d'accroche, en mètres. */
+  trussHeight: number;
 }
 
 /** Configuration du pont vers le serveur. */
@@ -121,7 +133,7 @@ export interface TransportConfig {
 }
 
 export interface Patch {
-  version: 1;
+  version: 2;
   room: Room;
   fixtures: Fixture[];
   transport: TransportConfig;

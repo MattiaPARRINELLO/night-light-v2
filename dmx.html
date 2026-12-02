@@ -38,8 +38,9 @@
         <div>
           <h1>Setup DMX</h1>
           <p class="lede">
-            Le patch décrit la salle et les appareils branchés. Cette page ne dépend pas du
-            spectacle : elle sert à régler les adresses et à tester le câble.
+            Le patch décrit la salle et les appareils branchés. Ajoute un appareil, place-le
+            dans le simulateur, puis vérifie ses adresses et le câble. Cette page ne dépend
+            pas du spectacle.
           </p>
         </div>
       </div>
@@ -78,6 +79,10 @@
         <header class="card-head">
           <h2 id="patch-heading">Patch</h2>
         </header>
+        <p class="note">
+          Un gabarit remplit les canaux tout seul. Chaque appareil reçoit une plage
+          d'adresses libre, et la liste signale en rouge les chevauchements.
+        </p>
 
         <fieldset class="group" id="patch-room">
           <legend>La salle (mètres)</legend>
@@ -94,7 +99,15 @@
               <span>Hauteur</span>
               <input id="room-height" type="number" min="0.5" step="0.5" />
             </label>
+            <label class="field">
+              <span>Hauteur du pont</span>
+              <input id="room-truss" type="number" min="0" step="0.1" />
+            </label>
           </div>
+          <p class="note">
+            Le pont est la structure où sont accrochés les appareils mobiles. Sa hauteur
+            sert de repère quand tu les poses ou les déplaces.
+          </p>
         </fieldset>
 
         <fieldset class="group" id="patch-zone">
@@ -190,17 +203,30 @@
 
           <div class="field-row">
             <label class="field">
-              <span>X</span>
+              <span>Accroche</span>
+              <select id="fixture-mount">
+                <option value="sol">Au sol</option>
+                <option value="mur">Au mur</option>
+                <option value="pont">Au pont</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>X, largeur (m)</span>
               <input id="fixture-x" type="number" step="0.1" />
             </label>
             <label class="field">
-              <span>Y</span>
+              <span>Y, hauteur (m)</span>
               <input id="fixture-y" type="number" step="0.1" />
             </label>
             <label class="field">
-              <span>Z</span>
+              <span>Z, profondeur (m)</span>
               <input id="fixture-z" type="number" step="0.1" />
             </label>
+          </div>
+
+          <div class="actions-row">
+            <button id="fixture-aim" class="btn" type="button">Viser le centre de la salle</button>
+            <span class="aim-readout" id="fixture-aim-readout">pan 0° · tilt 0°</span>
           </div>
 
           <div class="field-row">
@@ -234,20 +260,28 @@
           </div>
         </fieldset>
 
-        <table class="channels" aria-label="Canaux de l'appareil">
-          <thead>
-            <tr>
-              <th>Offset</th>
-              <th>Fonction</th>
-              <th>Min</th>
-              <th>Max</th>
-              <th>Inverser</th>
-            </tr>
-          </thead>
-          <tbody id="fixture-channels"></tbody>
-        </table>
+        <div class="channels-wrap">
+          <table class="channels" aria-label="Canaux de l'appareil">
+            <thead>
+              <tr>
+                <th>N°</th>
+                <th>Fonction</th>
+                <th>Min</th>
+                <th>Max</th>
+                <th>Inverser</th>
+              </tr>
+            </thead>
+            <tbody id="fixture-channels"></tbody>
+          </table>
+        </div>
+        <p class="note">
+          Le gabarit donne déjà l'ordre et la fonction des canaux. Min et Max bornent la
+          plage utile (0 et 255 par défaut), Inverser retourne le sens du canal.
+        </p>
 
         <div class="actions-row">
+          <button id="fixture-address-auto" class="btn" type="button">Adresse automatique</button>
+          <button id="fixture-duplicate" class="btn" type="button">Dupliquer l'appareil</button>
           <button id="fixture-delete" class="btn btn-danger" type="button">Supprimer l'appareil</button>
         </div>
       </section>
@@ -321,6 +355,11 @@
             </button>
           </div>
         </header>
+        <p class="note">
+          Clique un appareil pour le sélectionner, puis fais-le glisser pour le déplacer dans
+          la salle. La grille et les murs accrochent la position. Glisser le fond tourne la
+          caméra, la molette zoome.
+        </p>
         <canvas id="simulator"></canvas>
       </section>
     </main>

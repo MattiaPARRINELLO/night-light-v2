@@ -8,10 +8,12 @@
  * patch corrompu ne doit jamais empêcher l'application de démarrer.
  */
 
+import { defaultTrussHeight } from "./placement";
 import type {
   AimZone,
   ChannelFunction,
   FixtureCategory,
+  FixtureMount,
   Patch,
   Room,
   ZoneCircle,
@@ -21,6 +23,13 @@ import { defaultZone } from "./zone";
 
 export const PATCH_STORAGE_KEY = "night-light-dmx-patch";
 export const UNIVERSE_SIZE = 512;
+/**
+ * Version du format écrit par l'application.
+ *
+ * La version 2 ajoute la hauteur de pont et le type d'accroche. Les patchs
+ * version 1 restent lisibles : `parsePatch` les migre avant validation.
+ */
+export const PATCH_VERSION = 2;
 
 /** Au-delà, la page de setup devient impraticable et le patch suspect. */
 const MAX_FIXTURES = 64;
@@ -65,6 +74,8 @@ const DIRECTION_FUNCTIONS: readonly ChannelFunction[] = ["pan", "pan-fin", "tilt
 
 const PROTOCOLS: readonly string[] = ["open-dmx", "udmx"];
 
+const MOUNTS: readonly FixtureMount[] = ["sol", "mur", "pont"];
+
 type Validation = { ok: true; patch: Patch } | { ok: false; errors: string[] };
 
 /**
@@ -73,9 +84,9 @@ type Validation = { ok: true; patch: Patch } | { ok: false; errors: string[] };
  * illisible.
  */
 export function createEmptyPatch(): Patch {
-  const room: Room = { width: 10, depth: 8, height: 4 };
+  const room: Room = { width: 10, depth: 8, height: 4, trussHeight: 3.5 };
   return {
-    version: 1,
+    version: PATCH_VERSION,
     room,
     fixtures: [],
     transport: { protocol: "open-dmx", device: "" },
@@ -94,7 +105,9 @@ export function validatePatch(value: unknown): Validation {
 
   const errors: string[] = [];
 
-  if (value.version !== 1) errors.push("version : 1 attendu");
+  if (value.version !== PATCH_VERSION) {
+    errors.push(`version : ${PATCH_VERSION} attendu`);
+  }
   const room = readRoom(value.room, errors);
 
   const ids = new Map<string, string>();
@@ -132,7 +145,63 @@ export function parsePatch(json: string): Validation {
   } catch {
     return { ok: false, errors: ["JSON invalide"] };
   }
-  return validatePatch(value);
+  return validatePatch(migratePatch(value));
+}
+
+/**
+ * Fait monter un patch version 1 vers la version courante.
+ *
+ * La migration est volontairement tolérante : elle complète ce qui manque sans
+ * rien inventer sur ce qui est déjà là. Un patch d'une version inconnue est
+ * rendu tel quel, et la validation signalera le problème.
+ */
+export function migratePatch(value: unknown): unknown {
+  if (!isRecord(value) || value.version !== 1) return value;
+
+  const room = migrateRoom(value.room);
+  const height = roomHeight(room);
+  const fixtures = Array.isArray(value.fixtures)
+    ? value.fixtures.map((fixture) => migrateFixture(fixture, height))
+    : value.fixtures;
+
+  return { ...value, version: PATCH_VERSION, room, fixtures };
+}
+
+function migrateRoom(value: unknown): unknown {
+  if (!isRecord(value) || value.trussHeight !== undefined) return value;
+
+  const height = typeof value.height === "number" && Number.isFinite(value.height) ? value.height : 4;
+
+  return { ...value, trussHeight: defaultTrussHeight({ height }) };
+}
+
+/** Hauteur exploitable d'une salle migrée, pour déduire le type d'accroche. */
+function roomHeight(room: unknown): number {
+  if (!isRecord(room)) return 4;
+  return typeof room.height === "number" && Number.isFinite(room.height) ? room.height : 4;
+}
+
+/**
+ * Déduit l'accroche d'un appareil version 1 depuis sa hauteur.
+ *
+ * Au sol, un appareil posé au pont, sinon au mur : c'est l'interprétation la
+ * plus utile d'un patch qui ne distinguait pas encore les surfaces.
+ */
+function migrateFixture(value: unknown, height: number): unknown {
+  if (!isRecord(value)) return value;
+  const placement = value.placement;
+  if (!isRecord(placement) || placement.mount !== undefined) return value;
+
+  const position = placement.position;
+  const y = isRecord(position) && typeof position.y === "number" ? position.y : 0;
+  const mount = mountFromHeight(y, height);
+  return { ...value, placement: { ...placement, mount } };
+}
+
+function mountFromHeight(y: number, height: number): FixtureMount {
+  if (y <= 0.05) return "sol";
+  if (y >= Math.max(1, height) * 0.6) return "pont";
+  return "mur";
 }
 
 /** Format lisible et stable, utilisé pour l'export et le stockage local. */
@@ -221,11 +290,38 @@ function readRoom(value: unknown, errors: string[]): Room | null {
       valid = false;
     }
   }
+  const height = value.height;
+  // Un patch antérieur au pont n'a pas de hauteur d'accroche : elle se déduit
+  // de la salle plutôt que d'invalider un patch par ailleurs correct.
+  const truss =
+    value.trussHeight === undefined &&
+    typeof height === "number" &&
+    Number.isFinite(height) &&
+    height > 0
+      ? defaultTrussHeight({ height })
+      : value.trussHeight;
+  if (typeof truss !== "number" || !Number.isFinite(truss) || truss < 0) {
+    errors.push("room.trussHeight : nombre fini positif attendu");
+    valid = false;
+  }
+
+  if (
+    typeof truss === "number" &&
+    Number.isFinite(truss) &&
+    typeof height === "number" &&
+    Number.isFinite(height) &&
+    truss > height
+  ) {
+    errors.push("room.trussHeight : le pont doit rester sous le plafond");
+    valid = false;
+  }
+
   if (!valid) return null;
   return {
     width: value.width as number,
     depth: value.depth as number,
     height: value.height as number,
+    trussHeight: truss as number,
   };
 }
 
@@ -554,6 +650,10 @@ function validatePlacement(value: unknown, label: string, errors: string[]): voi
         errors.push(`${label} : placement.orientation.${field} doit être strictement positif`);
       }
     }
+  }
+
+  if (value.mount !== undefined && !MOUNTS.includes(value.mount as FixtureMount)) {
+    errors.push(`${label} : placement.mount doit être sol, mur ou pont`);
   }
 
   if (!isRecord(value.invert)) {

@@ -18,6 +18,21 @@ import {
   validatePatch,
 } from "../core/dmx/patch";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
+import {
+  addressRange,
+  cloneFixture,
+  hasAddressConflict,
+  slugify,
+  uniqueId,
+  uniqueName,
+} from "../core/dmx/fixtures";
+import {
+  defaultPlacement,
+  orientationTowards,
+  snapPosition,
+} from "../core/dmx/placement";
+import { aimTarget } from "../core/dmx/aim";
+import { hitFixture, screenToPlane } from "../core/dmx/scene";
 import { DmxTransport } from "../core/dmx/transport";
 import {
   createPreset,
@@ -49,6 +64,7 @@ import type {
   ChannelFunction,
   Fixture,
   FixtureCategory,
+  FixtureMount,
   Patch,
   TransportConfig,
 } from "../core/dmx/types";
@@ -100,6 +116,7 @@ const blackoutButton = byId<HTMLButtonElement>("dmx-blackout");
 const roomWidth = byId<HTMLInputElement>("room-width");
 const roomDepth = byId<HTMLInputElement>("room-depth");
 const roomHeight = byId<HTMLInputElement>("room-height");
+const roomTruss = byId<HTMLInputElement>("room-truss");
 const zoneAreaX = byId<HTMLInputElement>("zone-area-x");
 const zoneAreaZ = byId<HTMLInputElement>("zone-area-z");
 const zoneAreaRadius = byId<HTMLInputElement>("zone-area-radius");
@@ -120,9 +137,12 @@ const fixtureDetail = byId<HTMLFieldSetElement>("fixture-detail");
 const fixtureName = byId<HTMLInputElement>("fixture-name");
 const fixtureCategory = byId<HTMLSelectElement>("fixture-category");
 const fixtureAddress = byId<HTMLInputElement>("fixture-address");
+const fixtureMount = byId<HTMLSelectElement>("fixture-mount");
 const fixtureX = byId<HTMLInputElement>("fixture-x");
 const fixtureY = byId<HTMLInputElement>("fixture-y");
 const fixtureZ = byId<HTMLInputElement>("fixture-z");
+const fixtureAim = byId<HTMLButtonElement>("fixture-aim");
+const fixtureAimReadout = byId("fixture-aim-readout");
 const panZero = byId<HTMLInputElement>("fixture-pan-zero");
 const tiltZero = byId<HTMLInputElement>("fixture-tilt-zero");
 const panRange = byId<HTMLInputElement>("fixture-pan-range");
@@ -130,6 +150,8 @@ const tiltRange = byId<HTMLInputElement>("fixture-tilt-range");
 const panInvert = byId<HTMLInputElement>("fixture-pan-invert");
 const tiltInvert = byId<HTMLInputElement>("fixture-tilt-invert");
 const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
+const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
+const fixtureDuplicate = byId<HTMLButtonElement>("fixture-duplicate");
 const fixtureDelete = byId<HTMLButtonElement>("fixture-delete");
 
 const testAddress = byId<HTMLInputElement>("channel-test-address");
@@ -198,6 +220,7 @@ function renderAll(): void {
   roomWidth.value = String(patch.room.width);
   roomDepth.value = String(patch.room.depth);
   roomHeight.value = String(patch.room.height);
+  roomTruss.value = String(patch.room.trussHeight);
   renderZone();
   renderFixtureList();
   renderFixtureDetail();
@@ -233,7 +256,8 @@ function renderFixtureList(): void {
   if (patch.fixtures.length === 0) {
     const empty = document.createElement("p");
     empty.className = "fixture-empty";
-    empty.textContent = "Aucun appareil. Choisis un gabarit puis ajoute-le au patch.";
+    empty.textContent =
+      "Aucun appareil. Choisis un gabarit, ajoute-le, puis place-le dans le simulateur.";
     fixtureList.append(empty);
     return;
   }
@@ -243,6 +267,7 @@ function renderFixtureList(): void {
     row.type = "button";
     row.className = "fixture-row";
     if (fixture.id === selectedId) row.classList.add("is-selected");
+    if (hasAddressConflict(patch, fixture.id)) row.classList.add("is-conflict");
     row.dataset.id = fixture.id;
     row.addEventListener("click", () => {
       selectedId = fixture.id;
@@ -256,7 +281,8 @@ function renderFixtureList(): void {
 
     const meta = document.createElement("span");
     meta.className = "fixture-meta";
-    meta.textContent = addressLabel(fixture);
+    const conflict = hasAddressConflict(patch, fixture.id) ? " · conflit" : "";
+    meta.textContent = `${CATEGORY_LABELS[fixture.category]} · ${addressLabel(fixture)}${conflict}`;
 
     row.append(name, meta);
     fixtureList.append(row);
@@ -264,16 +290,20 @@ function renderFixtureList(): void {
 }
 
 function addressLabel(fixture: Fixture): string {
-  const addresses = fixture.channels.map((channel) => channel.address);
-  if (addresses.length === 0) return "aucun canal";
-  const first = Math.min(...addresses);
-  const last = Math.max(...addresses);
-  return first === last ? `adresse ${first}` : `adresses ${first} à ${last}`;
+  const range = addressRange(fixture);
+  if (range === null) return "aucun canal";
+  return range.first === range.last
+    ? `adresse ${range.first}`
+    : `adresses ${range.first} à ${range.last}`;
 }
 
 function renderFixtureDetail(): void {
   fixtureChannels.replaceChildren();
   const fixture = selectedFixture();
+  const hasFixture = fixture !== null;
+  fixtureDelete.disabled = !hasFixture;
+  fixtureAddressAuto.disabled = !hasFixture;
+  fixtureDuplicate.disabled = !hasFixture;
 
   // Le choix des cibles d'un effet suit le patch : un appareil renommé ou
   // supprimé doit disparaître de l'éditeur sans recharger la page.
@@ -295,6 +325,8 @@ function renderFixtureDetail(): void {
     ]) {
       input.value = "";
     }
+    fixtureMount.value = "sol";
+    fixtureAimReadout.textContent = "pan 0° · tilt 0°";
     panInvert.checked = false;
     tiltInvert.checked = false;
     return;
@@ -305,9 +337,11 @@ function renderFixtureDetail(): void {
   fixtureName.value = fixture.name;
   fixtureCategory.value = fixture.category;
   fixtureAddress.value = String(fixture.channels[0]?.address ?? 1);
+  fixtureMount.value = fixture.placement.mount ?? mountFromHeight(fixture.placement.position.y);
   fixtureX.value = String(fixture.placement.position.x);
   fixtureY.value = String(fixture.placement.position.y);
   fixtureZ.value = String(fixture.placement.position.z);
+  renderAimReadout(fixture);
   panZero.value = String(fixture.placement.orientation.panZeroDeg);
   tiltZero.value = String(fixture.placement.orientation.tiltZeroDeg);
   panRange.value = String(fixture.placement.orientation.panRangeDeg);
@@ -318,6 +352,26 @@ function renderFixtureDetail(): void {
   fixture.channels.forEach((_channel, index) => {
     fixtureChannels.append(channelRow(fixture, index));
   });
+}
+
+/** Accroche déduite de la hauteur, pour un patch migré sans `mount`. */
+function mountFromHeight(y: number): FixtureMount {
+  if (y <= 0.05) return "sol";
+  if (Math.abs(y - patch.room.trussHeight) <= 0.3) return "pont";
+  return "mur";
+}
+
+/** Affiche la visée réelle, en degrés, à côté du bouton. */
+function renderAimReadout(fixture: Fixture): void {
+  const { panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
+  fixtureAimReadout.textContent = `pan ${panZeroDeg}° · tilt ${tiltZeroDeg}°`;
+}
+
+/** Met à jour X/Y/Z sans reconstruire la table des canaux pendant un glisser. */
+function renderPositionInputs(fixture: Fixture): void {
+  fixtureX.value = String(fixture.placement.position.x);
+  fixtureY.value = String(fixture.placement.position.y);
+  fixtureZ.value = String(fixture.placement.position.z);
 }
 
 function channelRow(fixture: Fixture, index: number): HTMLTableRowElement {
@@ -412,36 +466,6 @@ function readNumber(input: HTMLInputElement): number {
   return input.value.trim() === "" ? Number.NaN : Number(input.value);
 }
 
-/* --------------------------------------------------------------- Identité */
-
-function slugify(text: string): string {
-  const plain = text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return plain === "" ? "appareil" : plain;
-}
-
-/** Nom libre, suffixé d'un compteur : deux appareils identiques restent lisibles. */
-function uniqueName(base: string): string {
-  const names = new Set(patch.fixtures.map((fixture) => fixture.name));
-  if (!names.has(base)) return base;
-  let counter = 2;
-  while (names.has(`${base} ${counter}`)) counter += 1;
-  return `${base} ${counter}`;
-}
-
-/** Identifiant libre, slug du nom puis compteur en cas de collision. */
-function uniqueId(base: string): string {
-  const ids = new Set(patch.fixtures.map((fixture) => fixture.id));
-  if (!ids.has(base)) return base;
-  let counter = 2;
-  while (ids.has(`${base}-${counter}`)) counter += 1;
-  return `${base}-${counter}`;
-}
-
 /* ----------------------------------------------------------------- Actions */
 
 fixtureAdd.addEventListener("click", () => {
@@ -456,8 +480,22 @@ fixtureAdd.addEventListener("click", () => {
     return;
   }
 
-  const name = uniqueName(template.name);
-  const fixture = instantiateTemplate(template, start, uniqueId(slugify(name)), name);
+  const name = uniqueName(
+    template.name,
+    patch.fixtures.map((entry) => entry.name),
+  );
+  const fixture = instantiateTemplate(
+    template,
+    start,
+    uniqueId(
+      slugify(name),
+      patch.fixtures.map((entry) => entry.id),
+    ),
+    name,
+  );
+  // Placement de départ cohérent avec la catégorie et la salle : l'appareil
+  // arrive à un endroit plausible au lieu de l'origine, et vise déjà le centre.
+  fixture.placement = defaultPlacement(template.category, patch.room, patch.room.trussHeight);
   commit(() => {
     patch.fixtures.push(fixture);
   });
@@ -495,22 +533,67 @@ fixtureCategory.addEventListener("change", () => {
   renderFixtureDetail();
 });
 
-fixtureAddress.addEventListener("input", () => {
-  const fixture = selectedFixture();
-  if (fixture === null) return;
-  const first = fixture.channels[0];
-  if (first === undefined) return;
+/** Décale toute la plage d'un appareil, offsets relatifs compris. */
+function shiftAddresses(fixture: Fixture, target: number): void {
+  const range = addressRange(fixture);
+  if (range === null) return;
 
-  const target = Number(fixtureAddress.value);
-  if (!Number.isInteger(target)) return;
-  // Toute la plage suit : l'adresse affichée est celle du premier canal, les
-  // offsets relatifs restent ceux du profil.
-  const delta = target - first.address;
+  const delta = target - range.first;
   if (delta === 0) return;
   commit(() => {
     for (const channel of fixture.channels) channel.address += delta;
   });
   renderFixtureList();
+}
+
+fixtureAddress.addEventListener("input", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  const target = Number(fixtureAddress.value);
+  if (!Number.isInteger(target)) return;
+  shiftAddresses(fixture, target);
+});
+
+fixtureAddressAuto.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  // allocateAddress place tout l'appareil d'un bloc : sans plage libre, on
+  // laisse les adresses en place et on explique pourquoi.
+  const start = allocateAddress(patch, fixture.channels.length);
+  if (start === null) {
+    renderErrors(["plus de place dans l'univers"]);
+    return;
+  }
+  shiftAddresses(fixture, start);
+  renderFixtureDetail();
+});
+
+fixtureDuplicate.addEventListener("click", () => {
+  const source = selectedFixture();
+  if (source === null) return;
+
+  const start = allocateAddress(patch, source.channels.length);
+  if (start === null) {
+    renderErrors(["plus de place dans l'univers"]);
+    return;
+  }
+
+  const name = uniqueName(
+    source.name,
+    patch.fixtures.map((entry) => entry.name),
+  );
+  const id = uniqueId(
+    slugify(name),
+    patch.fixtures.map((entry) => entry.id),
+  );
+  const clone = cloneFixture(source, start, id, name);
+  commit(() => {
+    patch.fixtures.push(clone);
+  });
+  selectedId = id;
+  renderAll();
 });
 
 bindPlacement(fixtureX, (fixture, value) => {
@@ -550,6 +633,46 @@ function bindPlacement(input: HTMLInputElement, write: (fixture: Fixture, value:
   });
 }
 
+fixtureMount.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  const mount = fixtureMount.value as FixtureMount;
+  const y =
+    mount === "sol"
+      ? 0
+      : mount === "pont"
+        ? patch.room.trussHeight
+        : fixture.placement.position.y > 0.05
+          ? fixture.placement.position.y
+          : patch.room.height / 2;
+  const position = snapPosition({ ...fixture.placement.position, y }, patch.room, {
+    trussHeightM: patch.room.trussHeight,
+  });
+
+  commit(() => {
+    fixture.placement.mount = mount;
+    fixture.placement.position = position;
+  });
+  renderFixtureDetail();
+});
+
+fixtureAim.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  // Viser ne change que le zéro mécanique : les courses et les inversions
+  // restent celles réglées pour l'appareil.
+  commit(() => {
+    fixture.placement.orientation = orientationTowards(
+      fixture.placement.position,
+      aimTarget(patch.room),
+      fixture.placement.orientation.panRangeDeg,
+      fixture.placement.orientation.tiltRangeDeg,
+    );
+  });
+  renderFixtureDetail();
+});
+
 panInvert.addEventListener("change", () => {
   const fixture = selectedFixture();
   if (fixture === null) return;
@@ -570,6 +693,7 @@ for (const [input, axis] of [
   [roomWidth, "width"],
   [roomDepth, "depth"],
   [roomHeight, "height"],
+  [roomTruss, "trussHeight"],
 ] as const) {
   input.addEventListener("input", () => {
     commit(() => {
@@ -1185,7 +1309,12 @@ let simulatorView = createSimulatorView();
 simulator.style.touchAction = "none";
 simulator.style.cursor = "grab";
 
-let simulatorDragging = false;
+/** Geste en cours dans le simulateur : tourner la caméra ou poser un appareil. */
+type DragMode = "orbit" | "fixture";
+let dragMode: DragMode | null = null;
+let dragFixtureId: string | null = null;
+/** Décalage entre le point saisi et le centre de l'appareil, en mètres. */
+let dragOffset = { x: 0, z: 0 };
 /** Zone dont le centre est en cours de déplacement, sinon null. */
 let zoneDrag: ZoneHandleKind | null = null;
 let simulatorPointer = { x: 0, y: 0 };
@@ -1194,7 +1323,7 @@ let simulatorPointer = { x: 0, y: 0 };
  * Coordonnées d'un événement pointeur dans le repère de la toile (800 × 450).
  *
  * La toile est mise à l'échelle en CSS : sans cette conversion, attraper un
- * marqueur serait décalé sur un écran étroit.
+ * marqueur ou un appareil serait décalé sur un écran étroit.
  */
 function simulatorPoint(event: PointerEvent): { x: number; y: number } {
   const rect = simulator.getBoundingClientRect();
@@ -1263,6 +1392,7 @@ function paintSimulator(): void {
     simulatorView,
     SIMULATOR_WIDTH,
     SIMULATOR_HEIGHT,
+    selectedId,
   );
 }
 
@@ -1271,8 +1401,8 @@ simulator.addEventListener("pointerdown", (event) => {
   // doigt arrive avec le bouton 0, ce qui couvre déjà le tactile.
   if (event.pointerType === "mouse" && event.button !== 0) return;
 
-  // Un marqueur de zone sous le curseur capte le geste ; partout ailleurs, le
-  // glisser continue de faire tourner la caméra.
+  // Un marqueur de zone sous le curseur capte le geste ; un appareil ensuite,
+  // puis partout ailleurs le glisser fait tourner la caméra.
   const point = simulatorPoint(event);
   const handle = zoneHandleAt(
     point.x,
@@ -1290,11 +1420,39 @@ simulator.addEventListener("pointerdown", (event) => {
     return;
   }
 
-  simulatorDragging = true;
   simulatorPointer = { x: event.clientX, y: event.clientY };
   // La capture garde les mouvements même quand le curseur sort de la toile :
   // sans elle, un geste rapide s'arrêterait au bord.
   simulator.setPointerCapture(event.pointerId);
+
+  const hit = hitFixture(point, patch, simulatorView, SIMULATOR_WIDTH, SIMULATOR_HEIGHT);
+  if (hit !== null) {
+    selectedId = hit.id;
+    renderFixtureList();
+    renderFixtureDetail();
+
+    const plane = screenToPlane(
+      point,
+      patch.room,
+      simulatorView,
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+      hit.placement.position.y,
+    );
+    if (plane !== null) {
+      dragMode = "fixture";
+      dragFixtureId = hit.id;
+      dragOffset = {
+        x: hit.placement.position.x - plane.x,
+        z: hit.placement.position.z - plane.z,
+      };
+      simulator.style.cursor = "grabbing";
+      paintSimulator();
+      return;
+    }
+  }
+
+  dragMode = "orbit";
   simulator.style.cursor = "grabbing";
 });
 
@@ -1334,7 +1492,7 @@ simulator.addEventListener("pointermove", (event) => {
     return;
   }
 
-  if (!simulatorDragging) {
+  if (dragMode === null) {
     // Le curseur annonce ce que le prochain geste fera.
     const point = simulatorPoint(event);
     const handle = zoneHandleAt(
@@ -1354,24 +1512,59 @@ simulator.addEventListener("pointermove", (event) => {
   simulatorPointer = { x: event.clientX, y: event.clientY };
   if (dx === 0 && dy === 0) return;
 
-  simulatorView = orbitView(simulatorView, dx, dy);
-  // Redessiner tout de suite fait suivre la salle au doigt ; la boucle de fond
-  // reste à 20 Hz pour le rafraîchissement de l'univers.
+  if (dragMode === "orbit") {
+    simulatorView = orbitView(simulatorView, dx, dy);
+    // Redessiner tout de suite fait suivre la salle au doigt ; la boucle de fond
+    // reste à 20 Hz pour le rafraîchissement de l'univers.
+    paintSimulator();
+    return;
+  }
+
+  const fixture = patch.fixtures.find((entry) => entry.id === dragFixtureId);
+  if (fixture === undefined) return;
+
+  // Le glisser reste sur le plan où l'appareil est posé : une lyre au pont
+  // coulisse le long du pont au lieu de tomber au sol.
+  const plane = screenToPlane(
+    simulatorPoint(event),
+    patch.room,
+    simulatorView,
+    SIMULATOR_WIDTH,
+    SIMULATOR_HEIGHT,
+    fixture.placement.position.y,
+  );
+  if (plane === null) return;
+
+  const position = snapPosition(
+    { x: plane.x + dragOffset.x, y: fixture.placement.position.y, z: plane.z + dragOffset.z },
+    patch.room,
+    { trussHeightM: patch.room.trussHeight },
+  );
+  commit(() => {
+    fixture.placement.position = position;
+  });
+  renderPositionInputs(fixture);
   paintSimulator();
 });
 
-function stopOrbit(event: PointerEvent): void {
-  if (!simulatorDragging && zoneDrag === null) return;
-  simulatorDragging = false;
+function stopDrag(event: PointerEvent): void {
+  if (dragMode === null && zoneDrag === null) return;
+  const wasFixture = dragMode === "fixture";
+  dragMode = null;
+  dragFixtureId = null;
   zoneDrag = null;
   simulator.style.cursor = "grab";
   if (simulator.hasPointerCapture(event.pointerId)) {
     simulator.releasePointerCapture(event.pointerId);
   }
+  if (wasFixture) {
+    renderFixtureList();
+    renderFixtureDetail();
+  }
 }
 
-simulator.addEventListener("pointerup", stopOrbit);
-simulator.addEventListener("pointercancel", stopOrbit);
+simulator.addEventListener("pointerup", stopDrag);
+simulator.addEventListener("pointercancel", stopDrag);
 
 /**
  * Ramène le déplacement de molette en pixels.
