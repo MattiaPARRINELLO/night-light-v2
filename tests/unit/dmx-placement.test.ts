@@ -18,7 +18,7 @@ import {
 } from "../../src/core/dmx/placement";
 import type { FixtureCategory, Room } from "../../src/core/dmx/types";
 
-const ROOM: Room = { width: 10, depth: 8, height: 4 };
+const ROOM: Room = { width: 10, depth: 8, height: 4, trussHeight: 3.5 };
 
 describe("defaultTrussHeight", () => {
   test("se place un demi-mètre sous le plafond", () => {
@@ -26,11 +26,11 @@ describe("defaultTrussHeight", () => {
   });
 
   test("ne descend jamais sous zéro", () => {
-    expect(defaultTrussHeight({ width: 10, depth: 8, height: 0.2 })).toBe(0);
+    expect(defaultTrussHeight({ height: 0.2 })).toBe(0);
   });
 
   test("retombe sur une hauteur saine si la salle est invalide", () => {
-    expect(defaultTrussHeight({ width: 10, depth: 8, height: Number.NaN })).toBe(3.5);
+    expect(defaultTrussHeight({ height: Number.NaN })).toBe(3.5);
   });
 });
 
@@ -65,7 +65,7 @@ describe("defaultPlacement", () => {
   });
 
   test("reste dans la salle pour chaque catégorie et une salle étroite", () => {
-    const small: Room = { width: 2, depth: 2, height: 1.5 };
+    const small: Room = { width: 2, depth: 2, height: 1.5, trussHeight: 1 };
     const categories: FixtureCategory[] = [
       "wash-fixe",
       "wash-mobile",

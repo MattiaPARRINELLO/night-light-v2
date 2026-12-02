@@ -109,11 +109,19 @@ describe("smoothAngle", () => {
 
 describe("aimTarget", () => {
   test("vise le centre de la salle à 1,5 m", () => {
-    expect(aimTarget({ width: 10, depth: 8, height: 4 })).toEqual({ x: 0, y: 1.5, z: 0 });
+    expect(aimTarget({ width: 10, depth: 8, height: 4, trussHeight: 3.5 })).toEqual({
+      x: 0,
+      y: 1.5,
+      z: 0,
+    });
   });
 
   test("ne vise pas au-dessus du plafond d'une salle basse", () => {
-    expect(aimTarget({ width: 6, depth: 4, height: 1.2 })).toEqual({ x: 0, y: 1.2, z: 0 });
+    expect(aimTarget({ width: 6, depth: 4, height: 1.2, trussHeight: 0.7 })).toEqual({
+      x: 0,
+      y: 1.2,
+      z: 0,
+    });
   });
 });
 

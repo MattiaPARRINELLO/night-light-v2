@@ -38,7 +38,7 @@ export interface SnapOptions {
  * Un demi-mètre sous le plafond laisse passer les appareils et leurs câbles
  * sans coller l'accroche au plafond lui-même.
  */
-export function defaultTrussHeight(room: Room): number {
+export function defaultTrussHeight(room: Pick<Room, "height">): number {
   const height = finiteOr(room.height, 4);
   return Math.max(0, height - 0.5);
 }
