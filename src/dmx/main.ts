@@ -35,6 +35,7 @@ import {
   SIMULATOR_WIDTH,
   createSimulatorView,
   drawSimulator,
+  orbitView,
 } from "./simulator";
 import type {
   ChannelFunction,
@@ -1063,7 +1064,16 @@ if (initialActive !== null) {
 
 const simulator = byId<HTMLCanvasElement>("simulator");
 const simulatorContext = simulator.getContext("2d");
-const simulatorView = createSimulatorView();
+let simulatorView = createSimulatorView();
+
+// Le tactile ne doit pas faire défiler la page quand on tourne autour de la
+// salle : c'est la toile qui capte le geste. Le curseur annonce qu'on peut la
+// saisir, puis qu'elle est saisie.
+simulator.style.touchAction = "none";
+simulator.style.cursor = "grab";
+
+let simulatorDragging = false;
+let simulatorPointer = { x: 0, y: 0 };
 
 /** Comme le moniteur, 20 Hz suffisent : au-delà l'œil ne distingue rien. */
 const SIMULATOR_INTERVAL_MS = 50;
@@ -1086,6 +1096,45 @@ function paintSimulator(): void {
   simulatorContext.setTransform(ratio, 0, 0, ratio, 0, 0);
   drawSimulator(simulatorContext, patch, universe, simulatorView, SIMULATOR_WIDTH, SIMULATOR_HEIGHT);
 }
+
+simulator.addEventListener("pointerdown", (event) => {
+  // Bouton gauche seulement à la souris : le clic droit garde son menu, et un
+  // doigt arrive avec le bouton 0, ce qui couvre déjà le tactile.
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+
+  simulatorDragging = true;
+  simulatorPointer = { x: event.clientX, y: event.clientY };
+  // La capture garde les mouvements même quand le curseur sort de la toile :
+  // sans elle, un geste rapide s'arrêterait au bord.
+  simulator.setPointerCapture(event.pointerId);
+  simulator.style.cursor = "grabbing";
+});
+
+simulator.addEventListener("pointermove", (event) => {
+  if (!simulatorDragging) return;
+
+  const dx = event.clientX - simulatorPointer.x;
+  const dy = event.clientY - simulatorPointer.y;
+  simulatorPointer = { x: event.clientX, y: event.clientY };
+  if (dx === 0 && dy === 0) return;
+
+  simulatorView = orbitView(simulatorView, dx, dy);
+  // Redessiner tout de suite fait suivre la salle au doigt ; la boucle de fond
+  // reste à 20 Hz pour le rafraîchissement de l'univers.
+  paintSimulator();
+});
+
+function stopOrbit(event: PointerEvent): void {
+  if (!simulatorDragging) return;
+  simulatorDragging = false;
+  simulator.style.cursor = "grab";
+  if (simulator.hasPointerCapture(event.pointerId)) {
+    simulator.releasePointerCapture(event.pointerId);
+  }
+}
+
+simulator.addEventListener("pointerup", stopOrbit);
+simulator.addEventListener("pointercancel", stopOrbit);
 
 let lastSimulatorPaint = -Infinity;
 
