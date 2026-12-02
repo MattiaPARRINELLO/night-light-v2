@@ -188,6 +188,19 @@ describe("validatePatch", () => {
     expect(result.errors.join(" ")).toContain("roue");
   });
 
+  test("accepte un canal blanc dédié à côté d'une roue", () => {
+    const lyreBlanche = fixture("lyre-blanche", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "dimmer" },
+      { address: 4, fn: "couleur" },
+      { address: 5, fn: "blanc" },
+    ]);
+    lyreBlanche.colorWheel = [{ slot: 0, hue: 0 }];
+
+    expect(validatePatch(patchWith(lyreBlanche)).ok).toBe(true);
+  });
+
   test("exige une roue avec un canal couleur et la valide", () => {
     const sansRoue = fixture("sans-roue", "wash-fixe", [
       { address: 1, fn: "dimmer" },
