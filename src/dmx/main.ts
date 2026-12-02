@@ -1386,21 +1386,33 @@ let zoneDrag: ZoneHandleKind | null = null;
 let simulatorPointer = { x: 0, y: 0 };
 
 /**
- * Coordonnées d'un événement pointeur dans le repère de la toile (800 × 450).
+ * Taille logique de la toile, en pixels CSS.
  *
- * La toile est mise à l'échelle en CSS : sans cette conversion, attraper un
- * marqueur ou un appareil serait décalé sur un écran étroit.
+ * Le simulateur se dessine dans le repère de sa taille affichée : en plein
+ * écran, la toile change de dimensions sans être étirée, donc les appareils et
+ * les zones restent attrapables au même endroit sous le curseur.
  */
+function simulatorLogicalSize(): { width: number; height: number } {
+  const rect = simulator.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return { width: SIMULATOR_WIDTH, height: SIMULATOR_HEIGHT };
+  }
+  return { width: rect.width, height: rect.height };
+}
+
+/** Coordonnées d'un événement pointeur dans le repère logique de la toile. */
 function simulatorPoint(event: PointerEvent): { x: number; y: number } {
   const rect = simulator.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
   return {
-    x: ((event.clientX - rect.left) * SIMULATOR_WIDTH) / rect.width,
-    y: ((event.clientY - rect.top) * SIMULATOR_HEIGHT) / rect.height,
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
   };
 }
 
 const followButton = byId<HTMLButtonElement>("simulator-follow");
+const fullscreenButton = byId<HTMLButtonElement>("simulator-fullscreen");
+const simulatorSection = byId<HTMLElement>("simulator-section");
 const simulatorState = byId("simulator-state");
 
 // Le suivi ne sert qu'à regarder : la page ne joue aucun son et n'envoie rien
@@ -1438,8 +1450,9 @@ function paintSimulator(): void {
   // Le plafond à 2 évite de payer quatre fois le remplissage sur un écran
   // Retina, sans perdre la finesse des arêtes sur un écran classique.
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  const pixelWidth = Math.round(SIMULATOR_WIDTH * ratio);
-  const pixelHeight = Math.round(SIMULATOR_HEIGHT * ratio);
+  const size = simulatorLogicalSize();
+  const pixelWidth = Math.max(1, Math.round(size.width * ratio));
+  const pixelHeight = Math.max(1, Math.round(size.height * ratio));
   if (simulator.width !== pixelWidth || simulator.height !== pixelHeight) {
     simulator.width = pixelWidth;
     simulator.height = pixelHeight;
@@ -1456,8 +1469,8 @@ function paintSimulator(): void {
     patch,
     live ?? universe,
     simulatorView,
-    SIMULATOR_WIDTH,
-    SIMULATOR_HEIGHT,
+    size.width,
+    size.height,
     selectedId,
     showCanvas(),
   );
@@ -1478,6 +1491,44 @@ function showCanvas(): HTMLCanvasElement | null {
   }
 }
 
+/**
+ * Ouvre ou referme la salle en plein écran.
+ *
+ * Le navigateur peut refuser hors geste utilisateur : on garde alors le bouton
+ * dans son état, sans casser la page.
+ */
+async function toggleSimulatorFullscreen(): Promise<void> {
+  try {
+    if (document.fullscreenElement === null) await simulatorSection.requestFullscreen();
+    else await document.exitFullscreen();
+  } catch {
+    // Refus ou sortie déjà en cours : rien à rétablir.
+  }
+}
+
+fullscreenButton.addEventListener("click", () => void toggleSimulatorFullscreen());
+
+document.addEventListener("fullscreenchange", () => {
+  const full = document.fullscreenElement === simulatorSection;
+  fullscreenButton.textContent = full ? "Quitter" : "Plein écran";
+  fullscreenButton.setAttribute("aria-pressed", String(full));
+  // La toile change de taille : une trame immédiate évite un cadre étiré.
+  paintSimulator();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "f" || event.altKey || event.ctrlKey || event.metaKey) return;
+  const target = event.target;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  ) {
+    return;
+  }
+  void toggleSimulatorFullscreen();
+});
+
 simulator.addEventListener("pointerdown", (event) => {
   // Bouton gauche seulement à la souris : le clic droit garde son menu, et un
   // doigt arrive avec le bouton 0, ce qui couvre déjà le tactile.
@@ -1486,13 +1537,14 @@ simulator.addEventListener("pointerdown", (event) => {
   // Un marqueur de zone sous le curseur capte le geste ; un appareil ensuite,
   // puis partout ailleurs le glisser fait tourner la caméra.
   const point = simulatorPoint(event);
+  const size = simulatorLogicalSize();
   const handle = zoneHandleAt(
     point.x,
     point.y,
     patch,
     simulatorView,
-    SIMULATOR_WIDTH,
-    SIMULATOR_HEIGHT,
+    size.width,
+    size.height,
   );
   if (handle !== null) {
     zoneDrag = handle;
@@ -1507,7 +1559,7 @@ simulator.addEventListener("pointerdown", (event) => {
   // sans elle, un geste rapide s'arrêterait au bord.
   simulator.setPointerCapture(event.pointerId);
 
-  const hit = hitFixture(point, patch, simulatorView, SIMULATOR_WIDTH, SIMULATOR_HEIGHT);
+  const hit = hitFixture(point, patch, simulatorView, size.width, size.height);
   if (hit !== null) {
     selectedId = hit.id;
     renderFixtureList();
@@ -1517,8 +1569,8 @@ simulator.addEventListener("pointerdown", (event) => {
       point,
       patch.room,
       simulatorView,
-      SIMULATOR_WIDTH,
-      SIMULATOR_HEIGHT,
+      size.width,
+      size.height,
       hit.placement.position.y,
     );
     if (plane !== null) {
@@ -1539,13 +1591,12 @@ simulator.addEventListener("pointerdown", (event) => {
 });
 
 simulator.addEventListener("pointermove", (event) => {
+  const size = simulatorLogicalSize();
   if (zoneDrag !== null) {
-    const rect = simulator.getBoundingClientRect();
-    if (rect.width === 0) return;
-    // `groundDragDelta` attend des pixels de la toile, pas de l'écran.
-    const scale = SIMULATOR_WIDTH / rect.width;
-    const dx = (event.clientX - simulatorPointer.x) * scale;
-    const dy = (event.clientY - simulatorPointer.y) * scale;
+    // `groundDragDelta` attend des pixels de la toile, et la toile se dessine
+    // dans le repère de sa taille affichée.
+    const dx = event.clientX - simulatorPointer.x;
+    const dy = event.clientY - simulatorPointer.y;
     simulatorPointer = { x: event.clientX, y: event.clientY };
     if (dx === 0 && dy === 0) return;
 
@@ -1558,8 +1609,8 @@ simulator.addEventListener("pointermove", (event) => {
       dy,
       patch,
       simulatorView,
-      SIMULATOR_WIDTH,
-      SIMULATOR_HEIGHT,
+      size.width,
+      size.height,
     );
     if (delta === null) return;
 
@@ -1582,8 +1633,8 @@ simulator.addEventListener("pointermove", (event) => {
       point.y,
       patch,
       simulatorView,
-      SIMULATOR_WIDTH,
-      SIMULATOR_HEIGHT,
+      size.width,
+      size.height,
     );
     simulator.style.cursor = handle === null ? "grab" : "move";
     return;
@@ -1611,8 +1662,8 @@ simulator.addEventListener("pointermove", (event) => {
     simulatorPoint(event),
     patch.room,
     simulatorView,
-    SIMULATOR_WIDTH,
-    SIMULATOR_HEIGHT,
+    size.width,
+    size.height,
     fixture.placement.position.y,
   );
   if (plane === null) return;
@@ -1657,7 +1708,9 @@ simulator.addEventListener("pointercancel", stopDrag);
  */
 function wheelDeltaPx(event: WheelEvent): number {
   if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY * 16;
-  if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) return event.deltaY * SIMULATOR_HEIGHT;
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+    return event.deltaY * simulatorLogicalSize().height;
+  }
   return event.deltaY;
 }
 

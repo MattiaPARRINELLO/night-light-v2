@@ -531,6 +531,43 @@ body {
   background: #070709;
 }
 
+/* Plein écran : la salle occupe le moniteur, sans barre ni marge. */
+#simulator-section:fullscreen {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+}
+
+#simulator-section:fullscreen .card-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  justify-content: flex-end;
+  padding: 12px 16px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.72), transparent);
+}
+
+#simulator-section:fullscreen .card-head h2,
+#simulator-section:fullscreen .note {
+  display: none;
+}
+
+#simulator-section:fullscreen #simulator {
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  max-width: none;
+  border-radius: 0;
+  background: #000;
+}
+
 /* Le bouton de suivi et son état restent groupés à droite du titre. */
 .simulator-tools {
   display: flex;
