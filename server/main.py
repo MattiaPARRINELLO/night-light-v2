@@ -127,6 +127,7 @@ class AppState:
             version=ANALYZER_VERSION,
             max_bytes=settings.analysis_cache_max_bytes,
         )
+        self.audio_cache = AudioCache(Path(settings.cache_dir))
         self.local_cache = LocalUploadCache(
             Path(settings.cache_dir) / "local-uploads",
             max_bytes=settings.local_cache_max_bytes,
@@ -534,7 +535,7 @@ class AppState:
         if lookup.candidate is not None:
             query = track_query(queue_track, lookup.candidate)
         timings["resolutionMethod"] = lookup.method
-        cache = AudioCache(Path(self.settings.cache_dir))
+        cache = self.audio_cache
         _LOGGER.info(
             "Recherche · %r — %r · %s · job %s",
             title,
@@ -1248,9 +1249,41 @@ async def playback_position(
     return payload
 
 
+def _enrich_now_playing(payload: dict[str, Any]) -> dict[str, Any]:
+    """État du lecteur enrichi de l'état des caches.
+
+    La file d'attente Deezer n'est pas lisible : le front ne découvre la piste
+    suivante qu'au moment où le lecteur la démarre. Sans ces drapeaux, il
+    afficherait l'écran de dépôt et le direct avant d'enchaîner une piste dont
+    l'analyse est déjà sur disque. La vérification est locale et sans réseau.
+    """
+    enriched = dict(payload)
+    enriched["audio_cached"] = False
+    enriched["analysis_cached"] = False
+    title = str(enriched.get("title") or "").strip()
+    if not title:
+        return enriched
+    try:
+        query = TrackQuery(
+            title=title,
+            artist=str(enriched.get("artist") or ""),
+            duration_sec=float(enriched.get("duration_sec") or 0.0),
+        )
+    except (TypeError, ValueError):
+        return enriched
+    key = audio_cache_key(query)
+    enriched["audio_cached"] = state.audio_cache.get(key) is not None
+    enriched["analysis_cached"] = state.analysis_cache.path_for(key).is_file()
+    return enriched
+
+
+def _now_playing_payload() -> dict[str, Any]:
+    return _enrich_now_playing(state.media.now_playing().to_dict())
+
+
 @app.get("/api/now-playing")
 async def now_playing() -> dict[str, Any]:
-    return state.media.now_playing().to_dict()
+    return _now_playing_payload()
 
 
 # Le flux now-playing n'émet que sur changement de métadonnée MPRIS : sans
@@ -1265,7 +1298,7 @@ async def now_playing_stream(request: Request) -> StreamingResponse:
     async def stream() -> asyncio.AsyncIterator[str]:
         subscriber = state.media.subscribe()
         try:
-            last = json.dumps(state.media.now_playing().to_dict(), ensure_ascii=False)
+            last = json.dumps(_now_playing_payload(), ensure_ascii=False)
             yield f"data: {last}\n\n"
             last_sent = time.monotonic()
             wait = min(1.0, NOW_PLAYING_HEARTBEAT_SEC)
@@ -1281,7 +1314,7 @@ async def now_playing_stream(request: Request) -> StreamingResponse:
                         # commentaires `:` ; le client écoute `ping`.
                         yield "event: ping\ndata: {}\n\n"
                     continue
-                body = json.dumps(payload, ensure_ascii=False)
+                body = json.dumps(_enrich_now_playing(payload), ensure_ascii=False)
                 if body != last:
                     last = body
                     last_sent = time.monotonic()
