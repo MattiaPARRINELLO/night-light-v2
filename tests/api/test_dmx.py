@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from server.dmx import protocols, ws
-from server.dmx.universe import UNIVERSE_SIZE, UniverseBuffer
+from server.dmx.universe import UNIVERSE_SIZE, PreviewHub, UniverseBuffer
 
 ROOT = Path(__file__).resolve().parents[2]
 ZERO_FRAME = bytes(UNIVERSE_SIZE)
@@ -103,6 +103,14 @@ def fast_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Accélère les boucles : les tests ne doivent pas attendre les 25 ms réelles."""
     monkeypatch.setattr(ws, "SEND_INTERVAL_SEC", 0.002)
     monkeypatch.setattr(ws, "STATUS_INTERVAL_SEC", 0.01)
+
+
+@pytest.fixture(autouse=True)
+def fresh_preview_hub(monkeypatch: pytest.MonkeyPatch) -> PreviewHub:
+    """Chaque test part d'un hub vide : aucun univers ne fuit d'un test à l'autre."""
+    hub = PreviewHub()
+    monkeypatch.setattr(ws, "PREVIEW_HUB", hub)
+    return hub
 
 
 def test_universe_rejects_wrong_length() -> None:
@@ -408,3 +416,162 @@ def test_hold_keeps_sending_the_last_frame_past_five_seconds(
     assert len(output.frames) >= 40 * 6
     assert all(sent == frame for sent in output.frames)
     assert output.closed is False
+
+
+class BinaryRecordingSocket:
+    """Socket minimal qui enregistre les trames binaires reçues."""
+
+    def __init__(self) -> None:
+        self.frames: list[bytes] = []
+
+    async def send_bytes(self, frame: bytes) -> None:
+        self.frames.append(bytes(frame))
+
+    async def close(self) -> None:
+        return None
+
+
+def receive_binary_until(socket: Any, predicate: Any, tries: int = 80) -> bytes:
+    """Lit les trames de prévisualisation jusqu'à celle qui satisfait le test.
+
+    Le canal rejoue le dernier univers : plusieurs trames identiques peuvent
+    précéder celle qu'on attend, sans que ce soit une anomalie.
+    """
+    for _ in range(tries):
+        frame = socket.receive_bytes()
+        if predicate(frame):
+            return frame
+    raise AssertionError("trame de prévisualisation attendue absente")
+
+
+def test_preview_publishes_the_universe_sent_on_dmx(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Le simulateur reçoit exactement les octets que le show envoie au câble."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    frame = bytes((index * 7) % 256 for index in range(UNIVERSE_SIZE))
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as dmx:
+        configure(dmx)
+        with client.websocket_connect("/ws/dmx-preview") as preview:
+            dmx.send_bytes(frame)
+            assert preview.receive_bytes() == frame
+
+
+def test_preview_replays_the_last_universe_without_new_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Entre deux réceptions, le canal continue d'envoyer le dernier univers."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    frame = bytes([21]) * UNIVERSE_SIZE
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as dmx:
+        configure(dmx)
+        with client.websocket_connect("/ws/dmx-preview") as preview:
+            dmx.send_bytes(frame)
+            for _ in range(3):
+                assert preview.receive_bytes() == frame
+
+
+def test_preview_publishes_a_blackout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un blackout pousse 512 zéros : le simulateur s'éteint comme la salle."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as dmx:
+        configure(dmx)
+        with client.websocket_connect("/ws/dmx-preview") as preview:
+            dmx.send_bytes(bytes([255]) * UNIVERSE_SIZE)
+            assert preview.receive_bytes() == bytes([255]) * UNIVERSE_SIZE
+
+            dmx.send_text(json.dumps({"type": "blackout"}))
+            assert receive_binary_until(preview, lambda frame: frame == ZERO_FRAME) == ZERO_FRAME
+
+
+def test_preview_ignores_a_wrong_length_frame(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """Une trame de 511 octets ne remplace jamais le dernier univers publié."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as dmx:
+        configure(dmx)
+        dmx.send_bytes(bytes([1]) * 511)
+        # Le serveur encaisse la trame sans lever, mais ne la publie pas.
+        assert wait_until(lambda: fresh_preview_hub.snapshot() is None)
+        assert fresh_preview_hub.snapshot() is None
+
+
+def test_preview_client_cannot_write_the_universe(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """Le canal de prévisualisation est en lecture seule, quoi qu'il reçoive."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    frame = bytes([9]) * UNIVERSE_SIZE
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as dmx:
+        configure(dmx)
+        dmx.send_bytes(frame)
+        with client.websocket_connect("/ws/dmx-preview") as preview:
+            preview.send_text(json.dumps({"type": "configure", "protocol": "open-dmx"}))
+            preview.send_text(json.dumps({"type": "blackout"}))
+            preview.send_bytes(bytes([255]) * UNIVERSE_SIZE)
+
+            assert wait_until(lambda: fresh_preview_hub.snapshot() == frame)
+            assert fresh_preview_hub.snapshot() == frame
+            # La sortie continue de recevoir le show, pas les écritures du
+            # simulateur : aucune trame pleine ne vient de la prévisualisation.
+            assert wait_until(lambda: any(sent == frame for sent in output.frames))
+
+
+def test_preview_pump_is_capped_at_twenty_frames_per_second() -> None:
+    """Une seconde d'horloge ne peut pas produire plus de 20 trames."""
+    clock = FakeClock()
+    hub = PreviewHub()
+    socket = BinaryRecordingSocket()
+    session = ws.PreviewSession(socket, hub, clock=clock.monotonic)
+    hub.publish(bytes([4]) * UNIVERSE_SIZE)
+
+    async def scenario() -> None:
+        # Mille appels en 1 ms simulent une boucle qui tournerait trop vite :
+        # seul le plafond de période doit limiter les envois.
+        for _ in range(1000):
+            clock.value += 0.001
+            await session._tick()
+
+    asyncio.run(scenario())
+
+    assert ws.PREVIEW_FPS == 20
+    assert len(socket.frames) == 20
+    assert all(len(frame) == UNIVERSE_SIZE for frame in socket.frames)
+
+
+def test_preview_pump_stays_silent_without_a_universe() -> None:
+    """Sans show, le canal n'envoie rien : le client garde son univers local."""
+    clock = FakeClock()
+    socket = BinaryRecordingSocket()
+    session = ws.PreviewSession(socket, PreviewHub(), clock=clock.monotonic)
+
+    async def scenario() -> None:
+        for _ in range(100):
+            clock.value += ws.PREVIEW_INTERVAL_SEC
+            await session._tick()
+
+    asyncio.run(scenario())
+
+    assert socket.frames == []
+
+
+def test_preview_hub_keeps_age_and_rejects_short_frames() -> None:
+    hub = PreviewHub()
+    assert hub.snapshot() is None
+    assert hub.age_seconds(10.0) is None
+
+    with pytest.raises(ValueError):
+        hub.publish(bytes(511))
+
+    hub.publish(bytes([8]) * UNIVERSE_SIZE)
+    assert hub.snapshot() == bytes([8]) * UNIVERSE_SIZE
+    assert hub.age_seconds(time.monotonic() + 2.0) >= 2.0
