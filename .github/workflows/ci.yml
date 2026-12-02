@@ -47,18 +47,12 @@ jobs:
         run: uv sync
 
       - name: Outils système (ffmpeg)
-        if: runner.os == 'Linux'
-        # L'image ubuntu-24.04 livre déjà ffmpeg : installer seulement s'il
-        # manque évite un apt-get qui a bloqué plusieurs runs sur le miroir.
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-
-      - name: Outils système (ffmpeg)
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
-
-      - name: Outils système (ffmpeg)
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
+        # Binaire statique téléchargé directement : ni apt-get, ni brew, ni
+        # choco. Le run 46913654036 avait passé 19 min 36 s bloqué sur le
+        # miroir apt d'Ubuntu, sans compter les installations macOS/Windows.
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Lint (oxlint + ruff)
         run: bun run lint
