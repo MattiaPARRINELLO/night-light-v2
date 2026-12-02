@@ -389,6 +389,14 @@ body {
   border-color: var(--accent);
 }
 
+.fixture-row.is-conflict {
+  border-color: var(--negative);
+}
+
+.fixture-row.is-conflict .fixture-meta {
+  color: var(--negative);
+}
+
 .fixture-row .fixture-name {
   font-weight: 600;
 }

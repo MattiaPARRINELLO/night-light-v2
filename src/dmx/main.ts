@@ -19,6 +19,14 @@ import {
 } from "../core/dmx/patch";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import {
+  addressRange,
+  cloneFixture,
+  hasAddressConflict,
+  slugify,
+  uniqueId,
+  uniqueName,
+} from "../core/dmx/fixtures";
+import {
   defaultPlacement,
   orientationTowards,
   snapPosition,
@@ -129,6 +137,8 @@ const tiltRange = byId<HTMLInputElement>("fixture-tilt-range");
 const panInvert = byId<HTMLInputElement>("fixture-pan-invert");
 const tiltInvert = byId<HTMLInputElement>("fixture-tilt-invert");
 const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
+const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
+const fixtureDuplicate = byId<HTMLButtonElement>("fixture-duplicate");
 const fixtureDelete = byId<HTMLButtonElement>("fixture-delete");
 
 const testAddress = byId<HTMLInputElement>("channel-test-address");
@@ -216,6 +226,7 @@ function renderFixtureList(): void {
     row.type = "button";
     row.className = "fixture-row";
     if (fixture.id === selectedId) row.classList.add("is-selected");
+    if (hasAddressConflict(patch, fixture.id)) row.classList.add("is-conflict");
     row.dataset.id = fixture.id;
     row.addEventListener("click", () => {
       selectedId = fixture.id;
@@ -229,7 +240,8 @@ function renderFixtureList(): void {
 
     const meta = document.createElement("span");
     meta.className = "fixture-meta";
-    meta.textContent = addressLabel(fixture);
+    const conflict = hasAddressConflict(patch, fixture.id) ? " · conflit" : "";
+    meta.textContent = `${CATEGORY_LABELS[fixture.category]} · ${addressLabel(fixture)}${conflict}`;
 
     row.append(name, meta);
     fixtureList.append(row);
@@ -237,11 +249,11 @@ function renderFixtureList(): void {
 }
 
 function addressLabel(fixture: Fixture): string {
-  const addresses = fixture.channels.map((channel) => channel.address);
-  if (addresses.length === 0) return "aucun canal";
-  const first = Math.min(...addresses);
-  const last = Math.max(...addresses);
-  return first === last ? `adresse ${first}` : `adresses ${first} à ${last}`;
+  const range = addressRange(fixture);
+  if (range === null) return "aucun canal";
+  return range.first === range.last
+    ? `adresse ${range.first}`
+    : `adresses ${range.first} à ${range.last}`;
 }
 
 function renderFixtureDetail(): void {
@@ -409,36 +421,6 @@ function readNumber(input: HTMLInputElement): number {
   return input.value.trim() === "" ? Number.NaN : Number(input.value);
 }
 
-/* --------------------------------------------------------------- Identité */
-
-function slugify(text: string): string {
-  const plain = text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return plain === "" ? "appareil" : plain;
-}
-
-/** Nom libre, suffixé d'un compteur : deux appareils identiques restent lisibles. */
-function uniqueName(base: string): string {
-  const names = new Set(patch.fixtures.map((fixture) => fixture.name));
-  if (!names.has(base)) return base;
-  let counter = 2;
-  while (names.has(`${base} ${counter}`)) counter += 1;
-  return `${base} ${counter}`;
-}
-
-/** Identifiant libre, slug du nom puis compteur en cas de collision. */
-function uniqueId(base: string): string {
-  const ids = new Set(patch.fixtures.map((fixture) => fixture.id));
-  if (!ids.has(base)) return base;
-  let counter = 2;
-  while (ids.has(`${base}-${counter}`)) counter += 1;
-  return `${base}-${counter}`;
-}
-
 /* ----------------------------------------------------------------- Actions */
 
 fixtureAdd.addEventListener("click", () => {
@@ -453,8 +435,19 @@ fixtureAdd.addEventListener("click", () => {
     return;
   }
 
-  const name = uniqueName(template.name);
-  const fixture = instantiateTemplate(template, start, uniqueId(slugify(name)), name);
+  const name = uniqueName(
+    template.name,
+    patch.fixtures.map((entry) => entry.name),
+  );
+  const fixture = instantiateTemplate(
+    template,
+    start,
+    uniqueId(
+      slugify(name),
+      patch.fixtures.map((entry) => entry.id),
+    ),
+    name,
+  );
   // Placement de départ cohérent avec la catégorie et la salle : l'appareil
   // arrive à un endroit plausible au lieu de l'origine, et vise déjà le centre.
   fixture.placement = defaultPlacement(template.category, patch.room, patch.room.trussHeight);
@@ -495,22 +488,67 @@ fixtureCategory.addEventListener("change", () => {
   renderFixtureDetail();
 });
 
-fixtureAddress.addEventListener("input", () => {
-  const fixture = selectedFixture();
-  if (fixture === null) return;
-  const first = fixture.channels[0];
-  if (first === undefined) return;
+/** Décale toute la plage d'un appareil, offsets relatifs compris. */
+function shiftAddresses(fixture: Fixture, target: number): void {
+  const range = addressRange(fixture);
+  if (range === null) return;
 
-  const target = Number(fixtureAddress.value);
-  if (!Number.isInteger(target)) return;
-  // Toute la plage suit : l'adresse affichée est celle du premier canal, les
-  // offsets relatifs restent ceux du profil.
-  const delta = target - first.address;
+  const delta = target - range.first;
   if (delta === 0) return;
   commit(() => {
     for (const channel of fixture.channels) channel.address += delta;
   });
   renderFixtureList();
+}
+
+fixtureAddress.addEventListener("input", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  const target = Number(fixtureAddress.value);
+  if (!Number.isInteger(target)) return;
+  shiftAddresses(fixture, target);
+});
+
+fixtureAddressAuto.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  // allocateAddress place tout l'appareil d'un bloc : sans plage libre, on
+  // laisse les adresses en place et on explique pourquoi.
+  const start = allocateAddress(patch, fixture.channels.length);
+  if (start === null) {
+    renderErrors(["plus de place dans l'univers"]);
+    return;
+  }
+  shiftAddresses(fixture, start);
+  renderFixtureDetail();
+});
+
+fixtureDuplicate.addEventListener("click", () => {
+  const source = selectedFixture();
+  if (source === null) return;
+
+  const start = allocateAddress(patch, source.channels.length);
+  if (start === null) {
+    renderErrors(["plus de place dans l'univers"]);
+    return;
+  }
+
+  const name = uniqueName(
+    source.name,
+    patch.fixtures.map((entry) => entry.name),
+  );
+  const id = uniqueId(
+    slugify(name),
+    patch.fixtures.map((entry) => entry.id),
+  );
+  const clone = cloneFixture(source, start, id, name);
+  commit(() => {
+    patch.fixtures.push(clone);
+  });
+  selectedId = id;
+  renderAll();
 });
 
 bindPlacement(fixtureX, (fixture, value) => {
