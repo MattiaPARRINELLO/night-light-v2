@@ -21,6 +21,13 @@ export interface FrameState {
   beatPhase: number;
   /** Numéro du temps fort courant. */
   beatIndex: number;
+  /**
+   * Intervalle depuis le temps fort précédent, en secondes (0 si inconnu).
+   * Un écart court signale un coup doublé : deux kicks rapprochés.
+   */
+  beatGap?: number;
+  /** Intervalle moyen récent entre deux temps forts, en secondes. */
+  beatGapAverage?: number;
   /** Progression dans une montée, 0..1 (0 si aucune). */
   build: number;
   /** Force de la montée courante, 0..1. */

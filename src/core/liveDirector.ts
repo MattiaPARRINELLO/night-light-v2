@@ -33,6 +33,8 @@ export interface LiveMusic {
   beatAge: number;
   /** Intervalle estimé entre deux temps forts, en secondes (0 si inconnu). */
   beatInterval: number;
+  /** Écart avec le temps fort précédent, en secondes (0 si inconnu). */
+  beatGap: number;
   /** Enveloppe de l'impact courant, 0..1. */
   drop: number;
   /** Secondes écoulées depuis le dernier impact (Infinity si aucun). */
@@ -59,6 +61,7 @@ export const EMPTY_LIVE_MUSIC: LiveMusic = {
   beatIndex: 0,
   beatAge: Infinity,
   beatInterval: 0,
+  beatGap: 0,
   drop: 0,
   dropAge: Infinity,
   impactStrength: 0,
@@ -141,6 +144,7 @@ export class LiveDirector {
   /** Dernier temps fort détecté et intervalle estimé. */
   private beatAt = -Infinity;
   private beatInterval = 0.5;
+  private beatGap = 0;
   private beatIndex = 0;
   private beatEnvelope = 0;
   /** Dernier impact détecté et sa force. */
@@ -168,6 +172,7 @@ export class LiveDirector {
     this.lastSampleAt = -1;
     this.beatAt = -Infinity;
     this.beatInterval = 0.5;
+    this.beatGap = 0;
     this.beatIndex = 0;
     this.beatEnvelope = 0;
     this.impactAt = -Infinity;
@@ -263,6 +268,7 @@ export class LiveDirector {
       beatIndex: this.beatIndex,
       beatAge,
       beatInterval: this.beatIndex > 0 ? this.beatInterval : 0,
+      beatGap: this.beatGap,
       drop: clamp01(this.dropEnvelope),
       dropAge,
       impactStrength: this.impactStrength,
@@ -301,6 +307,7 @@ export class LiveDirector {
     const crash = transient >= threshold && gap >= minGap && level > 0.22;
     const porteuse = bass >= 0.2 || transient >= 0.45;
     if (crash && porteuse) {
+      this.beatGap = Number.isFinite(gap) ? gap : 0;
       if (this.beatIndex > 0 && gap <= MAX_BEAT_GAP_SEC && gap >= MIN_BEAT_GAP_SEC) {
         this.beatInterval = approach(this.beatInterval, gap, 0.08, 0.35);
       }

@@ -16,6 +16,7 @@ import { aimAngles, degreesToDmx, type Point3 } from "./aim";
 import { ambientLook, ambientPatternFor } from "./ambient";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop } from "./color";
+import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
 import { movementPoint } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
 import type {
@@ -74,12 +75,14 @@ export function direct(input: DirectorInput): Uint8Array {
   // de chaque appareil. Le refrain chanté rapproche les têtes du show.
   const ambientPattern = ambientPatternFor(input.frame.beatIndex);
   const screen = input.patch.screen;
+  const kick = doubleKickFor(input.frame);
 
   fixtures.forEach((fixture, index) => {
     const ambient = fixture.role !== "accent";
     // Chaque appareil reçoit ses accents : un appareil d'accent n'a pas le même
     // budget qu'un appareil d'ambiance, même si la frame est commune.
     const accents = accentsFor(input.frame, input.settings, ambient);
+    const onKick = kickApplies(kick, fixtureSide(fixture.placement.position.x));
 
     if (ambient) {
       const base = clamp01(input.frame.intensity / TUNING.intensityScale);
@@ -94,15 +97,25 @@ export function direct(input: DirectorInput): Uint8Array {
 
       // Même à faible énergie l'appareil reste visible, puis l'énergie prend le
       // relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
-      const dimmer01 = clamp01(
+      let dimmer01 = clamp01(
         base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
       ) * look.dimmerScale;
-      const lightness = clamp01(
+      let lightness = clamp01(
         TUNING.baseLightness + TUNING.lightnessGain * base + look.lightnessDelta,
       );
+      let hue = look.hue;
+
+      // Kick doublé : le côté qui frappe prend un flash de couleur, l'autre
+      // reste dans son ambiance. Le côté gauche garde la teinte principale, le
+      // droit prend l'accent, pour que les deux côtés se répondent.
+      if (onKick) {
+        dimmer01 = clamp01(dimmer01 + kick.strength * TUNING.doubleKickColorGain);
+        lightness = clamp01(lightness + kick.strength * TUNING.doubleKickLightness);
+        hue = kick.side < 0 ? input.frame.palette.hue : input.frame.palette.accent;
+      }
 
       if (canApply(fixture, "couleur")) {
-        writeColor(univers, fixture, look.hue, look.saturation, lightness, dimmer01);
+        writeColor(univers, fixture, hue, look.saturation, lightness, dimmer01);
       }
 
       // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
@@ -117,10 +130,16 @@ export function direct(input: DirectorInput): Uint8Array {
       // Blanc plein sur l'impact, bref éclat sur le temps fort, noir ensuite.
       // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
       // sinon un appareil RGB sans canal blanc resterait noir.
-      if (canApply(fixture, "couleur")) {
-        writeAccentColor(univers, fixture, accents.punch > 0 ? 1 : 0);
+      let punch = accents.punch;
+      if (kick.active) {
+        // Le côté choisi claque en blanc, l'autre s'efface pour laisser passer
+        // le flash : deux kicks rapprochés font donc gauche puis droite.
+        punch = onKick ? Math.max(punch, kick.strength) : punch * 0.15;
       }
-      writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * accents.punch));
+      if (canApply(fixture, "couleur")) {
+        writeAccentColor(univers, fixture, punch > 0 ? 1 : 0);
+      }
+      writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * punch));
     }
 
     // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un

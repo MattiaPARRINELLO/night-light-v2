@@ -1473,6 +1473,20 @@ export function renderFrame(input: RenderInput): void {
       : lastImpact === -Infinity
         ? Infinity
         : featureTime - lastImpact;
+  // Écart entre les deux derniers coups, pour repérer un kick doublé. En direct
+  // il vient du détecteur ; en analysé, de la liste d'attaques du morceau.
+  const beatGap =
+    liveMusic !== undefined
+      ? liveMusic.beatGap
+      : liveAudio !== undefined
+        ? 0
+        : view.beatGapAt(featureTime);
+  const beatGapAverage =
+    liveMusic !== undefined
+      ? liveMusic.beatInterval
+      : liveAudio !== undefined
+        ? 0
+        : view.beatGapAverageAt(featureTime);
   // La couleur vit en permanence : elle glisse dans le temps, fait un saut net
   // à chaque impact (drop) et un autre à chaque variation de phrase, pour que
   // le morceau « change de lumière » sans cesse.
@@ -1537,6 +1551,8 @@ export function renderFrame(input: RenderInput): void {
     beat,
     beatPhase: liveMusic !== undefined ? liveMusic.beatPhase : view.beatPhase(featureTime),
     beatIndex: liveMusic !== undefined ? liveMusic.beatIndex : view.beatIndexAt(featureTime),
+    beatGap,
+    beatGapAverage,
     build,
     buildStrength:
       (liveMusic !== undefined ? liveMusic.buildStrength : (buildNow?.strength ?? 0)) * sortie,

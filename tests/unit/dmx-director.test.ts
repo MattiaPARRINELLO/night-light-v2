@@ -530,6 +530,61 @@ describe("direct : effets d'ambiance", () => {
   });
 });
 
+describe("direct : kicks doublés", () => {
+  function washAt(id: string, address: number, x: number, role?: "accent"): Fixture {
+    const result = fixture(id, "wash-fixe", [
+      { address, fn: "rouge" },
+      { address: address + 1, fn: "vert" },
+      { address: address + 2, fn: "bleu" },
+      { address: address + 3, fn: "blanc" },
+      { address: address + 4, fn: "dimmer" },
+      { address: address + 5, fn: "strobe" },
+    ], { placement: { ...placement({ x, y: 3, z: -4 }) } });
+    if (role !== undefined) result.role = role;
+    return result;
+  }
+
+  function doubledFrame(beatIndex: number): FrameState {
+    return frame({
+      beatIndex,
+      beat: 1,
+      bass: 0.8,
+      beatAge: 0,
+      beatGap: 0.25,
+      beatGapAverage: 0.5,
+    });
+  }
+
+  test("le côté frappé s'allume, puis l'autre au kick suivant", () => {
+    const left = washAt("gauche", 1, -3);
+    const right = washAt("droite", 20, 3);
+    const patch = patchWith(left, right);
+
+    // beatIndex pair : côté gauche. Les deux appels sont espacés d'un temps.
+    const gauche = run({ patch, frame: doubledFrame(20) });
+    const droite = run({ patch, frame: doubledFrame(21) });
+
+    expect(gauche[4]).toBeGreaterThan(gauche[23] ?? 0);
+    expect(droite[23]).toBeGreaterThan(droite[4] ?? 0);
+  });
+
+  test("un appareil d'accent du côté frappé part en blanc", () => {
+    const left = washAt("gauche", 1, -3, "accent");
+    const right = washAt("droite", 20, 3, "accent");
+    const patch = patchWith(left, right);
+
+    const univers = run({ patch, frame: doubledFrame(20) });
+
+    expect(univers[4]).toBeGreaterThan(200);
+    expect(univers[23]).toBeLessThan(40);
+    // Le côté frappé est blanc, pas coloré.
+    expect(univers[0]).toBe(0);
+    expect(univers[1]).toBe(0);
+    expect(univers[2]).toBe(0);
+    expect(univers[3]).toBe(255);
+  });
+});
+
 describe("direct : règles d'écriture", () => {  test("deux appels identiques donnent les mêmes octets", () => {
     const input = {
       frame: frame(),

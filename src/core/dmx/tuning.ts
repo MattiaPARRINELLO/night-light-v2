@@ -89,6 +89,20 @@ export const TUNING = {
   accentDropStrobeHz: 22,
   /** Fréquence du micro-strobe d'accent sur un temps fort, en hertz. */
   accentBeatStrobeHz: 18,
+  /** Durée du flash de kick doublé après l'attaque, en secondes. */
+  doubleKickWindowSec: 0.16,
+  /** Écart maximal entre deux kicks pour parler de doublé, en secondes. */
+  doubleKickMaxGapSec: 0.52,
+  /** Un doublé doit être plus court que cette part de l'écart habituel. */
+  doubleKickRatio: 0.72,
+  /** Gain du flash de couleur sur le dimmer d'un appareil d'ambiance. */
+  doubleKickColorGain: 0.5,
+  /** Gain de luminosité du flash de couleur. */
+  doubleKickLightness: 0.15,
+  /** Gain du blanc sur un appareil d'accent lors d'un doublé. */
+  doubleKickWhiteGain: 0.4,
+  /** Demi-largeur du centre considérée comme neutre, en mètres. */
+  doubleKickSideMarginM: 0.35,
   /** Valeur DMX d'un canal d'appareil absent. */
   absent: 0,
   /**

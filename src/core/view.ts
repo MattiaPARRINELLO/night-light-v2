@@ -256,6 +256,39 @@ export class TrackView {
   }
 
   /**
+   * Écart entre les deux derniers coups à ou avant `t`, en secondes.
+   *
+   * Zéro tant que l'historique ne contient pas deux coups : sans référence, un
+   * doublé ne peut pas être distingué d'un temps normal.
+   */
+  beatGapAt(t: number): number {
+    const attacks = this.attacksIn(t - 6, t);
+    if (attacks.length < 2) return 0;
+    const last = attacks[attacks.length - 1]!;
+    const previous = attacks[attacks.length - 2]!;
+    return last - previous;
+  }
+
+  /**
+   * Écart moyen des derniers coups, en secondes.
+   *
+   * Sert de référence au doublé : un coup deux fois plus rapproché que
+   * d'habitude est une frappe doublée, pas le tempo du morceau.
+   */
+  beatGapAverageAt(t: number, count = 8): number {
+    const attacks = this.attacksIn(t - 12, t);
+    if (attacks.length < 3) return 0;
+    const start = Math.max(1, attacks.length - Math.max(1, count));
+    let total = 0;
+    let gaps = 0;
+    for (let index = start; index < attacks.length; index += 1) {
+      total += attacks[index]! - attacks[index - 1]!;
+      gaps += 1;
+    }
+    return gaps === 0 ? 0 : total / gaps;
+  }
+
+  /**
    * Début de la phrase (mesure de `lengthBeats` temps) qui contient `t`, en
    * secondes. `null` sans grille de tempo.
    *
