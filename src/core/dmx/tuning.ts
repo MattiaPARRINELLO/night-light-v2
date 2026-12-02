@@ -4,7 +4,6 @@
  * Toutes les valeurs qui décident du rendu lumineux vivent ici : aucun gain ni
  * seuil ne doit apparaître dans le calcul. Régler la salle revient donc à
  * modifier ce seul fichier, sans chercher des nombres dispersés dans le code.
- * Les constantes de strobe appartiennent à #147 et non à ce module.
  */
 
 export const TUNING = {
@@ -30,6 +29,20 @@ export const TUNING = {
   tiltDropDeg: 10,
   /** Constante de temps du lissage mécanique, en secondes. */
   smoothTauSec: 0.12,
+  /** Fenêtre après un impact pendant laquelle le strobe est actif, en secondes. */
+  dropStrobeWindowSec: 0.5,
+  /** Fenêtre après un temps fort pendant laquelle le strobe pulse, en secondes. */
+  beatStrobeWindowSec: 0.12,
+  /** Fréquence visée du strobe sur un impact, en hertz. */
+  dropStrobeHz: 14,
+  /** Fréquence visée du strobe sur un temps fort, en hertz. */
+  beatStrobeHz: 6,
+  /** Fréquence maximale acceptée par le matériel, en hertz. */
+  strobeMaxHz: 25,
+  /** Gain de flash sur le dimmer lors d'un impact. */
+  dropFlashGain: 0.35,
+  /** Gain de flash sur le dimmer lors d'un temps fort. */
+  beatFlashGain: 0.12,
   /** Valeur DMX d'un canal d'appareil absent. */
   absent: 0,
 } as const;

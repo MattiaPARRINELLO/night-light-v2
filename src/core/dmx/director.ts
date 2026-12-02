@@ -1,15 +1,15 @@
 /**
- * Directeur DMX : d'un `FrameState` vers un univers de 512 octets (issue #146).
+ * Directeur DMX : d'un `FrameState` vers un univers de 512 octets (#146, #147).
  *
  * Le rendu canvas et les projecteurs racontent le même spectacle. Le directeur
  * ne produit donc rien de neuf : il relit la couleur, l'énergie et le refrain
  * déjà calculés pour l'image, puis les traduit en valeurs DMX. Il reste une
  * fonction pure, sans réseau ni minuterie, pour être testable sans matériel.
  *
- * Les strobes et les effets manuels vivent dans #147 et #152 : ce module écrit
- * leur canal au repos et rien de plus.
+ * Les accents de #147 (impact, temps fort) ajoutent un strobe et un flash de
+ * dimmer, dans la limite du budget de flashs et du mode réduit. Les effets
+ * manuels restent hors de ce module, voir #152.
  */
-
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import { aimAngles, aimTarget, degreesToDmx } from "./aim";
@@ -52,6 +52,11 @@ export function direct(input: DirectorInput): Uint8Array {
 
   const target = aimTarget(input.patch.room);
 
+  // Les accents sont communs à toute la salle : un impact ou un temps fort
+  // frappe l'univers entier, pas un appareil après l'autre. Les calculer une
+  // fois évite qu'une même frame donne des strobes différents selon le patch.
+  const accents = accentsFor(input.frame, input.settings);
+
   fixtures.forEach((fixture, index) => {
     const base = clamp01(input.frame.intensity / TUNING.intensityScale);
     const energy = clamp01(input.frame.energy);
@@ -69,10 +74,19 @@ export function direct(input: DirectorInput): Uint8Array {
       writeColor(univers, fixture, teinte, input.frame.palette.saturation, lightness, dimmer01);
     }
 
-    writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * dimmer01));
+    // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
+    // délaver la palette au lieu de faire clignoter l'appareil.
+    writeChannel(
+      univers,
+      findChannel(fixture, "dimmer"),
+      Math.round(255 * clamp01(dimmer01 + accents.flash)),
+    );
 
-    // Les accents arrivent avec #147 ; jusque-là le strobe reste au repos.
-    writeChannel(univers, findChannel(fixture, "strobe"), 0);
+    // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un
+    // canal que l'appareil ne sait pas interpréter.
+    if (canApply(fixture, "strobe")) {
+      writeChannel(univers, findChannel(fixture, "strobe"), accents.strobeDmx);
+    }
 
     if (canApply(fixture, "mouvement")) {
       writeMovement(univers, fixture, input.frame, target);
@@ -80,6 +94,41 @@ export function direct(input: DirectorInput): Uint8Array {
   });
 
   return univers;
+}
+
+/** Accents lumineux d'une frame : strobe codé en DMX et flash de dimmer. */
+interface Accents {
+  strobeDmx: number;
+  flash: number;
+}
+
+/**
+ * Traduit l'âge d'un impact et d'un temps fort en accents.
+ *
+ * Le strobe suit une fréquence : plus l'événement est récent, plus elle est
+ * haute. Le flash, lui, ne dépend que du budget de flashs de l'utilisateur.
+ * Le mode réduit annule les deux, sans toucher au reste de l'univers.
+ */
+function accentsFor(frame: FrameState, settings: RenderSettings): Accents {
+  if (settings.reduced) return { strobeDmx: 0, flash: 0 };
+
+  // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
+  const budget = clamp01(settings.flashes / 1.5);
+  const impact = clamp01(1 - frame.dropAge / TUNING.dropStrobeWindowSec);
+  const tempsFort = clamp01(1 - frame.beatAge / TUNING.beatStrobeWindowSec);
+  const frequence = Math.max(
+    TUNING.dropStrobeHz * impact,
+    TUNING.beatStrobeHz * tempsFort,
+  );
+
+  return {
+    strobeDmx: Math.round(
+      clamp01(frequence / TUNING.strobeMaxHz) * budget * 255,
+    ),
+    flash: clamp01(
+      budget * (TUNING.dropFlashGain * impact + TUNING.beatFlashGain * tempsFort),
+    ),
+  };
 }
 
 /** Teinte appliquée par la palette, puis projetée sur le matériel de l'appareil. */
