@@ -7,8 +7,12 @@ on:
   workflow_dispatch:
 
 concurrency:
+  # Une PR peut annuler son run précédent : on veut une boucle de revue courte.
+  # Sur main, on ne doit jamais annuler la validation d'un merge. Deux PR
+  # fusionnées à quelques secondes d'intervalle laissaient sinon un run
+  # annulé sur main, affiché en rouge alors que rien n'est cassé.
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   core:
