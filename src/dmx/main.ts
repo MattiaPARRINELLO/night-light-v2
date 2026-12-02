@@ -36,6 +36,7 @@ import {
   createSimulatorView,
   drawSimulator,
   orbitView,
+  zoomView,
 } from "./simulator";
 import type {
   ChannelFunction,
@@ -1135,6 +1136,32 @@ function stopOrbit(event: PointerEvent): void {
 
 simulator.addEventListener("pointerup", stopOrbit);
 simulator.addEventListener("pointercancel", stopOrbit);
+
+/**
+ * Ramène le déplacement de molette en pixels.
+ *
+ * Firefox et les réglages système peuvent compter en lignes ou en pages :
+ * `zoomView` attend une échelle unique pour que le zoom reste régulier d'un
+ * navigateur à l'autre.
+ */
+function wheelDeltaPx(event: WheelEvent): number {
+  if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY * 16;
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) return event.deltaY * SIMULATOR_HEIGHT;
+  return event.deltaY;
+}
+
+simulator.addEventListener(
+  "wheel",
+  (event) => {
+    // Sans cela, la page défilerait pendant qu'on zoome sur la salle.
+    event.preventDefault();
+    simulatorView = zoomView(simulatorView, wheelDeltaPx(event));
+    paintSimulator();
+  },
+  // Le navigateur rend l'écouteur passif par défaut : sans cette option,
+  // `preventDefault` serait ignoré et le zoom ferait aussi défiler la page.
+  { passive: false },
+);
 
 let lastSimulatorPaint = -Infinity;
 
