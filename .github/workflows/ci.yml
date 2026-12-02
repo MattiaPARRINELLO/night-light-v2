@@ -4,9 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # GitHub a perdu les évènements de PR pendant la panne Actions du 2 décembre.
-  # Ce déclencheur manuel permet de relancer la CI sur une branche sans commit
-  # vide ni fermeture de PR.
   workflow_dispatch:
 
 concurrency:
@@ -23,7 +20,10 @@ jobs:
         # ubuntu-latest pointe désormais vers 26.04, dont les dépendances
         # système de Playwright ne sont pas encore publiées. Épingler 24.04
         # garde le job reproductible.
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # Matrice complète sur les pushes main, une seule cible sur les PR et
+        # les lancements manuels : c'est la boucle de revue qu'on veut courte,
+        # pas la validation finale.
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -51,18 +51,12 @@ jobs:
         run: uv sync
 
       - name: Outils système (ffmpeg)
-        if: runner.os == 'Linux'
-        # L'image ubuntu-24.04 livre déjà ffmpeg : installer seulement s'il
-        # manque évite un apt-get qui a bloqué plusieurs runs sur le miroir.
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-
-      - name: Outils système (ffmpeg)
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
-
-      - name: Outils système (ffmpeg)
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
+        # Binaire statique téléchargé directement : ni apt-get, ni brew, ni
+        # choco. Le run 46913654036 avait passé 19 min 36 s bloqué sur le
+        # miroir apt d'Ubuntu, sans compter les installations macOS/Windows.
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Lint (oxlint + ruff)
         run: bun run lint

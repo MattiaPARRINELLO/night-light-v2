@@ -48,6 +48,18 @@ describe("now playing normalization", () => {
     expect(result.ambiguous).toBe(false);
   });
 
+  it("transmet l'état des caches annoncé par le serveur", () => {
+    const result = normalizeNowPlaying({
+      title: "Piste en cache",
+      audio_cached: true,
+      analysis_cached: true,
+    });
+    expect(result.audioCached).toBe(true);
+    expect(result.analysisCached).toBe(true);
+    expect(normalizeNowPlaying({ title: "Absente" }).audioCached).toBe(false);
+    expect(normalizeNowPlaying({ title: "Absente" }).analysisCached).toBe(false);
+  });
+
   it("transmet l'identifiant Deezer exact du lecteur", () => {
     const result = normalizeNowPlaying({ title: "Σ. MOROSE", deezer_id: "3152150703" });
     expect(result.deezerId).toBe("3152150703");
