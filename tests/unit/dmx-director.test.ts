@@ -293,6 +293,28 @@ describe("direct : mouvement", () => {
     expect(montee[1]).toBeGreaterThan(neutre[1] ?? 0);
     expect(impact[1]).toBeLessThan(neutre[1] ?? 0);
   });
+
+  test("le balayage avance en continu entre deux temps", () => {
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ]);
+    const panAt = (beatIndex: number, beatPhase: number): number =>
+      run({ patch: patchWith(lyre), frame: frame({ beatIndex, beatPhase }) })[0] ?? 0;
+
+    // À mi-temps, le faisceau doit être entre la position du temps courant et
+    // celle du temps suivant, au lieu d'attendre le prochain beat sur place.
+    const debut = panAt(0, 0);
+    const milieu = panAt(0, 0.5);
+    const suivant = panAt(1, 0);
+
+    expect(milieu).toBeGreaterThan(debut);
+    expect(milieu).toBeLessThan(suivant);
+
+    // La fraction de temps finit à 1 quand le compteur passe au beat suivant :
+    // la position ne doit pas reculer à cette jonction.
+    expect(panAt(1, 1)).toBe(panAt(2, 0));
+  });
 });
 
 describe("direct : règles d'écriture", () => {

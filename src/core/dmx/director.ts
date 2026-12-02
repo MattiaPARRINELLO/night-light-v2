@@ -181,8 +181,11 @@ function writeMovement(
   const { panDeg, tiltDeg } = aimAngles(fixture.placement.position, target);
 
   // Le balayage tourne sur seize temps forts, assez lent pour lire une phrase
-  // musicale et pas seulement un battement.
-  const phase = (2 * Math.PI * frame.beatIndex) / TUNING.sweepBeats;
+  // musicale et pas seulement un battement. La phase compte la fraction de
+  // temps en cours : sans elle, la cible avancerait par sauts d'un temps à
+  // l'autre et le faisceau ferait une pause entre chaque beat.
+  const phase =
+    (2 * Math.PI * (frame.beatIndex + clamp01(frame.beatPhase))) / TUNING.sweepBeats;
   const panCible = panDeg + TUNING.sweepAmplitudeDeg * Math.sin(phase);
 
   // Le tilt ne suit pas le balayage : il lève les faisceaux pendant une montée
