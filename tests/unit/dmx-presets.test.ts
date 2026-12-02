@@ -22,6 +22,7 @@ import {
   type Preset,
 } from "../../src/core/dmx/presets";
 import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import { TUNING } from "../../src/core/dmx/tuning";
 import type { Palette } from "../../src/core/show";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
 
@@ -230,6 +231,39 @@ describe("AppDmx et effet manuel", () => {
     expect(scene.lastFrame()[0]).toBe(10);
   });
 
+  test("un saut de pan respecte la vitesse maximale du moteur", () => {
+    const lyrePatch = patchWith(
+      fixture("a", "lyre", [
+        { address: 1, fn: "pan" },
+        { address: 2, fn: "tilt" },
+        { address: 3, fn: "dimmer" },
+      ]),
+    );
+    const scene = manualScene(
+      preset([{ fixtureId: "a", values: { pan: 255 } }], true),
+      undefined,
+      {},
+      lyrePatch,
+    );
+
+    scene.release();
+    scene.advance(0);
+    const depart = scene.lastFrame()[0] ?? 0;
+
+    scene.retrigger(preset([{ fixtureId: "a", values: { pan: 255 } }], true));
+    scene.advance(25);
+    const premier = scene.lastFrame()[0] ?? 0;
+    scene.advance(50);
+    const second = scene.lastFrame()[0] ?? 0;
+
+    // 180°/s sur 540° de course équivalent à 85 unités par seconde : en 25 ms
+    // le moteur ne peut pas avancer de plus de 3 unités DMX.
+    const pasMax = Math.ceil((TUNING.panMaxSpeedDegPerSec * 0.025 * 255) / 540);
+    expect(premier).toBeGreaterThan(depart);
+    expect(premier - depart).toBeLessThanOrEqual(pasMax);
+    expect(second - premier).toBeLessThanOrEqual(pasMax);
+  });
+
   test("un preset pendant un blackout ne produit aucune lumière", () => {
     const scene = manualScene(
       preset([{ fixtureId: "a", values: { dimmer: 255 } }], true),
@@ -336,6 +370,7 @@ function manualScene(
   first: Preset,
   presets: Preset[] = [first],
   settingOverrides: Partial<RenderSettings> = {},
+  loadedPatch: Patch = patchWith(fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }])),
 ) {
   let now = 0;
   let active: ActivePreset | null = { id: first.id, serial: 1, at: 0 };
@@ -358,8 +393,7 @@ function manualScene(
         },
         close: () => {},
       },
-      loadPatch: () =>
-        patchWith(fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }])),
+      loadPatch: () => loadedPatch,
       loadPresets: () => presets,
       loadActivePreset: () => active,
       releaseActivePreset: () => {

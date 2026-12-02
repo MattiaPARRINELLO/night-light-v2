@@ -9,6 +9,7 @@
 import type { FrameState } from "../core/families/types";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../types";
 import { direct } from "../core/dmx/director";
+import { limitStep } from "../core/dmx/aim";
 import { loadPatch, PATCH_STORAGE_KEY } from "../core/dmx/patch";
 import {
   loadActivePreset,
@@ -224,8 +225,19 @@ export class AppDmx {
         }
 
         const eased = previous + (target - previous) * factor;
-        univers[index] = clampByte(Math.round(eased));
-        this.smoothed.set(channel.address, eased);
+        // Le filtre seul rejoindrait trop vite une cible lointaine : la limite
+        // de vitesse garde une allure de moteur sur les sauts de preset.
+        const isPan = fn === "pan" || fn === "pan-fin";
+        const { panRangeDeg, tiltRangeDeg } = fixture.placement.orientation;
+        const next = limitStep(
+          previous,
+          eased,
+          isPan ? TUNING.panMaxSpeedDegPerSec : TUNING.tiltMaxSpeedDegPerSec,
+          isPan ? panRangeDeg : tiltRangeDeg,
+          dt,
+        );
+        univers[index] = clampByte(Math.round(next));
+        this.smoothed.set(channel.address, next);
       }
     }
   }
