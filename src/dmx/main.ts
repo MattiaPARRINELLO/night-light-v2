@@ -39,6 +39,7 @@ import {
   resetView,
   zoomView,
 } from "./simulator";
+import { DmxPreviewClient, PREVIEW_STATE_LABELS, type PreviewState } from "./preview";
 import type {
   ChannelFunction,
   Fixture,
@@ -1077,6 +1078,35 @@ simulator.style.cursor = "grab";
 let simulatorDragging = false;
 let simulatorPointer = { x: 0, y: 0 };
 
+const followButton = byId<HTMLButtonElement>("simulator-follow");
+const simulatorState = byId("simulator-state");
+
+// Le suivi ne sert qu'à regarder : la page ne joue aucun son et n'envoie rien
+// au serveur, elle lit le même flux que celui écrit sur le câble DMX.
+let followingShow = false;
+const previewClient = new DmxPreviewClient({ onState: renderPreviewState });
+
+function renderPreviewState(state: PreviewState): void {
+  simulatorState.textContent = PREVIEW_STATE_LABELS[state];
+  followButton.setAttribute("aria-pressed", String(followingShow));
+}
+
+followButton.addEventListener("click", () => {
+  followingShow = !followingShow;
+  if (followingShow) previewClient.start();
+  else previewClient.stop();
+  renderPreviewState(previewClient.currentState);
+});
+
+// Quitter la page doit couper le canal : sans ça le serveur garde une
+// connexion ouverte jusqu'au délai de garde du proxy.
+window.addEventListener("pagehide", () => {
+  if (!followingShow) return;
+  followingShow = false;
+  previewClient.stop();
+  renderPreviewState("absent");
+});
+
 /** Comme le moniteur, 20 Hz suffisent : au-delà l'œil ne distingue rien. */
 const SIMULATOR_INTERVAL_MS = 50;
 
@@ -1096,7 +1126,17 @@ function paintSimulator(): void {
   // Le redimensionnement remet la transformation à zéro : on la réapplique à
   // chaque frame pour que le dessin reste en unités CSS.
   simulatorContext.setTransform(ratio, 0, 0, ratio, 0, 0);
-  drawSimulator(simulatorContext, patch, universe, simulatorView, SIMULATOR_WIDTH, SIMULATOR_HEIGHT);
+  // Une trame fraîche vient du show ; sinon la page retrouve son univers de
+  // test, ce qui garde le simulateur utile sans musique lancée.
+  const live = previewClient.read();
+  drawSimulator(
+    simulatorContext,
+    patch,
+    live ?? universe,
+    simulatorView,
+    SIMULATOR_WIDTH,
+    SIMULATOR_HEIGHT,
+  );
 }
 
 simulator.addEventListener("pointerdown", (event) => {

@@ -13,6 +13,7 @@ import {
   aimTarget,
   angularDeltaDeg,
   degreesToDmx,
+  limitStep,
   smoothAngle,
 } from "../../src/core/dmx/aim";
 
@@ -113,5 +114,28 @@ describe("aimTarget", () => {
 
   test("ne vise pas au-dessus du plafond d'une salle basse", () => {
     expect(aimTarget({ width: 6, depth: 4, height: 1.2 })).toEqual({ x: 0, y: 1.2, z: 0 });
+  });
+});
+
+describe("limitStep", () => {
+  test("borne un saut à la distance parcourue en un pas", () => {
+    // 180°/s sur 180° de course valent 255 unités par seconde, donc 6,375
+    // unités en 25 ms : un saut de 0 à 255 ne peut pas se faire d'un coup.
+    const next = limitStep(0, 255, 180, 180, 0.025);
+
+    expect(next).toBeCloseTo(6.375, 6);
+  });
+
+  test("laisse passer une cible déjà à portée", () => {
+    expect(limitStep(10, 12, 180, 180, 0.025)).toBe(12);
+  });
+
+  test("ne dépasse jamais la cible, même en reculant", () => {
+    expect(limitStep(255, 0, 180, 180, 0.025)).toBeCloseTo(248.625, 6);
+    expect(limitStep(1, 0, 180, 180, 0.025)).toBe(0);
+  });
+
+  test("sans temps écoulé, la position ne bouge pas", () => {
+    expect(limitStep(50, 200, 180, 180, 0)).toBe(50);
   });
 });

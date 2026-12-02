@@ -45,3 +45,37 @@ class UniverseBuffer:
         """Temps écoulé depuis le dernier set() ou blackout(), en secondes."""
         with self._lock:
             return max(0.0, now - self._updated_at)
+
+
+class PreviewHub:
+    """Dernier univers publié, partagé avec les clients de prévisualisation.
+
+    Le hub ne calcule rien : il recopie ce qu'une session `/ws/dmx` a reçu,
+    comme le ferait le câble. Les abonnés le lisent à leur cadence, ce qui
+    laisse le plafond de 20 Hz au canal de prévisualisation et non au show.
+    """
+
+    def __init__(self) -> None:
+        self._frame: bytes | None = None
+        self._published_at: float | None = None
+        self._lock = threading.Lock()
+
+    def publish(self, frame: bytes) -> None:
+        """Publie un univers complet. Lève ValueError sur une autre longueur."""
+        if len(frame) != UNIVERSE_SIZE:
+            raise ValueError(f"trame de {len(frame)} octets, attendu {UNIVERSE_SIZE}")
+        with self._lock:
+            self._frame = bytes(frame)
+            self._published_at = time.monotonic()
+
+    def snapshot(self) -> bytes | None:
+        """Copie du dernier univers, ou None si rien n'a encore été publié."""
+        with self._lock:
+            return None if self._frame is None else bytes(self._frame)
+
+    def age_seconds(self, now: float) -> float | None:
+        """Âge du dernier univers, ou None sans publication."""
+        with self._lock:
+            if self._published_at is None:
+                return None
+            return max(0.0, now - self._published_at)

@@ -80,6 +80,30 @@ export function smoothAngle(
   return currentDeg + delta * factor;
 }
 
+/**
+ * Borne le pas d'un canal mécanique à la vitesse d'un vrai moteur.
+ *
+ * Le lissage exponentiel rapproche vite une cible lointaine : un saut de
+ * preset ferait traverser la salle en quelques images. Cette limite traduit
+ * une vitesse en degrés par seconde dans l'échelle du canal, 8 bits sur
+ * `rangeDeg`, pour que les appareils gardent une allure crédible.
+ */
+export function limitStep(
+  previous: number,
+  target: number,
+  maxSpeedDegPerSec: number,
+  rangeDeg: number,
+  dtSec: number,
+): number {
+  if (dtSec <= 0 || maxSpeedDegPerSec <= 0) return previous;
+
+  const span = Math.max(1, rangeDeg);
+  const maxStep = (maxSpeedDegPerSec * dtSec * 255) / span;
+  const delta = target - previous;
+  if (Math.abs(delta) <= maxStep) return target;
+  return previous + Math.sign(delta) * maxStep;
+}
+
 /** Point visé par défaut : centre de la salle, à 1,5 m du sol. */
 export function aimTarget(room: Room): Point3 {
   // Une salle basse ne doit pas faire viser au-dessus du plafond.

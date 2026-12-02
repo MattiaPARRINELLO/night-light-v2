@@ -17,13 +17,14 @@ import contextlib
 import json
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from . import protocols
 from .protocols import DmxUnavailable
-from .universe import UNIVERSE_SIZE, UniverseBuffer
+from .universe import UNIVERSE_SIZE, PreviewHub, UniverseBuffer
 
 _LOGGER = logging.getLogger("night-light.dmx")
 
@@ -32,15 +33,25 @@ SEND_INTERVAL_SEC = 1 / DMX_FPS
 STATUS_INTERVAL_SEC = 1.0
 BLACKOUT_FRAMES = 3
 
+# Le simulateur n'a pas besoin de la cadence matérielle : 20 Hz suffisent pour
+# l'œil et divisent par deux le trafic quand plusieurs pages observent le show.
+PREVIEW_FPS = 20
+PREVIEW_INTERVAL_SEC = 1 / PREVIEW_FPS
+
+# Instance partagée par toutes les sessions : c'est le point de jonction entre
+# celui qui pilote le show et ceux qui le regardent. Les tests la remplacent.
+PREVIEW_HUB = PreviewHub()
+
 router = APIRouter()
 
 
 class DmxSession:
     """Une connexion : reçoit l'univers, écrit la sortie, publie le statut."""
 
-    def __init__(self, websocket: WebSocket) -> None:
+    def __init__(self, websocket: WebSocket, preview: PreviewHub | None = None) -> None:
         self._websocket = websocket
         self._universe = UniverseBuffer()
+        self._preview = preview if preview is not None else PREVIEW_HUB
         self._output: protocols.DmxOutput | None = None
         self._protocol = ""
         self._device = ""
@@ -86,6 +97,9 @@ class DmxSession:
             self._error = f"trame ignorée : {len(frame)} octets, attendu {UNIVERSE_SIZE}"
             await self.send_status()
             return
+        # Seules les trames acceptées sont publiées : une trame tronquée ne doit
+        # pas remplacer le dernier univers vu par les simulateurs.
+        self._preview.publish(frame)
         if self._frame_error:
             self._frame_error = False
             self._error = ""
@@ -215,6 +229,9 @@ class DmxSession:
     async def _blackout_and_close(self) -> None:
         """Zéro, trois trames noires, puis fermeture : la salle s'éteint proprement."""
         self._universe.blackout()
+        # Le simulateur doit voir l'extinction comme le câble : sans cette
+        # publication, il resterait bloqué sur le dernier univers éclairé.
+        self._preview.publish(self._universe.snapshot())
         output = self._output
         self._output = None
         if output is None:
@@ -268,4 +285,88 @@ async def dmx_socket(websocket: WebSocket) -> None:
     finally:
         if _active is session:
             _active = None
+        await session.stop()
+
+
+class PreviewSession:
+    """Un observateur en lecture seule : rejoue le dernier univers à 20 Hz."""
+
+    def __init__(
+        self,
+        websocket: WebSocket,
+        preview: PreviewHub | None = None,
+        *,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self._websocket = websocket
+        self._preview = preview if preview is not None else PREVIEW_HUB
+        self._clock = clock if clock is not None else time.monotonic
+        self._last_sent_at = float("-inf")
+        self._task: asyncio.Task[None] | None = None
+        self._closed = False
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        """Arrête la pompe et ferme le socket, sans reconnexion."""
+        self._closed = True
+        task = self._task
+        self._task = None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        with contextlib.suppress(Exception):
+            await self._websocket.close()
+
+    async def _loop(self) -> None:
+        try:
+            while not self._closed:
+                await self._tick()
+                if self._closed:
+                    break
+                await asyncio.sleep(PREVIEW_INTERVAL_SEC)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - aucune exception ne sort de la pompe
+            _LOGGER.exception("boucle de prévisualisation DMX interrompue")
+
+    async def _tick(self) -> None:
+        """Envoie au plus une trame par période, même si rien n'est arrivé."""
+        now = self._clock()
+        if now - self._last_sent_at < PREVIEW_INTERVAL_SEC:
+            return
+        frame = self._preview.snapshot()
+        # Sans aucun univers reçu, le canal reste muet : le client affiche
+        # « show absent » et garde son univers de test local.
+        if frame is None:
+            return
+        try:
+            await self._websocket.send_bytes(frame)
+        except Exception:  # noqa: BLE001 - un client parti n'arrête pas le serveur
+            self._closed = True
+            return
+        self._last_sent_at = now
+
+
+@router.websocket("/ws/dmx-preview")
+async def dmx_preview_socket(websocket: WebSocket) -> None:
+    """Canal d'observation pur : rien de ce qu'il reçoit ne touche l'univers."""
+    await websocket.accept()
+    session = PreviewSession(websocket)
+    session.start()
+
+    try:
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            # Toute trame entrante est volontairement jetée : un simulateur ne
+            # pilote pas la lumière, seul le show écrit sur /ws/dmx.
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # noqa: BLE001 - aucune exception ne remonte du handler
+        _LOGGER.exception("erreur WebSocket de prévisualisation DMX")
+    finally:
         await session.stop()

@@ -29,6 +29,10 @@ export const TUNING = {
   tiltDropDeg: 10,
   /** Constante de temps du lissage mécanique, en secondes. */
   smoothTauSec: 0.12,
+  /** Vitesse maximale du pan, en degrés par seconde. */
+  panMaxSpeedDegPerSec: 180,
+  /** Vitesse maximale du tilt, en degrés par seconde. */
+  tiltMaxSpeedDegPerSec: 120,
   /** Fenêtre après un impact pendant laquelle le strobe est actif, en secondes. */
   dropStrobeWindowSec: 0.5,
   /** Fenêtre après un temps fort pendant laquelle le strobe pulse, en secondes. */
