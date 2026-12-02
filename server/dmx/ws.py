@@ -115,7 +115,7 @@ class DmxSession:
         # pas remplacer le dernier univers vu par les simulateurs. La page de
         # setup peut piloter le câble, mais ses valeurs de test ne sont pas le
         # show : les publier ferait clignoter le simulateur entre deux mondes.
-        if self._source == "show":
+        if self._source in ("show", "preview"):
             self._preview.publish(frame)
         if self._frame_error:
             self._frame_error = False
@@ -141,8 +141,8 @@ class DmxSession:
                 await self.send_status()
                 return
             source = payload.get("source", "show")
-            if source not in ("show", "test"):
-                self._error = "source inconnue : show ou test attendu"
+            if source not in ("show", "test", "preview"):
+                self._error = "source inconnue : show, test ou preview attendu"
                 await self.send_status()
                 return
             await self.configure(protocol, device if isinstance(device, str) else "", source)
@@ -158,6 +158,17 @@ class DmxSession:
     async def configure(self, protocol: str, device: str, source: str = "show") -> None:
         """Ouvre la sortie demandée. Un échec ne ferme jamais le WebSocket."""
         global _active
+
+        # Une copie intégrée du show publie ses trames pour les simulateurs sans
+        # ouvrir le câble : la page de setup garde la main sur le matériel et
+        # deux onglets ne se disputent jamais la sortie.
+        if source == "preview":
+            self._source = "preview"
+            self._error = ""
+            self._frame_error = False
+            self._close_output()
+            await self.send_status()
+            return
 
         # Le show est la source de vérité de la salle. Une page de test ne doit
         # jamais le déloger : sinon les deux clients se remplacent en boucle et
@@ -274,7 +285,8 @@ class DmxSession:
         self._universe.blackout()
         # Le simulateur doit voir l'extinction du show comme le câble : sans
         # cette publication, il resterait bloqué sur le dernier univers éclairé.
-        # Un pilote de test, lui, ne parle pas au nom du show.
+        # Un pilote de test ou un simple aperçu ne parle pas au nom du show :
+        # publier leur extinction éteindrait le simulateur d'un autre client.
         if self._source == "show":
             self._preview.publish(self._universe.snapshot())
         output = self._output

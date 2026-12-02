@@ -160,6 +160,29 @@ def test_configure_opens_the_output(monkeypatch: pytest.MonkeyPatch) -> None:
     assert output.opened is True
 
 
+def test_preview_source_publishes_without_opening_the_output(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub, fast_loop: None
+) -> None:
+    opened: list[bool] = []
+
+    def make_output(_protocol: str, _device: str) -> FakeOutput:
+        opened.append(True)
+        return FakeOutput()
+
+    monkeypatch.setattr(protocols, "make_output", make_output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
+        status = configure(socket, source="preview")
+        assert status["connected"] is False
+        assert status["error"] == ""
+        frame = bytes([9]) * UNIVERSE_SIZE
+        socket.send_bytes(frame)
+        assert wait_until(lambda: fresh_preview_hub.snapshot() == frame)
+
+    assert opened == []
+    assert ws._active is None
+
+
 def test_wrong_frame_length_is_ignored_and_reported(
     monkeypatch: pytest.MonkeyPatch, fast_loop: None
 ) -> None:

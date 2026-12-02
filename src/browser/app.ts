@@ -20,7 +20,7 @@
  */
 
 import { AudioEngine } from "./audio";
-import { isEmbedded } from "./embed";
+import { DmxTransport } from "../core/dmx/transport";
 import { fetchHealth, type Limits, type NowPlayingResponse } from "../core/api";
 import { dbgLog, type DebugCategory } from "../core/debug";
 import type { HazeTarget } from "../core/families";
@@ -142,9 +142,7 @@ export class App {
    * Le tableau de bord et les autres pages n'ont pas de toile `#stage` : y
    * instancier `AppDmx` ouvrirait un WebSocket et lirait un patch pour rien.
    */
-  readonly dmx: AppDmx | null = shouldMountDmx()
-    ? new AppDmx({ setFrameObserver }, { settings: () => this.settings })
-    : null;
+  readonly dmx: AppDmx | null;
 
   view: TrackView | null = null;
   plan: ShowPlan | null = null;
@@ -351,6 +349,18 @@ export class App {
     this.reducedMotion = this.mediaQuery.matches;
     this.mediaQuery.addEventListener("change", this.onReducedMotionChange);
     this.checkRenderBackend();
+    // Une copie intégrée publie seulement pour les simulateurs : elle ne doit
+    // pas ouvrir le câble que la page hôte utilise pour ses tests.
+    this.dmx = shouldMountDmx()
+      ? new AppDmx(
+          { setFrameObserver },
+          {
+            settings: () => this.settings,
+            transport:
+              options.embed === true ? new DmxTransport({ source: "preview" }) : undefined,
+          },
+        )
+      : null;
     this.bindDrop();
     this.bindResolve();
     this.bindLiveCapture();
@@ -571,9 +581,6 @@ export class App {
  * future page de setup DMX.
  */
 function shouldMountDmx(): boolean {
-  // Une page show intégrée sert d'aperçu : elle ne doit pas ouvrir un second
-  // transport DMX et disputer l'univers à la page de setup qui la contient.
-  if (isEmbedded(window.location.search)) return false;
   const page = document.body.dataset.page;
   if (page !== undefined) return page === "show";
   return document.getElementById("stage") !== null;
