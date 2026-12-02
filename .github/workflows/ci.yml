@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,9 +20,10 @@ jobs:
         # ubuntu-latest pointe désormais vers 26.04, dont les dépendances
         # système de Playwright ne sont pas encore publiées. Épingler 24.04
         # garde le job reproductible.
-        # Matrice complète sur les pushes main, une seule cible sur les PR :
-        # c'est la boucle de revue qu'on veut courte, pas la validation finale.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04", "windows-latest", "macos-latest"]') }}
+        # Matrice complète sur les pushes main, une seule cible sur les PR et
+        # les lancements manuels : c'est la boucle de revue qu'on veut courte,
+        # pas la validation finale.
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
 
