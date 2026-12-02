@@ -60,6 +60,7 @@ import {
   type ZoneHandleKind,
 } from "./simulator";
 import { DmxPreviewClient, PREVIEW_STATE_LABELS, type PreviewState } from "./preview";
+import { asShowCanvas } from "./show-source";
 import type {
   AimZone,
   ChannelFunction,
@@ -1471,8 +1472,7 @@ function paintSimulator(): void {
  */
 function showCanvas(): HTMLCanvasElement | null {
   try {
-    const stage = showFrame.contentDocument?.getElementById("stage");
-    return stage instanceof HTMLCanvasElement ? stage : null;
+    return asShowCanvas(showFrame.contentDocument?.getElementById("stage"));
   } catch {
     return null;
   }
