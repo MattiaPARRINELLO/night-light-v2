@@ -19,6 +19,7 @@ class FakeSocket {
   readyState = 0;
   binaryType = "blob";
   sent: Array<string | Uint8Array> = [];
+  failSend = false;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: (() => void) | null = null;
@@ -29,6 +30,7 @@ class FakeSocket {
   }
 
   send(data: string | Uint8Array): void {
+    if (this.failSend) throw new Error("socket cassé");
     this.sent.push(data);
   }
 
@@ -205,6 +207,90 @@ describe("DmxTransport", () => {
     expect(status.ageSec).toBe(0.02);
     transport.close();
   });
+
+  test("un message serveur illisible est ignoré sans lever", () => {
+    const { transport, socket } = connectOpen();
+    const before = transport.status;
+
+    for (const data of [
+      "{ pas du json",
+      new Uint8Array([1, 2, 3]),
+      JSON.stringify(null),
+      JSON.stringify({ type: "autre" }),
+      JSON.stringify({ type: 42 }),
+    ]) {
+      expect(() => socket.receive(data)).not.toThrow();
+    }
+
+    expect(transport.status).toEqual(before);
+    transport.close();
+  });
+
+  test("une erreur de socket est consignée sans couper la boucle", () => {
+    const { transport, socket } = connectOpen();
+
+    socket.onerror?.();
+
+    expect(transport.status.error).toBe("erreur WebSocket");
+    expect(transport.status.connected).toBe(true);
+    transport.close();
+  });
+
+  test("une écriture impossible est consignée, sans lever", () => {
+    const { transport, socket } = connectOpen();
+    socket.failSend = true;
+
+    clock = 0;
+    expect(() => transport.send(frame(1))).not.toThrow();
+    expect(transport.status.error).toBe("socket cassé");
+
+    // Le blackout de fermeture échoue aussi : l'erreur est consignée.
+    expect(() => transport.close()).not.toThrow();
+    expect(transport.status.error).toBe("socket cassé");
+
+    socket.failSend = false;
+    transport.close();
+    expect(transport.status.connected).toBe(false);
+  });
+
+  test("un échec de configure à l'ouverture est consigné", () => {
+    const transport = new DmxTransport({ now: () => clock, url: "ws://test/ws/dmx" });
+    transport.connect(CONFIG);
+    const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+    socket.failSend = true;
+
+    expect(() => socket.open()).not.toThrow();
+    expect(transport.status.error).toBe("socket cassé");
+    expect(transport.status.connected).toBe(true);
+    transport.close();
+  });
+
+  test("l'adresse par défaut suit le protocole de la page", () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "location");
+
+    const url = (protocol: string): string => {
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: { protocol, host: "scene.local:8787" },
+      });
+      const transport = new DmxTransport({ now: () => clock });
+      transport.connect(CONFIG);
+      const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+      transport.close();
+      return socket.url;
+    };
+
+    try {
+      expect(url("https:")).toBe("wss://scene.local:8787/ws/dmx");
+      expect(url("http:")).toBe("ws://scene.local:8787/ws/dmx");
+    } finally {
+      if (previous === undefined) {
+        Reflect.deleteProperty(globalThis, "location");
+      } else {
+        Object.defineProperty(globalThis, "location", previous);
+      }
+    }
+  });
 });
 
 /**
@@ -287,6 +373,59 @@ describe("DmxTransport : propriétés sur 200 cas générés", () => {
       expect(socket.sent).toHaveLength(1);
       expect(lastSent(socket)).toEqual(frame(4));
       transport.close();
+    }
+  });
+
+  test("T4 · une reconnexion renvoie configure avant la trame suivante", () => {
+    // Minuterie manuelle : les 200 reconnexions ne doivent pas attendre 500 ms
+    // réelles chacune. Le transport reçoit toujours son horloge injectée.
+    const pending: Array<() => void> = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    globalThis.setTimeout = ((handler: () => void) => {
+      pending.push(handler);
+      return pending.length;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = (() => {}) as unknown as typeof clearTimeout;
+
+    try {
+      for (let iteration = 0; iteration < 200; iteration += 1) {
+        const random = rngFrom(iteration + 301);
+        FakeSocket.instances = [];
+        const { transport, socket } = connectOpen();
+
+        clock = 0;
+        const before = 1 + Math.floor(random() * 254);
+        transport.send(frame(before));
+        expect(socket.sent).toHaveLength(1);
+
+        socket.drop();
+        expect(pending).toHaveLength(1);
+        const reconnect = pending.shift();
+        reconnect?.();
+
+        expect(FakeSocket.instances).toHaveLength(2);
+        const reconnected = FakeSocket.instances[1]!;
+        reconnected.open();
+
+        const configure = JSON.stringify({
+          type: "configure",
+          protocol: CONFIG.protocol,
+          device: CONFIG.device,
+        });
+        expect(reconnected.sent[0]).toBe(configure);
+        expect(reconnected.sent[1]).toEqual(frame(before));
+
+        clock += 25 + Math.floor(random() * 10);
+        const after = 1 + Math.floor(random() * 254);
+        transport.send(frame(after));
+
+        expect(reconnected.sent[2]).toEqual(frame(after));
+        transport.close();
+      }
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
     }
   });
 });

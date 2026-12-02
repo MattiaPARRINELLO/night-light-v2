@@ -19,7 +19,7 @@ import {
   UNIVERSE_SIZE,
   validatePatch,
 } from "../../src/core/dmx/patch";
-import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import type { ChannelFunction, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
 
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 
@@ -273,6 +273,159 @@ describe("allocateAddress", () => {
   });
 });
 
+/** Erreurs d'un patch invalide, jointes pour n'en vérifier qu'une partie. */
+function errorsOf(value: unknown): string {
+  const result = validatePatch(value);
+  if (result.ok) throw new Error("patch valide inattendu");
+  return result.errors.join(" | ");
+}
+
+describe("validatePatch : structures défensives", () => {
+  test("refuse une valeur qui n'est pas un objet", () => {
+    expect(errorsOf(null)).toContain("objet");
+    expect(errorsOf([])).toContain("objet");
+    expect(errorsOf("patch")).toContain("objet");
+  });
+
+  test("cumule les erreurs de structure", () => {
+    const errors = errorsOf({
+      version: 2,
+      room: { width: 0, depth: -1, height: Number.NaN },
+      fixtures: "aucun",
+      transport: { protocol: "artnet", device: 5 },
+    });
+
+    expect(errors).toContain("version");
+    expect(errors).toContain("room.width");
+    expect(errors).toContain("room.depth");
+    expect(errors).toContain("room.height");
+    expect(errors).toContain("fixtures");
+    expect(errors).toContain("transport.protocol");
+    expect(errors).toContain("transport.device");
+  });
+
+  test("signale un appareil mal formé sans s'arrêter", () => {
+    const errors = errorsOf({
+      ...createEmptyPatch(),
+      fixtures: [
+        42,
+        { id: "MAJUSCULE", name: "", category: "inconnue", channels: "aucun" },
+      ],
+    });
+
+    expect(errors).toContain("appareil #1");
+    expect(errors).toContain("identifiant limité");
+    expect(errors).toContain("nom non vide");
+    expect(errors).toContain("catégorie inconnue");
+    expect(errors).toContain("channels doit être un tableau");
+    expect(errors).toContain("placement manquant");
+  });
+
+  test("refuse deux appareils de même identifiant", () => {
+    expect(errorsOf(patchWith(wash("a", 1), wash("a", 2)))).toContain("déjà utilisé");
+  });
+
+  test("refuse plus de 64 appareils", () => {
+    const fixtures = Array.from({ length: 65 }, (_, index) => wash(`f${index}`, index + 1));
+
+    expect(errorsOf(patchWith(...fixtures))).toContain("64 appareils au plus");
+  });
+
+  test("refuse des canaux mal formés", () => {
+    const errors = errorsOf(
+      patchWith(
+        fixture("brut", "wash-fixe", [
+          null as unknown as ChannelSlot,
+          {
+            address: 0,
+            fn: "inconnue" as ChannelFunction,
+            min: 300,
+            max: -1,
+            invert: "oui" as unknown as boolean,
+          },
+        ]),
+      ),
+    );
+
+    expect(errors).toContain("canal 1 : objet attendu");
+    expect(errors).toContain("adresse entière");
+    expect(errors).toContain("min doit être");
+    expect(errors).toContain("max doit être");
+    expect(errors).toContain("invert doit être");
+    expect(errors).toContain("fonction inconnue");
+  });
+
+  test("refuse une roue de couleurs mal formée", () => {
+    const roue = (colorWheel: unknown): string =>
+      errorsOf(
+        patchWith({
+          ...fixture("roue", "wash-fixe", [
+            { address: 1, fn: "dimmer" },
+            { address: 2, fn: "couleur" },
+          ]),
+          colorWheel: colorWheel as Fixture["colorWheel"],
+        }),
+      );
+
+    expect(roue("roue")).toContain("colorWheel doit être un tableau");
+    expect(roue([])).toContain("au moins un cran");
+    expect(roue([null])).toContain("objet attendu");
+    expect(roue([{ slot: 300, hue: 0 }])).toContain("slot entier");
+    expect(roue([{ slot: 5, hue: 0 }, { slot: 5, hue: 370 }])).toContain(
+      "strictement croissants",
+    );
+    expect(roue([{ slot: 5, hue: 370 }])).toContain("hue entre 0 et 360");
+  });
+
+  test("refuse un placement incomplet", () => {
+    const sansPlacement = fixture("sans-placement", "wash-fixe", [
+      { address: 1, fn: "dimmer" },
+    ]);
+    delete (sansPlacement as Partial<Fixture>).placement;
+    expect(errorsOf(patchWith(sansPlacement))).toContain("placement manquant");
+
+    const position = errorsOf(
+      patchWith({
+        ...fixture("position", "wash-fixe", [{ address: 1, fn: "dimmer" }]),
+        placement: {
+          position: { x: "loin", y: 0, z: 0 },
+          orientation: "droite",
+          invert: "non",
+        } as unknown as Fixture["placement"],
+      }),
+    );
+    expect(position).toContain("placement.position.x");
+    expect(position).toContain("placement.orientation doit être un objet");
+    expect(position).toContain("placement.invert doit être un objet");
+
+    const orientation = errorsOf(
+      patchWith({
+        ...fixture("orientation", "wash-fixe", [{ address: 1, fn: "dimmer" }]),
+        placement: {
+          position: { x: 0, y: 0, z: 0 },
+          orientation: { panZeroDeg: "gauche", tiltZeroDeg: 0, panRangeDeg: 0, tiltRangeDeg: -1 },
+          invert: { pan: "oui", tilt: false },
+        } as unknown as Fixture["placement"],
+      }),
+    );
+    expect(orientation).toContain("panZeroDeg");
+    expect(orientation).toContain("panRangeDeg");
+    expect(orientation).toContain("tiltRangeDeg");
+    expect(orientation).toContain("invert.pan");
+  });
+
+  test("exige un dimmer et refuse une roue sans canal couleur", () => {
+    const sansDimmer = fixture("sans-dimmer", "wash-fixe", [{ address: 1, fn: "rouge" }]);
+    expect(errorsOf(patchWith(sansDimmer))).toContain("dimmer obligatoire");
+
+    const roueSansCanal = fixture("roue-sans-canal", "wash-fixe", [
+      { address: 1, fn: "dimmer" },
+    ]);
+    roueSansCanal.colorWheel = [{ slot: 0, hue: 0 }];
+    expect(errorsOf(patchWith(roueSansCanal))).toContain("colorWheel interdit");
+  });
+});
+
 describe("persistance", () => {
   test("sérialise puis relit un patch identique", () => {
     const patch = patchWith(lyre("lyre-1", 10), wash("wash-1", 1));
@@ -281,7 +434,6 @@ describe("persistance", () => {
     expect(json).toContain('\n  "version": 1');
     expect(parsePatch(json)).toEqual({ ok: true, patch });
   });
-
   test("parsePatch ne lève pas sur un JSON invalide", () => {
     const result = parsePatch("{ pas du json");
 
