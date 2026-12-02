@@ -31,6 +31,18 @@ const VIEW_DEFAULTS = {
   distance: 15,
 } as const;
 
+/** Inclinaison maximale : au-delà, la caméra se retourne et la salle devient illisible. */
+export const PITCH_LIMIT_DEG = 85;
+/** Distance minimale : plus près, la caméra entre dans la salle. */
+export const MIN_DISTANCE_M = 4;
+/** Distance maximale : plus loin, la salle tient dans un coin de la toile. */
+export const MAX_DISTANCE_M = 80;
+
+/** Un glissement de 300 px fait un demi-tour : vif, sans être nerveux. */
+const ORBIT_DEG_PER_PX = 0.3;
+/** Un cran de molette (100 px) change la distance d'environ 16 %. */
+const ZOOM_PER_PX = 0.0015;
+
 /** Au-delà, un faisceau traverse la salle et perd toute lisibilité. */
 const MAX_BEAM_LENGTH = 12;
 /** Demi-largeur du cône à son extrémité, en fraction de la petite dimension. */
@@ -51,6 +63,56 @@ export interface SimulatorView {
 
 export function createSimulatorView(): SimulatorView {
   return { ...VIEW_DEFAULTS };
+}
+
+/**
+ * Orbite de la caméra autour de la salle, à partir d'un glissement en pixels.
+ *
+ * La scène suit le curseur : glisser vers la droite la fait tourner vers la
+ * droite, glisser vers le bas la fait basculer vers le dessus. Le `yaw` est
+ * donc décrémenté quand `dx` croît, tandis que le `pitch` croît avec `dy`,
+ * comme dans les visionneuses 3D usuelles.
+ *
+ * Renvoie une nouvelle vue : l'appelant ne partage aucun état mutable avec
+ * cette fonction, ce qui la rend testable sans toile ni navigateur.
+ */
+export function orbitView(view: SimulatorView, dxPx: number, dyPx: number): SimulatorView {
+  return {
+    yawDeg: wrapDegrees(view.yawDeg - dxPx * ORBIT_DEG_PER_PX),
+    pitchDeg: clamp(view.pitchDeg + dyPx * ORBIT_DEG_PER_PX, -PITCH_LIMIT_DEG, PITCH_LIMIT_DEG),
+    distance: view.distance,
+  };
+}
+
+/**
+ * Zoom de la caméra à partir d'un déplacement de molette en pixels.
+ *
+ * La molette avant (`deltaY` négatif) rapproche. Le facteur est exponentiel
+ * pour que chaque cran change la distance dans la même proportion : près de la
+ * salle on avance de quelques dizaines de centimètres, loin on avance de
+ * plusieurs mètres, sans que le geste devienne incontrôlable.
+ */
+export function zoomView(view: SimulatorView, deltaY: number): SimulatorView {
+  return {
+    yawDeg: view.yawDeg,
+    pitchDeg: view.pitchDeg,
+    distance: clamp(
+      view.distance * Math.exp(deltaY * ZOOM_PER_PX),
+      MIN_DISTANCE_M,
+      MAX_DISTANCE_M,
+    ),
+  };
+}
+
+/**
+ * Vue par défaut, pour revenir à un cadrage connu après avoir tourné.
+ *
+ * Le paramètre n'est pas lu : il garde une signature uniforme avec `orbitView`
+ * et `zoomView`, et rappelle que l'appelant remplace la vue courante par la
+ * valeur renvoyée plutôt que de la modifier en place.
+ */
+export function resetView(_view: SimulatorView): SimulatorView {
+  return createSimulatorView();
 }
 
 interface Vec3 {
@@ -400,6 +462,18 @@ function normalize(vector: Vec3): Vec3 {
 
 function degreesToRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;
+}
+
+/**
+ * Ramène un angle dans `[-180, 180]`.
+ *
+ * Sans cela, un long glissement accumulerait des milliers de degrés : la
+ * projection resterait juste, mais la valeur affichée et comparée en test
+ * deviendrait inutilement grande.
+ */
+function wrapDegrees(degrees: number): number {
+  const turn = 360;
+  return ((((degrees + 180) % turn) + turn) % turn) - 180;
 }
 
 function clamp(value: number, min: number, max: number): number {
