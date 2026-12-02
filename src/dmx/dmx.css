@@ -475,6 +475,29 @@ body {
   background: var(--surface-2);
 }
 
+/* ------------------------------------------------------------ Simulateur */
+
+#simulator-section {
+  margin-top: var(--gap);
+  padding: var(--card-pad);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+#simulator {
+  display: block;
+  width: 800px;
+  max-width: 100%;
+  /* Le facteur d'aspect suit les 800 × 450 demandés : réduire la largeur
+     garde des pixels carrés au lieu d'écraser la salle. */
+  aspect-ratio: 16 / 9;
+  height: auto;
+  border-radius: var(--radius-inner);
+  background: #070709;
+}
+
 @media (max-width: 720px) {
   .canvas {
     padding: 20px 14px 48px;
