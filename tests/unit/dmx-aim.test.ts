@@ -13,6 +13,8 @@ import {
   aimTarget,
   angularDeltaDeg,
   degreesToDmx,
+  dmxToDegrees,
+  limitAngleStep,
   limitStep,
   smoothAngle,
 } from "../../src/core/dmx/aim";
@@ -48,22 +50,49 @@ describe("degreesToDmx", () => {
     expect(degreesToDmx(0, 0, 540, false)).toBe(0);
   });
 
-  test("mappe l'amplitude maximale sur 255", () => {
-    expect(degreesToDmx(540, 0, 540, false)).toBe(255);
+  test("ramène un angle négatif dans le tour au lieu de le borner à zéro", () => {
+    // -90° et 270° sont la même direction physique : avec une course de 540°,
+    // viser à gauche du zéro doit atteindre le moteur, pas le bloquer sur place.
+    expect(degreesToDmx(-90, 0, 540, false)).toBe(degreesToDmx(270, 0, 540, false));
+    expect(degreesToDmx(-90, 0, 540, false)).toBeGreaterThan(0);
+  });
+
+  test("un tour complet revient au même angle", () => {
+    expect(degreesToDmx(360, 0, 540, false)).toBe(0);
+    expect(degreesToDmx(540, 0, 540, false)).toBe(degreesToDmx(180, 0, 540, false));
   });
 
   test("inverse la valeur quand demandé", () => {
-    expect(degreesToDmx(540, 0, 540, true)).toBe(0);
+    expect(degreesToDmx(0, 0, 540, true)).toBe(255);
   });
 
-  test("borne hors de l'amplitude mécanique", () => {
-    expect(degreesToDmx(-30, 0, 540, false)).toBe(0);
-    expect(degreesToDmx(900, 0, 540, false)).toBe(255);
+  test("borne quand la course est plus courte qu'un tour", () => {
+    expect(degreesToDmx(-30, 0, 180, false)).toBe(0);
+    expect(degreesToDmx(900, 0, 180, false)).toBe(255);
   });
 
   test("refuse une amplitude nulle ou négative", () => {
     expect(() => degreesToDmx(0, 0, 0, false)).toThrow("rangeDeg");
     expect(() => degreesToDmx(0, 0, -10, false)).toThrow("rangeDeg");
+  });
+});
+
+describe("dmxToDegrees", () => {
+  test("inverse exactement degreesToDmx à la quantification près", () => {
+    for (const deg of [-120, -30, 0, 45, 170, 250]) {
+      const dmx = degreesToDmx(deg, 10, 540, false);
+      const back = dmxToDegrees(dmx, 10, 540, false);
+
+      // La direction est périodique : on compare le tour ramené.
+      const expected = (((deg - 10) % 360) + 360) % 360;
+      const actual = (((back - 10) % 360) + 360) % 360;
+      expect(Math.abs(actual - expected)).toBeLessThan(1.5);
+    }
+  });
+
+  test("applique l'inversion", () => {
+    expect(dmxToDegrees(0, 0, 360, true)).toBe(360);
+    expect(dmxToDegrees(255, 0, 360, true)).toBe(0);
   });
 });
 
@@ -145,5 +174,24 @@ describe("limitStep", () => {
 
   test("sans temps écoulé, la position ne bouge pas", () => {
     expect(limitStep(50, 200, 180, 180, 0)).toBe(50);
+  });
+});
+
+describe("limitAngleStep", () => {
+  test("borne un saut à la vitesse du moteur", () => {
+    expect(limitAngleStep(0, 90, 180, 0.025)).toBeCloseTo(4.5, 6);
+  });
+
+  test("prend le chemin court à travers le tour", () => {
+    // De 358° à 2°, le moteur ne doit pas traverser les 356° intermédiaires.
+    expect(limitAngleStep(358, 2, 180, 0.0125)).toBeCloseTo(360.25, 6);
+  });
+
+  test("laisse passer une cible déjà à portée", () => {
+    expect(limitAngleStep(10, 12, 180, 0.025)).toBe(12);
+  });
+
+  test("sans temps écoulé, la position ne bouge pas", () => {
+    expect(limitAngleStep(50, 200, 180, 0)).toBe(50);
   });
 });

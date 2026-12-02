@@ -259,12 +259,13 @@ describe("AppDmx et effet manuel", () => {
     scene.advance(50);
     const second = scene.lastFrame()[0] ?? 0;
 
-    // 180°/s sur 540° de course équivalent à 85 unités par seconde : en 25 ms
-    // le moteur ne peut pas avancer de plus de 3 unités DMX.
+    // 180°/s sur 540° de course valent environ 2 unités DMX en 25 ms. Le saut
+    // vers 255 ne doit pas traverser la salle en une image, et le moteur suit
+    // le chemin court : le premier pas peut donc descendre au lieu de monter.
     const pasMax = Math.ceil((TUNING.panMaxSpeedDegPerSec * 0.025 * 255) / 540);
-    expect(premier).toBeGreaterThan(depart);
-    expect(premier - depart).toBeLessThanOrEqual(pasMax);
-    expect(second - premier).toBeLessThanOrEqual(pasMax);
+    expect(premier).not.toBe(depart);
+    expect(Math.abs(premier - depart)).toBeLessThanOrEqual(pasMax);
+    expect(Math.abs(second - premier)).toBeLessThanOrEqual(pasMax);
   });
 
   test("un preset pendant un blackout ne produit aucune lumière", () => {
