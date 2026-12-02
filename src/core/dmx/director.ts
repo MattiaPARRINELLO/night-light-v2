@@ -12,12 +12,13 @@
  */
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
-import { aimAngles, aimTarget, degreesToDmx } from "./aim";
+import { aimAngles, degreesToDmx, type Point3 } from "./aim";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop } from "./color";
 import { UNIVERSE_SIZE } from "./patch";
-import type { ChannelSlot, Fixture, Patch } from "./types";
+import type { AimZone, ChannelSlot, Fixture, Patch } from "./types";
 import { TUNING } from "./tuning";
+import { zoneAimPoint, zoneCenterPoint } from "./zone";
 
 export interface DirectorInput {
   frame: FrameState;
@@ -49,8 +50,6 @@ export function direct(input: DirectorInput): Uint8Array {
   // par identifiant pour que deux appels identiques donnent le même univers.
   const fixtures = [...input.patch.fixtures].sort((a, b) => compareIds(a.id, b.id));
   checkAddresses(fixtures);
-
-  const target = aimTarget(input.patch.room);
 
   // Les accents sont communs à toute la salle : un impact ou un temps fort
   // frappe l'univers entier, pas un appareil après l'autre. Les calculer une
@@ -89,11 +88,31 @@ export function direct(input: DirectorInput): Uint8Array {
     }
 
     if (canApply(fixture, "mouvement")) {
+      const target = targetFor(input.patch.zone, fixture, index, input.frame);
       writeMovement(univers, fixture, input.frame, target);
     }
   });
 
   return univers;
+}
+
+/**
+ * Point visé par un appareil.
+ *
+ * Un appareil mobile balaie la zone utile selon la musique ; un appareil fixe
+ * n'a pas de moteur et vise le centre de la zone, ce qui sert au simulateur et
+ * garde une règle unique pour tout le patch.
+ */
+function targetFor(
+  zone: AimZone,
+  fixture: Fixture,
+  index: number,
+  frame: FrameState,
+): Point3 {
+  if (fixture.category === "lyre" || fixture.category === "wash-mobile") {
+    return zoneAimPoint(zone, index, frame.beatIndex, frame.beatPhase);
+  }
+  return zoneCenterPoint(zone);
 }
 
 /** Accents lumineux d'une frame : strobe codé en DMX et flash de dimmer. */
@@ -171,25 +190,21 @@ function writeColor(
   }
 }
 
-/** Pan et tilt dérivés de la position de l'appareil et du balayage musical. */
+/**
+ * Pan et tilt dérivés de la position de l'appareil et du point visé dans la
+ * zone. Le balayage ne vit plus ici : la cible porte déjà le déplacement dans
+ * la zone utile, calculé pour que deux frames identiques donnent le même tour.
+ */
 function writeMovement(
   univers: Uint8Array,
   fixture: Fixture,
   frame: FrameState,
-  target: { x: number; y: number; z: number },
+  target: Point3,
 ): void {
   const { panDeg, tiltDeg } = aimAngles(fixture.placement.position, target);
 
-  // Le balayage tourne sur seize temps forts, assez lent pour lire une phrase
-  // musicale et pas seulement un battement. La phase compte la fraction de
-  // temps en cours : sans elle, la cible avancerait par sauts d'un temps à
-  // l'autre et le faisceau ferait une pause entre chaque beat.
-  const phase =
-    (2 * Math.PI * (frame.beatIndex + clamp01(frame.beatPhase))) / TUNING.sweepBeats;
-  const panCible = panDeg + TUNING.sweepAmplitudeDeg * Math.sin(phase);
-
-  // Le tilt ne suit pas le balayage : il lève les faisceaux pendant une montée
-  // et les abaisse à l'impact, pour que le corps suive la musique.
+  // Le tilt ne suit pas la zone : il lève les faisceaux pendant une montée et
+  // les abaisse à l'impact, pour que le corps suive la musique.
   const tiltCible =
     tiltDeg +
     TUNING.tiltLiftDeg * clamp01(frame.build) -
@@ -201,7 +216,7 @@ function writeMovement(
   writeChannel(
     univers,
     findChannel(fixture, "pan"),
-    degreesToDmx(panCible, panZeroDeg, panRangeDeg, invertPan),
+    degreesToDmx(panDeg, panZeroDeg, panRangeDeg, invertPan),
   );
   writeChannel(
     univers,

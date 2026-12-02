@@ -19,6 +19,11 @@ const RECONNECT_MAX_MS = 4000;
 const UNIVERSE_BYTES = 512;
 /** `readyState` d'un WebSocket ouvert, sans dépendre du constructeur global. */
 const SOCKET_OPEN = 1;
+/**
+ * Code de fermeture propriétaire du serveur : un autre pilote a pris la main.
+ * Se reconnecter relancerait une guerre de remplacements entre les deux clients.
+ */
+export const REPLACED_CLOSE_CODE = 4001;
 
 export interface TransportStatus {
   connected: boolean;
@@ -47,6 +52,8 @@ interface ServerStatus {
 export class DmxTransport {
   private readonly now: () => number;
   private readonly url: string | undefined;
+  /** Rôle du client : le show est prioritaire sur la page de test. */
+  private readonly source: "show" | "test";
   private socket: WebSocket | null = null;
   private config: TransportConfig | null = null;
   private lastFrame: Uint8Array<ArrayBuffer> | null = null;
@@ -63,9 +70,10 @@ export class DmxTransport {
     error: "",
   };
 
-  constructor(options: { now?: () => number; url?: string } = {}) {
+  constructor(options: { now?: () => number; url?: string; source?: "show" | "test" } = {}) {
     this.now = options.now ?? (() => performance.now());
     this.url = options.url;
+    this.source = options.source ?? "show";
   }
 
   /** Ouvre le WebSocket. La sortie physique attend le message `configure`. */
@@ -138,7 +146,7 @@ export class DmxTransport {
       socket.binaryType = "arraybuffer";
       socket.onopen = () => this.handleOpen(socket);
       socket.onmessage = (event) => this.handleMessage(event.data);
-      socket.onclose = () => this.handleClose(socket);
+      socket.onclose = (event) => this.handleClose(socket, event.code);
       socket.onerror = () => {
         // `close` suivra : la reconnexion est pilotée par un seul chemin.
         this.state.error = "erreur WebSocket";
@@ -161,7 +169,12 @@ export class DmxTransport {
       // Le serveur n'ouvre la sortie qu'après `configure` : c'est ce message qui
       // choisit le protocole et le port, jamais la simple connexion.
       socket.send(
-        JSON.stringify({ type: "configure", protocol: config.protocol, device: config.device }),
+        JSON.stringify({
+          type: "configure",
+          protocol: config.protocol,
+          device: config.device,
+          source: this.source,
+        }),
       );
       if (this.lastFrame !== null) {
         this.transmit(this.lastFrame);
@@ -191,10 +204,20 @@ export class DmxTransport {
     if (typeof message.error === "string") this.state.error = message.error;
   }
 
-  private handleClose(socket: WebSocket): void {
+  private handleClose(socket: WebSocket, code: number): void {
     if (this.socket !== socket) return;
     this.socket = null;
     this.state.connected = false;
+
+    if (code === REPLACED_CLOSE_CODE) {
+      // Un autre pilote a la main : se reconnecter le délogerait à son tour et
+      // ferait clignoter la salle entre deux univers. On attend une action.
+      this.closed = true;
+      this.clearReconnect();
+      this.state.error = "remplacé par un autre pilote";
+      return;
+    }
+
     if (this.closed) return;
     this.scheduleReconnect();
   }

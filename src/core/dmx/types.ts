@@ -91,6 +91,31 @@ export interface Fixture {
   placement: FixturePlacement;
 }
 
+/** Disque horizontal de la salle, en mètres. */
+export interface ZoneCircle {
+  /** Centre au sol, en mètres. */
+  center: { x: number; z: number };
+  /** Rayon horizontal, en mètres. */
+  radius: number;
+}
+
+/**
+ * Zone que les appareils éclairent (issue #182).
+ *
+ * La zone utile est la surface balayée par les appareils mobiles. La zone morte
+ * est une surface à l'intérieur de laquelle un faisceau ne doit jamais tomber,
+ * par exemple une table ou un passage. Les deux disques vivent dans le plan du
+ * sol : la hauteur visée est commune et ne dépend pas de la position.
+ */
+export interface AimZone {
+  /** Surface utile éclairée par les appareils mobiles. */
+  area: ZoneCircle;
+  /** Surface à éviter, ou null. */
+  dead: ZoneCircle | null;
+  /** Hauteur visée au-dessus du sol, en mètres. */
+  height: number;
+}
+
 /** Dimensions de la salle, en mètres. */
 export interface Room {
   width: number;
@@ -112,4 +137,6 @@ export interface Patch {
   room: Room;
   fixtures: Fixture[];
   transport: TransportConfig;
+  /** Zone visée par les appareils, toujours présente après validation. */
+  zone: AimZone;
 }

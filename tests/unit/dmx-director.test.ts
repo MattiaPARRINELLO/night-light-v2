@@ -13,7 +13,7 @@ import { hslToRgbw } from "../../src/core/dmx/color";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
-import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
 import type { Palette } from "../../src/core/show";
@@ -105,6 +105,48 @@ function run(overrides: Partial<DirectorInput> = {}): Uint8Array {
     patch: createEmptyPatch(),
     ...overrides,
   });
+}
+
+/**
+ * Reconstruit le point visé au sol depuis l'univers écrit.
+ *
+ * Le test ne refait pas le calcul de la zone : il relit pan et tilt comme le
+ * ferait un appareil, puis prolonge le faisceau jusqu'au plan visé. C'est la
+ * seule façon de vérifier que le directeur écrit bien un point de la zone et
+ * pas seulement une valeur non nulle.
+ */
+function decodedTarget(
+  universe: Uint8Array,
+  placement: Fixture["placement"],
+  zone: AimZone,
+): { inArea: boolean; inDead: boolean } {
+  const { panZeroDeg, tiltZeroDeg, panRangeDeg, tiltRangeDeg } = placement.orientation;
+  const panDeg = panZeroDeg + ((universe[0] ?? 0) / 255) * panRangeDeg;
+  const tiltDeg = tiltZeroDeg + ((universe[1] ?? 0) / 255) * tiltRangeDeg;
+  const pan = (panDeg * Math.PI) / 180;
+  const tilt = (tiltDeg * Math.PI) / 180;
+  const direction = {
+    x: Math.cos(tilt) * Math.sin(pan),
+    y: Math.sin(tilt),
+    z: Math.cos(tilt) * Math.cos(pan),
+  };
+
+  const from = placement.position;
+  const ratio = (zone.height - from.y) / direction.y;
+  const x = from.x + direction.x * ratio;
+  const z = from.z + direction.z * ratio;
+  const areaDistance = Math.hypot(x - zone.area.center.x, z - zone.area.center.z);
+  const deadDistance =
+    zone.dead === null
+      ? Infinity
+      : Math.hypot(x - zone.dead.center.x, z - zone.dead.center.z);
+
+  // La quantification 8 bits décale le point de quelques centimètres : la zone
+  // utile tolère cette marge, la zone morte n'en a pas besoin.
+  return {
+    inArea: areaDistance <= zone.area.radius + 0.15,
+    inDead: zone.dead === null ? false : deadDistance < zone.dead.radius - 0.01,
+  };
 }
 
 /** Dimmer attendu, recalculé depuis la formule de la spécification. */
@@ -256,6 +298,15 @@ describe("direct : couleur et dimmer", () => {
 });
 
 describe("direct : mouvement", () => {
+  /** Placement symétrique : pan 0 au centre, course complète, tilt vers le haut. */
+  function aimedPlacement(): Fixture["placement"] {
+    return {
+      position: { x: 0, y: 3, z: -4 },
+      orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      invert: { pan: false, tilt: false },
+    };
+  }
+
   test("une lyre reçoit un pan et un tilt, un wash fixe non", () => {
     const f = frame({ beatIndex: 4 });
     const univers = run({
@@ -265,7 +316,7 @@ describe("direct : mouvement", () => {
           { address: 1, fn: "pan" },
           { address: 2, fn: "tilt" },
           { address: 3, fn: "dimmer" },
-        ]),
+        ], { placement: aimedPlacement() }),
         fixture("wash", "wash-fixe", [
           { address: 11, fn: "pan" },
           { address: 12, fn: "tilt" },
@@ -294,26 +345,51 @@ describe("direct : mouvement", () => {
     expect(impact[1]).toBeLessThan(neutre[1] ?? 0);
   });
 
-  test("le balayage avance en continu entre deux temps", () => {
+  test("le point visé avance en continu entre deux temps", () => {
     const lyre = fixture("lyre", "lyre", [
       { address: 1, fn: "pan" },
       { address: 2, fn: "tilt" },
-    ]);
+    ], { placement: aimedPlacement() });
     const panAt = (beatIndex: number, beatPhase: number): number =>
       run({ patch: patchWith(lyre), frame: frame({ beatIndex, beatPhase }) })[0] ?? 0;
 
-    // À mi-temps, le faisceau doit être entre la position du temps courant et
-    // celle du temps suivant, au lieu d'attendre le prochain beat sur place.
+    // À mi-temps, la cible a déjà tourné dans la zone : le faisceau ne doit pas
+    // attendre le prochain beat sur place.
     const debut = panAt(0, 0);
     const milieu = panAt(0, 0.5);
     const suivant = panAt(1, 0);
 
-    expect(milieu).toBeGreaterThan(debut);
-    expect(milieu).toBeLessThan(suivant);
+    expect(milieu).not.toBe(debut);
+    expect(milieu).not.toBe(suivant);
 
     // La fraction de temps finit à 1 quand le compteur passe au beat suivant :
     // la position ne doit pas reculer à cette jonction.
     expect(panAt(1, 1)).toBe(panAt(2, 0));
+  });
+
+  test("le point visé reste dans la zone utile et hors de la zone morte", () => {
+    const patch = createEmptyPatch();
+    patch.zone = {
+      area: { center: { x: 0.5, z: -0.5 }, radius: 2.5 },
+      dead: { center: { x: 0.5, z: -0.5 }, radius: 0.8 },
+      height: 1.5,
+    };
+    patch.fixtures.push(
+      fixture("lyre", "lyre", [
+        { address: 1, fn: "pan" },
+        { address: 2, fn: "tilt" },
+      ], { placement: aimedPlacement() }),
+    );
+
+    for (let beatIndex = 0; beatIndex < 64; beatIndex += 1) {
+      for (const beatPhase of [0, 0.25, 0.5, 0.75]) {
+        const univers = run({ patch, frame: frame({ beatIndex, beatPhase }) });
+        const point = decodedTarget(univers, aimedPlacement(), patch.zone);
+
+        expect(point.inArea).toBe(true);
+        expect(point.inDead).toBe(false);
+      }
+    }
   });
 });
 

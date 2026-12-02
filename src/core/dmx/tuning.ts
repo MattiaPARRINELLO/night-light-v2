@@ -19,10 +19,27 @@ export const TUNING = {
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */
   lightnessGain: 0.25,
-  /** Nombre de temps forts d'un balayage complet. */
-  sweepBeats: 16,
-  /** Amplitude du balayage pan, en degrés. */
-  sweepAmplitudeDeg: 25,
+  /** Part du petit côté de la salle occupée par la zone utile par défaut. */
+  zoneRadiusRatio: 0.3,
+  /** Hauteur visée par défaut, plafonnée par la salle, en mètres. */
+  zonePreferredHeightM: 1.5,
+  /** Hauteur visée minimale acceptée, en mètres. */
+  zoneMinHeightM: 0.2,
+  /**
+   * Nombre de temps forts d'un tour complet dans la zone utile.
+   *
+   * Plus court que le balayage d'avant, parce que le faisceau parcourt un
+   * cercle de quelques mètres au lieu de balayer toute la salle.
+   */
+  zoneSweepBeats: 8,
+  /** Rayon minimal du parcours dans la zone utile, en fraction du rayon. */
+  zoneRadiusMin: 0.25,
+  /** Rayon maximal du parcours dans la zone utile, en fraction du rayon. */
+  zoneRadiusMax: 0.85,
+  /** Décalage angulaire entre deux appareils, en tour. */
+  zoneDevicePhaseStep: 0.381966,
+  /** Marge de sécurité autour de la zone morte, en mètres. */
+  zoneDeadMarginM: 0.05,
   /** Élévation du tilt pendant une montée, en degrés. */
   tiltLiftDeg: 20,
   /** Abaissement du tilt pendant un impact, en degrés. */

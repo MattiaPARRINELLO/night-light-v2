@@ -203,6 +203,11 @@ body {
   opacity: 0.45;
 }
 
+/* Une zone morte désactivée garde ses valeurs en mémoire mais ne se règle pas. */
+#zone-dead-fields input:disabled {
+  opacity: 0.45;
+}
+
 .group legend {
   padding: 0 6px;
   color: var(--muted);

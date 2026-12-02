@@ -110,6 +110,52 @@
           </p>
         </fieldset>
 
+        <fieldset class="group" id="patch-zone">
+          <legend>Zone visée (mètres)</legend>
+          <div class="field-row">
+            <label class="field">
+              <span>X du centre</span>
+              <input id="zone-area-x" type="number" step="0.1" />
+            </label>
+            <label class="field">
+              <span>Z du centre</span>
+              <input id="zone-area-z" type="number" step="0.1" />
+            </label>
+            <label class="field">
+              <span>Rayon</span>
+              <input id="zone-area-radius" type="number" min="0.1" step="0.1" />
+            </label>
+            <label class="field">
+              <span>Hauteur visée</span>
+              <input id="zone-height" type="number" min="0.2" step="0.1" />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="group" id="patch-zone-dead">
+          <legend>Zone morte (mètres)</legend>
+          <div class="switches">
+            <label class="switch">
+              <input id="zone-dead-enabled" type="checkbox" />
+              <span>Activer la zone morte</span>
+            </label>
+          </div>
+          <div class="field-row" id="zone-dead-fields">
+            <label class="field">
+              <span>X du centre</span>
+              <input id="zone-dead-x" type="number" step="0.1" />
+            </label>
+            <label class="field">
+              <span>Z du centre</span>
+              <input id="zone-dead-z" type="number" step="0.1" />
+            </label>
+            <label class="field">
+              <span>Rayon</span>
+              <input id="zone-dead-radius" type="number" min="0.1" step="0.1" />
+            </label>
+          </div>
+        </fieldset>
+
         <div class="field-row add-row">
           <label class="field">
             <span>Gabarit</span>
