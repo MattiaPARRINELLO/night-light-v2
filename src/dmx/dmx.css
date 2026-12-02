@@ -278,6 +278,13 @@ body {
   margin-top: 16px;
 }
 
+.aim-readout {
+  align-self: center;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
 .switches {
   display: flex;
   flex-wrap: wrap;

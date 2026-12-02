@@ -39,6 +39,7 @@ describe("defaultPlacement", () => {
     const placement = defaultPlacement("wash-fixe", ROOM);
 
     expect(placement.position).toEqual({ x: -2.5, y: 0, z: 2 });
+    expect(placement.mount).toBe("sol");
   });
 
   test("accroche les appareils mobiles au pont à l'arrière", () => {
@@ -47,10 +48,12 @@ describe("defaultPlacement", () => {
 
     expect(mobile.position).toEqual({ x: 0, y: 3.5, z: -2 });
     expect(wash.position).toEqual(mobile.position);
+    expect(mobile.mount).toBe("pont");
   });
 
   test("fixe le strobe au mur du fond et la barre au sol", () => {
     expect(defaultPlacement("strobe", ROOM).position).toEqual({ x: 0, y: 2, z: -4 });
+    expect(defaultPlacement("strobe", ROOM).mount).toBe("mur");
     expect(defaultPlacement("barre", ROOM).position).toEqual({ x: 0, y: 0, z: -2 });
   });
 

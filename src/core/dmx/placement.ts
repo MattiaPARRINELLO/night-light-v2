@@ -12,7 +12,7 @@
  */
 
 import { aimAngles, aimTarget, type Point3 } from "./aim";
-import type { FixtureCategory, FixturePlacement, Room } from "./types";
+import type { FixtureCategory, FixtureMount, FixturePlacement, Room } from "./types";
 
 /** Pas de la grille d'accrochage, en mètres. Assez fin pour une petite salle. */
 export const GRID_STEP_M = 0.5;
@@ -66,9 +66,16 @@ export function defaultPlacement(
 
   return {
     position,
+    mount: defaultMount(category),
     orientation,
     invert: { pan: false, tilt: false },
   };
+}
+
+function defaultMount(category: FixtureCategory): FixtureMount {
+  if (category === "lyre" || category === "wash-mobile") return "pont";
+  if (category === "strobe") return "mur";
+  return "sol";
 }
 
 function initialPosition(

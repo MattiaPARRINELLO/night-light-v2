@@ -94,7 +94,15 @@
               <span>Hauteur</span>
               <input id="room-height" type="number" min="0.5" step="0.5" />
             </label>
+            <label class="field">
+              <span>Hauteur du pont</span>
+              <input id="room-truss" type="number" min="0" step="0.1" />
+            </label>
           </div>
+          <p class="note">
+            Le pont est la structure où sont accrochés les appareils mobiles. Sa hauteur
+            sert de repère quand tu les poses ou les déplaces.
+          </p>
         </fieldset>
 
         <div class="field-row add-row">
@@ -144,17 +152,30 @@
 
           <div class="field-row">
             <label class="field">
-              <span>X</span>
+              <span>Accroche</span>
+              <select id="fixture-mount">
+                <option value="sol">Au sol</option>
+                <option value="mur">Au mur</option>
+                <option value="pont">Au pont</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>X, largeur (m)</span>
               <input id="fixture-x" type="number" step="0.1" />
             </label>
             <label class="field">
-              <span>Y</span>
+              <span>Y, hauteur (m)</span>
               <input id="fixture-y" type="number" step="0.1" />
             </label>
             <label class="field">
-              <span>Z</span>
+              <span>Z, profondeur (m)</span>
               <input id="fixture-z" type="number" step="0.1" />
             </label>
+          </div>
+
+          <div class="actions-row">
+            <button id="fixture-aim" class="btn" type="button">Viser le centre de la salle</button>
+            <span class="aim-readout" id="fixture-aim-readout">pan 0° · tilt 0°</span>
           </div>
 
           <div class="field-row">
@@ -275,6 +296,11 @@
             </button>
           </div>
         </header>
+        <p class="note">
+          Clique un appareil pour le sélectionner, puis fais-le glisser pour le déplacer dans
+          la salle. La grille et les murs accrochent la position. Glisser le fond tourne la
+          caméra, la molette zoome.
+        </p>
         <canvas id="simulator"></canvas>
       </section>
     </main>
