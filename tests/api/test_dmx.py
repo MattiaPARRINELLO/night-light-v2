@@ -6,11 +6,13 @@ maintien de l'univers à 40 Hz et la robustesse aux pannes, pas un câble USB.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -290,3 +292,93 @@ def test_import_server_main_without_pyserial() -> None:
         timeout=180,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_configure_unknown_protocol_does_not_raise() -> None:
+    """Un protocole inconnu doit remplir le statut, jamais fermer le WebSocket."""
+    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
+        socket.send_text(
+            json.dumps({"type": "configure", "protocol": "artnet", "device": "/dev/ttyUSB0"})
+        )
+        status = socket.receive_json()
+
+        assert status["connected"] is False
+        assert "protocole inconnu" in status["error"]
+
+        # Le socket reste utilisable : l'utilisateur peut corriger son choix.
+        socket.send_text(json.dumps({"type": "blackout"}))
+        assert socket.receive_json()["type"] == "status"
+
+
+class RecordingSocket:
+    """WebSocket minimal pour piloter une session sans passer par FastAPI."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def send_text(self, text: str) -> None:
+        self.sent.append(text)
+
+
+class FakeClock:
+    """Horloge monotone pilotée à la main, pour ne pas attendre 5 s réelles."""
+
+    def __init__(self) -> None:
+        self.value = 1000.0
+
+    def monotonic(self) -> float:
+        return self.value
+
+
+def _prepare_session(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock
+) -> tuple[ws.DmxSession, FakeOutput, RecordingSocket]:
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    # Fake module isolé : `universe.py` garde sa propre horloge, seule la boucle
+    # d'envoi et le statut de session lisent celle-ci.
+    monkeypatch.setattr(ws, "time", SimpleNamespace(monotonic=clock.monotonic))
+    socket = RecordingSocket()
+    return ws.DmxSession(socket), output, socket
+
+
+def test_send_loop_runs_at_forty_frames_per_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Une seconde d'horloge de boucle vaut 40 trames, pas une de plus."""
+    clock = FakeClock()
+    session, output, _socket = _prepare_session(monkeypatch, clock)
+    assert ws.DMX_FPS == 40
+
+    async def scenario() -> None:
+        await session.configure("open-dmx", "/dev/ttyUSB0")
+        await session.ingest(bytes([6]) * UNIVERSE_SIZE)
+        # La boucle appelle `_tick` puis attend SEND_INTERVAL_SEC : simuler les
+        # ticks avec l'horloge injectée reproduit exactement la cadence.
+        for _ in range(40):
+            clock.value += ws.SEND_INTERVAL_SEC
+            await session._tick()
+
+    asyncio.run(scenario())
+
+    assert len(output.frames) == 40
+
+
+def test_hold_keeps_sending_the_last_frame_past_five_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sans nouvelle trame, la sortie continue d'écrire la dernière pendant 5 s."""
+    clock = FakeClock()
+    session, output, _socket = _prepare_session(monkeypatch, clock)
+    frame = bytes([33]) * UNIVERSE_SIZE
+
+    async def scenario() -> None:
+        await session.configure("open-dmx", "/dev/ttyUSB0")
+        await session.ingest(frame)
+        for _ in range(40 * 6):
+            clock.value += ws.SEND_INTERVAL_SEC
+            await session._tick()
+
+    asyncio.run(scenario())
+
+    assert len(output.frames) >= 40 * 6
+    assert all(sent == frame for sent in output.frames)
+    assert output.closed is False
