@@ -289,4 +289,57 @@ describe("DmxTransport : propriétés sur 200 cas générés", () => {
       transport.close();
     }
   });
+
+  test("T4 · une reconnexion renvoie configure avant la trame suivante", () => {
+    // Minuterie manuelle : les 200 reconnexions ne doivent pas attendre 500 ms
+    // réelles chacune. Le transport reçoit toujours son horloge injectée.
+    const pending: Array<() => void> = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    globalThis.setTimeout = ((handler: () => void) => {
+      pending.push(handler);
+      return pending.length;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = (() => {}) as unknown as typeof clearTimeout;
+
+    try {
+      for (let iteration = 0; iteration < 200; iteration += 1) {
+        const random = rngFrom(iteration + 301);
+        FakeSocket.instances = [];
+        const { transport, socket } = connectOpen();
+
+        clock = 0;
+        const before = 1 + Math.floor(random() * 254);
+        transport.send(frame(before));
+        expect(socket.sent).toHaveLength(1);
+
+        socket.drop();
+        expect(pending).toHaveLength(1);
+        const reconnect = pending.shift();
+        reconnect?.();
+
+        expect(FakeSocket.instances).toHaveLength(2);
+        const reconnected = FakeSocket.instances[1]!;
+        reconnected.open();
+
+        const configure = JSON.stringify({
+          type: "configure",
+          protocol: CONFIG.protocol,
+          device: CONFIG.device,
+        });
+        expect(reconnected.sent[0]).toBe(configure);
+        expect(reconnected.sent[1]).toEqual(frame(before));
+
+        clock += 25 + Math.floor(random() * 10);
+        const after = 1 + Math.floor(random() * 254);
+        transport.send(frame(after));
+
+        expect(reconnected.sent[2]).toEqual(frame(after));
+        transport.close();
+      }
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
+    }
+  });
 });
