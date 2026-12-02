@@ -498,6 +498,18 @@ body {
   background: #070709;
 }
 
+/* Le bouton de suivi et son état restent groupés à droite du titre. */
+.simulator-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#simulator-follow[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* ------------------------------------------------------- Effets manuels */
 
 .preset-pads {
