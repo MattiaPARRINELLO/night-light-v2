@@ -7,13 +7,24 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from server.system import get_capture_provider, get_media_provider
+from server.system import (
+    CaptureProvider,
+    MediaProvider,
+    get_capture_provider,
+    get_media_provider,
+)
 from server.system.capture.base import AudioLevel
 from server.system.capture.none import NoneCaptureProvider
+from server.system.capture.pulse import PulseCaptureProvider
+from server.system.capture.wasapi import WasapiCaptureProvider
 from server.system.media.base import NowPlaying, PlaybackState
 from server.system.media.manual import ManualMediaProvider
+from server.system.media.mpris import MprisMediaProvider
+from server.system.media.smtc import SmtcMediaProvider
 
 
 class FakeMediaProvider:
@@ -231,3 +242,50 @@ def test_les_fournisseurs_reellement_selectionnes_respectent_le_contrat() -> Non
     assert provider.name == "manual"
     assert isinstance(provider.now_playing(), NowPlaying)
     assert isinstance(provider.playback_state(), PlaybackState)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [MprisMediaProvider, SmtcMediaProvider, ManualMediaProvider],
+    ids=["mpris", "smtc", "manual"],
+)
+def test_chaque_fournisseur_media_respecte_le_contrat(factory) -> None:
+    """Un backend qui perd une méthode du protocole casse la CI, pas la prod."""
+    provider = factory()
+    assert isinstance(provider, MediaProvider)
+    assert isinstance(provider.name, str) and provider.name
+    assert isinstance(provider.detail(), str) and provider.detail()
+    assert isinstance(provider.now_playing(), NowPlaying)
+    assert isinstance(provider.playback_state(), PlaybackState)
+    subscriber = provider.subscribe()
+    provider.unsubscribe(subscriber)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [PulseCaptureProvider, WasapiCaptureProvider, NoneCaptureProvider],
+    ids=["pulse", "wasapi", "none"],
+)
+def test_chaque_fournisseur_capture_respecte_le_contrat(factory) -> None:
+    provider = factory()
+    assert isinstance(provider, CaptureProvider)
+    assert isinstance(provider.name, str) and provider.name
+    assert isinstance(provider.detail(), str) and provider.detail()
+    assert isinstance(provider.level(), AudioLevel)
+    # Le comptage de références ne doit jamais lever, même sans capture réelle.
+    provider.acquire()
+    provider.release()
+
+
+def test_les_modules_de_compatibilite_reexportent_l_api_d_origine() -> None:
+    from server import audio_capture, mpris, playback_position
+    from server.system.capture import pulse
+    from server.system.media import mpris as system_mpris
+    from server.system.media.base import match_playback as system_match_playback
+
+    assert mpris.get_now_playing is system_mpris.get_now_playing
+    assert mpris.subscribe_now_playing is system_mpris.subscribe_now_playing
+    assert playback_position.get_playback_state is system_mpris.get_playback_state
+    assert playback_position.match_playback is system_match_playback
+    assert audio_capture.SystemAudioCapture is pulse.SystemAudioCapture
+    assert audio_capture.get_audio_capture is pulse.get_audio_capture
