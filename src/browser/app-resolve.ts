@@ -447,7 +447,9 @@ export function installResolve(Target: { prototype: App }): void {
     if (!data.ambiguous && data.status === "playing") {
       this.abandonSyncedShowForTrackChange(data.title);
     }
-    this.scheduleAutoResolve();
+    // Une piste en cache attend une résolution immédiate : le moindre délai
+    // rallonge le figement de la dernière image.
+    this.scheduleAutoResolve(this.gapHold !== null ? 0 : 300);
   };
 
   Target.prototype.startNowPlayingPolling = function (this: App): void {
@@ -529,7 +531,9 @@ export function installResolve(Target: { prototype: App }): void {
       if (!data.ambiguous && data.status === "playing") {
         this.abandonSyncedShowForTrackChange(data.title);
       }
-      this.scheduleAutoResolve();
+      // Une piste en cache attend une résolution immédiate : le moindre délai
+    // rallonge le figement de la dernière image.
+    this.scheduleAutoResolve(this.gapHold !== null ? 0 : 300);
     } catch {
       // Service indisponible : on masque simplement l'indication.
       this.nowPlaying = null;

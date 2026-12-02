@@ -458,6 +458,10 @@ export interface NowPlayingResponse {
   error?: string;
   /** Piste Deezer exacte, quand le lecteur l'expose. */
   deezerId?: string;
+  /** Audio de la piste déjà sur disque, vérifié côté serveur. */
+  audioCached?: boolean;
+  /** Analyse de la piste déjà sur disque, vérifiée côté serveur. */
+  analysisCached?: boolean;
 }
 
 /**
@@ -485,6 +489,8 @@ export function normalizeNowPlaying(raw: Record<string, unknown>): NowPlayingRes
     ambiguous: Boolean(raw.ambiguous),
     error: typeof raw.error === "string" ? raw.error : undefined,
     deezerId: typeof raw.deezer_id === "string" ? raw.deezer_id : undefined,
+    audioCached: Boolean(raw.audio_cached),
+    analysisCached: Boolean(raw.analysis_cached),
   };
 }
 
