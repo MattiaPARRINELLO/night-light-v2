@@ -6,6 +6,14 @@
 export class AudioEngine {
   readonly element: HTMLAudioElement;
   private endedHandlers: Array<() => void> = [];
+  /**
+   * Coupe définitive du son, pour une page intégrée dans une autre.
+   *
+   * Ce n'est pas un simple volume à zéro : les réglages de la page show
+   * rappellent `setVolume` à chaque interaction, et remonteraient le son si le
+   * mode intégré ne restait pas prioritaire.
+   */
+  private muted = false;
 
   constructor() {
     this.element = document.createElement("audio");
@@ -40,7 +48,17 @@ export class AudioEngine {
   }
 
   setVolume(volume: number): void {
+    if (this.muted) {
+      this.element.volume = 0;
+      return;
+    }
     this.element.volume = Math.min(1, Math.max(0, volume));
+  }
+
+  /** Coupe le son pour de bon, même si l'interface rappelle `setVolume`. */
+  mute(): void {
+    this.muted = true;
+    this.element.volume = 0;
   }
 
   get currentTime(): number {
