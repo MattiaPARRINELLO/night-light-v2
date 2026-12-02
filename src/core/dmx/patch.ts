@@ -8,7 +8,16 @@
  * patch corrompu ne doit jamais empêcher l'application de démarrer.
  */
 
-import type { ChannelFunction, FixtureCategory, Patch } from "./types";
+import type {
+  AimZone,
+  ChannelFunction,
+  FixtureCategory,
+  Patch,
+  Room,
+  ZoneCircle,
+} from "./types";
+import { TUNING } from "./tuning";
+import { defaultZone } from "./zone";
 
 export const PATCH_STORAGE_KEY = "night-light-dmx-patch";
 export const UNIVERSE_SIZE = 512;
@@ -64,11 +73,13 @@ type Validation = { ok: true; patch: Patch } | { ok: false; errors: string[] };
  * illisible.
  */
 export function createEmptyPatch(): Patch {
+  const room: Room = { width: 10, depth: 8, height: 4 };
   return {
     version: 1,
-    room: { width: 10, depth: 8, height: 4 },
+    room,
     fixtures: [],
     transport: { protocol: "open-dmx", device: "" },
+    zone: defaultZone(room),
   };
 }
 
@@ -84,7 +95,7 @@ export function validatePatch(value: unknown): Validation {
   const errors: string[] = [];
 
   if (value.version !== 1) errors.push("version : 1 attendu");
-  validateRoom(value.room, errors);
+  const room = readRoom(value.room, errors);
 
   const ids = new Map<string, string>();
   const addresses = new Map<number, string>();
@@ -100,9 +111,17 @@ export function validatePatch(value: unknown): Validation {
   }
 
   validateTransport(value.transport, errors);
+  // Une zone absente n'est pas une erreur : un patch enregistré avant #182 doit
+  // rester valide et recevoir la zone par défaut de sa salle.
+  const zone = readZone(value.zone, room, errors);
 
   if (errors.length > 0) return { ok: false, errors };
-  return { ok: true, patch: value as unknown as Patch };
+  return {
+    ok: true,
+    // Le patch repart avec sa zone normalisée, seule façon d'assurer que tout
+    // consommateur du patch en dispose, même après un import ancien.
+    patch: { ...(value as unknown as Patch), zone: zone as AimZone },
+  };
 }
 
 /** Lit un patch sérialisé, sans jamais lever sur un JSON invalide. */
@@ -189,17 +208,115 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
-function validateRoom(value: unknown, errors: string[]): void {
+function readRoom(value: unknown, errors: string[]): Room | null {
   if (!isRecord(value)) {
     errors.push("room : objet attendu");
-    return;
+    return null;
   }
+  let valid = true;
   for (const axis of ["width", "depth", "height"] as const) {
     const size = value[axis];
     if (typeof size !== "number" || !Number.isFinite(size) || size <= 0) {
       errors.push(`room.${axis} : nombre fini strictement positif attendu`);
+      valid = false;
     }
   }
+  if (!valid) return null;
+  return {
+    width: value.width as number,
+    depth: value.depth as number,
+    height: value.height as number,
+  };
+}
+
+/**
+ * Valide la zone visée et renvoie sa forme normalisée.
+ *
+ * Une zone absente prend la valeur par défaut de la salle. Sans salle valide,
+ * la containment ne peut pas être vérifiée et une erreur de salle est déjà
+ * signalée : la zone n'ajoute pas de bruit.
+ */
+function readZone(value: unknown, room: Room | null, errors: string[]): AimZone | null {
+  if (value === undefined) return room === null ? null : defaultZone(room);
+  if (room === null) return null;
+  if (!isRecord(value)) {
+    errors.push("zone : objet attendu");
+    return null;
+  }
+
+  const area = readCircle(value.area, "zone.area", room, errors);
+  const dead =
+    value.dead === null || value.dead === undefined
+      ? null
+      : readCircle(value.dead, "zone.dead", room, errors);
+
+  const height = value.height;
+  if (
+    typeof height !== "number" ||
+    !Number.isFinite(height) ||
+    height < TUNING.zoneMinHeightM ||
+    height > room.height
+  ) {
+    errors.push(
+      `zone.height : hauteur entre ${TUNING.zoneMinHeightM} et ${room.height} attendue`,
+    );
+  }
+
+  if (area === null || (dead === null && value.dead !== null && value.dead !== undefined)) {
+    return null;
+  }
+  return {
+    area,
+    dead,
+    height: height as number,
+  };
+}
+
+/** Lit un disque au sol et vérifie qu'il tient entièrement dans la salle. */
+function readCircle(
+  value: unknown,
+  label: string,
+  room: Room,
+  errors: string[],
+): ZoneCircle | null {
+  if (!isRecord(value)) {
+    errors.push(`${label} : objet attendu`);
+    return null;
+  }
+
+  let valid = true;
+  if (!isRecord(value.center)) {
+    errors.push(`${label}.center : objet attendu`);
+    valid = false;
+  } else {
+    for (const axis of ["x", "z"] as const) {
+      const coordinate = value.center[axis];
+      if (typeof coordinate !== "number" || !Number.isFinite(coordinate)) {
+        errors.push(`${label}.center.${axis} : nombre fini attendu`);
+        valid = false;
+      }
+    }
+  }
+
+  const radius = value.radius;
+  if (typeof radius !== "number" || !Number.isFinite(radius) || radius <= 0) {
+    errors.push(`${label}.radius : rayon fini strictement positif attendu`);
+    valid = false;
+  }
+
+  if (!valid) return null;
+
+  const center = value.center as { x: number; z: number };
+  const halfWidth = room.width / 2;
+  const halfDepth = room.depth / 2;
+  if (
+    Math.abs(center.x) + (radius as number) > halfWidth ||
+    Math.abs(center.z) + (radius as number) > halfDepth
+  ) {
+    errors.push(`${label} : le disque doit tenir dans la salle`);
+  }
+
+  return { center: { x: center.x, z: center.z }, radius: radius as number };
 }
 
 function validateTransport(value: unknown, errors: string[]): void {

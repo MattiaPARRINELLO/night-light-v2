@@ -35,12 +35,17 @@ import {
   SIMULATOR_WIDTH,
   createSimulatorView,
   drawSimulator,
+  groundDragDelta,
+  moveZoneCenter,
   orbitView,
   resetView,
+  zoneHandleAt,
   zoomView,
+  type ZoneHandleKind,
 } from "./simulator";
 import { DmxPreviewClient, PREVIEW_STATE_LABELS, type PreviewState } from "./preview";
 import type {
+  AimZone,
   ChannelFunction,
   Fixture,
   FixtureCategory,
@@ -95,6 +100,14 @@ const blackoutButton = byId<HTMLButtonElement>("dmx-blackout");
 const roomWidth = byId<HTMLInputElement>("room-width");
 const roomDepth = byId<HTMLInputElement>("room-depth");
 const roomHeight = byId<HTMLInputElement>("room-height");
+const zoneAreaX = byId<HTMLInputElement>("zone-area-x");
+const zoneAreaZ = byId<HTMLInputElement>("zone-area-z");
+const zoneAreaRadius = byId<HTMLInputElement>("zone-area-radius");
+const zoneHeight = byId<HTMLInputElement>("zone-height");
+const zoneDeadEnabled = byId<HTMLInputElement>("zone-dead-enabled");
+const zoneDeadX = byId<HTMLInputElement>("zone-dead-x");
+const zoneDeadZ = byId<HTMLInputElement>("zone-dead-z");
+const zoneDeadRadius = byId<HTMLInputElement>("zone-dead-radius");
 const fixtureList = byId("fixture-list");
 const fixtureAdd = byId<HTMLButtonElement>("fixture-add");
 const templateSelect = byId<HTMLSelectElement>("fixture-template");
@@ -183,8 +196,33 @@ function renderAll(): void {
   roomWidth.value = String(patch.room.width);
   roomDepth.value = String(patch.room.depth);
   roomHeight.value = String(patch.room.height);
+  renderZone();
   renderFixtureList();
   renderFixtureDetail();
+}
+
+/**
+ * Réaffiche la zone dans le panneau.
+ *
+ * Quand la zone morte est désactivée, ses champs gardent un brouillon plausible
+ * au lieu de vider la zone : la cocher redonne tout de suite une zone morte
+ * utilisable, sans repasser par zéro.
+ */
+function renderZone(): void {
+  const zone = patch.zone;
+  zoneAreaX.value = String(zone.area.center.x);
+  zoneAreaZ.value = String(zone.area.center.z);
+  zoneAreaRadius.value = String(zone.area.radius);
+  zoneHeight.value = String(zone.height);
+
+  const dead = zone.dead;
+  zoneDeadEnabled.checked = dead !== null;
+  zoneDeadX.value = String(dead?.center.x ?? zone.area.center.x);
+  zoneDeadZ.value = String(dead?.center.z ?? zone.area.center.z);
+  zoneDeadRadius.value = String(dead?.radius ?? Math.max(0.1, zone.area.radius * 0.4));
+  for (const input of [zoneDeadX, zoneDeadZ, zoneDeadRadius]) {
+    input.disabled = dead === null;
+  }
 }
 
 function renderFixtureList(): void {
@@ -537,6 +575,76 @@ for (const [input, axis] of [
     });
   });
 }
+
+/* --------------------------------------------------------- Zone visée */
+
+/** Applique un champ numérique de zone, avec le même garde-fou que le reste. */
+function bindZoneNumber(
+  input: HTMLInputElement,
+  write: (zone: AimZone, value: number) => void,
+  needsDead = false,
+): void {
+  input.addEventListener("input", () => {
+    // Les champs de la zone morte restent visibles quand elle est désactivée :
+    // les modifier ne doit pas la ressusciter par surprise.
+    if (needsDead && patch.zone.dead === null) return;
+    if (input.value.trim() === "") return;
+    const value = readNumber(input);
+    if (Number.isNaN(value)) return;
+    commit(() => {
+      write(patch.zone, value);
+    });
+    paintSimulator();
+  });
+}
+
+bindZoneNumber(zoneAreaX, (zone, value) => {
+  zone.area.center.x = value;
+});
+bindZoneNumber(zoneAreaZ, (zone, value) => {
+  zone.area.center.z = value;
+});
+bindZoneNumber(zoneAreaRadius, (zone, value) => {
+  zone.area.radius = value;
+});
+bindZoneNumber(zoneHeight, (zone, value) => {
+  zone.height = value;
+});
+bindZoneNumber(zoneDeadX, (zone, value) => {
+  if (zone.dead !== null) zone.dead.center.x = value;
+}, true);
+bindZoneNumber(zoneDeadZ, (zone, value) => {
+  if (zone.dead !== null) zone.dead.center.z = value;
+}, true);
+bindZoneNumber(zoneDeadRadius, (zone, value) => {
+  if (zone.dead !== null) zone.dead.radius = value;
+}, true);
+
+zoneDeadEnabled.addEventListener("change", () => {
+  if (!zoneDeadEnabled.checked) {
+    commit(() => {
+      patch.zone.dead = null;
+    });
+    renderZone();
+    paintSimulator();
+    return;
+  }
+
+  const radius = readNumber(zoneDeadRadius);
+  const deadX = readNumber(zoneDeadX);
+  const deadZ = readNumber(zoneDeadZ);
+  commit(() => {
+    patch.zone.dead = {
+      center: {
+        x: Number.isFinite(deadX) ? deadX : patch.zone.area.center.x,
+        z: Number.isFinite(deadZ) ? deadZ : patch.zone.area.center.z,
+      },
+      radius: Number.isFinite(radius) && radius > 0 ? radius : patch.zone.area.radius * 0.4,
+    };
+  });
+  renderZone();
+  paintSimulator();
+});
 
 /* ------------------------------------------------------- Export / import */
 
@@ -1076,7 +1184,24 @@ simulator.style.touchAction = "none";
 simulator.style.cursor = "grab";
 
 let simulatorDragging = false;
+/** Zone dont le centre est en cours de déplacement, sinon null. */
+let zoneDrag: ZoneHandleKind | null = null;
 let simulatorPointer = { x: 0, y: 0 };
+
+/**
+ * Coordonnées d'un événement pointeur dans le repère de la toile (800 × 450).
+ *
+ * La toile est mise à l'échelle en CSS : sans cette conversion, attraper un
+ * marqueur serait décalé sur un écran étroit.
+ */
+function simulatorPoint(event: PointerEvent): { x: number; y: number } {
+  const rect = simulator.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
+  return {
+    x: ((event.clientX - rect.left) * SIMULATOR_WIDTH) / rect.width,
+    y: ((event.clientY - rect.top) * SIMULATOR_HEIGHT) / rect.height,
+  };
+}
 
 const followButton = byId<HTMLButtonElement>("simulator-follow");
 const simulatorState = byId("simulator-state");
@@ -1144,6 +1269,25 @@ simulator.addEventListener("pointerdown", (event) => {
   // doigt arrive avec le bouton 0, ce qui couvre déjà le tactile.
   if (event.pointerType === "mouse" && event.button !== 0) return;
 
+  // Un marqueur de zone sous le curseur capte le geste ; partout ailleurs, le
+  // glisser continue de faire tourner la caméra.
+  const point = simulatorPoint(event);
+  const handle = zoneHandleAt(
+    point.x,
+    point.y,
+    patch,
+    simulatorView,
+    SIMULATOR_WIDTH,
+    SIMULATOR_HEIGHT,
+  );
+  if (handle !== null) {
+    zoneDrag = handle;
+    simulatorPointer = { x: event.clientX, y: event.clientY };
+    simulator.setPointerCapture(event.pointerId);
+    simulator.style.cursor = "grabbing";
+    return;
+  }
+
   simulatorDragging = true;
   simulatorPointer = { x: event.clientX, y: event.clientY };
   // La capture garde les mouvements même quand le curseur sort de la toile :
@@ -1153,7 +1297,55 @@ simulator.addEventListener("pointerdown", (event) => {
 });
 
 simulator.addEventListener("pointermove", (event) => {
-  if (!simulatorDragging) return;
+  if (zoneDrag !== null) {
+    const rect = simulator.getBoundingClientRect();
+    if (rect.width === 0) return;
+    // `groundDragDelta` attend des pixels de la toile, pas de l'écran.
+    const scale = SIMULATOR_WIDTH / rect.width;
+    const dx = (event.clientX - simulatorPointer.x) * scale;
+    const dy = (event.clientY - simulatorPointer.y) * scale;
+    simulatorPointer = { x: event.clientX, y: event.clientY };
+    if (dx === 0 && dy === 0) return;
+
+    const center =
+      zoneDrag === "dead" ? patch.zone.dead?.center : patch.zone.area.center;
+    if (center === undefined) return;
+    const delta = groundDragDelta(
+      center,
+      dx,
+      dy,
+      patch,
+      simulatorView,
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+    if (delta === null) return;
+
+    const kind = zoneDrag;
+    commit(() => {
+      patch.zone = moveZoneCenter(patch.zone, kind, delta.x, delta.z, patch.room);
+    });
+    // Les champs suivent le geste : déplacer à la souris et lire les valeurs
+    // exactes restent le même geste mental.
+    renderZone();
+    paintSimulator();
+    return;
+  }
+
+  if (!simulatorDragging) {
+    // Le curseur annonce ce que le prochain geste fera.
+    const point = simulatorPoint(event);
+    const handle = zoneHandleAt(
+      point.x,
+      point.y,
+      patch,
+      simulatorView,
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+    simulator.style.cursor = handle === null ? "grab" : "move";
+    return;
+  }
 
   const dx = event.clientX - simulatorPointer.x;
   const dy = event.clientY - simulatorPointer.y;
@@ -1167,8 +1359,9 @@ simulator.addEventListener("pointermove", (event) => {
 });
 
 function stopOrbit(event: PointerEvent): void {
-  if (!simulatorDragging) return;
+  if (!simulatorDragging && zoneDrag === null) return;
   simulatorDragging = false;
+  zoneDrag = null;
   simulator.style.cursor = "grab";
   if (simulator.hasPointerCapture(event.pointerId)) {
     simulator.releasePointerCapture(event.pointerId);

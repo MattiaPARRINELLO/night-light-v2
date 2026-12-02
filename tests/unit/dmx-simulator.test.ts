@@ -9,18 +9,22 @@
 import { describe, expect, test } from "bun:test";
 
 import { createEmptyPatch } from "../../src/core/dmx/patch";
-import type { Fixture, Patch } from "../../src/core/dmx/types";
+import type { Fixture, Patch, ZoneCircle } from "../../src/core/dmx/types";
 import {
   MAX_DISTANCE_M,
   MIN_DISTANCE_M,
   PITCH_LIMIT_DEG,
   SIMULATOR_HEIGHT,
   SIMULATOR_WIDTH,
+  ZONE_HANDLE_RADIUS_PX,
   createSimulatorView,
   drawSimulator,
+  groundDragDelta,
+  moveZoneCenter,
   orbitView,
   projectPoint,
   resetView,
+  zoneHandleAt,
   zoomView,
 } from "../../src/dmx/simulator";
 
@@ -274,9 +278,77 @@ describe("dessin", () => {
       ),
     ).not.toThrow();
 
-    // Sans appareil, seules les arêtes sont tracées : aucun faisceau rempli.
-    expect(stub.fills).toHaveLength(0);
-    expect(stub.strokes).toBe(12);
+    // Sans appareil, aucun faisceau : seules la salle et la zone utile au sol
+    // sont tracées.
+    expect(stub.fills).toHaveLength(2);
+    expect(stub.strokes).toBe(13);
+  });
+
+  test("dessine la zone morte quand elle existe", () => {
+    const patch = createEmptyPatch();
+    patch.zone.dead = { center: { x: 0, z: 1 }, radius: 0.8 };
+
+    const withDead = stubContext();
+    drawSimulator(
+      withDead.ctx,
+      patch,
+      new Uint8Array(512),
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    // Un cercle et un marqueur de plus que sans zone morte.
+    expect(withDead.strokes).toBe(14);
+    expect(withDead.fills).toHaveLength(4);
+  });
+
+  test("un appareil fixe suit le centre de la zone utile", () => {
+    const patch = createEmptyPatch();
+    patch.fixtures.push({
+      id: "fixe",
+      name: "Fixe",
+      category: "wash-fixe",
+      channels: [
+        { address: 1, fn: "dimmer" },
+        { address: 2, fn: "blanc" },
+      ],
+      placement: {
+        position: { x: 0, y: 3, z: -4 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+
+    const lit = new Uint8Array(512);
+    lit[0] = 255;
+
+    const centered = stubContext();
+    drawSimulator(
+      centered.ctx,
+      patch,
+      lit,
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    patch.zone.area.center = { x: 2, z: 0.5 };
+    const moved = stubContext();
+    drawSimulator(
+      moved.ctx,
+      patch,
+      lit,
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    const first = centered.fills.find((fill) => fill.composite === "lighter");
+    const second = moved.fills.find((fill) => fill.composite === "lighter");
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(first?.points).not.toEqual(second?.points);
   });
 
   test("un appareil à dimmer nul n'affiche aucun faisceau", () => {
@@ -354,5 +426,127 @@ describe("dessin", () => {
     expect(firstBeam).toBeDefined();
     expect(secondBeam).toBeDefined();
     expect(firstBeam?.points).not.toEqual(secondBeam?.points);
+  });
+});
+
+/** Coordonnées écran du centre d'un cercle au sol. */
+function screenOf(
+  circle: ZoneCircle,
+  patch: Patch,
+  view = createSimulatorView(),
+): { x: number; y: number } {
+  const projected = projectPoint(
+    { x: circle.center.x, y: 0, z: circle.center.z },
+    patch,
+    view,
+    SIMULATOR_WIDTH,
+    SIMULATOR_HEIGHT,
+  );
+  if (projected === null) throw new Error("centre de zone derrière la caméra");
+  return { x: projected.x, y: projected.y };
+}
+
+describe("zone au sol : saisie", () => {
+  test("le centre de la zone utile se prend sous le curseur", () => {
+    const patch = createEmptyPatch();
+    const screen = screenOf(patch.zone.area, patch);
+
+    expect(
+      zoneHandleAt(screen.x, screen.y, patch, createSimulatorView(), SIMULATOR_WIDTH, SIMULATOR_HEIGHT),
+    ).toBe("area");
+  });
+
+  test("loin des marqueurs, le geste reste une orbite", () => {
+    const patch = createEmptyPatch();
+    const screen = screenOf(patch.zone.area, patch);
+
+    expect(
+      zoneHandleAt(
+        screen.x + ZONE_HANDLE_RADIUS_PX + 2,
+        screen.y,
+        patch,
+        createSimulatorView(),
+        SIMULATOR_WIDTH,
+        SIMULATOR_HEIGHT,
+      ),
+    ).toBeNull();
+  });
+
+  test("le centre de la zone morte se prend aussi", () => {
+    const patch = createEmptyPatch();
+    patch.zone.dead = { center: { x: 2, z: 0 }, radius: 0.8 };
+    const screen = screenOf(patch.zone.dead, patch);
+
+    expect(
+      zoneHandleAt(screen.x, screen.y, patch, createSimulatorView(), SIMULATOR_WIDTH, SIMULATOR_HEIGHT),
+    ).toBe("dead");
+  });
+
+  test("deux centres superposés donnent la zone utile", () => {
+    const patch = createEmptyPatch();
+    patch.zone.dead = { center: { x: 0, z: 0 }, radius: 0.5 };
+    const screen = screenOf(patch.zone.area, patch);
+
+    expect(
+      zoneHandleAt(screen.x, screen.y, patch, createSimulatorView(), SIMULATOR_WIDTH, SIMULATOR_HEIGHT),
+    ).toBe("area");
+  });
+});
+
+describe("zone au sol : déplacement", () => {
+  test("le déplacement écran se convertit en déplacement au sol", () => {
+    const patch = createEmptyPatch();
+    const center = { x: 0.5, z: -0.5 };
+    const origin = screenOf({ center, radius: 1 }, patch);
+    const shifted = screenOf({ center: { x: center.x + 0.5, z: center.z + 0.3 }, radius: 1 }, patch);
+
+    const delta = groundDragDelta(
+      center,
+      shifted.x - origin.x,
+      shifted.y - origin.y,
+      patch,
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    expect(delta).not.toBeNull();
+    expect(delta?.x).toBeCloseTo(0.5, 1);
+    expect(delta?.z).toBeCloseTo(0.3, 1);
+  });
+
+  test("déplacer la zone utile ne touche pas à la zone morte", () => {
+    const zone = {
+      area: { center: { x: 0, z: 0 }, radius: 2 },
+      dead: { center: { x: 1, z: 0 }, radius: 0.5 },
+      height: 1.5,
+    };
+
+    const moved = moveZoneCenter(zone, "area", 0.4, -0.2, { width: 10, depth: 8, height: 4 });
+
+    expect(moved.area.center).toEqual({ x: 0.4, z: -0.2 });
+    expect(moved.dead).toEqual(zone.dead);
+  });
+
+  test("le centre reste dans la salle avec son rayon entier", () => {
+    const zone = {
+      area: { center: { x: 0, z: 0 }, radius: 2 },
+      dead: null,
+      height: 1.5,
+    };
+
+    const moved = moveZoneCenter(zone, "area", 100, 100, { width: 10, depth: 8, height: 4 });
+
+    expect(moved.area.center).toEqual({ x: 3, z: 2 });
+  });
+
+  test("sans zone morte, déplacer la zone morte ne change rien", () => {
+    const zone = {
+      area: { center: { x: 0, z: 0 }, radius: 2 },
+      dead: null,
+      height: 1.5,
+    };
+
+    expect(moveZoneCenter(zone, "dead", 1, 1, { width: 10, depth: 8, height: 4 })).toEqual(zone);
   });
 });

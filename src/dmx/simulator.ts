@@ -10,9 +10,10 @@
  * `z` vers le public, origine au sol au centre de la salle, tout en mètres.
  */
 
-import { aimAngles, aimTarget } from "../core/dmx/aim";
+import { aimAngles } from "../core/dmx/aim";
 import { hslToRgbw } from "../core/dmx/color";
-import type { ChannelSlot, Fixture, Patch, Room } from "../core/dmx/types";
+import type { AimZone, ChannelSlot, Fixture, Patch, Room, ZoneCircle } from "../core/dmx/types";
+import { zoneCenterPoint } from "../core/dmx/zone";
 
 /** Taille CSS de la toile, indépendante de la densité de l'écran. */
 export const SIMULATOR_WIDTH = 800;
@@ -51,6 +52,22 @@ const BEAM_SPREAD = 0.05;
 const BEAM_ALPHA = 0.6;
 /** Côté du carré qui représente le corps d'un appareil, en pixels CSS. */
 const BODY_SIZE = 6;
+
+/** Distance au centre d'une zone, en pixels, qui rend son marqueur attrapable. */
+export const ZONE_HANDLE_RADIUS_PX = 16;
+/** Segments d'un cercle au sol : assez pour rester rond, assez peu pour rester fluide. */
+const ZONE_CIRCLE_SEGMENTS = 48;
+/** Marqueur du centre d'une zone, en pixels CSS. */
+const ZONE_MARKER_SIZE = 5;
+/** Style du disque utile : clair, pour se lire sur le sol sombre. */
+const AREA_STROKE = "rgba(214, 232, 255, 0.7)";
+const AREA_FILL = "rgba(150, 190, 255, 0.08)";
+/** Style du disque mort : rouge, pour ne jamais le confondre avec la zone utile. */
+const DEAD_STROKE = "rgba(255, 82, 99, 0.8)";
+const DEAD_FILL = "rgba(255, 60, 80, 0.12)";
+
+/** Zone dont on déplace le centre à la souris. */
+export type ZoneHandleKind = "area" | "dead";
 
 export interface SimulatorView {
   /** Rotation autour de la scène, en degrés. */
@@ -115,6 +132,121 @@ export function resetView(_view: SimulatorView): SimulatorView {
   return createSimulatorView();
 }
 
+/**
+ * Zone dont le centre est sous le curseur, ou `null`.
+ *
+ * Le marqueur se prend dans un rayon en pixels plutôt qu'en mètres : à cette
+ * distance de la caméra, un rayon métrique serait soit minuscule soit énorme.
+ * Deux zones dont les centres se superposent donnent la plus proche, et la zone
+ * utile l'emporte à égalité : c'est elle qu'on déplace le plus souvent.
+ */
+export function zoneHandleAt(
+  screenX: number,
+  screenY: number,
+  patch: Patch,
+  view: SimulatorView,
+  width: number,
+  height: number,
+): ZoneHandleKind | null {
+  const centerOf = (circle: ZoneCircle): { x: number; y: number } | null => {
+    const projected = projectPoint(
+      { x: circle.center.x, y: 0, z: circle.center.z },
+      patch,
+      view,
+      width,
+      height,
+    );
+    return projected === null ? null : { x: projected.x, y: projected.y };
+  };
+
+  let best: { kind: ZoneHandleKind; distance: number } | null = null;
+  const candidates: { kind: ZoneHandleKind; circle: ZoneCircle | null }[] = [
+    { kind: "area", circle: patch.zone.area },
+    { kind: "dead", circle: patch.zone.dead },
+  ];
+
+  for (const { kind, circle } of candidates) {
+    if (circle === null) continue;
+    const screen = centerOf(circle);
+    if (screen === null) continue;
+    const distance = Math.hypot(screen.x - screenX, screen.y - screenY);
+    if (distance > ZONE_HANDLE_RADIUS_PX) continue;
+    if (best === null || distance < best.distance) best = { kind, distance };
+  }
+
+  return best === null ? null : best.kind;
+}
+
+/**
+ * Déplacement au sol correspondant à un glissement en pixels.
+ *
+ * Le sol se projette en perspective : un même geste ne couvre pas la même
+ * distance partout. On mesure donc la projection de deux mètres au centre de la
+ * zone, puis on inverse cette base locale pour retrouver le déplacement monde.
+ * Renvoie `null` quand la base est dégénérée, par exemple vue rasante.
+ */
+export function groundDragDelta(
+  center: { x: number; z: number },
+  dxPx: number,
+  dyPx: number,
+  patch: Patch,
+  view: SimulatorView,
+  width: number,
+  height: number,
+): { x: number; z: number } | null {
+  const origin = projectPoint({ x: center.x, y: 0, z: center.z }, patch, view, width, height);
+  const alongX = projectPoint({ x: center.x + 1, y: 0, z: center.z }, patch, view, width, height);
+  const alongZ = projectPoint({ x: center.x, y: 0, z: center.z + 1 }, patch, view, width, height);
+  if (origin === null || alongX === null || alongZ === null) return null;
+
+  const ax = alongX.x - origin.x;
+  const ay = alongX.y - origin.y;
+  const bx = alongZ.x - origin.x;
+  const by = alongZ.y - origin.y;
+  const determinant = ax * by - bx * ay;
+  if (Math.abs(determinant) < 1e-6) return null;
+
+  return {
+    x: (dxPx * by - bx * dyPx) / determinant,
+    z: (ax * dyPx - dxPx * ay) / determinant,
+  };
+}
+
+/**
+ * Nouvelle zone dont le centre choisi a bougé, sans sortir de la salle.
+ *
+ * Le rayon ne change pas : un disque qui déborderait de la salle serait refusé
+ * par la validation, et la zone cesserait d'être enregistrée en cours de geste.
+ * Le centre est donc borné pour que le disque reste entier.
+ */
+export function moveZoneCenter(
+  zone: AimZone,
+  kind: ZoneHandleKind,
+  dx: number,
+  dz: number,
+  room: Room,
+): AimZone {
+  if (kind === "dead") {
+    if (zone.dead === null) return zone;
+    return { ...zone, dead: movedCircle(zone.dead, dx, dz, room) };
+  }
+  return { ...zone, area: movedCircle(zone.area, dx, dz, room) };
+}
+
+function movedCircle(circle: ZoneCircle, dx: number, dz: number, room: Room): ZoneCircle {
+  // Une zone plus large que la salle ne peut pas tenir : la borne tombe alors
+  // sur zéro plutôt que sur une valeur négative.
+  const maxX = Math.max(0, room.width / 2 - circle.radius);
+  const maxZ = Math.max(0, room.depth / 2 - circle.radius);
+  return {
+    center: {
+      x: clamp(circle.center.x + dx, -maxX, maxX),
+      z: clamp(circle.center.z + dz, -maxZ, maxZ),
+    },
+    radius: circle.radius,
+  };
+}
+
 interface Vec3 {
   x: number;
   y: number;
@@ -173,6 +305,17 @@ export function drawSimulator(
   ctx.fillRect(0, 0, width, height);
 
   drawRoomEdges(ctx, patch, view, width, height);
+
+  // Les zones passent avant les appareils et les faisceaux : elles indiquent le
+  // sol, pas une lumière, et ne doivent jamais masquer un faisceau.
+  drawZoneCircle(ctx, patch, view, width, height, patch.zone.area, AREA_STROKE, AREA_FILL);
+  if (patch.zone.dead !== null) {
+    drawZoneCircle(ctx, patch, view, width, height, patch.zone.dead, DEAD_STROKE, DEAD_FILL);
+  }
+  drawZoneMarker(ctx, patch, view, width, height, patch.zone.area.center, AREA_STROKE);
+  if (patch.zone.dead !== null) {
+    drawZoneMarker(ctx, patch, view, width, height, patch.zone.dead.center, DEAD_STROKE);
+  }
 
   // Les corps passent avant les faisceaux : sinon un cône additif posé sur un
   // appareil voisin effacerait son carré et l'on perdrait sa position.
@@ -255,6 +398,71 @@ function drawRoomEdges(
   }
 }
 
+function drawZoneCircle(
+  ctx: CanvasRenderingContext2D,
+  patch: Patch,
+  view: SimulatorView,
+  width: number,
+  height: number,
+  circle: ZoneCircle,
+  stroke: string,
+  fill: string,
+): void {
+  const points: { x: number; y: number }[] = [];
+  for (let index = 0; index < ZONE_CIRCLE_SEGMENTS; index += 1) {
+    const angle = (2 * Math.PI * index) / ZONE_CIRCLE_SEGMENTS;
+    const projected = projectPoint(
+      {
+        x: circle.center.x + circle.radius * Math.cos(angle),
+        y: 0,
+        z: circle.center.z + circle.radius * Math.sin(angle),
+      },
+      patch,
+      view,
+      width,
+      height,
+    );
+    if (projected === null) return;
+    points.push({ x: projected.x, y: projected.y });
+  }
+
+  ctx.beginPath();
+  points.forEach((point, index) => {
+    if (index === 0) ctx.moveTo(point.x, point.y);
+    else ctx.lineTo(point.x, point.y);
+  });
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+}
+
+/** Petit losange au centre d'une zone : le point qu'on attrape à la souris. */
+function drawZoneMarker(
+  ctx: CanvasRenderingContext2D,
+  patch: Patch,
+  view: SimulatorView,
+  width: number,
+  height: number,
+  center: { x: number; z: number },
+  color: string,
+): void {
+  const projected = projectPoint({ x: center.x, y: 0, z: center.z }, patch, view, width, height);
+  if (projected === null) return;
+
+  const half = ZONE_MARKER_SIZE;
+  ctx.beginPath();
+  ctx.moveTo(projected.x, projected.y - half);
+  ctx.lineTo(projected.x + half, projected.y);
+  ctx.lineTo(projected.x, projected.y + half);
+  ctx.lineTo(projected.x - half, projected.y);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
 function drawBeam(
   ctx: CanvasRenderingContext2D,
   patch: Patch,
@@ -270,7 +478,7 @@ function drawBeam(
   if (dimmer === null || dimmer === 0) return;
 
   const start = fixture.placement.position;
-  const direction = beamDirection(fixture, patch.room, universe);
+  const direction = beamDirection(fixture, patch.zone, universe);
   const length = Math.min(MAX_BEAM_LENGTH, patch.room.depth);
   const end = {
     x: start.x + direction.x * length,
@@ -314,12 +522,12 @@ function drawBeam(
  * Direction du faisceau, lue dans l'univers et non dans le patch.
  *
  * `degreesToDmx` est inversé canal par canal : zéro mécanique, amplitude, puis
- * inversion. Un appareil fixe, sans pan ni tilt, vise le centre de la salle pour
- * rester visible au lieu d'être projeté droit dans le sol.
+ * inversion. Un appareil fixe, sans pan ni tilt, vise le centre de la zone
+ * utile pour rester visible au lieu d'être projeté droit dans le sol.
  */
-function beamDirection(fixture: Fixture, room: Room, universe: Uint8Array): Vec3 {
+function beamDirection(fixture: Fixture, zone: AimZone, universe: Uint8Array): Vec3 {
   const { orientation, invert } = fixture.placement;
-  const defaultAim = aimAngles(fixture.placement.position, aimTarget(room));
+  const defaultAim = aimAngles(fixture.placement.position, zoneCenterPoint(zone));
 
   const panValue = channelValue(universe, findChannel(fixture, "pan"));
   const tiltValue = channelValue(universe, findChannel(fixture, "tilt"));

@@ -19,7 +19,8 @@ import {
   UNIVERSE_SIZE,
   validatePatch,
 } from "../../src/core/dmx/patch";
-import type { ChannelFunction, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import type { AimZone, ChannelFunction, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import { defaultZone } from "../../src/core/dmx/zone";
 
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 
@@ -122,6 +123,119 @@ describe("createEmptyPatch", () => {
     expect(UNIVERSE_SIZE).toBe(512);
     expect(allocateAddress(createEmptyPatch(), UNIVERSE_SIZE)).toBe(1);
     expect(allocateAddress(createEmptyPatch(), UNIVERSE_SIZE + 1)).toBeNull();
+  });
+});
+
+describe("validatePatch : zone visée", () => {
+  /** Patch valide privé de sa zone, comme un export antérieur à l'issue #182. */
+  function withoutZone(): Record<string, unknown> {
+    const patch: Partial<Patch> = createEmptyPatch();
+    delete patch.zone;
+    return patch as Record<string, unknown>;
+  }
+
+  test("un patch sans zone reste valide et reçoit la zone par défaut", () => {
+    const legacy = withoutZone();
+
+    const result = validatePatch(legacy);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.zone).toEqual(defaultZone(result.patch.room));
+  });
+
+  test("la zone par défaut suit la salle du patch ancien", () => {
+    const legacy = withoutZone();
+    legacy.room = { width: 6, depth: 4, height: 1.2 };
+
+    const result = validatePatch(legacy);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.zone.area.radius).toBeCloseTo(1.2, 6);
+    expect(result.patch.zone.height).toBeCloseTo(1.2, 6);
+  });
+
+  test("la validation ne modifie pas le patch reçu", () => {
+    const legacy = withoutZone();
+
+    validatePatch(legacy);
+
+    expect("zone" in legacy).toBe(false);
+  });
+
+  test("refuse un rayon nul, négatif ou non fini", () => {
+    for (const radius of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const patch = createEmptyPatch();
+      patch.zone.area.radius = radius;
+
+      expect(validatePatch(patch).ok).toBe(false);
+    }
+  });
+
+  test("refuse un centre non fini", () => {
+    const patch = createEmptyPatch();
+    patch.zone.area.center.x = Number.NaN;
+
+    const result = validatePatch(patch);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("zone.area.center.x");
+  });
+
+  test("refuse une hauteur hors de la salle", () => {
+    const basse = createEmptyPatch();
+    basse.zone.height = 0.1;
+    const haute = createEmptyPatch();
+    haute.zone.height = haute.room.height + 0.1;
+
+    expect(validatePatch(basse).ok).toBe(false);
+    expect(validatePatch(haute).ok).toBe(false);
+  });
+
+  test("refuse une zone utile qui déborde de la salle", () => {
+    const patch = createEmptyPatch();
+    patch.zone.area.center.x = 4;
+
+    const result = validatePatch(patch);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("tenir dans la salle");
+  });
+
+  test("refuse une zone morte qui déborde de la salle", () => {
+    const patch = createEmptyPatch();
+    patch.zone.dead = { center: { x: 0, z: 3 }, radius: 2 };
+
+    expect(validatePatch(patch).ok).toBe(false);
+  });
+
+  test("accepte une zone morte nulle ou absente", () => {
+    const nulle = createEmptyPatch();
+    nulle.zone.dead = null;
+    const absente = createEmptyPatch();
+    const zoneSansMorte: Partial<AimZone> = { ...absente.zone };
+    delete zoneSansMorte.dead;
+    absente.zone = zoneSansMorte as AimZone;
+
+    expect(validatePatch(nulle).ok).toBe(true);
+    const result = validatePatch(absente);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.zone.dead).toBeNull();
+  });
+
+  test("accepte une zone valide et la conserve telle quelle", () => {
+    const patch = createEmptyPatch();
+    patch.zone = {
+      area: { center: { x: 1, z: -1 }, radius: 2 },
+      dead: { center: { x: 0, z: 0 }, radius: 0.5 },
+      height: 1,
+    };
+
+    expect(validatePatch(patch)).toEqual({ ok: true, patch });
   });
 });
 
