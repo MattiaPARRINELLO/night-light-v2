@@ -1,0 +1,103 @@
+/**
+ * Modèle de données du patch DMX.
+ *
+ * Le patch décrit la salle et les appareils qui y sont branchés. Il ne contient
+ * que de la donnée pure : ni rendu, ni envoi DMX, ni formule de couleur. Les
+ * autres modules du dossier dmx lisent ces types, ce qui permet de faire
+ * évoluer l'interface et le transport sans toucher au modèle.
+ */
+
+/** Catégorie d'appareil. Décide des effets applicables, voir #144. */
+export type FixtureCategory = "wash-fixe" | "wash-mobile" | "lyre" | "strobe" | "barre";
+
+/** Fonction contrôlée par un canal. */
+export type ChannelFunction =
+  | "pan"
+  | "pan-fin"
+  | "tilt"
+  | "tilt-fin"
+  | "dimmer"
+  | "strobe"
+  | "vitesse"
+  | "rouge"
+  | "vert"
+  | "bleu"
+  | "blanc"
+  | "couleur"
+  | "gobo"
+  | "prisme"
+  | "zoom"
+  | "macro";
+
+/** Un canal physique d'un appareil. */
+export interface ChannelSlot {
+  /** Adresse DMX absolue, 1 à 512. */
+  address: number;
+  fn: ChannelFunction;
+  /** Valeur basse utile, 0 à 255. Défaut 0. */
+  min?: number;
+  /** Valeur haute utile, 0 à 255. Défaut 255. */
+  max?: number;
+  /** Inverse la valeur écrite sur ce canal. Défaut false. */
+  invert?: boolean;
+}
+
+/** Cran d'une roue de couleurs physique. */
+export interface ColorWheelStop {
+  /** Valeur DMX du cran, 0 à 255. */
+  slot: number;
+  /** Teinte du cran, 0 à 360. */
+  hue: number;
+}
+
+/** Position et orientation d'un appareil dans la salle. */
+export interface FixturePlacement {
+  /** Mètres. Origine au sol, centre de la salle. */
+  position: { x: number; y: number; z: number };
+  /** Orientation mécanique. */
+  orientation: {
+    /** Angle pan correspondant à la valeur DMX 0. */
+    panZeroDeg: number;
+    /** Angle tilt correspondant à la valeur DMX 0. */
+    tiltZeroDeg: number;
+    /** Amplitude mécanique du pan, en degrés. */
+    panRangeDeg: number;
+    /** Amplitude mécanique du tilt, en degrés. */
+    tiltRangeDeg: number;
+  };
+  /** Inversions mécaniques. */
+  invert: { pan: boolean; tilt: boolean };
+}
+
+/** Un appareil du patch. */
+export interface Fixture {
+  /** Identifiant stable, unique, slug. Ne jamais réutiliser. */
+  id: string;
+  name: string;
+  category: FixtureCategory;
+  channels: ChannelSlot[];
+  /** Présent si et seulement si un canal `couleur` existe. */
+  colorWheel?: ColorWheelStop[];
+  placement: FixturePlacement;
+}
+
+/** Dimensions de la salle, en mètres. */
+export interface Room {
+  width: number;
+  depth: number;
+  height: number;
+}
+
+/** Configuration du pont vers le serveur. */
+export interface TransportConfig {
+  protocol: "open-dmx" | "udmx";
+  /** Chemin du port, par exemple `/dev/ttyUSB0`. Vide = détection automatique. */
+  device: string;
+}
+
+export interface Patch {
+  version: 1;
+  room: Room;
+  fixtures: Fixture[];
+  transport: TransportConfig;
+}
