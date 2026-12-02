@@ -12,7 +12,13 @@
 
 import { aimAngles, aimTarget } from "../core/dmx/aim";
 import { hslToRgbw } from "../core/dmx/color";
+import { projectPoint, type SceneView, type Vec3 } from "../core/dmx/scene";
 import type { ChannelSlot, Fixture, Patch, Room } from "../core/dmx/types";
+
+// La projection vient du cœur pur : le simulateur ne fait que dessiner. Le
+// type est ré-exporté pour que les appelants n'aient qu'un seul import.
+export type SimulatorView = SceneView;
+export { projectPoint };
 
 /** Taille CSS de la toile, indépendante de la densité de l'écran. */
 export const SIMULATOR_WIDTH = 800;
@@ -51,15 +57,6 @@ const BEAM_SPREAD = 0.05;
 const BEAM_ALPHA = 0.6;
 /** Côté du carré qui représente le corps d'un appareil, en pixels CSS. */
 const BODY_SIZE = 6;
-
-export interface SimulatorView {
-  /** Rotation autour de la scène, en degrés. */
-  yawDeg: number;
-  /** Inclinaison, en degrés. */
-  pitchDeg: number;
-  /** Distance de la caméra au centre de la salle, en mètres. */
-  distance: number;
-}
 
 export function createSimulatorView(): SimulatorView {
   return { ...VIEW_DEFAULTS };
@@ -115,51 +112,12 @@ export function resetView(_view: SimulatorView): SimulatorView {
   return createSimulatorView();
 }
 
-interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
-
-interface Camera {
-  eye: Vec3;
-  right: Vec3;
-  up: Vec3;
-  forward: Vec3;
-}
-
 /**
- * Projette un point 3D de la salle vers les coordonnées de la toile.
+ * Dessine la salle, les appareils et leurs faisceaux.
  *
- * Renvoie `null` derrière la caméra : sans ce garde-fou, un point proche du plan
- * focal partirait à l'infini et dessinerait un faisceau aberrant.
+ * `selectedId` met un appareil en avant et trace sa ligne de visée : c'est le
+ * repère qui permet de suivre ce que l'on déplace à la souris.
  */
-export function projectPoint(
-  point: Vec3,
-  patch: Patch,
-  view: SimulatorView,
-  width: number,
-  height: number,
-): { x: number; y: number; depth: number } | null {
-  const camera = cameraFor(patch.room, view);
-  const relative = subtract(point, camera.eye);
-
-  const depth = dot(relative, camera.forward);
-  if (depth <= 0.1) return null;
-
-  // La focale est exprimée en fraction de la demi-hauteur : un champ vertical
-  // de 45° garde des pixels carrés quel que soit le rapport de la toile.
-  const focal = 1 / Math.tan(degreesToRadians(45) / 2);
-  const scale = (height / 2) * focal;
-
-  return {
-    x: width / 2 + (dot(relative, camera.right) / depth) * scale,
-    y: height / 2 - (dot(relative, camera.up) / depth) * scale,
-    depth,
-  };
-}
-
-/** Dessine la salle, les appareils et leurs faisceaux. */
 export function drawSimulator(
   ctx: CanvasRenderingContext2D,
   patch: Patch,
@@ -167,6 +125,7 @@ export function drawSimulator(
   view: SimulatorView,
   width: number,
   height: number,
+  selectedId: string | null = null,
 ): void {
   ctx.save();
   ctx.fillStyle = "#070709";
@@ -181,7 +140,7 @@ export function drawSimulator(
     // Un appareil sans dimmer ne peut rien émettre : on ne dessine même pas son
     // corps, pour qu'un patch incomplet reste lisible au lieu de mentir.
     if (findChannel(fixture, "dimmer") === undefined) continue;
-    const screen = projectPoint(fixture.placement.position, patch, view, width, height);
+    const screen = projectPoint(fixture.placement.position, patch.room, view, width, height);
     if (screen !== null) bodies.push({ screen, fixture });
   }
 
@@ -194,7 +153,43 @@ export function drawSimulator(
     drawBeam(ctx, patch, universe, view, width, height, fixture);
   }
 
+  if (selectedId !== null) drawSelection(ctx, patch, view, width, height, selectedId);
+
   ctx.restore();
+}
+
+/** Encadre l'appareil sélectionné et trace sa visée vers le centre. */
+function drawSelection(
+  ctx: CanvasRenderingContext2D,
+  patch: Patch,
+  view: SimulatorView,
+  width: number,
+  height: number,
+  selectedId: string,
+): void {
+  const fixture = patch.fixtures.find((entry) => entry.id === selectedId);
+  if (fixture === undefined) return;
+
+  const body = projectPoint(fixture.placement.position, patch.room, view, width, height);
+  if (body !== null) {
+    // Un carré plus large, puis le corps redessiné par-dessus : le repère reste
+    // lisible sans dépendre d'un cercle ni d'un trait pointillé.
+    const size = BODY_SIZE + 8;
+    ctx.fillStyle = "#6fc3ff";
+    ctx.fillRect(body.x - size / 2, body.y - size / 2, size, size);
+    ctx.fillStyle = "#d8d8d8";
+    ctx.fillRect(body.x - BODY_SIZE / 2, body.y - BODY_SIZE / 2, BODY_SIZE, BODY_SIZE);
+  }
+
+  const target = projectPoint(aimTarget(patch.room), patch.room, view, width, height);
+  if (body === null || target === null) return;
+
+  ctx.strokeStyle = "rgba(111, 195, 255, 0.55)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(body.x, body.y);
+  ctx.lineTo(target.x, target.y);
+  ctx.stroke();
 }
 
 function drawRoomEdges(
@@ -244,8 +239,8 @@ function drawRoomEdges(
     const from = corners[start];
     const to = corners[end];
     if (from === undefined || to === undefined) continue;
-    const a = projectPoint(from, patch, view, width, height);
-    const b = projectPoint(to, patch, view, width, height);
+    const a = projectPoint(from, patch.room, view, width, height);
+    const b = projectPoint(to, patch.room, view, width, height);
     if (a === null || b === null) continue;
 
     ctx.beginPath();
@@ -278,8 +273,8 @@ function drawBeam(
     z: start.z + direction.z * length,
   };
 
-  const apex = projectPoint(start, patch, view, width, height);
-  const tip = projectPoint(end, patch, view, width, height);
+  const apex = projectPoint(start, patch.room, view, width, height);
+  const tip = projectPoint(end, patch.room, view, width, height);
   if (apex === null || tip === null) return;
 
   // La largeur du cône est calculée à l'écran : une projection du rayon réel
@@ -405,59 +400,6 @@ function findChannel(fixture: Fixture, fn: ChannelSlot["fn"]): ChannelSlot | und
 function channelValue(universe: Uint8Array, slot: ChannelSlot | undefined): number | null {
   if (slot === undefined) return null;
   return universe[slot.address - 1] ?? 0;
-}
-
-/** Caméra orbitale : le centre de la salle est toujours au centre de la toile. */
-function cameraFor(room: Room, view: SimulatorView): Camera {
-  const target = { x: 0, y: room.height / 2, z: 0 };
-  const yaw = degreesToRadians(view.yawDeg);
-  const pitch = degreesToRadians(clamp(view.pitchDeg, -89, 89));
-  const distance = Math.max(0.1, view.distance);
-
-  const offset = {
-    x: Math.sin(yaw) * Math.cos(pitch),
-    y: Math.sin(pitch),
-    z: Math.cos(yaw) * Math.cos(pitch),
-  };
-  const eye = {
-    x: target.x + offset.x * distance,
-    y: target.y + offset.y * distance,
-    z: target.z + offset.z * distance,
-  };
-
-  const forward = normalize({
-    x: target.x - eye.x,
-    y: target.y - eye.y,
-    z: target.z - eye.z,
-  });
-  // `right` se déduit du monde et non de l'écran : une caméra ne roule pas,
-  // l'horizon reste horizontal quel que soit le yaw.
-  const right = normalize(cross(forward, { x: 0, y: 1, z: 0 }));
-  const up = cross(right, forward);
-
-  return { eye, right, up, forward };
-}
-
-function subtract(a: Vec3, b: Vec3): Vec3 {
-  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
-}
-
-function dot(a: Vec3, b: Vec3): number {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return {
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-  };
-}
-
-function normalize(vector: Vec3): Vec3 {
-  const length = Math.hypot(vector.x, vector.y, vector.z);
-  if (length === 0) return { x: 0, y: 0, z: 1 };
-  return { x: vector.x / length, y: vector.y / length, z: vector.z / length };
 }
 
 function degreesToRadians(degrees: number): number {

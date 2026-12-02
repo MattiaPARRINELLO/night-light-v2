@@ -130,7 +130,7 @@ describe("projection", () => {
     const patch = createEmptyPatch();
     const view = createSimulatorView();
 
-    const projected = projectPoint({ x: 0, y: 2, z: 50 }, patch, view, 800, 450);
+    const projected = projectPoint({ x: 0, y: 2, z: 50 }, patch.room, view, 800, 450);
 
     expect(projected).toBeNull();
   });
@@ -141,7 +141,7 @@ describe("projection", () => {
 
     const projected = projectPoint(
       { x: 0, y: patch.room.height / 2, z: 0 },
-      patch,
+      patch.room,
       view,
       SIMULATOR_WIDTH,
       SIMULATOR_HEIGHT,
@@ -162,7 +162,7 @@ describe("projection", () => {
         for (const z of [-4, 4]) {
           const projected = projectPoint(
             { x, y, z },
-            patch,
+            patch.room,
             view,
             SIMULATOR_WIDTH,
             SIMULATOR_HEIGHT,
