@@ -45,4 +45,11 @@ export const TUNING = {
   beatFlashGain: 0.12,
   /** Valeur DMX d'un canal d'appareil absent. */
   absent: 0,
+  /**
+   * Durée d'un effet manuel non maintenu, en secondes.
+   *
+   * Un pad non `hold` doit éclairer le temps qu'on le tient à l'œil, puis
+   * rendre la main au directeur sans qu'on ait à recliquer.
+   */
+  manualReleaseSec: 4,
 } as const;
