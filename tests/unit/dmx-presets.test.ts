@@ -12,10 +12,13 @@ import { AppDmx } from "../../src/browser/app-dmx";
 import type { FrameState } from "../../src/core/families/types";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import {
+  ACTIVE_PRESET_STORAGE_KEY,
   PRESETS_STORAGE_KEY,
   createPreset,
+  loadActivePreset,
   loadPresets,
   presetUniverse,
+  saveActivePreset,
   savePresets,
   validatePreset,
   type ActivePreset,
@@ -278,6 +281,50 @@ describe("persistance des presets", () => {
       expect(loadPresets()).toHaveLength(1);
     });
   });
+
+  test("sauvegarde puis recharge le preset actif", () => {
+    withMemoryStorage((storage) => {
+      const active: ActivePreset = { id: "effet", serial: 3, at: 1700 };
+      saveActivePreset(active);
+
+      expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).toBe(JSON.stringify(active));
+      expect(loadActivePreset()).toEqual(active);
+    });
+  });
+
+  test("un preset actif nul efface l'entrée partagée", () => {
+    withMemoryStorage((storage) => {
+      saveActivePreset({ id: "effet", serial: 1, at: 1 });
+      saveActivePreset(null);
+
+      expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).toBeNull();
+      expect(loadActivePreset()).toBeNull();
+    });
+  });
+
+  test("une entrée active abîmée donne null", () => {
+    withMemoryStorage((storage) => {
+      const corrompues = [
+        "{ pas du json",
+        "[]",
+        '{"id":""}',
+        '{"id":"a","serial":"1","at":0}',
+        '{"id":"a","serial":1,"at":null}',
+      ];
+
+      for (const raw of corrompues) {
+        storage.setItem(ACTIVE_PRESET_STORAGE_KEY, raw);
+        expect(loadActivePreset()).toBeNull();
+      }
+    });
+  });
+
+  test("sans stockage accessible, le preset actif reste silencieux", () => {
+    withBlockedStorage(() => {
+      expect(() => saveActivePreset({ id: "effet", serial: 1, at: 0 })).not.toThrow();
+      expect(loadActivePreset()).toBeNull();
+    });
+  });
 });
 
 function palette(): Palette {
@@ -389,7 +436,9 @@ function manualScene(
 
 interface MemoryStorage extends Storage {
   readonly items: Map<string, string>;
-}function withMemoryStorage(run: (storage: MemoryStorage) => void): void {
+}
+
+function withMemoryStorage(run: (storage: MemoryStorage) => void): void {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const storage = memoryStorage();
 
@@ -405,8 +454,27 @@ interface MemoryStorage extends Storage {
   }
 }
 
-function memoryStorage(): MemoryStorage {
-  const items = new Map<string, string>();
+/** Reproduit un navigateur où l'accès à `localStorage` lève. */
+function withBlockedStorage(run: () => void): void {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() {
+      throw new Error("stockage bloqué");
+    },
+  });
+  try {
+    run();
+  } finally {
+    if (previous === undefined) {
+      Reflect.deleteProperty(globalThis, "localStorage");
+    } else {
+      Object.defineProperty(globalThis, "localStorage", previous);
+    }
+  }
+}
+
+function memoryStorage(): MemoryStorage {  const items = new Map<string, string>();
   return {
     items,
     get length(): number {
