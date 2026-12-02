@@ -177,6 +177,55 @@ try {
   const eteintApres = await monitorPixel(page, 5);
   if (eteintApres.b > eteint.b + 50) failures.push("le reset ne remet pas le canal à zéro");
 
+  // ---- panneau show : vrai rendu dans une iframe muette et masquable
+  const showSrc = await page.getAttribute("#show-frame", "src");
+  if (showSrc !== "/?embed=1") failures.push(`iframe du show inattendue (${showSrc})`);
+
+  try {
+    await page.waitForFunction(
+      () => {
+        const frame = document.querySelector("#show-frame");
+        try {
+          return frame?.contentDocument?.getElementById("stage") !== null;
+        } catch {
+          return false;
+        }
+      },
+      null,
+      { timeout: 15000 },
+    );
+  } catch {
+    failures.push("le panneau show n'a pas chargé la page show");
+  }
+
+  const etatShow = await page.evaluate(() => {
+    const frame = document.querySelector("#show-frame");
+    const audio = frame?.contentDocument?.querySelector("audio");
+    return {
+      attenteVisible: !document.querySelector("#show-panel-status").hidden,
+      volume: audio?.volume ?? null,
+    };
+  });
+  console.log(`show intégré : volume ${etatShow.volume}`);
+  if (etatShow.attenteVisible) {
+    failures.push("le message d'attente reste affiché après le chargement du show");
+  }
+  if (etatShow.volume !== 0) failures.push(`le show intégré n'est pas muet (${etatShow.volume})`);
+
+  await page.click("#show-panel-toggle");
+  if (await page.locator("#show-panel-body").isVisible()) {
+    failures.push("le bouton ne masque pas le panneau show");
+  }
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#universe-monitor");
+  if (await page.locator("#show-panel-body").isVisible()) {
+    failures.push("l'état masqué du panneau ne survit pas au rechargement");
+  }
+  await page.click("#show-panel-toggle");
+  if (!(await page.locator("#show-panel-body").isVisible())) {
+    failures.push("le panneau show ne se réaffiche pas");
+  }
+
   for (const erreur of erreurs) failures.push(erreur);
   await browser.close();
 } catch (error) {
