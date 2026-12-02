@@ -11,11 +11,17 @@ import { describe, expect, test } from "bun:test";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
 import {
+  MAX_DISTANCE_M,
+  MIN_DISTANCE_M,
+  PITCH_LIMIT_DEG,
   SIMULATOR_HEIGHT,
   SIMULATOR_WIDTH,
   createSimulatorView,
   drawSimulator,
+  orbitView,
   projectPoint,
+  resetView,
+  zoomView,
 } from "../../src/dmx/simulator";
 
 interface Fill {
@@ -169,6 +175,87 @@ describe("projection", () => {
         }
       }
     }
+  });
+});
+
+describe("caméra", () => {
+  test("glisser vers la droite fait suivre la scène au curseur", () => {
+    const view = createSimulatorView();
+
+    const moved = orbitView(view, 40, 0);
+
+    // Le yaw décroît quand le curseur va à droite : la scène tourne alors dans
+    // le même sens que le geste, comme si on la tenait à la main.
+    expect(moved.yawDeg).toBeLessThan(view.yawDeg);
+    expect(moved.pitchDeg).toBe(view.pitchDeg);
+    expect(moved.distance).toBe(view.distance);
+  });
+
+  test("glisser vers le bas bascule la vue vers le dessus de la salle", () => {
+    const view = createSimulatorView();
+
+    const moved = orbitView(view, 0, 40);
+
+    expect(moved.pitchDeg).toBeGreaterThan(view.pitchDeg);
+    expect(moved.yawDeg).toBe(view.yawDeg);
+    expect(moved.distance).toBe(view.distance);
+  });
+
+  test("le pitch reste borné pour ne jamais retourner la caméra", () => {
+    const view = createSimulatorView();
+
+    const up = orbitView(view, 0, 10_000);
+    const down = orbitView(view, 0, -10_000);
+
+    expect(up.pitchDeg).toBe(PITCH_LIMIT_DEG);
+    expect(down.pitchDeg).toBe(-PITCH_LIMIT_DEG);
+  });
+
+  test("le yaw revient dans [-180, 180] après un long glissement", () => {
+    const view = createSimulatorView();
+
+    const moved = orbitView(view, 4_000, 0);
+
+    expect(moved.yawDeg).toBeGreaterThanOrEqual(-180);
+    expect(moved.yawDeg).toBeLessThanOrEqual(180);
+  });
+
+  test("la molette avant rapproche et la molette arrière éloigne", () => {
+    const view = createSimulatorView();
+
+    expect(zoomView(view, -100).distance).toBeLessThan(view.distance);
+    expect(zoomView(view, 100).distance).toBeGreaterThan(view.distance);
+    expect(zoomView(view, -100).yawDeg).toBe(view.yawDeg);
+    expect(zoomView(view, -100).pitchDeg).toBe(view.pitchDeg);
+  });
+
+  test("la distance reste dans les bornes, quel que soit le nombre de crans", () => {
+    let close = createSimulatorView();
+    let far = createSimulatorView();
+    for (let index = 0; index < 100; index += 1) {
+      close = zoomView(close, -500);
+      far = zoomView(far, 500);
+    }
+
+    expect(close.distance).toBe(MIN_DISTANCE_M);
+    expect(far.distance).toBe(MAX_DISTANCE_M);
+  });
+
+  test("réinitialiser restaure exactement la vue par défaut", () => {
+    const moved = { yawDeg: -120, pitchDeg: 60, distance: 70 };
+
+    expect(resetView(moved)).toEqual(createSimulatorView());
+  });
+
+  test("les fonctions de caméra ne modifient jamais la vue reçue", () => {
+    const view = createSimulatorView();
+    const snapshot = { ...view };
+
+    orbitView(view, 120, -80);
+    zoomView(view, -300);
+    resetView(view);
+
+    expect(view).toEqual(snapshot);
   });
 });
 
