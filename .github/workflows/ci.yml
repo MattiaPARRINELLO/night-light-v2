@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # GitHub a perdu les évènements de PR pendant la panne Actions du 2 décembre.
+  # Ce déclencheur manuel permet de relancer la CI sur une branche sans commit
+  # vide ni fermeture de PR.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
