@@ -19,6 +19,7 @@ class FakeSocket {
   readyState = 0;
   binaryType = "blob";
   sent: Array<string | Uint8Array> = [];
+  failSend = false;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: (() => void) | null = null;
@@ -29,6 +30,7 @@ class FakeSocket {
   }
 
   send(data: string | Uint8Array): void {
+    if (this.failSend) throw new Error("socket cassé");
     this.sent.push(data);
   }
 
@@ -204,6 +206,90 @@ describe("DmxTransport", () => {
     expect(status.fps).toBe(40);
     expect(status.ageSec).toBe(0.02);
     transport.close();
+  });
+
+  test("un message serveur illisible est ignoré sans lever", () => {
+    const { transport, socket } = connectOpen();
+    const before = transport.status;
+
+    for (const data of [
+      "{ pas du json",
+      new Uint8Array([1, 2, 3]),
+      JSON.stringify(null),
+      JSON.stringify({ type: "autre" }),
+      JSON.stringify({ type: 42 }),
+    ]) {
+      expect(() => socket.receive(data)).not.toThrow();
+    }
+
+    expect(transport.status).toEqual(before);
+    transport.close();
+  });
+
+  test("une erreur de socket est consignée sans couper la boucle", () => {
+    const { transport, socket } = connectOpen();
+
+    socket.onerror?.();
+
+    expect(transport.status.error).toBe("erreur WebSocket");
+    expect(transport.status.connected).toBe(true);
+    transport.close();
+  });
+
+  test("une écriture impossible est consignée, sans lever", () => {
+    const { transport, socket } = connectOpen();
+    socket.failSend = true;
+
+    clock = 0;
+    expect(() => transport.send(frame(1))).not.toThrow();
+    expect(transport.status.error).toBe("socket cassé");
+
+    // Le blackout de fermeture échoue aussi : l'erreur est consignée.
+    expect(() => transport.close()).not.toThrow();
+    expect(transport.status.error).toBe("socket cassé");
+
+    socket.failSend = false;
+    transport.close();
+    expect(transport.status.connected).toBe(false);
+  });
+
+  test("un échec de configure à l'ouverture est consigné", () => {
+    const transport = new DmxTransport({ now: () => clock, url: "ws://test/ws/dmx" });
+    transport.connect(CONFIG);
+    const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+    socket.failSend = true;
+
+    expect(() => socket.open()).not.toThrow();
+    expect(transport.status.error).toBe("socket cassé");
+    expect(transport.status.connected).toBe(true);
+    transport.close();
+  });
+
+  test("l'adresse par défaut suit le protocole de la page", () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "location");
+
+    const url = (protocol: string): string => {
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: { protocol, host: "scene.local:8787" },
+      });
+      const transport = new DmxTransport({ now: () => clock });
+      transport.connect(CONFIG);
+      const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+      transport.close();
+      return socket.url;
+    };
+
+    try {
+      expect(url("https:")).toBe("wss://scene.local:8787/ws/dmx");
+      expect(url("http:")).toBe("ws://scene.local:8787/ws/dmx");
+    } finally {
+      if (previous === undefined) {
+        Reflect.deleteProperty(globalThis, "location");
+      } else {
+        Object.defineProperty(globalThis, "location", previous);
+      }
+    }
   });
 });
 
