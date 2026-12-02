@@ -296,6 +296,9 @@ describe("R5 — aucun état caché : ni hasard, ni horloge dans le cœur du ren
     "liveAudio.ts",
     "playback.ts",
     "nowPlaying.ts",
+    // Le transport DMX est un adaptateur réseau : il lit une horloge pour son
+    // throttle, il ne participe pas au rendu.
+    "transport.ts",
   ]);
 
   test("render.ts, show.ts et families/ n'utilisent ni Math.random, ni Date.now, ni performance.now", () => {

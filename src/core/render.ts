@@ -29,6 +29,22 @@ import { type LiveAudioFeatures } from "./liveAudio";
 import { chorusIntensityAt, drawLyrics, outroStateAt } from "./lyrics";
 import type { LiveMusic } from "./liveDirector";
 
+/**
+ * Observateur appelé une fois par image, après construction de `base`.
+ *
+ * Seul point d'accroche autorisé du rendu vers l'extérieur (voir #149) : il
+ * reçoit l'état déjà calculé et ne doit jamais influer sur l'image. Le DMX
+ * s'en sert pour lire la musique sans produire une seule lumière canvas.
+ */
+export type FrameObserver = (frame: FrameState) => void;
+
+let frameObserver: FrameObserver | null = null;
+
+/** Branche ou débranche l'observateur d'image. */
+export function setFrameObserver(observer: FrameObserver | null): void {
+  frameObserver = observer;
+}
+
 export interface RenderInput {
   ctx: CanvasRenderingContext2D;
   /** Dimensions en pixels CSS. */
@@ -1552,6 +1568,17 @@ export function renderFrame(input: RenderInput): void {
     flashes: settings.flashes,
     frame,
   };
+
+  // Observateur inerte : il lit la frame, il ne la produit pas. Une exception
+  // ici ne doit jamais casser le spectacle, donc on l'avale et on débranche
+  // l'observateur fautif jusqu'à la prochaine demande explicite.
+  if (frameObserver !== null) {
+    try {
+      frameObserver(base);
+    } catch {
+      frameObserver = null;
+    }
+  }
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalCompositeOperation = "source-over";
