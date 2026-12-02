@@ -15,9 +15,11 @@ import type {
   FixtureCategory,
   FixtureMount,
   Patch,
+  ProjectionScreen,
   Room,
   ZoneCircle,
 } from "./types";
+import { defaultScreen, screenFitsRoom } from "./screen";
 import { TUNING } from "./tuning";
 import { defaultZone } from "./zone";
 
@@ -26,10 +28,11 @@ export const UNIVERSE_SIZE = 512;
 /**
  * Version du format écrit par l'application.
  *
- * La version 2 ajoute la hauteur de pont et le type d'accroche. Les patchs
- * version 1 restent lisibles : `parsePatch` les migre avant validation.
+ * La version 2 ajoute la hauteur de pont et le type d'accroche, la version 3
+ * l'écran de projection. Les patchs plus anciens restent lisibles : `parsePatch`
+ * les migre avant validation.
  */
-export const PATCH_VERSION = 2;
+export const PATCH_VERSION = 3;
 
 /** Au-delà, la page de setup devient impraticable et le patch suspect. */
 const MAX_FIXTURES = 64;
@@ -91,6 +94,7 @@ export function createEmptyPatch(): Patch {
     fixtures: [],
     transport: { protocol: "open-dmx", device: "" },
     zone: defaultZone(room),
+    screen: defaultScreen(room),
   };
 }
 
@@ -124,16 +128,21 @@ export function validatePatch(value: unknown): Validation {
   }
 
   validateTransport(value.transport, errors);
-  // Une zone absente n'est pas une erreur : un patch enregistré avant #182 doit
-  // rester valide et recevoir la zone par défaut de sa salle.
+  // Une zone ou un écran absents ne sont pas des erreurs : un patch enregistré
+  // avant #182 ou #161 doit rester valide et recevoir sa valeur par défaut.
   const zone = readZone(value.zone, room, errors);
+  const screen = readScreen(value.screen, room, errors);
 
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
-    // Le patch repart avec sa zone normalisée, seule façon d'assurer que tout
-    // consommateur du patch en dispose, même après un import ancien.
-    patch: { ...(value as unknown as Patch), zone: zone as AimZone },
+    // Le patch repart avec ses surfaces normalisées, seule façon d'assurer que
+    // tout consommateur du patch en dispose, même après un import ancien.
+    patch: {
+      ...(value as unknown as Patch),
+      zone: zone as AimZone,
+      screen: screen as ProjectionScreen,
+    },
   };
 }
 
@@ -149,22 +158,57 @@ export function parsePatch(json: string): Validation {
 }
 
 /**
- * Fait monter un patch version 1 vers la version courante.
+ * Fait monter un patch vers la version courante.
  *
  * La migration est volontairement tolérante : elle complète ce qui manque sans
  * rien inventer sur ce qui est déjà là. Un patch d'une version inconnue est
  * rendu tel quel, et la validation signalera le problème.
  */
 export function migratePatch(value: unknown): unknown {
-  if (!isRecord(value) || value.version !== 1) return value;
+  if (!isRecord(value)) return value;
 
-  const room = migrateRoom(value.room);
-  const height = roomHeight(room);
-  const fixtures = Array.isArray(value.fixtures)
-    ? value.fixtures.map((fixture) => migrateFixture(fixture, height))
-    : value.fixtures;
+  if (value.version === 1) {
+    const room = migrateRoom(value.room);
+    const height = roomHeight(room);
+    const fixtures = Array.isArray(value.fixtures)
+      ? value.fixtures.map((fixture) => migrateFixture(fixture, height))
+      : value.fixtures;
+    return withDefaultScreen({ ...value, room, fixtures });
+  }
 
-  return { ...value, version: PATCH_VERSION, room, fixtures };
+  if (value.version === 2) return withDefaultScreen(value);
+  return value;
+}
+
+/**
+ * Ajoute l'écran par défaut d'une salle lisible.
+ *
+ * Une salle invalide est laissée telle quelle : la validation signalera la
+ * dimension fautive, et l'écran absent ne doit pas ajouter une erreur en
+ * cascade qui masquerait la vraie cause.
+ */
+function withDefaultScreen(patch: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...patch, version: PATCH_VERSION };
+  if (patch.screen !== undefined) return next;
+
+  const room = patch.room;
+  if (!isRecord(room)) return next;
+  const { width, depth, height } = room;
+  if (
+    typeof width !== "number" ||
+    !Number.isFinite(width) ||
+    width <= 0 ||
+    typeof depth !== "number" ||
+    !Number.isFinite(depth) ||
+    depth <= 0 ||
+    typeof height !== "number" ||
+    !Number.isFinite(height) ||
+    height <= 0
+  ) {
+    return next;
+  }
+
+  return { ...next, screen: defaultScreen({ width, depth, height }) };
 }
 
 function migrateRoom(value: unknown): unknown {
@@ -366,6 +410,72 @@ function readZone(value: unknown, room: Room | null, errors: string[]): AimZone 
     dead,
     height: height as number,
   };
+}
+
+/**
+ * Valide l'écran de projection et renvoie sa forme normalisée.
+ *
+ * Un écran absent prend la valeur par défaut de la salle. Comme la zone, il ne
+ * doit jamais dépasser de la salle : un écran à moitié dans le mur serait
+ * invisible dans le simulateur sans que l'on comprenne pourquoi.
+ */
+function readScreen(
+  value: unknown,
+  room: Room | null,
+  errors: string[],
+): ProjectionScreen | null {
+  if (value === undefined) return room === null ? null : defaultScreen(room);
+  if (room === null) return null;
+  if (!isRecord(value)) {
+    errors.push("screen : objet attendu");
+    return null;
+  }
+
+  let valid = true;
+  const center = isRecord(value.center) ? value.center : null;
+  if (center === null) {
+    errors.push("screen.center : objet attendu");
+    valid = false;
+  } else {
+    for (const axis of ["x", "y", "z"] as const) {
+      const coordinate = center[axis];
+      if (typeof coordinate !== "number" || !Number.isFinite(coordinate)) {
+        errors.push(`screen.center.${axis} : nombre fini attendu`);
+        valid = false;
+      }
+    }
+  }
+
+  for (const dimension of ["width", "height"] as const) {
+    const size = value[dimension];
+    if (typeof size !== "number" || !Number.isFinite(size) || size <= 0) {
+      errors.push(`screen.${dimension} : nombre fini strictement positif attendu`);
+      valid = false;
+    }
+  }
+
+  if (typeof value.yawDeg !== "number" || !Number.isFinite(value.yawDeg)) {
+    errors.push("screen.yawDeg : nombre fini attendu");
+    valid = false;
+  }
+
+  if (!valid || center === null) return null;
+
+  const screen: ProjectionScreen = {
+    center: {
+      x: center.x as number,
+      y: center.y as number,
+      z: center.z as number,
+    },
+    width: value.width as number,
+    height: value.height as number,
+    yawDeg: value.yawDeg as number,
+  };
+  if (!screenFitsRoom(screen, room)) {
+    errors.push("screen : l'écran doit tenir entièrement dans la salle");
+    return null;
+  }
+  return screen;
 }
 
 /** Lit un disque au sol et vérifie qu'il tient entièrement dans la salle. */

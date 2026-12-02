@@ -21,6 +21,7 @@ import {
   UNIVERSE_SIZE,
   validatePatch,
 } from "../../src/core/dmx/patch";
+import { defaultScreen } from "../../src/core/dmx/screen";
 import type { AimZone, ChannelFunction, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
 import { defaultZone } from "../../src/core/dmx/zone";
 
@@ -115,7 +116,7 @@ describe("createEmptyPatch", () => {
     const patch = createEmptyPatch();
 
     expect(validatePatch(patch)).toEqual({ ok: true, patch });
-    expect(patch.version).toBe(2);
+    expect(patch.version).toBe(3);
     expect(patch.fixtures).toEqual([]);
     expect(patch.room.width).toBeGreaterThan(0);
     expect(patch.room.trussHeight).toBeLessThanOrEqual(patch.room.height);
@@ -149,6 +150,7 @@ describe("validatePatch : zone visée", () => {
 
   test("la zone par défaut suit la salle du patch ancien", () => {
     const legacy = withoutZone();
+    delete legacy.screen;
     legacy.room = { width: 6, depth: 4, height: 1.2 };
 
     const result = validatePatch(legacy);
@@ -237,6 +239,82 @@ describe("validatePatch : zone visée", () => {
       dead: { center: { x: 0, z: 0 }, radius: 0.5 },
       height: 1,
     };
+
+    expect(validatePatch(patch)).toEqual({ ok: true, patch });
+  });
+});
+
+describe("validatePatch : écran de projection", () => {
+  /** Patch valide privé de son écran, comme un export antérieur à l'issue #161. */
+  function withoutScreen(): Record<string, unknown> {
+    const patch: Partial<Patch> = createEmptyPatch();
+    delete patch.screen;
+    return patch as Record<string, unknown>;
+  }
+
+  test("un patch sans écran reste valide et reçoit l'écran par défaut", () => {
+    const legacy = withoutScreen();
+
+    const result = validatePatch(legacy);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.screen).toEqual(defaultScreen(result.patch.room));
+  });
+
+  test("l'écran par défaut suit la salle du patch ancien", () => {
+    const legacy = withoutScreen();
+    delete legacy.zone;
+    legacy.room = { width: 10, depth: 8, height: 1.2, trussHeight: 1 };
+
+    const result = validatePatch(legacy);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.screen.center.y).toBeCloseTo(0.6, 6);
+    expect(result.patch.screen.width).toBeLessThan(10);
+  });
+
+  test("refuse une largeur ou une hauteur nulle, négative ou non finie", () => {
+    for (const dimension of ["width", "height"] as const) {
+      for (const size of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const patch = createEmptyPatch();
+        patch.screen[dimension] = size;
+
+        expect(validatePatch(patch).ok).toBe(false);
+      }
+    }
+  });
+
+  test("refuse un centre ou une orientation non finis", () => {
+    const patch = createEmptyPatch();
+    patch.screen.center.y = Number.NaN;
+    patch.screen.yawDeg = Number.POSITIVE_INFINITY;
+
+    const result = validatePatch(patch);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const message = result.errors.join(" ");
+    expect(message).toContain("screen.center.y");
+    expect(message).toContain("screen.yawDeg");
+  });
+
+  test("refuse un écran qui déborde de la salle", () => {
+    const patch = createEmptyPatch();
+    patch.screen.width = patch.room.width + 1;
+
+    const result = validatePatch(patch);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("tenir entièrement dans la salle");
+  });
+
+  test("accepte un écran déplacé et orienté qui tient dans la salle", () => {
+    const patch = createEmptyPatch();
+    patch.screen.center = { x: 1, y: 2, z: -2 };
+    patch.screen.yawDeg = 15;
 
     expect(validatePatch(patch)).toEqual({ ok: true, patch });
   });
@@ -406,7 +484,7 @@ describe("validatePatch : structures défensives", () => {
 
   test("cumule les erreurs de structure", () => {
     const errors = errorsOf({
-      version: 3,
+      version: 2,
       room: { width: 0, depth: -1, height: Number.NaN },
       fixtures: "aucun",
       transport: { protocol: "artnet", device: 5 },
@@ -543,7 +621,7 @@ describe("validatePatch : structures défensives", () => {
   });
 });
 
-describe("migration version 1 vers 2", () => {
+describe("migration des versions antérieures", () => {
   /** Patch version 1 : ni hauteur de pont, ni type d'accroche. */
   function versionOne(): Record<string, unknown> {
     const current = patchWith(lyre("lyre-1", 10), wash("wash-1", 1));
@@ -570,6 +648,7 @@ describe("migration version 1 vers 2", () => {
     expect(result.patch.room.trussHeight).toBe(3.5);
     // La lyre est à 3 m, au-dessus de 60 % de la hauteur : elle était au pont.
     expect(result.patch.fixtures[0]?.placement.mount).toBe("pont");
+    expect(result.patch.screen).toEqual(defaultScreen(result.patch.room));
   });
 
   test("parsePatch accepte un patch version 1", () => {
@@ -580,10 +659,23 @@ describe("migration version 1 vers 2", () => {
     expect(result.patch.version).toBe(PATCH_VERSION);
   });
 
-  test("ne touche pas un patch déjà en version 2", () => {
+  test("migre un patch version 2 en ajoutant l'écran par défaut", () => {
+    const current = createEmptyPatch();
+    const legacy: Record<string, unknown> = { ...current, version: 2 };
+    delete legacy.screen;
+
+    const result = validatePatch(migratePatch(legacy));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.version).toBe(PATCH_VERSION);
+    expect(result.patch.screen).toEqual(defaultScreen(current.room));
+  });
+
+  test("ne touche pas un patch déjà en version courante", () => {
     const patch = createEmptyPatch();
 
-    expect(migratePatch(patch)).toBe(patch);
+    expect(migratePatch(patch)).toEqual(patch);
   });
 
   test("laisse une version inconnue à la validation", () => {
@@ -623,7 +715,7 @@ describe("persistance", () => {
     const patch = patchWith(lyre("lyre-1", 10), wash("wash-1", 1));
     const json = serializePatch(patch);
 
-    expect(json).toContain('\n  "version": 2');
+    expect(json).toContain('\n  "version": 3');
     expect(parsePatch(json)).toEqual({ ok: true, patch });
   });
   test("parsePatch ne lève pas sur un JSON invalide", () => {

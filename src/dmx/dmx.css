@@ -543,6 +543,53 @@ body {
   color: var(--accent);
 }
 
+/* ----------------------------------------------------------- Panneau show */
+
+#show-panel {
+  margin-top: var(--gap);
+  padding: var(--card-pad);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.show-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.show-panel-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#show-panel-body {
+  margin-top: 16px;
+}
+
+#show-frame {
+  display: block;
+  width: 100%;
+  /* Même cadre que le simulateur : le show et la salle se comparent à
+     géométrie identique. */
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: #070709;
+}
+
+.show-panel-status {
+  margin: 0 0 12px;
+  padding: 14px;
+  border: 1px dashed var(--rule);
+  border-radius: var(--radius-inner);
+  color: var(--faint);
+  text-align: center;
+}
+
 /* ------------------------------------------------------- Effets manuels */
 
 .preset-pads {

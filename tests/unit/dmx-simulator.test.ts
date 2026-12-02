@@ -9,6 +9,11 @@
 import { describe, expect, test } from "bun:test";
 
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import {
+  defaultScreen,
+  projectScreenQuad,
+  screenCorners,
+} from "../../src/core/dmx/screen";
 import type { Fixture, Patch, ZoneCircle } from "../../src/core/dmx/types";
 import {
   MAX_DISTANCE_M,
@@ -41,11 +46,17 @@ function stubContext(): {
   fills: Fill[];
   strokes: number;
   rects: number;
+  clips: number;
+  transforms: number;
+  images: number;
 } {
   const fills: Fill[] = [];
   let path: { x: number; y: number }[] = [];
   let strokes = 0;
   let rects = 0;
+  let clips = 0;
+  let transforms = 0;
+  let images = 0;
 
   const ctx = {
     fillStyle: "",
@@ -79,6 +90,15 @@ function stubContext(): {
     stroke() {
       strokes += 1;
     },
+    clip() {
+      clips += 1;
+    },
+    transform() {
+      transforms += 1;
+    },
+    drawImage() {
+      images += 1;
+    },
   };
 
   return {
@@ -89,6 +109,15 @@ function stubContext(): {
     },
     get rects() {
       return rects;
+    },
+    get clips() {
+      return clips;
+    },
+    get transforms() {
+      return transforms;
+    },
+    get images() {
+      return images;
     },
   };
 }
@@ -278,10 +307,10 @@ describe("dessin", () => {
       ),
     ).not.toThrow();
 
-    // Sans appareil, aucun faisceau : seules la salle et la zone utile au sol
-    // sont tracées.
-    expect(stub.fills).toHaveLength(2);
-    expect(stub.strokes).toBe(13);
+    // Sans appareil, aucun faisceau : la salle, l'écran neutre et la zone utile
+    // au sol restent tracés.
+    expect(stub.fills).toHaveLength(3);
+    expect(stub.strokes).toBe(14);
   });
 
   test("dessine la zone morte quand elle existe", () => {
@@ -299,8 +328,8 @@ describe("dessin", () => {
     );
 
     // Un cercle et un marqueur de plus que sans zone morte.
-    expect(withDead.strokes).toBe(14);
-    expect(withDead.fills).toHaveLength(4);
+    expect(withDead.strokes).toBe(15);
+    expect(withDead.fills).toHaveLength(5);
   });
 
   test("un appareil fixe suit le centre de la zone utile", () => {
@@ -426,6 +455,88 @@ describe("dessin", () => {
     expect(firstBeam).toBeDefined();
     expect(secondBeam).toBeDefined();
     expect(firstBeam?.points).not.toEqual(secondBeam?.points);
+  });
+});
+
+describe("écran de projection", () => {
+  test("par défaut, l'écran est centré sur le mur du fond", () => {
+    const room = createEmptyPatch().room;
+    const screen = defaultScreen(room);
+
+    expect(screen.center.x).toBe(0);
+    expect(screen.center.y).toBeCloseTo(room.height / 2, 6);
+    expect(screen.center.z).toBeCloseTo(-room.depth / 2, 1);
+    expect(screen.width / screen.height).toBeCloseTo(16 / 9, 6);
+    expect(screen.yawDeg).toBe(0);
+  });
+
+  test("l'écran tient entier dans la salle", () => {
+    const room = createEmptyPatch().room;
+    const corners = screenCorners(defaultScreen(room));
+
+    for (const corner of Object.values(corners)) {
+      expect(corner.x).toBeGreaterThanOrEqual(-room.width / 2);
+      expect(corner.x).toBeLessThanOrEqual(room.width / 2);
+      expect(corner.y).toBeGreaterThanOrEqual(0);
+      expect(corner.y).toBeLessThanOrEqual(room.height);
+    }
+  });
+
+  test("les quatre coins se projettent en un quadrilatère face à la caméra", () => {
+    const patch = createEmptyPatch();
+    const screen = defaultScreen(patch.room);
+
+    const quad = projectScreenQuad(
+      screen,
+      patch.room,
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    expect(quad).not.toBeNull();
+    if (quad === null) return;
+    // La gauche reste à gauche et le haut au-dessus du bas : pas de miroir.
+    expect(quad.topLeft.x).toBeLessThan(quad.topRight.x);
+    expect(quad.bottomLeft.x).toBeLessThan(quad.bottomRight.x);
+    expect(quad.topLeft.y).toBeLessThan(quad.bottomLeft.y);
+    expect(quad.topRight.y).toBeLessThan(quad.bottomRight.y);
+  });
+
+  test("sans show, l'écran reste une surface neutre", () => {
+    const stub = stubContext();
+
+    drawSimulator(
+      stub.ctx,
+      createEmptyPatch(),
+      new Uint8Array(512),
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    expect(stub.images).toBe(0);
+    expect(stub.clips).toBe(0);
+  });
+
+  test("le show est plaqué sur l'écran en deux triangles", () => {
+    const stub = stubContext();
+    const source = { width: 1920, height: 1080 } as unknown as CanvasImageSource;
+
+    drawSimulator(
+      stub.ctx,
+      createEmptyPatch(),
+      new Uint8Array(512),
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+      null,
+      source,
+    );
+
+    expect(stub.images).toBe(2);
+    expect(stub.clips).toBe(2);
+    expect(stub.transforms).toBe(2);
   });
 });
 
