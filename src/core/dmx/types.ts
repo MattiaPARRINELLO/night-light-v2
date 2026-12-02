@@ -125,6 +125,22 @@ export interface Room {
   trussHeight: number;
 }
 
+/**
+ * Écran de projection dans la salle (issue #161).
+ *
+ * Il appartient au patch : sa place et son orientation sont réglées une fois,
+ * puis relues par le simulateur et, plus tard, par la page des effets.
+ */
+export interface ProjectionScreen {
+  /** Centre de l'écran, en mètres. */
+  center: { x: number; y: number; z: number };
+  /** Largeur et hauteur de la toile, en mètres. */
+  width: number;
+  height: number;
+  /** Rotation autour de la verticale. 0 : l'écran regarde le public (+z). */
+  yawDeg: number;
+}
+
 /** Configuration du pont vers le serveur. */
 export interface TransportConfig {
   protocol: "open-dmx" | "udmx";
@@ -133,10 +149,12 @@ export interface TransportConfig {
 }
 
 export interface Patch {
-  version: 2;
+  version: 3;
   room: Room;
   fixtures: Fixture[];
   transport: TransportConfig;
   /** Zone visée par les appareils, toujours présente après validation. */
   zone: AimZone;
+  /** Écran de projection, toujours présent après validation. */
+  screen: ProjectionScreen;
 }
