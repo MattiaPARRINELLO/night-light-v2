@@ -50,13 +50,20 @@ jobs:
       - name: Environnement Python
         run: uv sync
 
-      - name: Outils système (ffmpeg)
-        # Binaire statique téléchargé directement : ni apt-get, ni brew, ni
-        # choco. Le run 46913654036 avait passé 19 min 36 s bloqué sur le
-        # miroir apt d'Ubuntu, sans compter les installations macOS/Windows.
+      - name: Outils système (ffmpeg, Linux et Windows)
+        # Binaire statique téléchargé directement : ni apt-get ni choco. Le run
+        # 46913654036 avait passé 19 min 36 s bloqué sur le miroir apt d'Ubuntu.
+        if: runner.os != 'macOS'
         uses: FedericoCarboni/setup-ffmpeg@v3
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Outils système (ffmpeg, macOS)
+        # setup-ffmpeg ne fournit que du x64 sur macOS, or macos-latest est
+        # arm64 : l'action échoue avec « Unsupported architecture ». Homebrew
+        # reste la voie fiable, et coûte une trentaine de secondes.
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
 
       - name: Lint (oxlint + ruff)
         run: bun run lint
