@@ -83,10 +83,12 @@ export const TUNING = {
   beatFlashGain: 0.12,
   /** Gain du blanc d'accent sur un impact (appareil de rôle accent). */
   accentDropGain: 1.35,
-  /** Gain du blanc d'accent sur un temps fort. */
-  accentBeatGain: 0.3,
-  /** Multiplicateur de strobe sur un appareil d'accent. */
-  accentStrobeBoost: 1.25,
+  /** Gain du blanc d'accent sur un temps fort, pour le micro-strobe. */
+  accentBeatGain: 0.55,
+  /** Fréquence du strobe d'accent sur un impact, en hertz. */
+  accentDropStrobeHz: 22,
+  /** Fréquence du micro-strobe d'accent sur un temps fort, en hertz. */
+  accentBeatStrobeHz: 18,
   /** Valeur DMX d'un canal d'appareil absent. */
   absent: 0,
   /**

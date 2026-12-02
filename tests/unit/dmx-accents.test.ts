@@ -281,13 +281,28 @@ describe("direct : appareils d'accent", () => {
     expect(univers[2]).toBe(0);
   });
 
-  test("suit le budget de flashs", () => {
+  test("le budget de flashs calme le strobe mais n'éteint pas le blanc", () => {
     const patch = patchWith(accentWash());
-    const sans = run({ patch, frame: frame({ drop: 1 }), settings: settings({ flashes: 0 }) });
-    const plein = run({ patch, frame: frame({ drop: 1 }), settings: settings({ flashes: 1.5 }) });
+    const sansStrobe = run({ patch, frame: frame({ drop: 1, dropAge: 0 }), settings: settings({ flashes: 0 }) });
+    const plein = run({ patch, frame: frame({ drop: 1, dropAge: 0 }), settings: settings({ flashes: 1.5 }) });
 
-    expect(sans[4]).toBe(0);
-    expect(plein[4]).toBeGreaterThan(sans[4] ?? 0);
+    // Le blanc reste : un appareil d'accent allumé ne dépend pas des flashs.
+    expect(sansStrobe[4]).toBeGreaterThan(200);
+    expect(plein[4]).toBeGreaterThan(200);
+    // Le strobe, lui, suit le budget.
+    expect(sansStrobe[5]).toBe(0);
+    expect(plein[5]).toBeGreaterThan(sansStrobe[5] ?? 0);
+  });
+
+  test("claque un micro-strobe sur les temps forts", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ beat: 1, beatAge: 0, drop: 0, dropAge: Infinity }),
+      settings: settings(),
+    });
+
+    expect(univers[4]).toBeGreaterThan(80);
+    expect(univers[5]).toBeGreaterThan(80);
   });
 
   test("reste un vrai blanc avec le budget de flashs par défaut", () => {
@@ -298,6 +313,30 @@ describe("direct : appareils d'accent", () => {
     });
 
     expect(univers[4]).toBeGreaterThan(180);
+  });
+
+  test("allume aussi un appareil RGB sans canal blanc", () => {
+    const rgbOnly = fixture(
+      "rgb",
+      "wash-mobile",
+      [
+        { address: 1, fn: "rouge" },
+        { address: 2, fn: "vert" },
+        { address: 3, fn: "bleu" },
+        { address: 4, fn: "dimmer" },
+      ],
+      "accent",
+    );
+    const univers = run({
+      patch: patchWith(rgbOnly),
+      frame: frame({ drop: 1, dropAge: 0 }),
+      settings: settings({ flashes: 0 }),
+    });
+
+    expect(univers[0]).toBeGreaterThan(0);
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers[2]).toBeGreaterThan(0);
+    expect(univers[3]).toBeGreaterThan(200);
   });
 
   test("le mode réduit l'éteint", () => {
