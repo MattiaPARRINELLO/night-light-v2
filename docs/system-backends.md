@@ -132,6 +132,9 @@ Lancer Spotify, VLC ou un navigateur, vérifier que le titre et l'artiste
 changent, puis tester deux lecteurs en lecture simultanée pour voir
 `ambiguous: true`.
 
+La recette complète, avec les cas d'erreur et le tableau de résultats, est
+décrite dans [windows-manual-test.md](windows-manual-test.md).
+
 
 ## Diagnostic
 

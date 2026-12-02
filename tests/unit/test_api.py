@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from server import config, main
 from server.config import load_settings
+from server.system.media.manual import ManualMediaProvider
 from tests.support.make_fixture import write_synthetic_track
 
 
@@ -90,6 +91,24 @@ def test_health_expose_les_fournisseurs(client: TestClient) -> None:
         assert isinstance(backend["available"], bool)
         assert isinstance(backend["detail"], str) and backend["detail"]
     assert isinstance(body["backends"]["capture"]["error"], str)
+
+
+def test_playback_position_sans_lecteur_declenche_le_repli(client: TestClient, monkeypatch) -> None:
+    """Un backend média absent répond proprement, sans crash, et refuse le calage."""
+    provider = ManualMediaProvider(reason="Aucun lecteur de test")
+    monkeypatch.setattr(main.state, "media", provider)
+
+    response = client.get(
+        "/api/playback-position",
+        params={"title": "Get Lucky", "artist": "Daft Punk", "duration_sec": 240},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["available"] is False
+    assert body["source"] == "none"
+    assert "Aucun lecteur de test" in body["error"]
+    assert body["match"]["accepted"] is False
+    assert body["match"]["reasons"] == ["no_player"]
 
 
 def test_health_n_expose_pas_le_home(client: TestClient) -> None:
