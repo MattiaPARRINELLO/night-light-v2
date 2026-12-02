@@ -323,6 +323,15 @@ body {
   border-color: var(--faint);
 }
 
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn:disabled:hover {
+  border-color: var(--control);
+}
+
 .btn-primary {
   border-color: transparent;
   background: var(--accent);
@@ -435,9 +444,13 @@ body {
 
 /* --------------------------------------------------------------- Canaux */
 
+.channels-wrap {
+  margin-top: 16px;
+  overflow-x: auto;
+}
+
 .channels {
   width: 100%;
-  margin-top: 16px;
   border-collapse: collapse;
   font-size: 13px;
 }

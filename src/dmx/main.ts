@@ -216,7 +216,8 @@ function renderFixtureList(): void {
   if (patch.fixtures.length === 0) {
     const empty = document.createElement("p");
     empty.className = "fixture-empty";
-    empty.textContent = "Aucun appareil. Choisis un gabarit puis ajoute-le au patch.";
+    empty.textContent =
+      "Aucun appareil. Choisis un gabarit, ajoute-le, puis place-le dans le simulateur.";
     fixtureList.append(empty);
     return;
   }
@@ -259,6 +260,10 @@ function addressLabel(fixture: Fixture): string {
 function renderFixtureDetail(): void {
   fixtureChannels.replaceChildren();
   const fixture = selectedFixture();
+  const hasFixture = fixture !== null;
+  fixtureDelete.disabled = !hasFixture;
+  fixtureAddressAuto.disabled = !hasFixture;
+  fixtureDuplicate.disabled = !hasFixture;
 
   // Le choix des cibles d'un effet suit le patch : un appareil renommé ou
   // supprimé doit disparaître de l'éditeur sans recharger la page.
