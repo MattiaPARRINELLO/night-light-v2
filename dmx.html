@@ -362,6 +362,34 @@
         </p>
         <canvas id="simulator"></canvas>
       </section>
+
+      <!-- ================= Show en direct ================= -->
+      <section id="show-panel" aria-labelledby="show-panel-heading">
+        <header class="show-panel-head">
+          <h2 id="show-panel-heading">Show en direct</h2>
+          <button
+            id="show-panel-toggle"
+            class="btn"
+            type="button"
+            aria-expanded="true"
+            aria-controls="show-panel-body"
+          >
+            Masquer
+          </button>
+        </header>
+        <div id="show-panel-body">
+          <p id="show-panel-status" class="show-panel-status" role="status">
+            En attente du show.
+          </p>
+          <!-- La page show elle-même, sans audio : le panneau ne reconstruit
+               aucun rendu, il affiche le vrai spectacle. -->
+          <iframe
+            id="show-frame"
+            title="Rendu du show Night Light"
+            src="/?embed=1"
+          ></iframe>
+        </div>
+      </section>
     </main>
 
     <script type="module" src="/src/dmx/main.ts"></script>
