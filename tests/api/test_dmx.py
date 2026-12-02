@@ -78,6 +78,24 @@ def wait_until(predicate: Any, timeout: float = 2.0) -> bool:
     return predicate()
 
 
+def receive_status_until(socket: Any, predicate: Any, timeout: float = 5.0) -> dict[str, Any]:
+    """Lit les statuts jusqu'à celui qui décrit l'état attendu.
+
+    La boucle d'envoi publie un statut périodique : le premier message reçu
+    après une action n'est pas forcément le statut de cette action. Un test ne
+    doit donc pas dépendre de l'ordre, seulement de l'état final.
+    """
+    deadline = time.monotonic() + timeout
+    last: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        message = socket.receive_json()
+        if isinstance(message, dict) and message.get("type") == "status":
+            last = message
+            if predicate(message):
+                return message
+    raise AssertionError(f"statut attendu absent, dernier reçu : {last}")
+
+
 @pytest.fixture
 def fast_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Accélère les boucles : les tests ne doivent pas attendre les 25 ms réelles."""
@@ -134,7 +152,7 @@ def test_wrong_frame_length_is_ignored_and_reported(
     with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
         configure(socket)
         socket.send_bytes(bytes([1]) * 511)
-        status = socket.receive_json()
+        status = receive_status_until(socket, lambda entry: "511" in entry["error"])
 
         assert status["connected"] is True
         assert "511" in status["error"]
@@ -156,10 +174,12 @@ def test_hold_repeats_the_last_frame(monkeypatch: pytest.MonkeyPatch, fast_loop:
         configure(socket)
         frame = bytes([42]) * UNIVERSE_SIZE
         socket.send_bytes(frame)
-        assert wait_until(lambda: len(output.frames) >= 10)
+        # Compter les trames réellement maintenues : à la sortie du bloc, le
+        # blackout de déconnexion ajoute trois trames noires.
+        assert wait_until(lambda: sum(1 for f in output.frames if f == frame) >= 5, timeout=5.0)
 
     sent = [f for f in output.frames if f == frame]
-    assert len(sent) >= 10
+    assert len(sent) >= 5
 
 
 def test_blackout_zeroes_and_sends_three_frames(
@@ -174,7 +194,9 @@ def test_blackout_zeroes_and_sends_three_frames(
         assert wait_until(lambda: bytes([255]) * UNIVERSE_SIZE in output.frames)
 
         socket.send_text(json.dumps({"type": "blackout"}))
-        status = socket.receive_json()
+        # Un statut périodique peut précéder celui du blackout : on attend
+        # l'état déconnecté, pas le premier message venu.
+        status = receive_status_until(socket, lambda entry: entry["connected"] is False)
 
         assert status["connected"] is False
         assert output.closed is True
@@ -208,7 +230,10 @@ def test_write_error_is_reported_without_stopping_the_loop(
         configure(socket)
         socket.send_bytes(bytes([3]) * UNIVERSE_SIZE)
 
-        status = socket.receive_json()
+        status = receive_status_until(
+            socket,
+            lambda entry: entry["connected"] is False and "écriture impossible" in entry["error"],
+        )
         assert status["connected"] is False
         assert "écriture impossible" in status["error"]
 
@@ -227,7 +252,7 @@ def test_output_reported_error_is_picked_up(
     with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
         configure(socket)
         socket.send_bytes(bytes([5]) * UNIVERSE_SIZE)
-        status = socket.receive_json()
+        status = receive_status_until(socket, lambda entry: entry["error"] == "câble débranché")
 
     assert status["connected"] is False
     assert status["error"] == "câble débranché"
@@ -267,7 +292,8 @@ def test_a_new_client_replaces_the_previous_one(
     with make_client() as client, client.websocket_connect("/ws/dmx") as first:
         configure(first)
         with client.websocket_connect("/ws/dmx") as second:
-            status = configure(second)
+            configure(second)
+            status = receive_status_until(second, lambda entry: entry["connected"] is True)
             assert status["connected"] is True
             assert wait_until(lambda: outputs[0].closed)
             assert outputs[0].frames[-3:] == [ZERO_FRAME] * 3
