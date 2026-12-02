@@ -12,7 +12,12 @@
 
 import { aimAngles, aimTarget } from "../core/dmx/aim";
 import { hslToRgbw } from "../core/dmx/color";
-import { projectPoint, type SceneView, type Vec3 } from "../core/dmx/scene";
+import {
+  projectPoint,
+  type SceneView,
+  type ScreenPoint,
+  type Vec3,
+} from "../core/dmx/scene";
 import type { AimZone, ChannelSlot, Fixture, Patch, Room, ZoneCircle } from "../core/dmx/types";
 import { zoneCenterPoint } from "../core/dmx/zone";
 
@@ -58,6 +63,18 @@ const BEAM_SPREAD = 0.05;
 const BEAM_ALPHA = 0.6;
 /** Côté du carré qui représente le corps d'un appareil, en pixels CSS. */
 const BODY_SIZE = 6;
+
+/** Marge entre l'écran et le mur du fond : les deux arêtes ne se confondent pas. */
+const SCREEN_WALL_MARGIN_M = 0.02;
+/** Largeur de l'écran par rapport à la salle, avant de le faire tenir en hauteur. */
+const SCREEN_WIDTH_RATIO = 0.6;
+/** Part maximale de la hauteur de salle occupée par l'écran. */
+const SCREEN_MAX_HEIGHT_RATIO = 0.7;
+/** Format de projection : un écran 16/9, comme une toile de cinéma. */
+const SCREEN_ASPECT_RATIO = 16 / 9;
+/** Surface neutre quand aucun show n'est chargé : l'écran reste lisible. */
+const SCREEN_SURFACE = "#101218";
+const SCREEN_STROKE = "rgba(214, 232, 255, 0.28)";
 
 /** Distance au centre d'une zone, en pixels, qui rend son marqueur attrapable. */
 export const ZONE_HANDLE_RADIUS_PX = 16;
@@ -245,10 +262,111 @@ function movedCircle(circle: ZoneCircle, dx: number, dz: number, room: Room): Zo
 }
 
 /**
+ * Écran de projection dans la salle (issue #161).
+ *
+ * Il n'appartient pas au patch : sa place se déduit de la salle pour rester
+ * juste quand les dimensions changent. Le centre et l'orientation suffisent à
+ * le placer, sa largeur et sa hauteur sont exprimées en mètres.
+ */
+export interface ProjectionScreen {
+  center: Vec3;
+  width: number;
+  height: number;
+  /** Rotation autour de la verticale. 0 : l'écran regarde le public (+z). */
+  yawDeg: number;
+}
+
+/** Quatre coins de l'écran dans la salle, dans l'ordre du tour. */
+export interface ScreenCorners {
+  topLeft: Vec3;
+  topRight: Vec3;
+  bottomRight: Vec3;
+  bottomLeft: Vec3;
+}
+
+/** Les quatre coins de l'écran projetés sur la toile, ou `null` si l'un est derrière. */
+export type ScreenQuad = Record<keyof ScreenCorners, ScreenPoint>;
+
+/**
+ * Écran par défaut : centré sur le mur du fond, à mi-hauteur.
+ *
+ * Sa largeur suit celle de la salle sans dépasser ce que la hauteur permet à
+ * un 16/9 : une salle basse reçoit un écran plus petit plutôt qu'une toile qui
+ * traverse le plafond.
+ */
+export function projectionScreen(room: Room): ProjectionScreen {
+  const maxHeight = room.height * SCREEN_MAX_HEIGHT_RATIO;
+  const width = Math.min(room.width * SCREEN_WIDTH_RATIO, maxHeight * SCREEN_ASPECT_RATIO);
+  const height = width / SCREEN_ASPECT_RATIO;
+
+  return {
+    center: { x: 0, y: room.height / 2, z: -room.depth / 2 + SCREEN_WALL_MARGIN_M },
+    width,
+    height,
+    yawDeg: 0,
+  };
+}
+
+/** Coins de l'écran dans la salle, en appliquant son orientation. */
+export function screenCorners(screen: ProjectionScreen): ScreenCorners {
+  const yaw = degreesToRadians(screen.yawDeg);
+  // `right` parcourt la largeur, `up` la hauteur. À 0°, l'écran regarde +z et
+  // sa gauche est bien -x pour la caméra placée devant lui.
+  const right = { x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) };
+  const halfWidth = screen.width / 2;
+  const halfHeight = screen.height / 2;
+
+  const corner = (side: number, vertical: number): Vec3 => ({
+    x: screen.center.x + right.x * side * halfWidth,
+    y: screen.center.y + vertical * halfHeight,
+    z: screen.center.z + right.z * side * halfWidth,
+  });
+
+  return {
+    topLeft: corner(-1, 1),
+    topRight: corner(1, 1),
+    bottomRight: corner(1, -1),
+    bottomLeft: corner(-1, -1),
+  };
+}
+
+/**
+ * Projette les coins de l'écran sur la toile.
+ *
+ * Un seul coin derrière la caméra invalide tout le quadrilatère : mieux vaut ne
+ * rien peindre qu'une image dont la perspective part à l'infini.
+ */
+export function projectScreenQuad(
+  screen: ProjectionScreen,
+  room: Room,
+  view: SceneView,
+  width: number,
+  height: number,
+): ScreenQuad | null {
+  const corners = screenCorners(screen);
+  const topLeft = projectPoint(corners.topLeft, room, view, width, height);
+  const topRight = projectPoint(corners.topRight, room, view, width, height);
+  const bottomRight = projectPoint(corners.bottomRight, room, view, width, height);
+  const bottomLeft = projectPoint(corners.bottomLeft, room, view, width, height);
+  if (topLeft === null || topRight === null || bottomRight === null || bottomLeft === null) {
+    return null;
+  }
+
+  return {
+    topLeft: { x: topLeft.x, y: topLeft.y },
+    topRight: { x: topRight.x, y: topRight.y },
+    bottomRight: { x: bottomRight.x, y: bottomRight.y },
+    bottomLeft: { x: bottomLeft.x, y: bottomLeft.y },
+  };
+}
+
+/**
  * Dessine la salle, les appareils et leurs faisceaux.
  *
  * `selectedId` met un appareil en avant et trace sa ligne de visée : c'est le
  * repère qui permet de suivre ce que l'on déplace à la souris.
+ * `screenSource` est la toile du show à plaquer sur l'écran ; sans elle, la
+ * surface reste neutre et le simulateur continue de fonctionner.
  */
 export function drawSimulator(
   ctx: CanvasRenderingContext2D,
@@ -258,12 +376,14 @@ export function drawSimulator(
   width: number,
   height: number,
   selectedId: string | null = null,
+  screenSource: CanvasImageSource | null = null,
 ): void {
   ctx.save();
   ctx.fillStyle = "#070709";
   ctx.fillRect(0, 0, width, height);
 
   drawRoomEdges(ctx, patch, view, width, height);
+  drawProjectionScreen(ctx, patch, view, width, height, screenSource);
 
   // Les zones passent avant les appareils et les faisceaux : elles indiquent le
   // sol, pas une lumière, et ne doivent jamais masquer un faisceau.
@@ -391,6 +511,146 @@ function drawRoomEdges(
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
   }
+}
+
+/**
+ * Peint l'écran : surface neutre, puis image du show quand elle existe.
+ *
+ * Le contour passe après l'image pour que les bords de la toile restent nets
+ * même quand le show est très sombre.
+ */
+function drawProjectionScreen(
+  ctx: CanvasRenderingContext2D,
+  patch: Patch,
+  view: SimulatorView,
+  width: number,
+  height: number,
+  source: CanvasImageSource | null,
+): void {
+  const quad = projectScreenQuad(
+    projectionScreen(patch.room),
+    patch.room,
+    view,
+    width,
+    height,
+  );
+  if (quad === null) return;
+
+  traceQuadPath(ctx, quad);
+  ctx.fillStyle = SCREEN_SURFACE;
+  ctx.fill();
+
+  if (source !== null) drawQuadImage(ctx, source, quad);
+
+  traceQuadPath(ctx, quad);
+  ctx.strokeStyle = SCREEN_STROKE;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+function traceQuadPath(ctx: CanvasRenderingContext2D, quad: ScreenQuad): void {
+  ctx.beginPath();
+  ctx.moveTo(quad.topLeft.x, quad.topLeft.y);
+  ctx.lineTo(quad.topRight.x, quad.topRight.y);
+  ctx.lineTo(quad.bottomRight.x, quad.bottomRight.y);
+  ctx.lineTo(quad.bottomLeft.x, quad.bottomLeft.y);
+  ctx.closePath();
+}
+
+/**
+ * Plaque l'image du show sur le quadrilatère projeté.
+ *
+ * Canvas 2D ne sait pas déformer une image en perspective : on découpe donc
+ * l'écran en deux triangles et, pour chacun, on pose la transformation affine
+ * qui envoie le triangle source sur le triangle projeté. Aucune capture
+ * système, aucun WebGL : la toile du show est lue directement dans l'iframe.
+ */
+function drawQuadImage(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  quad: ScreenQuad,
+): void {
+  const size = imageSize(source);
+  if (size.width <= 0 || size.height <= 0) return;
+
+  drawTriangle(
+    ctx,
+    source,
+    quad.topLeft,
+    quad.topRight,
+    quad.bottomLeft,
+    { x: 0, y: 0 },
+    { x: size.width, y: 0 },
+    { x: 0, y: size.height },
+  );
+  drawTriangle(
+    ctx,
+    source,
+    quad.topRight,
+    quad.bottomRight,
+    quad.bottomLeft,
+    { x: size.width, y: 0 },
+    { x: size.width, y: size.height },
+    { x: 0, y: size.height },
+  );
+}
+
+function drawTriangle(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  dest0: ScreenPoint,
+  dest1: ScreenPoint,
+  dest2: ScreenPoint,
+  src0: ScreenPoint,
+  src1: ScreenPoint,
+  src2: ScreenPoint,
+): void {
+  const denominator =
+    src0.x * (src1.y - src2.y) + src1.x * (src2.y - src0.y) + src2.x * (src0.y - src1.y);
+  if (Math.abs(denominator) < 1e-9) return;
+
+  const a = (dest0.x * (src1.y - src2.y) + dest1.x * (src2.y - src0.y) + dest2.x * (src0.y - src1.y)) / denominator;
+  const c = (dest0.x * (src2.x - src1.x) + dest1.x * (src0.x - src2.x) + dest2.x * (src1.x - src0.x)) / denominator;
+  const e =
+    (dest0.x * (src1.x * src2.y - src2.x * src1.y) +
+      dest1.x * (src2.x * src0.y - src0.x * src2.y) +
+      dest2.x * (src0.x * src1.y - src1.x * src0.y)) /
+    denominator;
+  const b = (dest0.y * (src1.y - src2.y) + dest1.y * (src2.y - src0.y) + dest2.y * (src0.y - src1.y)) / denominator;
+  const d = (dest0.y * (src2.x - src1.x) + dest1.y * (src0.x - src2.x) + dest2.y * (src1.x - src0.x)) / denominator;
+  const f =
+    (dest0.y * (src1.x * src2.y - src2.x * src1.y) +
+      dest1.y * (src2.x * src0.y - src0.x * src2.y) +
+      dest2.y * (src0.x * src1.y - src1.x * src0.y)) /
+    denominator;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(dest0.x, dest0.y);
+  ctx.lineTo(dest1.x, dest1.y);
+  ctx.lineTo(dest2.x, dest2.y);
+  ctx.closePath();
+  ctx.clip();
+  // La transformation se compose avec celle de la toile : le dessin reste en
+  // coordonnées CSS, même sur un écran Retina.
+  ctx.transform(a, b, c, d, e, f);
+  ctx.drawImage(source, 0, 0);
+  ctx.restore();
+}
+
+function imageSize(source: CanvasImageSource): { width: number; height: number } {
+  const candidate = source as {
+    width?: number;
+    height?: number;
+    videoWidth?: number;
+    videoHeight?: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
+  };
+  return {
+    width: candidate.videoWidth ?? candidate.naturalWidth ?? candidate.width ?? 0,
+    height: candidate.videoHeight ?? candidate.naturalHeight ?? candidate.height ?? 0,
+  };
 }
 
 function drawZoneCircle(

@@ -1393,7 +1393,24 @@ function paintSimulator(): void {
     SIMULATOR_WIDTH,
     SIMULATOR_HEIGHT,
     selectedId,
+    showCanvas(),
   );
+}
+
+/**
+ * Toile du show lue dans l'iframe same-origin, ou `null`.
+ *
+ * Sans page chargée, sans toile ou sur une origine devenue étrangère, l'écran
+ * du simulateur retombe sur sa surface neutre : la page de setup ne casse
+ * jamais pour un aperçu absent.
+ */
+function showCanvas(): HTMLCanvasElement | null {
+  try {
+    const stage = showFrame.contentDocument?.getElementById("stage");
+    return stage instanceof HTMLCanvasElement ? stage : null;
+  } catch {
+    return null;
+  }
 }
 
 simulator.addEventListener("pointerdown", (event) => {
