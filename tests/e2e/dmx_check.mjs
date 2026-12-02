@@ -226,6 +226,41 @@ try {
     failures.push("le panneau show ne se réaffiche pas");
   }
 
+  // ---- plein écran : la salle occupe le moniteur et la toile suit sa taille
+  await page.locator("#simulator-fullscreen").scrollIntoViewIfNeeded();
+  await page.click("#simulator-fullscreen");
+  await page.waitForTimeout(400);
+  const pleinEcran = await page.evaluate(() => {
+    const canvas = document.getElementById("simulator");
+    const rect = canvas?.getBoundingClientRect();
+    return {
+      id: document.fullscreenElement?.id ?? null,
+      label: document.getElementById("simulator-fullscreen")?.textContent ?? null,
+      canvas: rect === undefined ? null : { width: Math.round(rect.width), height: Math.round(rect.height) },
+      backing: canvas === null ? null : { width: canvas.width, height: canvas.height },
+    };
+  });
+  if (pleinEcran.id !== "simulator-section") {
+    failures.push(`le simulateur ne passe pas en plein écran (${pleinEcran.id})`);
+  }
+  if (pleinEcran.label !== "Quitter") {
+    failures.push(`le bouton plein écran ne bascule pas (${pleinEcran.label})`);
+  }
+  if (pleinEcran.canvas === null || pleinEcran.canvas.width <= 800) {
+    failures.push("la toile ne s'agrandit pas en plein écran");
+  }
+  if (
+    pleinEcran.backing === null ||
+    pleinEcran.backing.width < pleinEcran.canvas.width
+  ) {
+    failures.push("la résolution de la toile ne suit pas sa taille affichée");
+  }
+  await page.evaluate(() => void document.exitFullscreen());
+  await page.waitForTimeout(300);
+  if ((await page.evaluate(() => document.fullscreenElement?.id ?? null)) !== null) {
+    failures.push("le plein écran ne se referme pas");
+  }
+
   for (const erreur of erreurs) failures.push(erreur);
   await browser.close();
 } catch (error) {
