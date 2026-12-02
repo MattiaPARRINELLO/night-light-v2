@@ -1,0 +1,232 @@
+/**
+ * Tests des accents DMX : impacts, strobes, flashs et mode réduit (issue #147).
+ *
+ * Le directeur reste pur : chaque cas construit une frame et un patch minimaux,
+ * puis lit l'univers attendu. Les constantes viennent de `TUNING`, jamais de
+ * valeurs recopiées, pour que régler la salle ne casse pas les tests.
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import { direct, type DirectorInput } from "../../src/core/dmx/director";
+import { createEmptyPatch } from "../../src/core/dmx/patch";
+import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import { TUNING } from "../../src/core/dmx/tuning";
+import type { FrameState } from "../../src/core/families/types";
+import type { Palette } from "../../src/core/show";
+import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
+
+function palette(): Palette {
+  return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6 };
+}
+
+function frame(overrides: Partial<FrameState> = {}): FrameState {
+  return {
+    t: 10,
+    width: 100,
+    height: 100,
+    dpr: 1,
+    scene: {
+      index: 0,
+      start: 0,
+      end: 20,
+      family: "beams",
+      variant: "tunnel",
+      backdrop: "waves",
+      palette: palette(),
+      intensity: 0.8,
+      fadeIn: 1,
+      fadeOut: 1,
+      mood: "pulse",
+      role: "couplet",
+      reason: "ouverture",
+    },
+    palette: palette(),
+    energy: 0.8,
+    bass: 0.8,
+    mid: 0.5,
+    high: 0.5,
+    beat: 0.9,
+    beatPhase: 0,
+    beatIndex: 3,
+    build: 0,
+    buildStrength: 0,
+    drop: 0,
+    beatAge: Infinity,
+    dropAge: Infinity,
+    surge: 0,
+    intensity: 1,
+    alpha: 1,
+    reduced: false,
+    quality: 1,
+    seed: 1,
+    frame: 0,
+    ...overrides,
+  };
+}
+
+function settings(overrides: Partial<RenderSettings> = {}): RenderSettings {
+  return { ...DEFAULT_SETTINGS, ...overrides };
+}
+
+function fixture(id: string, category: FixtureCategory, channels: ChannelSlot[]): Fixture {
+  return {
+    id,
+    name: id,
+    category,
+    channels,
+    placement: {
+      position: { x: 0, y: 0, z: 0 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+      invert: { pan: false, tilt: false },
+    },
+  };
+}
+
+function patchWith(...fixtures: Fixture[]): Patch {
+  return { ...createEmptyPatch(), fixtures };
+}
+
+function run(overrides: Partial<DirectorInput> = {}): Uint8Array {
+  return direct({
+    frame: frame(),
+    settings: settings({ flashes: 1.5 }),
+    patch: createEmptyPatch(),
+    ...overrides,
+  });
+}
+
+/** Lyre à deux canaux : dimmer en adresse 1, strobe en adresse 2. */
+function lyreWithStrobe(): Fixture {
+  return fixture("lyre", "lyre", [
+    { address: 1, fn: "dimmer" },
+    { address: 2, fn: "strobe" },
+  ]);
+}
+
+/** Dimmer de #146, sans flash, recalculé depuis la spécification. */
+function dimmerSansFlash01(f: FrameState): number {
+  const base = Math.min(1, Math.max(0, f.intensity / TUNING.intensityScale));
+  const energy = Math.min(1, Math.max(0, f.energy));
+  const chorus = Math.min(1, Math.max(0, f.chorus ?? 0));
+  return Math.min(1, base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus);
+}
+
+describe("direct : strobes et impacts", () => {
+  test("un impact produit un strobe plus fort qu'un temps fort isolé", () => {
+    const patch = patchWith(lyreWithStrobe());
+    const impact = run({ patch, frame: frame({ dropAge: 0, beatAge: Infinity }) });
+    const tempsFort = run({ patch, frame: frame({ dropAge: Infinity, beatAge: 0 }) });
+
+    expect(impact[1]).toBeGreaterThan(0);
+    expect(impact[1]).toBeGreaterThan(tempsFort[1] ?? 0);
+  });
+
+  test("sans impact ni temps fort, le strobe vaut zéro", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ dropAge: Infinity, beatAge: Infinity }),
+    });
+
+    expect(univers[1]).toBe(0);
+  });
+
+  test("un budget de flashs nul éteint le strobe", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ dropAge: 0 }),
+      settings: settings({ flashes: 0 }),
+    });
+
+    expect(univers[1]).toBe(0);
+  });
+
+  test("le strobe reste borné à 255 même au maximum", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ dropAge: 0, beatAge: 0 }),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers[1]).toBeLessThanOrEqual(255);
+  });
+
+  test("un appareil sans capacité strobe garde son canal à zéro", () => {
+    const wash = fixture("wash", "wash-fixe", [
+      { address: 1, fn: "dimmer" },
+      { address: 2, fn: "strobe" },
+    ]);
+    const univers = run({
+      patch: patchWith(wash),
+      frame: frame({ dropAge: 0 }),
+    });
+
+    expect(univers[1]).toBe(0);
+  });
+
+  test("un appareil strobe sans couleur ne reçoit que dimmer et strobe", () => {
+    const strobe = fixture("strobe", "strobe", [
+      { address: 1, fn: "dimmer" },
+      { address: 2, fn: "strobe" },
+    ]);
+    const univers = run({
+      patch: patchWith(strobe),
+      frame: frame({ dropAge: 0 }),
+    });
+
+    expect(univers[0]).toBeGreaterThanOrEqual(0);
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers.slice(2).every((value) => value === 0)).toBe(true);
+  });
+});
+
+describe("direct : flash et mode réduit", () => {
+  test("un impact remonte le dimmer sans toucher à la couleur", () => {
+    const wash = fixture("wash", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "dimmer" },
+    ]);
+    const sansFlash = run({ patch: patchWith(wash), settings: settings({ flashes: 0 }) });
+    const avecFlash = run({ patch: patchWith(wash), frame: frame({ dropAge: 0 }) });
+
+    expect(avecFlash[3]).toBeGreaterThan(sansFlash[3] ?? 0);
+    expect(Array.from(avecFlash.slice(0, 3))).toEqual(Array.from(sansFlash.slice(0, 3)));
+  });
+
+  test("le dimmer ne dépasse jamais 255 malgré le flash", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ intensity: 1.5, energy: 1, chorus: 1, dropAge: 0, beatAge: 0 }),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[0]).toBe(255);
+  });
+
+  test("le mode réduit éteint le strobe et n'ajoute aucun flash", () => {
+    const f = frame({ dropAge: 0, beatAge: 0 });
+    const patch = patchWith(lyreWithStrobe());
+    const univers = run({
+      frame: f,
+      patch,
+      settings: settings({ flashes: 1.5, reduced: true }),
+    });
+
+    expect(univers[1]).toBe(0);
+    expect(univers[0]).toBe(Math.round(255 * dimmerSansFlash01(f)));
+  });
+
+  test("le blackout reste à zéro même avec un impact", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ dropAge: 0, beatAge: 0 }),
+      settings: settings({ blackout: true }),
+    });
+
+    expect(univers.length).toBe(512);
+    expect(univers.every((value) => value === 0)).toBe(true);
+  });
+});
