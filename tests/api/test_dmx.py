@@ -66,8 +66,12 @@ def make_client() -> TestClient:
     return TestClient(app)
 
 
-def configure(socket: Any, device: str = "/dev/ttyUSB0") -> dict[str, Any]:
-    socket.send_text(json.dumps({"type": "configure", "protocol": "open-dmx", "device": device}))
+def configure(socket: Any, device: str = "/dev/ttyUSB0", source: str = "show") -> dict[str, Any]:
+    socket.send_text(
+        json.dumps(
+            {"type": "configure", "protocol": "open-dmx", "device": device, "source": source}
+        )
+    )
     return socket.receive_json()
 
 
@@ -110,6 +114,9 @@ def fresh_preview_hub(monkeypatch: pytest.MonkeyPatch) -> PreviewHub:
     """Chaque test part d'un hub vide : aucun univers ne fuit d'un test à l'autre."""
     hub = PreviewHub()
     monkeypatch.setattr(ws, "PREVIEW_HUB", hub)
+    # Le pilote actif est un état de module : un test précédent ne doit pas
+    # laisser un show fantôme qui refuserait la page de test suivante.
+    ws._active = None
     return hub
 
 
@@ -309,6 +316,67 @@ def test_a_new_client_replaces_the_previous_one(
             assert outputs[0].frames[-3:] == [ZERO_FRAME] * 3
 
 
+def test_a_test_session_cannot_displace_the_show(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """La page de setup ne déloge jamais le show : elle est refusée, sans boucle."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    frame = bytes([17]) * UNIVERSE_SIZE
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as show:
+        configure(show, source="show")
+        with client.websocket_connect("/ws/dmx") as test:
+            status = configure(test, source="test")
+            assert status["connected"] is False
+            assert "show pilote déjà le câble" in status["error"]
+
+            # Le show garde la main et continue d'alimenter la prévisualisation.
+            show.send_bytes(frame)
+            assert wait_until(lambda: fresh_preview_hub.snapshot() == frame)
+
+
+def test_the_show_displaces_a_test_session(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """Un show qui démarre reprend le câble à une page de test déjà connectée."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    frame = bytes([23]) * UNIVERSE_SIZE
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as test:
+        configure(test, source="test")
+        with client.websocket_connect("/ws/dmx") as show:
+            configure(show, source="show")
+            show.send_bytes(frame)
+            assert wait_until(lambda: fresh_preview_hub.snapshot() == frame)
+
+
+def test_test_frames_never_reach_the_preview(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """Les valeurs poussées à la main ne sont pas le show : le simulateur les ignore."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as test:
+        configure(test, source="test")
+        test.send_bytes(bytes([31]) * UNIVERSE_SIZE)
+        time.sleep(0.05)
+
+    assert fresh_preview_hub.snapshot() is None
+
+
+def test_a_replaced_session_closes_with_a_terminal_code() -> None:
+    """Le client remplacé reçoit 4001 : il sait qu'il ne doit pas se reconnecter."""
+    socket = RecordingSocket()
+    session = ws.DmxSession(socket)
+
+    asyncio.run(session.stop(close_socket=True, replaced=True))
+
+    assert socket.close_args == (ws.REPLACED_CLOSE_CODE, "remplacé par un autre pilote")
+
+
 def test_import_server_main_without_pyserial() -> None:
     code = "\n".join(
         [
@@ -349,9 +417,13 @@ class RecordingSocket:
 
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.close_args: tuple[int, str] | None = None
 
     async def send_text(self, text: str) -> None:
         self.sent.append(text)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        self.close_args = (code, reason)
 
 
 class FakeClock:

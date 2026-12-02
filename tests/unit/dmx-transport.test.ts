@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { DmxTransport } from "../../src/core/dmx/transport";
+import { DmxTransport, REPLACED_CLOSE_CODE } from "../../src/core/dmx/transport";
 import type { TransportConfig } from "../../src/core/dmx/types";
 
 const CONFIG: TransportConfig = { protocol: "open-dmx", device: "/dev/ttyUSB0" };
@@ -22,7 +22,7 @@ class FakeSocket {
   failSend = false;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(readonly url: string) {
@@ -47,9 +47,9 @@ class FakeSocket {
     this.onmessage?.({ data });
   }
 
-  drop(): void {
+  drop(code = 1000): void {
     this.readyState = 3;
-    this.onclose?.();
+    this.onclose?.({ code });
   }
 }
 
@@ -168,10 +168,47 @@ describe("DmxTransport", () => {
     reconnected.open();
 
     expect(reconnected.sent[0]).toBe(
-      JSON.stringify({ type: "configure", protocol: "open-dmx", device: "/dev/ttyUSB0" }),
+      JSON.stringify({
+        type: "configure",
+        protocol: "open-dmx",
+        device: "/dev/ttyUSB0",
+        source: "show",
+      }),
     );
     // La dernière trame est rejouée : la salle retrouve son état sans attendre.
     expect(reconnected.sent[1]).toEqual(frame(3));
+    transport.close();
+  });
+
+  test("un client remplacé ne se reconnecte pas", () => {
+    const { transport, socket } = connectOpen();
+
+    socket.drop(REPLACED_CLOSE_CODE);
+
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(transport.status.connected).toBe(false);
+    expect(transport.status.error).toBe("remplacé par un autre pilote");
+    transport.close();
+  });
+
+  test("la page de test se déclare comme telle dans configure", () => {
+    const transport = new DmxTransport({
+      now: () => clock,
+      url: "ws://test/ws/dmx",
+      source: "test",
+    });
+    transport.connect(CONFIG);
+    const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+    socket.open();
+
+    expect(socket.sent[0]).toBe(
+      JSON.stringify({
+        type: "configure",
+        protocol: "open-dmx",
+        device: "/dev/ttyUSB0",
+        source: "test",
+      }),
+    );
     transport.close();
   });
 
@@ -412,6 +449,7 @@ describe("DmxTransport : propriétés sur 200 cas générés", () => {
           type: "configure",
           protocol: CONFIG.protocol,
           device: CONFIG.device,
+          source: "show",
         });
         expect(reconnected.sent[0]).toBe(configure);
         expect(reconnected.sent[1]).toEqual(frame(before));
