@@ -20,6 +20,7 @@
  */
 
 import { AudioEngine } from "./audio";
+import { isEmbedded } from "./embed";
 import { fetchHealth, type Limits, type NowPlayingResponse } from "../core/api";
 import { dbgLog, type DebugCategory } from "../core/debug";
 import type { HazeTarget } from "../core/families";
@@ -117,6 +118,12 @@ interface SyncDebug {
   /** Décalage mesuré du show sur le son, en millisecondes. Positif = en retard. */
   audioOffsetMs: number | null;
   resyncAt: number;
+}
+
+/** Options de démarrage de la page show. */
+export interface AppOptions {
+  /** Page intégrée dans une autre : le son est coupé pour ne pas se superposer. */
+  embed?: boolean;
 }
 
 export class App {
@@ -334,7 +341,7 @@ export class App {
   private lastCssWidth = 0;
   private lastCssHeight = 0;
 
-  constructor() {
+  constructor(options: AppOptions = {}) {
     const canvas = el<HTMLCanvasElement>("stage");
     const ctx = canvas.getContext("2d", { alpha: false });
     if (ctx === null) throw new Error("Canvas 2D indisponible dans ce navigateur.");
@@ -353,6 +360,9 @@ export class App {
     this.bindNowPlayingStream();
     this.bindAnalysis();
     this.bindShow();
+    // Après `bindShow`, qui règle le volume par défaut : le mode intégré doit
+    // rester muet même si l'interface rappelle `setVolume` plus tard.
+    if (options.embed === true) this.audio.mute();
     this.bindKeyboard();
     this.bindDebugToggle();
     this.debugTimer = window.setInterval(() => this.updateDebugOverlay(), 500);
@@ -561,6 +571,9 @@ export class App {
  * future page de setup DMX.
  */
 function shouldMountDmx(): boolean {
+  // Une page show intégrée sert d'aperçu : elle ne doit pas ouvrir un second
+  // transport DMX et disputer l'univers à la page de setup qui la contient.
+  if (isEmbedded(window.location.search)) return false;
   const page = document.body.dataset.page;
   if (page !== undefined) return page === "show";
   return document.getElementById("stage") !== null;
