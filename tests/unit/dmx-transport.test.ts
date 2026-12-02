@@ -212,6 +212,27 @@ describe("DmxTransport", () => {
     transport.close();
   });
 
+  test("une copie intégrée se déclare en aperçu dans configure", () => {
+    const transport = new DmxTransport({
+      now: () => clock,
+      url: "ws://test/ws/dmx",
+      source: "preview",
+    });
+    transport.connect(CONFIG);
+    const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+    socket.open();
+
+    expect(socket.sent[0]).toBe(
+      JSON.stringify({
+        type: "configure",
+        protocol: "open-dmx",
+        device: "/dev/ttyUSB0",
+        source: "preview",
+      }),
+    );
+    transport.close();
+  });
+
   test("close envoie un blackout puis ferme", () => {
     const { transport, socket } = connectOpen();
 

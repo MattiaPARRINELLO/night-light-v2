@@ -52,8 +52,13 @@ interface ServerStatus {
 export class DmxTransport {
   private readonly now: () => number;
   private readonly url: string | undefined;
-  /** Rôle du client : le show est prioritaire sur la page de test. */
-  private readonly source: "show" | "test";
+  /**
+   * Rôle du client.
+   *
+   * `preview` publie les trames pour les simulateurs sans ouvrir le câble :
+   * c'est le mode d'une copie du show intégrée dans la page de setup.
+   */
+  private readonly source: "show" | "test" | "preview";
   private socket: WebSocket | null = null;
   private config: TransportConfig | null = null;
   private lastFrame: Uint8Array<ArrayBuffer> | null = null;
@@ -70,7 +75,9 @@ export class DmxTransport {
     error: "",
   };
 
-  constructor(options: { now?: () => number; url?: string; source?: "show" | "test" } = {}) {
+  constructor(
+    options: { now?: () => number; url?: string; source?: "show" | "test" | "preview" } = {},
+  ) {
     this.now = options.now ?? (() => performance.now());
     this.url = options.url;
     this.source = options.source ?? "show";
