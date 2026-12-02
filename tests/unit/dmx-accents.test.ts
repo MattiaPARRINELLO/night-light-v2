@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
-import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import type { ChannelSlot, Fixture, FixtureCategory, FixtureRole, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
 import type { Palette } from "../../src/core/show";
@@ -69,8 +69,13 @@ function settings(overrides: Partial<RenderSettings> = {}): RenderSettings {
   return { ...DEFAULT_SETTINGS, ...overrides };
 }
 
-function fixture(id: string, category: FixtureCategory, channels: ChannelSlot[]): Fixture {
-  return {
+function fixture(
+  id: string,
+  category: FixtureCategory,
+  channels: ChannelSlot[],
+  role?: FixtureRole,
+): Fixture {
+  const result: Fixture = {
     id,
     name: id,
     category,
@@ -81,6 +86,8 @@ function fixture(id: string, category: FixtureCategory, channels: ChannelSlot[])
       invert: { pan: false, tilt: false },
     },
   };
+  if (role !== undefined) result.role = role;
+  return result;
 }
 
 function patchWith(...fixtures: Fixture[]): Patch {
@@ -228,5 +235,88 @@ describe("direct : flash et mode réduit", () => {
 
     expect(univers.length).toBe(512);
     expect(univers.every((value) => value === 0)).toBe(true);
+  });
+});
+
+describe("direct : appareils d'accent", () => {
+  /** Wash d'accent : RGBW + dimmer + strobe, sur les adresses 1 à 6. */
+  function accentWash(role: FixtureRole = "accent"): Fixture {
+    return fixture(
+      "accent",
+      "wash-mobile",
+      [
+        { address: 1, fn: "rouge" },
+        { address: 2, fn: "vert" },
+        { address: 3, fn: "bleu" },
+        { address: 4, fn: "blanc" },
+        { address: 5, fn: "dimmer" },
+        { address: 6, fn: "strobe" },
+      ],
+      role,
+    );
+  }
+
+  test("reste éteint sans impact ni temps fort", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ drop: 0, beat: 0, dropAge: Infinity, beatAge: Infinity }),
+    });
+
+    expect(univers[4]).toBe(0);
+    expect(univers.slice(0, 4).every((value) => value === 0)).toBe(true);
+  });
+
+  test("s'allume en blanc pur sur un impact, quelle que soit la palette", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ drop: 1, dropAge: 0, palette: palette() }),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[4]).toBeGreaterThan(200);
+    expect(univers[3]).toBeGreaterThan(0);
+    // Aucune composante colorée : l'accent ne prend pas la teinte du morceau.
+    expect(univers[0]).toBe(0);
+    expect(univers[1]).toBe(0);
+    expect(univers[2]).toBe(0);
+  });
+
+  test("suit le budget de flashs", () => {
+    const patch = patchWith(accentWash());
+    const sans = run({ patch, frame: frame({ drop: 1 }), settings: settings({ flashes: 0 }) });
+    const plein = run({ patch, frame: frame({ drop: 1 }), settings: settings({ flashes: 1.5 }) });
+
+    expect(sans[4]).toBe(0);
+    expect(plein[4]).toBeGreaterThan(sans[4] ?? 0);
+  });
+
+  test("reste un vrai blanc avec le budget de flashs par défaut", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ drop: 1, dropAge: 0 }),
+      settings: settings(),
+    });
+
+    expect(univers[4]).toBeGreaterThan(180);
+  });
+
+  test("le mode réduit l'éteint", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ drop: 1 }),
+      settings: settings({ flashes: 1.5, reduced: true }),
+    });
+
+    expect(univers[4]).toBe(0);
+    expect(univers[5]).toBe(0);
+  });
+
+  test("un appareil d'ambiance ne se comporte pas comme un accent", () => {
+    const ambient = run({
+      patch: patchWith(accentWash("ambiance")),
+      frame: frame({ drop: 0, beat: 0, dropAge: Infinity, beatAge: Infinity }),
+    });
+
+    expect(ambient[4]).toBeGreaterThan(0);
   });
 });

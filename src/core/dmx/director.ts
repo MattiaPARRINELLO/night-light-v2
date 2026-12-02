@@ -13,12 +13,20 @@
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import { aimAngles, degreesToDmx, type Point3 } from "./aim";
+import { ambientLook, ambientPatternFor } from "./ambient";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop } from "./color";
+import { movementPoint } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
-import type { AimZone, ChannelSlot, Fixture, Patch } from "./types";
+import type {
+  AimZone,
+  ChannelSlot,
+  Fixture,
+  Patch,
+  ProjectionScreen,
+} from "./types";
 import { TUNING } from "./tuning";
-import { zoneAimPoint, zoneCenterPoint } from "./zone";
+import { zoneCenterPoint } from "./zone";
 
 export interface DirectorInput {
   frame: FrameState;
@@ -51,35 +59,67 @@ export function direct(input: DirectorInput): Uint8Array {
   const fixtures = [...input.patch.fixtures].sort((a, b) => compareIds(a.id, b.id));
   checkAddresses(fixtures);
 
-  // Les accents sont communs à toute la salle : un impact ou un temps fort
-  // frappe l'univers entier, pas un appareil après l'autre. Les calculer une
-  // fois évite qu'une même frame donne des strobes différents selon le patch.
-  const accents = accentsFor(input.frame, input.settings);
+  // Les appareils mobiles se répartissent dans la figure : leur rang ne dépend
+  // que du patch trié, jamais de l'ordre d'insertion.
+  const mobileRank = new Map<string, number>();
+  let mobileCount = 0;
+  for (const fixture of fixtures) {
+    if (fixture.category === "lyre" || fixture.category === "wash-mobile") {
+      mobileRank.set(fixture.id, mobileCount);
+      mobileCount += 1;
+    }
+  }
+
+  // L'ambiance est commune à la salle : un même effet, décalé par la position
+  // de chaque appareil. Le refrain chanté rapproche les têtes du show.
+  const ambientPattern = ambientPatternFor(input.frame.beatIndex);
+  const screen = input.patch.screen;
 
   fixtures.forEach((fixture, index) => {
-    const base = clamp01(input.frame.intensity / TUNING.intensityScale);
-    const energy = clamp01(input.frame.energy);
-    const chorus = clamp01(input.frame.chorus ?? 0);
+    const ambient = fixture.role !== "accent";
+    // Chaque appareil reçoit ses accents : un appareil d'accent n'a pas le même
+    // budget qu'un appareil d'ambiance, même si la frame est commune.
+    const accents = accentsFor(input.frame, input.settings, ambient);
 
-    // Même à faible énergie l'appareil reste visible, puis l'énergie prend le
-    // relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
-    const dimmer01 = clamp01(
-      base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
-    );
-    const lightness = clamp01(TUNING.baseLightness + TUNING.lightnessGain * base);
-    const teinte = index % 2 === 0 ? input.frame.palette.hue : input.frame.palette.accent;
+    if (ambient) {
+      const base = clamp01(input.frame.intensity / TUNING.intensityScale);
+      const energy = clamp01(input.frame.energy);
+      const chorus = clamp01(input.frame.chorus ?? 0);
+      const look = ambientLook({
+        frame: input.frame,
+        fixtureIndex: index,
+        positionRatio: clamp01(fixture.placement.position.x / input.patch.room.width + 0.5),
+        pattern: ambientPattern,
+      });
 
-    if (canApply(fixture, "couleur")) {
-      writeColor(univers, fixture, teinte, input.frame.palette.saturation, lightness, dimmer01);
+      // Même à faible énergie l'appareil reste visible, puis l'énergie prend le
+      // relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
+      const dimmer01 = clamp01(
+        base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+      ) * look.dimmerScale;
+      const lightness = clamp01(
+        TUNING.baseLightness + TUNING.lightnessGain * base + look.lightnessDelta,
+      );
+
+      if (canApply(fixture, "couleur")) {
+        writeColor(univers, fixture, look.hue, look.saturation, lightness, dimmer01);
+      }
+
+      // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
+      // délaver la palette au lieu de faire clignoter l'appareil.
+      writeChannel(
+        univers,
+        findChannel(fixture, "dimmer"),
+        Math.round(255 * clamp01(dimmer01 + accents.flash)),
+      );
+    } else {
+      // Un appareil d'accent ne tient pas l'ambiance : il attend sa frappe.
+      // Blanc plein sur l'impact, bref éclat sur le temps fort, noir ensuite.
+      if (canApply(fixture, "couleur")) {
+        writeColor(univers, fixture, 0, 0, 1, accents.punch);
+      }
+      writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * accents.punch));
     }
-
-    // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
-    // délaver la palette au lieu de faire clignoter l'appareil.
-    writeChannel(
-      univers,
-      findChannel(fixture, "dimmer"),
-      Math.round(255 * clamp01(dimmer01 + accents.flash)),
-    );
 
     // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un
     // canal que l'appareil ne sait pas interpréter.
@@ -88,7 +128,15 @@ export function direct(input: DirectorInput): Uint8Array {
     }
 
     if (canApply(fixture, "mouvement")) {
-      const target = targetFor(input.patch.zone, fixture, index, input.frame);
+      const rank = mobileRank.get(fixture.id) ?? 0;
+      const target = targetFor(
+        input.patch.zone,
+        screen,
+        fixture,
+        rank,
+        mobileCount,
+        input.frame,
+      );
       writeMovement(univers, fixture, input.frame, target);
     }
   });
@@ -102,23 +150,80 @@ export function direct(input: DirectorInput): Uint8Array {
  * Un appareil mobile balaie la zone utile selon la musique ; un appareil fixe
  * n'a pas de moteur et vise le centre de la zone, ce qui sert au simulateur et
  * garde une règle unique pour tout le patch.
+ *
+ * Quand le refrain chante, les têtes se raccrochent au show : le faisceau monte
+ * de la piste vers l'écran, porté par le poids des paroles. Le mélange évite un
+ * saut au premier mot du refrain.
  */
 function targetFor(
   zone: AimZone,
+  screen: ProjectionScreen,
   fixture: Fixture,
-  index: number,
+  deviceIndex: number,
+  deviceCount: number,
   frame: FrameState,
 ): Point3 {
-  if (fixture.category === "lyre" || fixture.category === "wash-mobile") {
-    return zoneAimPoint(zone, index, frame.beatIndex, frame.beatPhase);
+  // Un appareil d'accent frappe une cible fixe : son éclat doit tomber au même
+  // endroit à chaque impact, pas balayer la salle.
+  if (fixture.role === "accent") return zoneCenterPoint(zone);
+  if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
+    return zoneCenterPoint(zone);
   }
-  return zoneCenterPoint(zone);
+
+  const dance = movementPoint(zone, {
+    deviceIndex,
+    deviceCount,
+    beatIndex: frame.beatIndex,
+    beatPhase: frame.beatPhase,
+    energy: frame.energy,
+    build: frame.build,
+    drop: frame.drop,
+  });
+  const blend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
+  if (blend <= 0) return dance;
+  return lerpPoint(dance, screenAimPoint(screen, deviceIndex, deviceCount), blend);
+}
+
+/**
+ * Point de l'écran visé par une tête.
+ *
+ * Plusieurs têtes se répartissent sur la largeur réelle de l'écran, dans son
+ * orientation. Une seule tête vise le centre.
+ */
+function screenAimPoint(
+  screen: ProjectionScreen,
+  deviceIndex: number,
+  deviceCount: number,
+): Point3 {
+  const count = Math.max(1, deviceCount);
+  const lane = count === 1 ? 0 : (deviceIndex / (count - 1)) * 2 - 1;
+  const yaw = (screen.yawDeg * Math.PI) / 180;
+  // `right` suit la largeur de l'écran : à 0°, il va vers +x, comme le pan.
+  const offset = (lane * screen.width * TUNING.showSpreadRatio) / 2;
+  return {
+    x: screen.center.x + Math.cos(yaw) * offset,
+    y: screen.center.y,
+    z: screen.center.z - Math.sin(yaw) * offset,
+  };
+}
+
+/** Interpolation linéaire entre deux points 3D, sans modifier les entrées. */
+function lerpPoint(from: Point3, to: Point3, ratio: number): Point3 {
+  const t = clamp01(ratio);
+  return {
+    x: from.x + (to.x - from.x) * t,
+    y: from.y + (to.y - from.y) * t,
+    z: from.z + (to.z - from.z) * t,
+  };
 }
 
 /** Accents lumineux d'une frame : strobe codé en DMX et flash de dimmer. */
 interface Accents {
   strobeDmx: number;
+  /** Flash ajouté au dimmer d'un appareil d'ambiance. */
   flash: number;
+  /** Blanc d'accent d'un appareil dédié, 0..1. */
+  punch: number;
 }
 
 /**
@@ -127,18 +232,38 @@ interface Accents {
  * Le strobe suit une fréquence : plus l'événement est récent, plus elle est
  * haute. Le flash, lui, ne dépend que du budget de flashs de l'utilisateur.
  * Le mode réduit annule les deux, sans toucher au reste de l'univers.
+ *
+ * Un appareil d'accent ne reçoit pas de flash d'ambiance : il est éteint au
+ * repos et s'allume en blanc sur la frappe. Il garde en revanche un strobe
+ * boosté, puisque c'est son métier.
  */
-function accentsFor(frame: FrameState, settings: RenderSettings): Accents {
-  if (settings.reduced) return { strobeDmx: 0, flash: 0 };
+function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolean): Accents {
+  if (settings.reduced) return { strobeDmx: 0, flash: 0, punch: 0 };
 
   // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
   const budget = clamp01(settings.flashes / 1.5);
   const impact = clamp01(1 - frame.dropAge / TUNING.dropStrobeWindowSec);
   const tempsFort = clamp01(1 - frame.beatAge / TUNING.beatStrobeWindowSec);
+  const boost = ambient ? 1 : TUNING.accentStrobeBoost;
   const frequence = Math.max(
     TUNING.dropStrobeHz * impact,
     TUNING.beatStrobeHz * tempsFort,
   );
+
+  if (!ambient) {
+    const punch = clamp01(
+      budget *
+        (clamp01(frame.drop) * TUNING.accentDropGain +
+          clamp01(frame.beat) * TUNING.accentBeatGain),
+    );
+    return {
+      strobeDmx: Math.round(
+        clamp01((frequence * boost) / TUNING.strobeMaxHz) * budget * 255,
+      ),
+      flash: 0,
+      punch,
+    };
+  }
 
   return {
     strobeDmx: Math.round(
@@ -147,6 +272,7 @@ function accentsFor(frame: FrameState, settings: RenderSettings): Accents {
     flash: clamp01(
       budget * (TUNING.dropFlashGain * impact + TUNING.beatFlashGain * tempsFort),
     ),
+    punch: 0,
   };
 }
 

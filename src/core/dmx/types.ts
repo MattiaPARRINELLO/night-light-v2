@@ -10,6 +10,15 @@
 /** Catégorie d'appareil. Décide des effets applicables, voir #144. */
 export type FixtureCategory = "wash-fixe" | "wash-mobile" | "lyre" | "strobe" | "barre";
 
+/**
+ * Rôle d'un appareil dans le spectacle.
+ *
+ * `ambiance` tient la couleur et le mouvement de fond. `accent` est un
+ * projecteur dédié aux frappes : blanc sur les impacts, strobe sur les temps
+ * forts. Il reste éteint le reste du temps pour que ses éclats tranchent.
+ */
+export type FixtureRole = "ambiance" | "accent";
+
 /** Fonction contrôlée par un canal. */
 export type ChannelFunction =
   | "pan"
@@ -85,6 +94,11 @@ export interface Fixture {
   id: string;
   name: string;
   category: FixtureCategory;
+  /**
+   * Rôle dans le spectacle. Absent vaut `ambiance`, pour que les patches
+   * enregistrés avant les rôles restent valides.
+   */
+  role?: FixtureRole;
   channels: ChannelSlot[];
   /** Présent si et seulement si un canal `couleur` existe. */
   colorWheel?: ColorWheelStop[];

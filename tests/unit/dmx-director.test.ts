@@ -10,6 +10,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { hslToRgbw } from "../../src/core/dmx/color";
+import { aimAngles, degreesToDmx } from "../../src/core/dmx/aim";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
@@ -205,7 +206,7 @@ describe("direct : sécurité et override", () => {
 
 describe("direct : couleur et dimmer", () => {
   test("l'indice 0 reçoit la teinte principale, l'indice 1 l'accent", () => {
-    const f = frame({ palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
+    const f = frame({ beatIndex: 24, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
     const univers = run({
       frame: f,
       patch: patchWith(rgbwWash("a", 1), rgbwWash("b", 11)),
@@ -263,7 +264,7 @@ describe("direct : couleur et dimmer", () => {
       { slot: 20, hue: 240 },
     ];
     const univers = run({
-      frame: frame({ palette: palette({ hue: 118, saturation: 1 }) }),
+      frame: frame({ beatIndex: 24, palette: palette({ hue: 118, saturation: 1 }) }),
       patch: patchWith(
         fixture("lyre", "lyre", [
           { address: 1, fn: "couleur" },
@@ -277,7 +278,7 @@ describe("direct : couleur et dimmer", () => {
 
   test("une lyre utilise sa roue plutôt que son segment blanc", () => {
     const univers = run({
-      frame: frame({ palette: palette({ hue: 200, saturation: 1 }) }),
+      frame: frame({ beatIndex: 24, palette: palette({ hue: 200, saturation: 1 }) }),
       patch: patchWith(
         fixture("lyre", "lyre", [
           { address: 1, fn: "couleur" },
@@ -335,7 +336,7 @@ describe("direct : mouvement", () => {
     const lyre = fixture("lyre", "lyre", [
       { address: 1, fn: "pan" },
       { address: 2, fn: "tilt" },
-    ]);
+    ], { placement: aimedPlacement() });
 
     const neutre = run({ patch: patchWith(lyre), frame: frame({ build: 0, drop: 0 }) });
     const montee = run({ patch: patchWith(lyre), frame: frame({ build: 1, drop: 0 }) });
@@ -393,8 +394,143 @@ describe("direct : mouvement", () => {
   });
 });
 
-describe("direct : règles d'écriture", () => {
-  test("deux appels identiques donnent les mêmes octets", () => {
+describe("direct : refrain et écran du show", () => {
+  /** Lyre sur le devant de la salle, orientée pour couvrir le mur du fond. */
+  function frontLyre(): Fixture {
+    return fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], {
+      placement: {
+        position: { x: 0, y: 3, z: 4 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+  }
+
+  test("un refrain chanté fait monter la tête vers le show", () => {
+    const lyre = frontLyre();
+    const patch = patchWith(lyre);
+    const show = patch.screen.center;
+
+    const sansChant = run({ patch, frame: frame({ chorus: 0 }) });
+    const avecChant = run({ patch, frame: frame({ chorus: 1 }) });
+
+    // La position attendue se déduit de la géométrie, pas d'une valeur recopiée.
+    const angles = aimAngles(lyre.placement.position, show);
+    const orientation = lyre.placement.orientation;
+    const pan = degreesToDmx(angles.panDeg, orientation.panZeroDeg, orientation.panRangeDeg, false);
+    const tilt = degreesToDmx(angles.tiltDeg, orientation.tiltZeroDeg, orientation.tiltRangeDeg, false);
+
+    expect(Math.abs((avecChant[0] ?? 0) - pan)).toBeLessThanOrEqual(1);
+    expect(Math.abs((avecChant[1] ?? 0) - tilt)).toBeLessThanOrEqual(1);
+    expect(avecChant[0]).not.toBe(sansChant[0]);
+  });
+
+  test("le mélange suit le poids des paroles au lieu de sauter", () => {
+    const patch = patchWith(frontLyre());
+    const mi = run({ patch, frame: frame({ chorus: 0.5 }) });
+    const plein = run({ patch, frame: frame({ chorus: 1 }) });
+    const rien = run({ patch, frame: frame({ chorus: 0 }) });
+
+    // À mi-refrain, la cible est entre la piste et l'écran : les valeurs ne
+    // sont ni celles du balayage, ni celles du show plein.
+    expect(mi[0]).not.toBe(plein[0]);
+    expect(mi[0]).not.toBe(rien[0]);
+  });
+
+  test("répartit les têtes sur la largeur orientée de l'écran", () => {
+    function lyreAt(id: string, address: number): Fixture {
+      return fixture(id, "lyre", [
+        { address, fn: "pan" },
+        { address: address + 1, fn: "tilt" },
+      ], {
+        placement: {
+          position: { x: 0, y: 3, z: 4 },
+          orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+          invert: { pan: false, tilt: false },
+        },
+      });
+    }
+
+    const first = lyreAt("a", 1);
+    const second = lyreAt("b", 3);
+    const patch = patchWith(first, second);
+    patch.screen = { center: { x: 0, y: 2, z: -2.5 }, width: 2, height: 1.125, yawDeg: 90 };
+
+    const univers = run({ patch, frame: frame({ chorus: 1 }) });
+    // Écran tourné à 90° : sa largeur part dans l'axe z, pas dans x. Les têtes
+    // ont alors le même pan mais un tilt différent, puisque la distance change.
+    const targets = [-1.7, -3.3];
+    [first, second].forEach((lyre, index) => {
+      const angles = aimAngles(lyre.placement.position, { x: 0, y: 2, z: targets[index]! });
+      const orientation = lyre.placement.orientation;
+      const expectedPan = degreesToDmx(angles.panDeg, orientation.panZeroDeg, orientation.panRangeDeg, false);
+      const expectedTilt = degreesToDmx(angles.tiltDeg, orientation.tiltZeroDeg, orientation.tiltRangeDeg, false);
+
+      expect(Math.abs((univers[index * 2] ?? 0) - expectedPan)).toBeLessThanOrEqual(1);
+      expect(Math.abs((univers[index * 2 + 1] ?? 0) - expectedTilt)).toBeLessThanOrEqual(1);
+    });
+    expect(univers[1]).not.toBe(univers[3]);
+  });
+});
+
+describe("direct : effets d'ambiance", () => {
+  function staticWash(id: string, address: number, x: number): Fixture {
+    return fixture(id, "wash-fixe", [
+      { address, fn: "rouge" },
+      { address: address + 1, fn: "vert" },
+      { address: address + 2, fn: "bleu" },
+      { address: address + 4, fn: "dimmer" },
+    ], { placement: { ...placement({ x, y: 3, z: -4 }) } });
+  }
+
+  test("le chenillard n'allume pas deux appareils en même temps", () => {
+    const left = staticWash("gauche", 1, -3);
+    const right = staticWash("droite", 20, 3);
+    // Période de chenillard : le motif arrive au rang 3 des effets.
+    const univers = run({
+      patch: patchWith(left, right),
+      frame: frame({ beatIndex: 10, beatPhase: 0.25, energy: 0.8 }),
+    });
+
+    expect(univers[4]).not.toBe(univers[23]);
+  });
+
+  test("une seule tête fixe roule quand même ses couleurs", () => {
+    const patch = patchWith(staticWash("seule", 1, 0));
+    const early = run({ patch, frame: frame({ t: 10, beatIndex: 2 }) });
+    const later = run({ patch, frame: frame({ t: 20, beatIndex: 2 }) });
+
+    expect([early[0], early[1], early[2]]).not.toEqual([later[0], later[1], later[2]]);
+  });
+
+  test("une seule tête mobile suffit à varier couleur et mouvement", () => {
+    const mobile = fixture("wash", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "rouge" },
+      { address: 4, fn: "vert" },
+      { address: 5, fn: "bleu" },
+      { address: 6, fn: "dimmer" },
+    ]);
+    const patch = patchWith(mobile);
+
+    const first = run({ patch, frame: frame({ t: 4, beatIndex: 2 }) });
+    const second = run({ patch, frame: frame({ t: 12, beatIndex: 3 }) });
+
+    expect([first[0], first[1], first[3], first[4], first[5]]).not.toEqual([
+      second[0],
+      second[1],
+      second[3],
+      second[4],
+      second[5],
+    ]);
+  });
+});
+
+describe("direct : règles d'écriture", () => {  test("deux appels identiques donnent les mêmes octets", () => {
     const input = {
       frame: frame(),
       settings: settings(),

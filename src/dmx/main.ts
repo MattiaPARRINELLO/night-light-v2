@@ -66,6 +66,7 @@ import type {
   Fixture,
   FixtureCategory,
   FixtureMount,
+  FixtureRole,
   Patch,
   TransportConfig,
 } from "../core/dmx/types";
@@ -144,6 +145,7 @@ const fixtureTag = byId("fixture-tag");
 const fixtureDetail = byId<HTMLFieldSetElement>("fixture-detail");
 const fixtureName = byId<HTMLInputElement>("fixture-name");
 const fixtureCategory = byId<HTMLSelectElement>("fixture-category");
+const fixtureRole = byId<HTMLSelectElement>("fixture-role");
 const fixtureAddress = byId<HTMLInputElement>("fixture-address");
 const fixtureMount = byId<HTMLSelectElement>("fixture-mount");
 const fixtureX = byId<HTMLInputElement>("fixture-x");
@@ -302,7 +304,8 @@ function renderFixtureList(): void {
     const meta = document.createElement("span");
     meta.className = "fixture-meta";
     const conflict = hasAddressConflict(patch, fixture.id) ? " · conflit" : "";
-    meta.textContent = `${CATEGORY_LABELS[fixture.category]} · ${addressLabel(fixture)}${conflict}`;
+    const role = fixture.role === "accent" ? "accent · " : "";
+    meta.textContent = `${role}${CATEGORY_LABELS[fixture.category]} · ${addressLabel(fixture)}${conflict}`;
 
     row.append(name, meta);
     fixtureList.append(row);
@@ -349,6 +352,7 @@ function renderFixtureDetail(): void {
     fixtureAimReadout.textContent = "pan 0° · tilt 0°";
     panInvert.checked = false;
     tiltInvert.checked = false;
+    fixtureRole.value = "ambiance";
     return;
   }
 
@@ -356,6 +360,7 @@ function renderFixtureDetail(): void {
   fixtureTag.textContent = `${fixture.category} · ${fixture.id}`;
   fixtureName.value = fixture.name;
   fixtureCategory.value = fixture.category;
+  fixtureRole.value = fixture.role ?? "ambiance";
   fixtureAddress.value = String(fixture.channels[0]?.address ?? 1);
   fixtureMount.value = fixture.placement.mount ?? mountFromHeight(fixture.placement.position.y);
   fixtureX.value = String(fixture.placement.position.x);
@@ -551,6 +556,15 @@ fixtureCategory.addEventListener("change", () => {
   });
   renderFixtureList();
   renderFixtureDetail();
+});
+
+fixtureRole.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  commit(() => {
+    fixture.role = fixtureRole.value as FixtureRole;
+  });
+  renderFixtureList();
 });
 
 /** Décale toute la plage d'un appareil, offsets relatifs compris. */

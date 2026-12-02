@@ -47,9 +47,27 @@ export function degreesToDmx(
 ): number {
   if (rangeDeg <= 0) throw new Error("rangeDeg doit être strictement positif");
 
-  const raw = ((deg - zeroDeg) / rangeDeg) * 255;
+  // Une course d'au moins un tour peut atteindre n'importe quelle direction :
+  // on ramène l'angle dans le tour, sinon un pan négatif (viser à gauche du
+  // zéro) serait borné à 0 et le faisceau partirait du mauvais côté.
+  const relative =
+    rangeDeg >= 360
+      ? wrapPositive(deg - zeroDeg, 360)
+      : clamp(deg - zeroDeg, 0, rangeDeg);
+  const raw = (relative / rangeDeg) * 255;
   const value = Math.round(clamp(raw, 0, 255));
   return invert ? 255 - value : value;
+}
+
+/** Angle d'un canal DMX, inverse exact de `degreesToDmx`. */
+export function dmxToDegrees(
+  value: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  invert: boolean,
+): number {
+  const ratio = invert ? 1 - value / 255 : value / 255;
+  return zeroDeg + ratio * rangeDeg;
 }
 
 /** Delta angulaire le plus court, dans [-180, 180). */
@@ -78,6 +96,27 @@ export function smoothAngle(
   const factor = 1 - Math.exp(-dt / tauSec);
   const delta = angularDeltaDeg(currentDeg, targetDeg);
   return currentDeg + delta * factor;
+}
+
+/**
+ * Borne le pas d'un moteur dans le domaine angulaire.
+ *
+ * Le lissage raisonne en degrés, mais une cible peut passer de l'autre côté du
+ * tour. Borner le pas sur l'angle, en prenant le delta le plus court, évite que
+ * le moteur traverse toute la salle pour revenir à une position voisine.
+ */
+export function limitAngleStep(
+  previousDeg: number,
+  targetDeg: number,
+  maxSpeedDegPerSec: number,
+  dtSec: number,
+): number {
+  if (dtSec <= 0 || maxSpeedDegPerSec <= 0) return previousDeg;
+
+  const maxStep = maxSpeedDegPerSec * dtSec;
+  const delta = angularDeltaDeg(previousDeg, targetDeg);
+  if (Math.abs(delta) <= maxStep) return targetDeg;
+  return previousDeg + Math.sign(delta) * maxStep;
 }
 
 /**
@@ -113,6 +152,11 @@ export function aimTarget(room: Room): Point3 {
 /** Ramène un angle dans [-180, 180), 180 devenant -180. */
 function normalizeDeg(deg: number): number {
   return ((deg + 180) % 360 + 360) % 360 - 180;
+}
+
+/** Ramène un angle dans [0, period). */
+function wrapPositive(deg: number, period: number): number {
+  return ((deg % period) + period) % period;
 }
 
 function clamp(value: number, min: number, max: number): number {

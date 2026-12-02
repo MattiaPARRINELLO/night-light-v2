@@ -16,10 +16,12 @@ export type Effect = "couleur" | "mouvement" | "strobe" | "gobo" | "zoom";
 /** Capacités déclarées par catégorie, indépendamment des canaux présents. */
 export const CATEGORY_CAPABILITIES: Record<FixtureCategory, readonly Effect[]> = {
   "wash-fixe": ["couleur"],
-  "wash-mobile": ["couleur", "mouvement"],
+  // Un wash mobile de petite salle embarque souvent un strobe : le gabarit 9
+  // canaux en déclare un, il serait absurde de ne jamais l'écrire.
+  "wash-mobile": ["couleur", "mouvement", "strobe"],
   lyre: ["couleur", "mouvement", "strobe", "gobo", "zoom"],
   strobe: ["strobe"],
-  barre: ["couleur"],
+  barre: ["couleur", "strobe"],
 };
 
 /**

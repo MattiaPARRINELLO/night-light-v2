@@ -25,21 +25,38 @@ export const TUNING = {
   zonePreferredHeightM: 1.5,
   /** Hauteur visée minimale acceptée, en mètres. */
   zoneMinHeightM: 0.2,
-  /**
-   * Nombre de temps forts d'un tour complet dans la zone utile.
-   *
-   * Plus court que le balayage d'avant, parce que le faisceau parcourt un
-   * cercle de quelques mètres au lieu de balayer toute la salle.
-   */
-  zoneSweepBeats: 8,
-  /** Rayon minimal du parcours dans la zone utile, en fraction du rayon. */
-  zoneRadiusMin: 0.25,
-  /** Rayon maximal du parcours dans la zone utile, en fraction du rayon. */
-  zoneRadiusMax: 0.85,
-  /** Décalage angulaire entre deux appareils, en tour. */
-  zoneDevicePhaseStep: 0.381966,
   /** Marge de sécurité autour de la zone morte, en mètres. */
   zoneDeadMarginM: 0.05,
+  /** Durée d'un mouvement de wash, en temps forts : une phrase. */
+  movementPhraseBeats: 16,
+  /** Durée d'un cycle complet du mouvement, en temps forts. */
+  movementCycleBeats: 4,
+  /** Étalement des appareils en profondeur, en fraction du rayon. */
+  movementFanRatio: 0.5,
+  /** Retard d'un appareil sur le précédent dans la vague, en temps forts. */
+  movementWaveDelayBeats: 0.5,
+  /** Part du rayon parcourue par un mouvement plein. */
+  movementReach: 0.8,
+  /** Réduction du parcours à l'impact : les faisceaux se resserrent. */
+  movementDropTighten: 0.35,
+  /** Élargissement du parcours pendant une montée. */
+  movementBuildSwell: 0.25,
+  /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
+  ambientPatternBeats: 8,
+  /** Vitesse de roulement des couleurs, en degrés par seconde. */
+  colorRollDegPerSec: 14,
+  /** Décalage de teinte entre deux appareils dans un roulement, en degrés. */
+  colorRollSpreadDeg: 70,
+  /** Teinte gagnée par tour pendant un refrain chanté, en degrés. */
+  chorusColorSweepDeg: 120,
+  /** Part de dimmer qui reste allumée au creux d'un chenillard. */
+  chaseFloor: 0.35,
+  /** Décalage de teinte d'un chenillard d'un bord à l'autre, en degrés. */
+  chaseSpreadDeg: 150,
+  /** Part du show visée quand le refrain chante à plein, 0..1. */
+  chorusShowBlend: 1,
+  /** Part de la largeur d'écran couverte par les têtes réparties, 0..1. */
+  showSpreadRatio: 0.8,
   /** Élévation du tilt pendant une montée, en degrés. */
   tiltLiftDeg: 20,
   /** Abaissement du tilt pendant un impact, en degrés. */
@@ -64,6 +81,12 @@ export const TUNING = {
   dropFlashGain: 0.35,
   /** Gain de flash sur le dimmer lors d'un temps fort. */
   beatFlashGain: 0.12,
+  /** Gain du blanc d'accent sur un impact (appareil de rôle accent). */
+  accentDropGain: 1.35,
+  /** Gain du blanc d'accent sur un temps fort. */
+  accentBeatGain: 0.3,
+  /** Multiplicateur de strobe sur un appareil d'accent. */
+  accentStrobeBoost: 1.25,
   /** Valeur DMX d'un canal d'appareil absent. */
   absent: 0,
   /**

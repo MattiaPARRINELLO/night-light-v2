@@ -10,7 +10,7 @@
  * `z` vers le public, origine au sol au centre de la salle, tout en mètres.
  */
 
-import { aimAngles, aimTarget } from "../core/dmx/aim";
+import { aimAngles, aimTarget, dmxToDegrees } from "../core/dmx/aim";
 import { hslToRgbw } from "../core/dmx/color";
 import {
   projectPoint,
@@ -678,11 +678,11 @@ function beamDirection(fixture: Fixture, zone: AimZone, universe: Uint8Array): V
   const panDeg =
     panValue === null
       ? defaultAim.panDeg
-      : angleFromDmx(panValue, orientation.panZeroDeg, orientation.panRangeDeg, invert.pan);
+      : dmxToDegrees(panValue, orientation.panZeroDeg, orientation.panRangeDeg, invert.pan);
   const tiltDeg =
     tiltValue === null
       ? defaultAim.tiltDeg
-      : angleFromDmx(tiltValue, orientation.tiltZeroDeg, orientation.tiltRangeDeg, invert.tilt);
+      : dmxToDegrees(tiltValue, orientation.tiltZeroDeg, orientation.tiltRangeDeg, invert.tilt);
 
   // Pan 0° vers +z, positif vers +x ; tilt 0° horizontal, positif vers le haut.
   const pan = degreesToRadians(panDeg);
@@ -694,11 +694,6 @@ function beamDirection(fixture: Fixture, zone: AimZone, universe: Uint8Array): V
     y: Math.sin(tilt),
     z: horizontal * Math.cos(pan),
   };
-}
-
-function angleFromDmx(value: number, zeroDeg: number, rangeDeg: number, invert: boolean): number {
-  const ratio = invert ? 1 - value / 255 : value / 255;
-  return zeroDeg + ratio * rangeDeg;
 }
 
 /** Couleur du faisceau : mélange RVB additif, sinon cran de roue, sinon blanc. */

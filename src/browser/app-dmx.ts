@@ -9,7 +9,12 @@
 import type { FrameState } from "../core/families/types";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../types";
 import { direct } from "../core/dmx/director";
-import { limitStep } from "../core/dmx/aim";
+import {
+  degreesToDmx,
+  dmxToDegrees,
+  limitAngleStep,
+  smoothAngle,
+} from "../core/dmx/aim";
 import { loadPatch, PATCH_STORAGE_KEY } from "../core/dmx/patch";
 import {
   loadActivePreset,
@@ -76,7 +81,7 @@ export class AppDmx {
   private readonly releasePreset: () => void;
   private patch: Patch | null = null;
   private lastComputeAt = -Infinity;
-  /** Dernière valeur lissée de chaque canal de mouvement, par adresse. */
+  /** Dernier angle lissé de chaque canal de mouvement, par adresse. */
   private readonly smoothed = new Map<number, number>();
   /** Dernier numéro de déclenchement vu, pour ne pas reconstruire l'univers. */
   private activeSerial = -1;
@@ -198,15 +203,14 @@ export class AppDmx {
   }
 
   /**
-   * Lisse pan et tilt en valeur DMX.
+   * Lisse pan et tilt dans le domaine angulaire.
    *
-   * `smoothAngle` raisonne en degrés, mais le directeur a déjà converti en
-   * valeurs de canal. On applique donc la même constante de temps à la valeur
-   * DMX : visuellement identique, et sans rejouer la géométrie de la salle.
+   * Le directeur convertit déjà en valeurs de canal, mais une valeur DMX ne
+   * contient pas le tour : un pan qui passe de 358° à 2° sauterait de 255 à 0.
+   * On décode donc l'angle, on le lisse en prenant le delta le plus court, puis
+   * on réencode. Le moteur suit un chemin voisin au lieu de traverser la salle.
    */
   private smoothMovement(univers: Uint8Array, patch: Patch, dt: number): void {
-    const factor = 1 - Math.exp(-dt / TUNING.smoothTauSec);
-
     for (const fixture of patch.fixtures) {
       for (const fn of SMOOTHED_FUNCTIONS) {
         const channel = fixture.channels.find((candidate) => candidate.fn === fn);
@@ -216,27 +220,32 @@ export class AppDmx {
         const target = univers[index];
         if (target === undefined) continue;
 
+        const isPan = fn === "pan" || fn === "pan-fin";
+        const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } =
+          fixture.placement.orientation;
+        const rangeDeg = isPan ? panRangeDeg : tiltRangeDeg;
+        const zeroDeg = isPan ? panZeroDeg : tiltZeroDeg;
+        const invert = isPan ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
+
+        const targetDeg = dmxToDegrees(target, zeroDeg, rangeDeg, invert);
         const previous = this.smoothed.get(channel.address);
         if (previous === undefined) {
-          // Première image : on part de la valeur calculée, sinon le faisceau
+          // Première image : on part de la position calculée, sinon le faisceau
           // balaierait la salle depuis une position arbitraire.
-          this.smoothed.set(channel.address, target);
+          this.smoothed.set(channel.address, targetDeg);
           continue;
         }
 
-        const eased = previous + (target - previous) * factor;
+        const eased = smoothAngle(previous, targetDeg, dt, TUNING.smoothTauSec);
         // Le filtre seul rejoindrait trop vite une cible lointaine : la limite
         // de vitesse garde une allure de moteur sur les sauts de preset.
-        const isPan = fn === "pan" || fn === "pan-fin";
-        const { panRangeDeg, tiltRangeDeg } = fixture.placement.orientation;
-        const next = limitStep(
+        const next = limitAngleStep(
           previous,
           eased,
           isPan ? TUNING.panMaxSpeedDegPerSec : TUNING.tiltMaxSpeedDegPerSec,
-          isPan ? panRangeDeg : tiltRangeDeg,
           dt,
         );
-        univers[index] = clampByte(Math.round(next));
+        univers[index] = clampByte(degreesToDmx(next, zeroDeg, rangeDeg, invert));
         this.smoothed.set(channel.address, next);
       }
     }

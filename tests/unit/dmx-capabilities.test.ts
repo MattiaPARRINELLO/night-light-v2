@@ -65,10 +65,10 @@ describe("CATEGORY_CAPABILITIES", () => {
   test("respecte la matrice exacte des catégories", () => {
     expect(CATEGORY_CAPABILITIES).toEqual({
       "wash-fixe": ["couleur"],
-      "wash-mobile": ["couleur", "mouvement"],
+      "wash-mobile": ["couleur", "mouvement", "strobe"],
       lyre: ["couleur", "mouvement", "strobe", "gobo", "zoom"],
       strobe: ["strobe"],
-      barre: ["couleur"],
+      barre: ["couleur", "strobe"],
     });
   });
 });
@@ -95,10 +95,16 @@ describe("canApply", () => {
     expect(canApply(panSeul, "mouvement")).toBe(false);
   });
 
-  test("refuse le strobe à un wash mobile, la matrice ne le déclare pas", () => {
+  test("accepte le strobe d'un wash mobile qui déclare le canal", () => {
     const washAvecStrobe = fixtureOf("wash-mobile", ["pan", "tilt", "rouge", "strobe"], "wash-3");
 
-    expect(canApply(washAvecStrobe, "strobe")).toBe(false);
+    expect(canApply(washAvecStrobe, "strobe")).toBe(true);
+  });
+
+  test("refuse le strobe à un wash mobile qui n'a pas le canal", () => {
+    const washSansStrobe = fixtureOf("wash-mobile", ["pan", "tilt", "rouge"], "wash-4");
+
+    expect(canApply(washSansStrobe, "strobe")).toBe(false);
   });
 
   test("refuse le zoom à une lyre sans canal zoom", () => {

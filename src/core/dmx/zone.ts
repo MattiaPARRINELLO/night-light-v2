@@ -29,44 +29,16 @@ export function defaultZone(room: Room): AimZone {
   };
 }
 
-/** Point visé par un appareil fixe : le centre de la zone utile. */
+/**
+ * Point visé par un appareil fixe : le centre de la zone utile.
+ */
 export function zoneCenterPoint(zone: AimZone): Point3 {
   return { x: zone.area.center.x, y: zone.height, z: zone.area.center.z };
 }
 
-/**
- * Point visé par un appareil mobile, déterministe à partir de la musique.
- *
- * Le point décrit une spirale dans la zone utile : l'angle avance d'un tour par
- * `zoneSweepBeats` temps forts, le rayon respire deux fois plus vite. L'index de
- * l'appareil décale la phase, ce qui écarte les faisceaux les uns des autres au
- * lieu de les superposer. Tout est une fonction pure de `beatIndex` et de
- * `beatPhase`, sans aléa ni horloge.
- */
-export function zoneAimPoint(
-  zone: AimZone,
-  deviceIndex: number,
-  beatIndex: number,
-  beatPhase: number,
-): Point3 {
-  const beats = beatIndex + clamp(beatPhase, 0, 1);
-  const devicePhase = deviceIndex * TUNING.zoneDevicePhaseStep;
-  const angle = 2 * Math.PI * (beats / TUNING.zoneSweepBeats + devicePhase);
-  const breath =
-    0.5 +
-    0.5 *
-      Math.sin(2 * Math.PI * (beats / (TUNING.zoneSweepBeats / 2) + devicePhase));
-  const radius =
-    zone.area.radius *
-    (TUNING.zoneRadiusMin + (TUNING.zoneRadiusMax - TUNING.zoneRadiusMin) * breath);
-
-  const candidate = {
-    x: zone.area.center.x + radius * Math.cos(angle),
-    z: zone.area.center.z + radius * Math.sin(angle),
-  };
-  const safe = pushOutOfDead(candidate, zone);
-
-  return { x: safe.x, y: zone.height, z: safe.z };
+/** Applique une position au sol et remonte le point à la hauteur visée. */
+export function zonePoint(zone: AimZone, x: number, z: number): Point3 {
+  return { x, y: zone.height, z };
 }
 
 /** Vrai si le point tombe strictement dans le disque. */
@@ -83,7 +55,7 @@ export function circleContains(circle: ZoneCircle, x: number, z: number): boolea
  * le point de la zone utile le plus éloigné du centre de la zone morte est le
  * seul refuge sûr : il est choisi dans la direction opposée.
  */
-function pushOutOfDead(point: { x: number; z: number }, zone: AimZone): { x: number; z: number } {
+export function pushOutOfDead(point: { x: number; z: number }, zone: AimZone): { x: number; z: number } {
   const dead = zone.dead;
   if (dead === null) return point;
 
@@ -111,7 +83,7 @@ function pushOutOfDead(point: { x: number; z: number }, zone: AimZone): { x: num
 }
 
 /** Ramène un point dans le disque utile, par une homothétie depuis son centre. */
-function clampToArea(point: { x: number; z: number }, area: ZoneCircle): { x: number; z: number } {
+export function clampToArea(point: { x: number; z: number }, area: ZoneCircle): { x: number; z: number } {
   const distance = Math.hypot(point.x - area.center.x, point.z - area.center.z);
   if (distance <= area.radius) return point;
 
@@ -132,8 +104,4 @@ function unitFrom(
   const length = Math.hypot(dx, dz);
   if (length === 0) return { x: 1, z: 0 };
   return { x: dx / length, z: dz / length };
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
