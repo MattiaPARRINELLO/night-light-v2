@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <meta
+      name="description"
+      content="Configuration et test du DMX de Night Light : patch, appareils, adresses, test canal par canal et moniteur des 512 canaux."
+    />
+    <title>Night Light, DMX</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%94%8C%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/dmx/dmx.css" />
+  </head>
+  <body data-page="dmx">
+    <!-- Page de setup indépendante du show : elle règle le patch et vérifie le
+         câble, sans lancer de musique. -->
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Night Light, accueil">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text">
+          <b>Night Light</b>
+          <span>setup DMX</span>
+        </span>
+      </a>
+      <nav class="topbar-links" aria-label="Accès rapides">
+        <a href="/dashboard">Tableau de bord</a>
+        <a href="/effets.html">Studio d'effets</a>
+      </nav>
+    </header>
+
+    <main class="canvas">
+      <div class="title-row">
+        <div>
+          <h1>Setup DMX</h1>
+          <p class="lede">
+            Le patch décrit la salle et les appareils branchés. Cette page ne dépend pas du
+            spectacle : elle sert à régler les adresses et à tester le câble.
+          </p>
+        </div>
+      </div>
+
+      <!-- ================= Transport ================= -->
+      <section class="card" id="panel-transport" aria-labelledby="transport-heading">
+        <header class="card-head">
+          <h2 id="transport-heading">Transport</h2>
+          <span class="tag" id="dmx-status">déconnecté</span>
+        </header>
+        <div class="field-row">
+          <label class="field">
+            <span>Protocole</span>
+            <select id="dmx-protocol">
+              <option value="open-dmx">Open DMX</option>
+              <option value="udmx">uDMX</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Port</span>
+            <input id="dmx-device" type="text" placeholder="détection automatique" />
+          </label>
+        </div>
+        <div class="actions-row">
+          <button id="dmx-connect" class="btn btn-primary" type="button">Connecter</button>
+          <button id="dmx-blackout" class="btn" type="button">Blackout et relance</button>
+        </div>
+        <p class="note">
+          Un port vide laisse le serveur chercher le câble. Rien ne s'ouvre tant que tu n'as
+          pas connecté, et un échec du câble ne bloque jamais la page.
+        </p>
+      </section>
+
+      <!-- ================= Patch ================= -->
+      <section class="card" id="panel-patch" aria-labelledby="patch-heading">
+        <header class="card-head">
+          <h2 id="patch-heading">Patch</h2>
+        </header>
+
+        <fieldset class="group" id="patch-room">
+          <legend>La salle (mètres)</legend>
+          <div class="field-row">
+            <label class="field">
+              <span>Largeur</span>
+              <input id="room-width" type="number" min="0.5" step="0.5" />
+            </label>
+            <label class="field">
+              <span>Profondeur</span>
+              <input id="room-depth" type="number" min="0.5" step="0.5" />
+            </label>
+            <label class="field">
+              <span>Hauteur</span>
+              <input id="room-height" type="number" min="0.5" step="0.5" />
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="field-row add-row">
+          <label class="field">
+            <span>Gabarit</span>
+            <select id="fixture-template"></select>
+          </label>
+          <button id="fixture-add" class="btn btn-primary" type="button">Ajouter l'appareil</button>
+        </div>
+
+        <div id="fixture-list" class="fixture-list" aria-label="Appareils du patch"></div>
+
+        <div class="actions-row">
+          <button id="patch-export" class="btn" type="button">Exporter le patch</button>
+          <label class="btn file-btn">
+            Importer un patch
+            <input id="patch-import" type="file" accept=".json" />
+          </label>
+        </div>
+
+        <div id="patch-errors" class="errors" role="alert" aria-live="polite" hidden></div>
+      </section>
+
+      <!-- ================= Appareil sélectionné ================= -->
+      <section class="card" id="panel-fixture" aria-labelledby="fixture-heading">
+        <header class="card-head">
+          <h2 id="fixture-heading">Appareil sélectionné</h2>
+          <span class="tag" id="fixture-tag">aucun</span>
+        </header>
+
+        <fieldset class="group" id="fixture-detail" disabled>
+          <legend>Identité et position</legend>
+          <div class="field-row">
+            <label class="field">
+              <span>Nom</span>
+              <input id="fixture-name" type="text" />
+            </label>
+            <label class="field">
+              <span>Catégorie</span>
+              <select id="fixture-category"></select>
+            </label>
+            <label class="field">
+              <span>Première adresse</span>
+              <input id="fixture-address" type="number" min="1" max="512" />
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
+              <span>X</span>
+              <input id="fixture-x" type="number" step="0.1" />
+            </label>
+            <label class="field">
+              <span>Y</span>
+              <input id="fixture-y" type="number" step="0.1" />
+            </label>
+            <label class="field">
+              <span>Z</span>
+              <input id="fixture-z" type="number" step="0.1" />
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
+              <span>Pan à zéro (degrés)</span>
+              <input id="fixture-pan-zero" type="number" step="1" />
+            </label>
+            <label class="field">
+              <span>Tilt à zéro (degrés)</span>
+              <input id="fixture-tilt-zero" type="number" step="1" />
+            </label>
+            <label class="field">
+              <span>Course pan (degrés)</span>
+              <input id="fixture-pan-range" type="number" min="1" step="1" />
+            </label>
+            <label class="field">
+              <span>Course tilt (degrés)</span>
+              <input id="fixture-tilt-range" type="number" min="1" step="1" />
+            </label>
+          </div>
+
+          <div class="switches">
+            <label class="switch">
+              <input id="fixture-pan-invert" type="checkbox" />
+              <span>Inverser le pan</span>
+            </label>
+            <label class="switch">
+              <input id="fixture-tilt-invert" type="checkbox" />
+              <span>Inverser le tilt</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <table class="channels" aria-label="Canaux de l'appareil">
+          <thead>
+            <tr>
+              <th>Offset</th>
+              <th>Fonction</th>
+              <th>Min</th>
+              <th>Max</th>
+              <th>Inverser</th>
+            </tr>
+          </thead>
+          <tbody id="fixture-channels"></tbody>
+        </table>
+
+        <div class="actions-row">
+          <button id="fixture-delete" class="btn btn-danger" type="button">Supprimer l'appareil</button>
+        </div>
+      </section>
+
+      <!-- ================= Test et moniteur ================= -->
+      <section class="card" id="panel-test" aria-labelledby="test-heading">
+        <header class="card-head">
+          <h2 id="test-heading">Test et moniteur</h2>
+        </header>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Adresse</span>
+            <input id="channel-test-address" type="number" min="1" max="512" value="1" />
+          </label>
+          <label class="field field-range">
+            <span>Valeur <b id="channel-test-readout">0</b></span>
+            <input id="channel-test-value" type="range" min="0" max="255" value="0" />
+          </label>
+        </div>
+        <div class="actions-row">
+          <button id="channel-test-apply" class="btn btn-primary" type="button">Pousser la valeur</button>
+          <button id="channel-test-reset" class="btn" type="button">Remettre à zéro</button>
+        </div>
+
+        <canvas
+          id="universe-monitor"
+          width="1024"
+          height="200"
+          aria-label="Moniteur des 512 canaux DMX, une barre par canal"
+        ></canvas>
+        <p class="note">
+          Les 512 canaux de l'univers local, 2 pixels par canal. Le test écrit directement
+          l'univers envoyé au serveur, sans attendre le show.
+        </p>
+      </section>
+    </main>
+
+    <script type="module" src="/src/dmx/main.ts"></script>
+  </body>
+</html>

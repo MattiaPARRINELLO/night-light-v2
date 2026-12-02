@@ -10,6 +10,13 @@ const proxy = {
     // HTTP de Vite refuserait la mise à niveau et le téléphone resterait muet.
     ws: true,
   },
+  // La page /dmx envoie l'univers sur la même origine que Vite : sans ce
+  // proxy, `bun run dev` ne relierait jamais le transport au serveur DMX.
+  "/ws/dmx": {
+    target: apiTarget,
+    changeOrigin: true,
+    ws: true,
+  },
 };
 
 export default defineConfig({
@@ -30,12 +37,14 @@ export default defineConfig({
     target: "es2022",
     sourcemap: true,
     assetsDir: "assets",
-    // Deux pages : l'écran de show (toile nue) et le tableau de bord.
+    // Trois pages : l'écran de show (toile nue), le tableau de bord et le
+    // setup DMX.
     rollupOptions: {
       input: {
         index: "index.html",
         dashboard: "dashboard.html",
         effets: "effets.html",
+        dmx: "dmx.html",
       },
     },
   },
