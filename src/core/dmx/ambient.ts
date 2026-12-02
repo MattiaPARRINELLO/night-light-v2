@@ -1,0 +1,120 @@
+/**
+ * Effets d'ambiance DMX, indépendants du mouvement.
+ *
+ * Un appareil fixe n'a que sa couleur et son dimmer : sans effet dédié, il ne
+ * fait que varier en intensité. Ce module donne aux appareils d'ambiance une
+ * vraie vie lumineuse (roulement de couleurs, chenillard le long de la salle,
+ * respiration) et se sert de la position de chacun dans la pièce pour décaler
+ * les phases. Une seule tête mobile en profite déjà : elle roule ses couleurs.
+ *
+ * Tout est une fonction pure de la frame : `t`, `beatPhase` et l'énergie, sans
+ * aléa ni horloge.
+ */
+
+import type { FrameState } from "../families/types";
+import { TUNING } from "./tuning";
+
+/** Effet d'ambiance joué pendant quelques temps. */
+export type AmbientPattern = "palette" | "roule" | "chenillard" | "respiration";
+
+/** Ordre de passage des effets d'ambiance. */
+export const AMBIENT_PATTERNS: readonly AmbientPattern[] = [
+  "palette",
+  "roule",
+  "chenillard",
+  "respiration",
+];
+
+export interface AmbientLookInput {
+  frame: FrameState;
+  /** Rang de l'appareil dans la salle, pour alterner les teintes de palette. */
+  fixtureIndex: number;
+  /** Position de l'appareil sur la largeur, de 0 (gauche) à 1 (droite). */
+  positionRatio: number;
+  pattern: AmbientPattern;
+}
+
+/** Couleur et facteur de dimmer d'un appareil d'ambiance. */
+export interface AmbientLook {
+  hue: number;
+  saturation: number;
+  /** Correction de luminosité, à ajouter à la luminosité de base. */
+  lightnessDelta: number;
+  /** Facteur multiplicatif du dimmer, 0..1. */
+  dimmerScale: number;
+}
+
+/** Effet d'ambiance de la période courante, déterministe. */
+export function ambientPatternFor(beatIndex: number): AmbientPattern {
+  const step = Math.floor((beatIndex + TUNING.ambientPatternBeats) / TUNING.ambientPatternBeats);
+  return AMBIENT_PATTERNS[((step % AMBIENT_PATTERNS.length) + AMBIENT_PATTERNS.length) % AMBIENT_PATTERNS.length]!;
+}
+
+/** Couleur et dimmer d'un appareil d'ambiance pour la frame courante. */
+export function ambientLook(input: AmbientLookInput): AmbientLook {
+  const { frame, fixtureIndex, positionRatio, pattern } = input;
+  const chorus = clamp01(frame.chorus ?? 0);
+  const energy = clamp01(frame.energy);
+  const beats = frame.beatIndex + clamp01(frame.beatPhase);
+
+  switch (pattern) {
+    case "palette":
+      return {
+        hue: fixtureIndex % 2 === 0 ? frame.palette.hue : frame.palette.accent,
+        saturation: clamp01(frame.palette.saturation),
+        lightnessDelta: 0,
+        dimmerScale: 1,
+      };
+
+    case "roule": {
+      // Le temps fait défiler la teinte, la position décale les appareils : une
+      // seule tête roule déjà, plusieurs forment un arc-en-ciel qui tourne.
+      const drift = finiteOr(frame.t, 0) * TUNING.colorRollDegPerSec;
+      const spread = positionRatio * TUNING.colorRollSpreadDeg;
+      const chorusSweep = chorus * TUNING.chorusColorSweepDeg;
+      return {
+        hue: wrapHue(frame.palette.hue + drift + spread + chorusSweep),
+        saturation: clamp01(frame.palette.saturation),
+        lightnessDelta: 0.05 * chorus,
+        dimmerScale: 1,
+      };
+    }
+
+    case "chenillard": {
+      // L'onde de dimmer parcourt la largeur : chaque appareil s'allume quand
+      // la crête l'atteint. Au centre, elle tombe pile sur le temps fort.
+      const pulse = 0.5 + 0.5 * Math.cos(2 * Math.PI * (clamp01(frame.beatPhase) - (positionRatio - 0.5)));
+      const hue = frame.palette.hue + positionRatio * TUNING.chaseSpreadDeg;
+      return {
+        hue: wrapHue(hue),
+        saturation: clamp01(frame.palette.saturation),
+        lightnessDelta: 0,
+        dimmerScale: TUNING.chaseFloor + (1 - TUNING.chaseFloor) * pulse,
+      };
+    }
+
+    case "respiration": {
+      // Un souffle lent sur la durée de l'effet, plus lumineux avec l'énergie.
+      const breath = 0.5 + 0.5 * Math.cos((2 * Math.PI * beats) / TUNING.ambientPatternBeats);
+      return {
+        hue: wrapHue(frame.palette.hue),
+        saturation: clamp01(frame.palette.saturation * 0.85),
+        lightnessDelta: 0.1 * energy,
+        dimmerScale: 0.7 + 0.3 * breath,
+      };
+    }
+  }
+}
+
+function wrapHue(hue: number): number {
+  return ((hue % 360) + 360) % 360;
+}
+
+function finiteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}

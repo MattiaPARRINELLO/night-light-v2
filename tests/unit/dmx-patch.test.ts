@@ -465,7 +465,8 @@ describe("validatePatch", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.errors.join(" ")).toContain("rôle");
-  });});
+  });
+});
 
 describe("allocateAddress", () => {
   test("évite les intervalles occupés", () => {

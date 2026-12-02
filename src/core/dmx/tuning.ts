@@ -41,6 +41,22 @@ export const TUNING = {
   movementDropTighten: 0.35,
   /** Élargissement du parcours pendant une montée. */
   movementBuildSwell: 0.25,
+  /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
+  ambientPatternBeats: 8,
+  /** Vitesse de roulement des couleurs, en degrés par seconde. */
+  colorRollDegPerSec: 14,
+  /** Décalage de teinte entre deux appareils dans un roulement, en degrés. */
+  colorRollSpreadDeg: 70,
+  /** Teinte gagnée par tour pendant un refrain chanté, en degrés. */
+  chorusColorSweepDeg: 120,
+  /** Part de dimmer qui reste allumée au creux d'un chenillard. */
+  chaseFloor: 0.35,
+  /** Décalage de teinte d'un chenillard d'un bord à l'autre, en degrés. */
+  chaseSpreadDeg: 150,
+  /** Part du show visée quand le refrain chante à plein, 0..1. */
+  chorusShowBlend: 1,
+  /** Part de la largeur d'écran couverte par les têtes réparties, 0..1. */
+  showSpreadRatio: 0.8,
   /** Élévation du tilt pendant une montée, en degrés. */
   tiltLiftDeg: 20,
   /** Abaissement du tilt pendant un impact, en degrés. */
