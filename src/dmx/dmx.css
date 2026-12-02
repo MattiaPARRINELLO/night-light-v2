@@ -498,6 +498,105 @@ body {
   background: #070709;
 }
 
+/* ------------------------------------------------------- Effets manuels */
+
+.preset-pads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0 0;
+}
+
+.preset-pad {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.preset-pad:hover {
+  border-color: var(--faint);
+}
+
+.preset-pad.is-active {
+  border-color: var(--accent);
+  background: #082334;
+  color: var(--accent);
+}
+
+.preset-pad .preset-pad-hold {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.preset-empty {
+  margin: 0;
+  padding: 14px;
+  border: 1px dashed var(--rule);
+  border-radius: var(--radius-inner);
+  color: var(--faint);
+  text-align: center;
+}
+
+.preset-editor:empty {
+  display: none;
+}
+
+.preset-editor {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+}
+
+.preset-target {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-inner);
+}
+
+.preset-target-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.preset-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.preset-values label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.preset-values input {
+  padding: 5px 8px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.preset-editor .actions-row {
+  margin-top: 12px;
+}
+
 @media (max-width: 720px) {
   .canvas {
     padding: 20px 14px 48px;

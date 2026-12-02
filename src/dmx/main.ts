@@ -20,6 +20,17 @@ import {
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import { DmxTransport } from "../core/dmx/transport";
 import {
+  createPreset,
+  loadActivePreset,
+  loadPresets,
+  saveActivePreset,
+  savePresets,
+  validatePreset,
+  type Preset,
+  type PresetTarget,
+} from "../core/dmx/presets";
+import { TUNING } from "../core/dmx/tuning";
+import {
   SIMULATOR_HEIGHT,
   SIMULATOR_WIDTH,
   createSimulatorView,
@@ -111,11 +122,26 @@ const testApply = byId<HTMLButtonElement>("channel-test-apply");
 const testReset = byId<HTMLButtonElement>("channel-test-reset");
 const monitor = byId<HTMLCanvasElement>("universe-monitor");
 
+const presetPads = byId("preset-pads");
+const presetAdd = byId<HTMLButtonElement>("preset-add");
+const presetEditor = byId("preset-editor");
+const presetStatus = byId("preset-status");
+const presetErrors = byId("preset-errors");
+
 let patch: Patch = loadPatch();
 let selectedId: string | null = patch.fixtures[0]?.id ?? null;
 /** Univers local : point de départ du test et source du moniteur. */
 const universe = new Uint8Array(UNIVERSE_SIZE);
 const transport = new DmxTransport();
+
+/* ------------------------------------------------------- Effets manuels */
+
+let presets: Preset[] = loadPresets();
+let selectedPresetId: string | null = presets[0]?.id ?? null;
+const initialActive = loadActivePreset();
+let activePresetId: string | null = initialActive?.id ?? null;
+let activeSerial = initialActive?.serial ?? 0;
+let releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
 /* ------------------------------------------------------------ Patche & UI */
 
@@ -204,6 +230,10 @@ function addressLabel(fixture: Fixture): string {
 function renderFixtureDetail(): void {
   fixtureChannels.replaceChildren();
   const fixture = selectedFixture();
+
+  // Le choix des cibles d'un effet suit le patch : un appareil renommé ou
+  // supprimé doit disparaître de l'éditeur sans recharger la page.
+  renderPresets();
 
   if (fixture === null) {
     fixtureDetail.disabled = true;
@@ -635,6 +665,367 @@ function monitorLoop(now: number): void {
 
 requestAnimationFrame(monitorLoop);
 
+/* ------------------------------------------------------- Effets manuels */
+
+function selectedPreset(): Preset | null {
+  return presets.find((preset) => preset.id === selectedPresetId) ?? null;
+}
+
+function renderPresets(): void {
+  renderPresetPads();
+  renderPresetEditor();
+  presetStatus.textContent =
+    activePresetId === null ? "aucun" : `actif · ${presetName(activePresetId)}`;
+}
+
+function presetName(id: string): string {
+  return presets.find((preset) => preset.id === id)?.name ?? id;
+}
+
+function renderPresetPads(): void {
+  presetPads.replaceChildren();
+
+  if (presets.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "preset-empty";
+    empty.textContent = "Aucun effet. Ajoute un pad pour prendre la main sur le directeur.";
+    presetPads.append(empty);
+    return;
+  }
+
+  for (const preset of presets) {
+    const pad = document.createElement("button");
+    pad.type = "button";
+    pad.className = "preset-pad";
+    pad.dataset.presetId = preset.id;
+    if (preset.id === activePresetId) pad.classList.add("is-active");
+
+    const label = document.createElement("span");
+    label.textContent = preset.name;
+    pad.append(label);
+
+    if (preset.hold) {
+      const hold = document.createElement("span");
+      hold.className = "preset-pad-hold";
+      hold.textContent = "maintien";
+      pad.append(hold);
+    }
+
+    // Un second clic sur le pad actif le libère : le geste reste le même que
+    // pour allumer, on n'ajoute pas un bouton d'arrêt séparé.
+    pad.addEventListener("click", () => {
+      selectedPresetId = preset.id;
+      if (activePresetId === preset.id) releasePreset();
+      else triggerPreset(preset);
+      renderPresets();
+    });
+
+    presetPads.append(pad);
+  }
+}
+
+function triggerPreset(preset: Preset): void {
+  clearReleaseTimer();
+  activePresetId = preset.id;
+  activeSerial += 1;
+  saveActivePreset({ id: preset.id, serial: activeSerial, at: Date.now() });
+  if (!preset.hold) scheduleRelease(preset.id, TUNING.manualReleaseSec * 1000);
+}
+
+function releasePreset(): void {
+  clearReleaseTimer();
+  activePresetId = null;
+  saveActivePreset(null);
+}
+
+function scheduleRelease(presetId: string, delayMs: number): void {
+  clearReleaseTimer();
+  releaseTimer = setTimeout(() => {
+    if (activePresetId !== presetId) return;
+    activePresetId = null;
+    saveActivePreset(null);
+    renderPresets();
+  }, Math.max(0, delayMs));
+}
+
+function clearReleaseTimer(): void {
+  if (releaseTimer === null) return;
+  clearTimeout(releaseTimer);
+  releaseTimer = null;
+}
+
+function renderPresetEditor(): void {
+  presetEditor.replaceChildren();
+  const preset = selectedPreset();
+  if (preset === null) return;
+
+  const identity = document.createElement("div");
+  identity.className = "field-row";
+
+  const chooser = document.createElement("select");
+  for (const entry of presets) {
+    const option = document.createElement("option");
+    option.value = entry.id;
+    option.textContent = entry.name;
+    if (entry.id === preset.id) option.selected = true;
+    chooser.append(option);
+  }
+  chooser.addEventListener("change", () => {
+    selectedPresetId = chooser.value;
+    renderPresets();
+  });
+  identity.append(field("Effet édité", chooser));
+
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.value = preset.name;
+  nameInput.addEventListener("input", () => {
+    preset.name = nameInput.value;
+    commitPresets();
+  });
+  identity.append(field("Nom", nameInput));
+
+  const holdSwitch = document.createElement("label");
+  holdSwitch.className = "switch";
+  const holdInput = document.createElement("input");
+  holdInput.type = "checkbox";
+  holdInput.checked = preset.hold;
+  holdInput.addEventListener("change", () => {
+    preset.hold = holdInput.checked;
+    // Basculer en maintien pendant que l'effet est actif doit annuler la
+    // libération déjà programmée, et inversement.
+    if (activePresetId === preset.id) {
+      if (preset.hold) clearReleaseTimer();
+      else scheduleRelease(preset.id, TUNING.manualReleaseSec * 1000);
+    }
+    commitPresets();
+  });
+  const holdLabel = document.createElement("span");
+  holdLabel.textContent = "Maintenir jusqu'à libération";
+  holdSwitch.append(holdInput, holdLabel);
+  identity.append(holdSwitch);
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn btn-danger";
+  remove.textContent = "Supprimer l'effet";
+  remove.addEventListener("click", () => {
+    presets = presets.filter((entry) => entry.id !== preset.id);
+    if (activePresetId === preset.id) releasePreset();
+    selectedPresetId = presets[0]?.id ?? null;
+    commitPresets();
+    renderPresets();
+  });
+  identity.append(remove);
+
+  presetEditor.append(identity);
+
+  preset.targets.forEach((target, index) => {
+    presetEditor.append(targetEditor(preset, target, index));
+  });
+
+  const addTarget = document.createElement("button");
+  addTarget.type = "button";
+  addTarget.className = "btn";
+  addTarget.textContent = "Ajouter une cible";
+  addTarget.addEventListener("click", () => {
+    preset.targets.push({ category: "wash-fixe", values: {} });
+    commitPresets();
+    renderPresets();
+  });
+  presetEditor.append(addTarget);
+}
+
+function targetEditor(preset: Preset, target: PresetTarget, index: number): HTMLElement {
+  const container = document.createElement("div");
+  container.className = "preset-target";
+
+  const head = document.createElement("div");
+  head.className = "preset-target-head";
+
+  const kind = document.createElement("select");
+  for (const [value, label] of [
+    ["category", "Toute une catégorie"],
+    ["fixture", "Un appareil"],
+  ] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    option.selected = (target.fixtureId === undefined) === (value === "category");
+    kind.append(option);
+  }
+
+  const targetSelect = document.createElement("select");
+  const fillTargets = (): void => {
+    targetSelect.replaceChildren();
+    if (kind.value === "category") {
+      for (const [value, label] of Object.entries(CATEGORY_LABELS)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        if (target.category === value) option.selected = true;
+        targetSelect.append(option);
+      }
+      return;
+    }
+    for (const fixture of patch.fixtures) {
+      const option = document.createElement("option");
+      option.value = fixture.id;
+      option.textContent = `${fixture.name} (${fixture.id})`;
+      if (target.fixtureId === fixture.id) option.selected = true;
+      targetSelect.append(option);
+    }
+  };
+  fillTargets();
+
+  kind.addEventListener("change", () => {
+    // Une cible ne porte qu'un mode : changer de mode efface l'ancien pour
+    // éviter qu'un fixtureId fantôme l'emporte sur la catégorie.
+    if (kind.value === "category") {
+      delete target.fixtureId;
+      target.category = "wash-fixe";
+    } else {
+      delete target.category;
+      target.fixtureId = patch.fixtures[0]?.id ?? "appareil";
+    }
+    fillTargets();
+    commitPresets();
+    renderPresets();
+  });
+
+  targetSelect.addEventListener("change", () => {
+    if (kind.value === "category") target.category = targetSelect.value as FixtureCategory;
+    else target.fixtureId = targetSelect.value;
+    // Les fonctions disponibles changent avec la cible : on reconstruit les
+    // champs de valeur pour ne pas garder un canal absent.
+    commitPresets();
+    renderPresets();
+  });
+
+  head.append(field(kind.value === "category" ? "Catégorie" : "Appareil", targetSelect));
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn btn-danger";
+  remove.textContent = "Retirer la cible";
+  remove.addEventListener("click", () => {
+    preset.targets.splice(index, 1);
+    commitPresets();
+    renderPresets();
+  });
+  head.append(remove);
+  container.append(head);
+
+  const values = document.createElement("div");
+  values.className = "preset-values";
+  for (const fn of targetFunctions(target)) {
+    const valueInput = document.createElement("input");
+    valueInput.type = "number";
+    valueInput.min = "0";
+    valueInput.max = "255";
+    valueInput.value = target.values[fn] === undefined ? "" : String(target.values[fn]);
+    valueInput.placeholder = "0";
+    valueInput.addEventListener("input", () => {
+      const raw = valueInput.value.trim();
+      if (raw === "") {
+        delete target.values[fn];
+      } else {
+        target.values[fn] = Number(raw);
+      }
+      commitPresets();
+    });
+
+    const wrapper = document.createElement("label");
+    const caption = document.createElement("span");
+    caption.textContent = FUNCTION_LABELS[fn];
+    wrapper.append(caption, valueInput);
+    values.append(wrapper);
+  }
+  container.append(values);
+
+  return container;
+}
+
+/** Fonctions présentes sur les appareils visés, pour ne proposer que du réel. */
+function targetFunctions(target: PresetTarget): ChannelFunction[] {
+  const fixtures =
+    target.fixtureId === undefined
+      ? patch.fixtures.filter((fixture) => fixture.category === target.category)
+      : patch.fixtures.filter((fixture) => fixture.id === target.fixtureId);
+
+  const functions = new Set<ChannelFunction>();
+  for (const fixture of fixtures) {
+    for (const channel of fixture.channels) functions.add(channel.fn);
+  }
+  // Sans appareil correspondant, on garde de quoi saisir un effet valide.
+  if (functions.size === 0) return ["dimmer"];
+  return [...functions].sort((a, b) => a.localeCompare(b));
+}
+
+/** Sauvegarde seulement un jeu sain, mais laisse toujours corriger à l'écran. */
+function commitPresets(): void {
+  const errors = presets.flatMap((preset) =>
+    validatePreset(preset).map((message) => `${preset.name || preset.id} : ${message}`),
+  );
+  renderPresetErrors(errors);
+  if (errors.length === 0) savePresets(presets);
+
+  renderPresetPads();
+  presetStatus.textContent =
+    activePresetId === null ? "aucun" : `actif · ${presetName(activePresetId)}`;
+}
+
+function renderPresetErrors(errors: readonly string[]): void {
+  presetErrors.hidden = errors.length === 0;
+  presetErrors.replaceChildren();
+  if (errors.length === 0) return;
+
+  const list = document.createElement("ul");
+  for (const message of errors) {
+    const item = document.createElement("li");
+    item.textContent = message;
+    list.append(item);
+  }
+  presetErrors.append(list);
+}
+
+function field(labelText: string, control: HTMLElement): HTMLElement {
+  const wrapper = document.createElement("label");
+  wrapper.className = "field";
+  const caption = document.createElement("span");
+  caption.textContent = labelText;
+  wrapper.append(caption, control);
+  return wrapper;
+}
+
+function uniquePresetName(): string {
+  const names = new Set(presets.map((preset) => preset.name));
+  let counter = 1;
+  while (names.has(`Effet ${counter}`)) counter += 1;
+  return `Effet ${counter}`;
+}
+
+function uniquePresetId(name: string): string {
+  const ids = new Set(presets.map((preset) => preset.id));
+  const base = slugify(name);
+  if (!ids.has(base)) return base;
+  let counter = 2;
+  while (ids.has(`${base}-${counter}`)) counter += 1;
+  return `${base}-${counter}`;
+}
+
+presetAdd.addEventListener("click", () => {
+  const name = uniquePresetName();
+  const preset = createPreset(uniquePresetId(name), name, []);
+  // Un pad manuel sert d'abord à tenir une ambiance : le maintien est le
+  // défaut utile, l'effet ponctuel reste un choix explicite.
+  preset.hold = true;
+  presets.push(preset);
+  selectedPresetId = preset.id;
+  commitPresets();
+  renderPresets();
+});
+
 /* ------------------------------------------------------------------- Init */
 
 for (const template of TEMPLATES) {
@@ -655,6 +1046,18 @@ protocolSelect.value = patch.transport.protocol;
 deviceInput.value = patch.transport.device;
 renderAll();
 renderStatus();
+renderPresets();
+
+// Un effet ponctuel déclenché avant le rechargement ne doit pas rester
+// affiché comme actif : on reprend le délai restant, ou on libère tout de suite.
+if (initialActive !== null) {
+  const preset = presets.find((entry) => entry.id === initialActive.id);
+  if (preset === undefined) {
+    releasePreset();
+  } else if (!preset.hold) {
+    scheduleRelease(preset.id, TUNING.manualReleaseSec * 1000 - (Date.now() - initialActive.at));
+  }
+}
 
 /* ------------------------------------------------------------- Simulateur */
 

@@ -239,6 +239,25 @@
         </p>
       </section>
 
+      <!-- ================= Effets manuels ================= -->
+      <section class="card" id="preset-section" aria-labelledby="preset-heading">
+        <header class="card-head">
+          <h2 id="preset-heading">Effets manuels</h2>
+          <span class="tag" id="preset-status">aucun</span>
+        </header>
+        <p class="note">
+          Un effet prend la main sur le directeur tant qu'il est actif. Un effet maintenu
+          reste allumé jusqu'au prochain déclic, un effet ponctuel rend la main après
+          quelques secondes.
+        </p>
+        <div id="preset-pads" class="preset-pads" aria-label="Effets enregistrés"></div>
+        <div class="actions-row">
+          <button id="preset-add" class="btn btn-primary" type="button">Ajouter un effet</button>
+        </div>
+        <div id="preset-editor" class="preset-editor"></div>
+        <div id="preset-errors" class="errors" role="alert" aria-live="polite" hidden></div>
+      </section>
+
       <!-- ================= Simulateur ================= -->
       <section id="simulator-section">
         <canvas id="simulator"></canvas>

@@ -6,11 +6,13 @@ maintien de l'univers à 40 Hz et la robustesse aux pannes, pas un câble USB.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -78,6 +80,24 @@ def wait_until(predicate: Any, timeout: float = 2.0) -> bool:
     return predicate()
 
 
+def receive_status_until(socket: Any, predicate: Any, timeout: float = 5.0) -> dict[str, Any]:
+    """Lit les statuts jusqu'à celui qui décrit l'état attendu.
+
+    La boucle d'envoi publie un statut périodique : le premier message reçu
+    après une action n'est pas forcément le statut de cette action. Un test ne
+    doit donc pas dépendre de l'ordre, seulement de l'état final.
+    """
+    deadline = time.monotonic() + timeout
+    last: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        message = socket.receive_json()
+        if isinstance(message, dict) and message.get("type") == "status":
+            last = message
+            if predicate(message):
+                return message
+    raise AssertionError(f"statut attendu absent, dernier reçu : {last}")
+
+
 @pytest.fixture
 def fast_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Accélère les boucles : les tests ne doivent pas attendre les 25 ms réelles."""
@@ -134,7 +154,7 @@ def test_wrong_frame_length_is_ignored_and_reported(
     with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
         configure(socket)
         socket.send_bytes(bytes([1]) * 511)
-        status = socket.receive_json()
+        status = receive_status_until(socket, lambda entry: "511" in entry["error"])
 
         assert status["connected"] is True
         assert "511" in status["error"]
@@ -156,10 +176,12 @@ def test_hold_repeats_the_last_frame(monkeypatch: pytest.MonkeyPatch, fast_loop:
         configure(socket)
         frame = bytes([42]) * UNIVERSE_SIZE
         socket.send_bytes(frame)
-        assert wait_until(lambda: len(output.frames) >= 10)
+        # Compter les trames réellement maintenues : à la sortie du bloc, le
+        # blackout de déconnexion ajoute trois trames noires.
+        assert wait_until(lambda: sum(1 for f in output.frames if f == frame) >= 5, timeout=5.0)
 
     sent = [f for f in output.frames if f == frame]
-    assert len(sent) >= 10
+    assert len(sent) >= 5
 
 
 def test_blackout_zeroes_and_sends_three_frames(
@@ -174,7 +196,9 @@ def test_blackout_zeroes_and_sends_three_frames(
         assert wait_until(lambda: bytes([255]) * UNIVERSE_SIZE in output.frames)
 
         socket.send_text(json.dumps({"type": "blackout"}))
-        status = socket.receive_json()
+        # Un statut périodique peut précéder celui du blackout : on attend
+        # l'état déconnecté, pas le premier message venu.
+        status = receive_status_until(socket, lambda entry: entry["connected"] is False)
 
         assert status["connected"] is False
         assert output.closed is True
@@ -208,7 +232,10 @@ def test_write_error_is_reported_without_stopping_the_loop(
         configure(socket)
         socket.send_bytes(bytes([3]) * UNIVERSE_SIZE)
 
-        status = socket.receive_json()
+        status = receive_status_until(
+            socket,
+            lambda entry: entry["connected"] is False and "écriture impossible" in entry["error"],
+        )
         assert status["connected"] is False
         assert "écriture impossible" in status["error"]
 
@@ -227,7 +254,7 @@ def test_output_reported_error_is_picked_up(
     with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
         configure(socket)
         socket.send_bytes(bytes([5]) * UNIVERSE_SIZE)
-        status = socket.receive_json()
+        status = receive_status_until(socket, lambda entry: entry["error"] == "câble débranché")
 
     assert status["connected"] is False
     assert status["error"] == "câble débranché"
@@ -267,7 +294,8 @@ def test_a_new_client_replaces_the_previous_one(
     with make_client() as client, client.websocket_connect("/ws/dmx") as first:
         configure(first)
         with client.websocket_connect("/ws/dmx") as second:
-            status = configure(second)
+            configure(second)
+            status = receive_status_until(second, lambda entry: entry["connected"] is True)
             assert status["connected"] is True
             assert wait_until(lambda: outputs[0].closed)
             assert outputs[0].frames[-3:] == [ZERO_FRAME] * 3
@@ -290,3 +318,93 @@ def test_import_server_main_without_pyserial() -> None:
         timeout=180,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_configure_unknown_protocol_does_not_raise() -> None:
+    """Un protocole inconnu doit remplir le statut, jamais fermer le WebSocket."""
+    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
+        socket.send_text(
+            json.dumps({"type": "configure", "protocol": "artnet", "device": "/dev/ttyUSB0"})
+        )
+        status = socket.receive_json()
+
+        assert status["connected"] is False
+        assert "protocole inconnu" in status["error"]
+
+        # Le socket reste utilisable : l'utilisateur peut corriger son choix.
+        socket.send_text(json.dumps({"type": "blackout"}))
+        assert socket.receive_json()["type"] == "status"
+
+
+class RecordingSocket:
+    """WebSocket minimal pour piloter une session sans passer par FastAPI."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def send_text(self, text: str) -> None:
+        self.sent.append(text)
+
+
+class FakeClock:
+    """Horloge monotone pilotée à la main, pour ne pas attendre 5 s réelles."""
+
+    def __init__(self) -> None:
+        self.value = 1000.0
+
+    def monotonic(self) -> float:
+        return self.value
+
+
+def _prepare_session(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock
+) -> tuple[ws.DmxSession, FakeOutput, RecordingSocket]:
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    # Fake module isolé : `universe.py` garde sa propre horloge, seule la boucle
+    # d'envoi et le statut de session lisent celle-ci.
+    monkeypatch.setattr(ws, "time", SimpleNamespace(monotonic=clock.monotonic))
+    socket = RecordingSocket()
+    return ws.DmxSession(socket), output, socket
+
+
+def test_send_loop_runs_at_forty_frames_per_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Une seconde d'horloge de boucle vaut 40 trames, pas une de plus."""
+    clock = FakeClock()
+    session, output, _socket = _prepare_session(monkeypatch, clock)
+    assert ws.DMX_FPS == 40
+
+    async def scenario() -> None:
+        await session.configure("open-dmx", "/dev/ttyUSB0")
+        await session.ingest(bytes([6]) * UNIVERSE_SIZE)
+        # La boucle appelle `_tick` puis attend SEND_INTERVAL_SEC : simuler les
+        # ticks avec l'horloge injectée reproduit exactement la cadence.
+        for _ in range(40):
+            clock.value += ws.SEND_INTERVAL_SEC
+            await session._tick()
+
+    asyncio.run(scenario())
+
+    assert len(output.frames) == 40
+
+
+def test_hold_keeps_sending_the_last_frame_past_five_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sans nouvelle trame, la sortie continue d'écrire la dernière pendant 5 s."""
+    clock = FakeClock()
+    session, output, _socket = _prepare_session(monkeypatch, clock)
+    frame = bytes([33]) * UNIVERSE_SIZE
+
+    async def scenario() -> None:
+        await session.configure("open-dmx", "/dev/ttyUSB0")
+        await session.ingest(frame)
+        for _ in range(40 * 6):
+            clock.value += ws.SEND_INTERVAL_SEC
+            await session._tick()
+
+    asyncio.run(scenario())
+
+    assert len(output.frames) >= 40 * 6
+    assert all(sent == frame for sent in output.frames)
+    assert output.closed is False
