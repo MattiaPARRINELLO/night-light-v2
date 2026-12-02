@@ -30,6 +30,12 @@ import {
   type PresetTarget,
 } from "../core/dmx/presets";
 import { TUNING } from "../core/dmx/tuning";
+import {
+  SIMULATOR_HEIGHT,
+  SIMULATOR_WIDTH,
+  createSimulatorView,
+  drawSimulator,
+} from "./simulator";
 import type {
   ChannelFunction,
   Fixture,
@@ -1052,3 +1058,43 @@ if (initialActive !== null) {
     scheduleRelease(preset.id, TUNING.manualReleaseSec * 1000 - (Date.now() - initialActive.at));
   }
 }
+
+/* ------------------------------------------------------------- Simulateur */
+
+const simulator = byId<HTMLCanvasElement>("simulator");
+const simulatorContext = simulator.getContext("2d");
+const simulatorView = createSimulatorView();
+
+/** Comme le moniteur, 20 Hz suffisent : au-delà l'œil ne distingue rien. */
+const SIMULATOR_INTERVAL_MS = 50;
+
+function paintSimulator(): void {
+  if (simulatorContext === null) return;
+
+  // Le plafond à 2 évite de payer quatre fois le remplissage sur un écran
+  // Retina, sans perdre la finesse des arêtes sur un écran classique.
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelWidth = Math.round(SIMULATOR_WIDTH * ratio);
+  const pixelHeight = Math.round(SIMULATOR_HEIGHT * ratio);
+  if (simulator.width !== pixelWidth || simulator.height !== pixelHeight) {
+    simulator.width = pixelWidth;
+    simulator.height = pixelHeight;
+  }
+
+  // Le redimensionnement remet la transformation à zéro : on la réapplique à
+  // chaque frame pour que le dessin reste en unités CSS.
+  simulatorContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+  drawSimulator(simulatorContext, patch, universe, simulatorView, SIMULATOR_WIDTH, SIMULATOR_HEIGHT);
+}
+
+let lastSimulatorPaint = -Infinity;
+
+function simulatorLoop(now: number): void {
+  if (now - lastSimulatorPaint >= SIMULATOR_INTERVAL_MS) {
+    lastSimulatorPaint = now;
+    paintSimulator();
+  }
+  requestAnimationFrame(simulatorLoop);
+}
+
+requestAnimationFrame(simulatorLoop);
