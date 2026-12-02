@@ -8,6 +8,8 @@
 
 import { describe, expect, test } from "bun:test";
 
+import { AppDmx } from "../../src/browser/app-dmx";
+import type { FrameState } from "../../src/core/families/types";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import {
   PRESETS_STORAGE_KEY,
@@ -16,9 +18,12 @@ import {
   presetUniverse,
   savePresets,
   validatePreset,
+  type ActivePreset,
   type Preset,
 } from "../../src/core/dmx/presets";
 import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import type { Palette } from "../../src/core/show";
+import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
 
 function placement(): Fixture["placement"] {
   return {
@@ -182,6 +187,69 @@ describe("createPreset", () => {
   });
 });
 
+describe("AppDmx et effet manuel", () => {
+  test("un preset hold reste actif jusqu'à sa libération", () => {
+    const scene = manualScene(preset([{ fixtureId: "a", values: { dimmer: 255 } }], true));
+
+    scene.advance(0);
+    expect(scene.lastFrame()[0]).toBe(255);
+
+    scene.advance(10_000);
+    expect(scene.lastFrame()[0]).toBe(255);
+
+    scene.release();
+    scene.advance(10_100);
+    expect(scene.lastFrame()[0]).not.toBe(255);
+  });
+
+  test("un preset non hold se libère après le délai", () => {
+    const scene = manualScene(preset([{ fixtureId: "a", values: { dimmer: 255 } }]));
+
+    scene.advance(0);
+    expect(scene.lastFrame()[0]).toBe(255);
+
+    scene.advance(3_900);
+    expect(scene.lastFrame()[0]).toBe(255);
+
+    scene.advance(4_100);
+    expect(scene.lastFrame()[0]).not.toBe(255);
+  });
+
+  test("un nouveau déclenchement remplace l'ancien, même en hold", () => {
+    const first = preset([{ fixtureId: "a", values: { dimmer: 255 } }], true);
+    first.id = "premier";
+    const second = preset([{ fixtureId: "a", values: { dimmer: 10 } }], true);
+    second.id = "second";
+    const scene = manualScene(first, [first, second]);
+
+    scene.advance(0);
+    expect(scene.lastFrame()[0]).toBe(255);
+
+    scene.retrigger(second);
+    scene.advance(100);
+    expect(scene.lastFrame()[0]).toBe(10);
+  });
+
+  test("un preset pendant un blackout ne produit aucune lumière", () => {
+    const scene = manualScene(
+      preset([{ fixtureId: "a", values: { dimmer: 255 } }], true),
+      undefined,
+      { blackout: true },
+    );
+
+    scene.advance(0);
+    expect(scene.lastFrame().every((value) => value === 0)).toBe(true);
+  });
+
+  test("un preset inconnu ne lève pas et laisse le directeur décider", () => {
+    const scene = manualScene(preset([{ fixtureId: "a", values: { dimmer: 255 } }], true));
+    scene.retrigger({ id: "disparu", name: "Disparu", targets: [], hold: true });
+
+    expect(() => scene.advance(0)).not.toThrow();
+    expect(scene.lastFrame()).toHaveLength(512);
+  });
+});
+
 describe("persistance des presets", () => {
   test("sauvegarde puis recharge la liste", () => {
     withMemoryStorage((storage) => {
@@ -212,11 +280,116 @@ describe("persistance des presets", () => {
   });
 });
 
-interface MemoryStorage extends Storage {
-  readonly items: Map<string, string>;
+function palette(): Palette {
+  return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6 };
 }
 
-function withMemoryStorage(run: (storage: MemoryStorage) => void): void {
+function frame(): FrameState {
+  return {
+    t: 10,
+    width: 100,
+    height: 100,
+    dpr: 1,
+    scene: {
+      index: 0,
+      start: 0,
+      end: 20,
+      family: "beams",
+      variant: "tunnel",
+      backdrop: "waves",
+      palette: palette(),
+      intensity: 0.8,
+      fadeIn: 1,
+      fadeOut: 1,
+      mood: "pulse",
+      role: "couplet",
+      reason: "ouverture",
+    },
+    palette: palette(),
+    energy: 0.8,
+    bass: 0.8,
+    mid: 0.5,
+    high: 0.5,
+    beat: 0.9,
+    beatPhase: 0,
+    beatIndex: 3,
+    build: 0,
+    buildStrength: 0,
+    drop: 0,
+    beatAge: Infinity,
+    dropAge: Infinity,
+    surge: 0,
+    intensity: 1,
+    alpha: 1,
+    reduced: false,
+    quality: 1,
+    seed: 1,
+    frame: 0,
+  };
+}
+
+/**
+ * AppDmx branché sur un faux patch, une horloge manuelle et un faux transport.
+ * Le preset actif est une variable locale, comme le serait `localStorage`.
+ */
+function manualScene(
+  first: Preset,
+  presets: Preset[] = [first],
+  settingOverrides: Partial<RenderSettings> = {},
+) {
+  let now = 0;
+  let active: ActivePreset | null = { id: first.id, serial: 1, at: 0 };
+  const sent: Uint8Array[] = [];
+  let observer: ((image: FrameState) => void) | null = null;
+
+  const app = new AppDmx(
+    {
+      setFrameObserver: (fn) => {
+        observer = fn;
+      },
+    },
+    {
+      settings: () => ({ ...DEFAULT_SETTINGS, ...settingOverrides }),
+      now: () => now,
+      transport: {
+        connect: () => {},
+        send: (univers) => {
+          sent.push(Uint8Array.from(univers));
+        },
+        close: () => {},
+      },
+      loadPatch: () =>
+        patchWith(fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }])),
+      loadPresets: () => presets,
+      loadActivePreset: () => active,
+      releaseActivePreset: () => {
+        active = null;
+      },
+    },
+  );
+  app.start();
+
+  return {
+    advance(at: number): void {
+      now = at;
+      observer?.(frame());
+    },
+    release(): void {
+      active = null;
+    },
+    retrigger(next: Preset): void {
+      active = { id: next.id, serial: (active?.serial ?? 0) + 1, at: now };
+      if (!presets.includes(next)) presets = [...presets, next];
+    },
+    lastFrame(): Uint8Array {
+      return sent.at(-1) ?? new Uint8Array(512);
+    },
+  };
+}
+
+interface MemoryStorage extends Storage {
+  readonly items: Map<string, string>;
+}function withMemoryStorage(run: (storage: MemoryStorage) => void): void {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const storage = memoryStorage();
 
