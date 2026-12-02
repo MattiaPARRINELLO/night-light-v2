@@ -30,6 +30,7 @@ import type { ExternalPlaybackState } from "../core/playback";
 import { renderPixelRatio } from "../core/series";
 import { SyncProbe } from "../core/syncProbe";
 import type { ShowPlan } from "../core/show";
+import type { TrackGap } from "../core/trackGap";
 import type { TrackView } from "../core/view";
 import type { EffectTimeline } from "../core/effects";
 import { ControlLink, type EffectOverride, type TrackTimings } from "../shared/control";
@@ -171,6 +172,11 @@ export class App {
   nowPlayingPollTimer: number | null = null;
   nowPlayingWatchdog: number | null = null;
   nowPlayingLastEventAt = 0;
+  /**
+   * Attente d'une piste suivante en cache, à la place de l'écran de dépôt.
+   * `null` quand aucune attente n'est en cours.
+   */
+  gapHold: TrackGap | null = null;
   /** Dernière piste détectée, pour ne pas réinitialiser la chronologie en boucle. */
   lastDetectedKey = "";
   liveCapture: EventSource | null = null;
@@ -446,6 +452,7 @@ export class App {
   backToDrop(options: { fade?: boolean; reason?: string } = {}): void {
     // Copie de l'image AVANT tout arrêt : c'est elle qui portera le fondu.
     const sortie = options.fade === true && this.syncedMode ? this.snapshot() : null;
+    this.gapHold = null;
     this.stopSyncedMode();
     this.stopLoop();
     this.audio.pause();

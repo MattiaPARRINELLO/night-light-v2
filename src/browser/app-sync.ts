@@ -14,8 +14,16 @@ import {
   syncRamp,
   syncRampDuration,
 } from "../core/playback";
+import { detectedTrackKey } from "../core/nowPlaying";
 import { renderFrame } from "../core/render";
 import { sceneAt } from "../core/show";
+import {
+  CACHED_CHAIN_TIMEOUT_MS,
+  canChainFromCache,
+  holdForCachedTrack,
+  startTrackGap,
+  trackGapExpired,
+} from "../core/trackGap";
 import { TrackView } from "../core/view";
 import { setStatus, showScreen } from "./ui";
 import type { Analysis } from "../types";
@@ -169,6 +177,7 @@ export function installSync(Target: { prototype: App }): void {
     this.audio.pause();
     this.view = null;
     this.plan = null;
+    this.gapHold = null;
 
     const useCrossfade = this.transitionMode === "crossfade";
     if (useCrossfade) {
@@ -381,20 +390,40 @@ export function installSync(Target: { prototype: App }): void {
    */
   Target.prototype.abandonSyncedShowForTrackChange = function (this: App, playerTitle: string): boolean {
     if (!this.syncedMode || !isDifferentTrack(this.syncedTitle, playerTitle)) return false;
-    this.debug("sync", "changement de morceau détecté · retour en Live en fondu", {
-      attendu: this.syncedTitle,
-      lecteur: playerTitle,
-    });
-    this.backToDrop({ fade: true, reason: `changement de morceau · ${playerTitle}` });
-    // Le dashboard doit suivre le direct, pas rester sur l'ancien morceau : on
-    // lui donne tout de suite la nouvelle référence, et on efface les positions
-    // du show abandonné (elles n'ont plus de sens hors synchronisation).
+    // Le dashboard doit suivre la piste annoncée, pas rester sur l'ancien
+    // morceau : on lui donne tout de suite la nouvelle référence, et on efface
+    // les positions du show abandonné (elles n'ont plus de sens hors
+    // synchronisation).
     this.debugSync.expectedTitle = playerTitle;
     this.debugSync.playerTitle = playerTitle;
     this.debugSync.playerMs = 0;
     this.debugSync.showMs = 0;
     this.debugSync.driftMs = 0;
     this.debugSync.correlation = null;
+    const next = this.nowPlaying;
+    if (next !== null && canChainFromCache(next)) {
+      // La piste suivante est déjà sur disque : on garde la dernière image et
+      // on résout tout de suite. Le direct et l'écran de dépôt n'ont rien à
+      // faire entre deux morceaux d'une playlist.
+      const key = detectedTrackKey(next);
+      // Une attente déjà armée pour ce morceau ne doit pas relancer la
+      // résolution : chaque relance annulerait la précédente.
+      if (this.gapHold !== null && this.gapHold.key === key) return true;
+      this.gapHold = holdForCachedTrack(Date.now(), key);
+      this.debugSync.phase = "SYNCING";
+      this.debug("sync", "piste suivante en cache · enchaînement direct", {
+        titre: playerTitle,
+        attenteMaxMs: CACHED_CHAIN_TIMEOUT_MS,
+      });
+      this.scheduleAutoResolve(0);
+      return true;
+    }
+    this.gapHold = null;
+    this.debug("sync", "changement de morceau détecté · retour en Live en fondu", {
+      attendu: this.syncedTitle,
+      lecteur: playerTitle,
+    });
+    this.backToDrop({ fade: true, reason: `changement de morceau · ${playerTitle}` });
     return true;
   };
 
@@ -461,10 +490,20 @@ export function installSync(Target: { prototype: App }): void {
     const view = this.syncedView;
     const plan = this.syncedPlan;
     if (view === null || plan === null) return;
-    // Le morceau est terminé : plutôt que de figer la dernière image, on dissout
-    // le show dans le direct. La resynchronisation ne verrait la fin que deux
-    // secondes plus tard, et la dernière scène resterait figée à l'écran.
+    // Le morceau est terminé. La file Deezer n'étant pas lisible, la piste
+    // suivante n'est connue qu'au moment où le lecteur la démarre : on garde la
+    // dernière image un court instant pour lui laisser le temps de l'annoncer.
+    // Si elle est déjà en cache, l'attente est prolongée jusqu'à son analyse et
+    // l'écran de dépôt n'apparaît jamais.
     if (time >= view.duration) {
+      const now = Date.now();
+      if (this.gapHold === null) {
+        this.gapHold = startTrackGap(now);
+        this.debug("sync", "fin de morceau · attente de la piste suivante");
+        return;
+      }
+      if (!trackGapExpired(this.gapHold, now)) return;
+      this.gapHold = null;
       this.debug("sync", "fin de morceau · retour au direct en fondu");
       this.backToDrop({ fade: true, reason: "fin de morceau" });
       return;
@@ -552,6 +591,13 @@ export function installSync(Target: { prototype: App }): void {
       if (this.abandonSyncedShowForTrackChange(state.title)) return;
 
       if (state.status === "stopped") {
+        // Pendant l'attente d'une piste en cache, l'arrêt bref entre deux
+        // morceaux ne doit pas rendre l'écran au direct : la piste suivante
+        // arrive et enchaînera directement.
+        if (this.gapHold !== null && !trackGapExpired(this.gapHold, Date.now())) {
+          this.debug("sync", "lecteur arrêté · attente de la piste suivante");
+          return;
+        }
         // Le lecteur s'est arrêté (fin de morceau ou stop manuel) : on rend
         // l'écran au direct en fondu plutôt que de laisser la dernière image.
         this.debugSync.phase = "LIVE";
