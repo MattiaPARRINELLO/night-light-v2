@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { hslToRgbw } from "../../src/core/dmx/color";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
@@ -369,5 +370,209 @@ describe("direct : règles d'écriture", () => {
       expect(value).toBeGreaterThanOrEqual(0);
       expect(value).toBeLessThanOrEqual(255);
     }
+  });
+});
+
+/**
+ * Propriétés de l'issue #153 : les huit règles du directeur, sur 200 cas tirés
+ * d'un générateur déterministe.
+ *
+ * Le générateur ne lit ni `Math.random` ni l'horloge. Un échec pointe donc
+ * toujours le même cas, et la même graine reproduit la même salle.
+ */
+const CAS = 200;
+
+/** Générateur pseudo-aléatoire déterministe (mulberry32), graine explicite. */
+function rngFrom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface GeneratedCase {
+  frame: FrameState;
+  patch: Patch;
+  settings: RenderSettings;
+}
+
+/** Patch valide varié : un strobe, puis zéro à deux autres gabarits. */
+function generatedPatch(random: () => number): Patch {
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const fixtures: Fixture[] = [];
+  let address = 1 + Math.floor(random() * 5);
+
+  // Le strobe est toujours présent : les propriétés 4 et 5 portent sur un
+  // canal qui doit exister, sinon elles passeraient à vide.
+  const strobeTemplate = TEMPLATES.find((template) => template.id === "strobe-2ch");
+  if (strobeTemplate === undefined) throw new Error("gabarit strobe absent");
+  fixtures.push(instantiateTemplate(strobeTemplate, address, "strobe-0"));
+  address += strobeTemplate.channels.length + Math.floor(random() * 4);
+
+  const extra = Math.floor(random() * 3);
+  for (let index = 0; index < extra; index += 1) {
+    const template = pick(TEMPLATES);
+    if (address + template.channels.length - 1 > 512) break;
+    fixtures.push(instantiateTemplate(template, address, `appareil-${index + 1}`));
+    address += template.channels.length + Math.floor(random() * 4);
+  }
+
+  return patchWith(...fixtures);
+}
+
+function generatedFrame(random: () => number): FrameState {
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const age = (): number => pick([Infinity, 0, 0.02, 0.08, 0.2, 0.45, 1]);
+
+  return frame({
+    palette: palette({
+      hue: random() * 360,
+      accent: random() * 360,
+      saturation: random(),
+      lightness: random(),
+      spread: random() * 90,
+    }),
+    intensity: random() * 2,
+    energy: random(),
+    chorus: random() < 0.5 ? undefined : random(),
+    build: random(),
+    drop: random(),
+    beatIndex: Math.floor(random() * 4096),
+    beatAge: age(),
+    dropAge: age(),
+    surge: random(),
+  });
+}
+
+function generatedSettings(random: () => number): RenderSettings {
+  const flashes = [0, 0.3, 0.9, 1.5][Math.floor(random() * 4)]!;
+  return settings({
+    flashes,
+    reduced: random() < 0.2,
+    blackout: random() < 0.1,
+  });
+}
+
+const CASES: GeneratedCase[] = Array.from({ length: CAS }, (_, index) => {
+  const random = rngFrom(index * 7919 + 17);
+  return {
+    frame: generatedFrame(random),
+    patch: generatedPatch(random),
+    settings: generatedSettings(random),
+  };
+});
+
+/** Indices d'univers des canaux de strobe d'un patch. */
+function strobeBytes(patch: Patch): number[] {
+  const bytes: number[] = [];
+  for (const fixture of patch.fixtures) {
+    for (const channel of fixture.channels) {
+      if (channel.fn === "strobe") bytes.push(channel.address - 1);
+    }
+  }
+  return bytes;
+}
+
+function shuffled<T>(items: readonly T[], random: () => number): T[] {
+  const copy = [...items];
+  for (let index = copy.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(random() * (index + 1));
+    const swap = copy[index]!;
+    copy[index] = copy[other]!;
+    copy[other] = swap;
+  }
+  return copy;
+}
+
+describe("direct : propriétés sur 200 cas générés", () => {
+  test("P1 · renvoie toujours exactement 512 octets", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      expect(direct({ frame: f, patch, settings: s }).length).toBe(512);
+    }
+  });
+
+  test("P2 · tous les octets sont des entiers dans 0..255", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      for (const value of direct({ frame: f, patch, settings: s })) {
+        expect(Number.isInteger(value)).toBe(true);
+        expect(value).toBeGreaterThanOrEqual(0);
+        expect(value).toBeLessThanOrEqual(255);
+      }
+    }
+  });
+
+  test("P3 · blackout implique 512 zéros", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const univers = direct({ frame: f, patch, settings: { ...s, blackout: true } });
+
+      expect(univers.every((value) => value === 0)).toBe(true);
+    }
+  });
+
+  test("P4 · reduced implique strobe = 0 sur tous les canaux", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const univers = direct({ frame: f, patch, settings: { ...s, reduced: true } });
+
+      for (const index of strobeBytes(patch)) expect(univers[index]).toBe(0);
+    }
+  });
+
+  test("P5 · flashes = 0 implique strobe = 0 sur tous les canaux", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const univers = direct({ frame: f, patch, settings: { ...s, flashes: 0 } });
+
+      for (const index of strobeBytes(patch)) expect(univers[index]).toBe(0);
+    }
+  });
+
+  test("P6 · deux appels avec les mêmes entrées sont identiques", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const first = direct({ frame: f, patch, settings: s });
+      const second = direct({ frame: f, patch, settings: s });
+
+      expect([...first]).toEqual([...second]);
+    }
+  });
+
+  test("P7 · direct ne modifie ni frame, ni patch, ni settings", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const beforeFrame = structuredClone(f);
+      const beforePatch = structuredClone(patch);
+      const beforeSettings = structuredClone(s);
+
+      direct({ frame: f, patch, settings: s });
+
+      expect(f).toEqual(beforeFrame);
+      expect(patch).toEqual(beforePatch);
+      expect(s).toEqual(beforeSettings);
+    }
+  });
+
+  test("P8 · le résultat ne dépend pas de l'ordre d'itération des appareils", () => {
+    CASES.forEach(({ frame: f, patch, settings: s }, index) => {
+      const random = rngFrom(index + 4242);
+      const reversed = { ...patch, fixtures: [...patch.fixtures].reverse() };
+      const mixed = { ...patch, fixtures: shuffled(patch.fixtures, random) };
+
+      const référence = direct({ frame: f, patch, settings: s });
+      expect([...direct({ frame: f, patch: reversed, settings: s })]).toEqual([...référence]);
+      expect([...direct({ frame: f, patch: mixed, settings: s })]).toEqual([...référence]);
+    });
+  });
+
+  test("le générateur produit bien des strobes et des appareils mobiles", () => {
+    // Sans cette garde, P4 et P5 passeraient sur des univers sans canal strobe.
+    expect(CASES.some(({ patch }) => strobeBytes(patch).length > 0)).toBe(true);
+    expect(
+      CASES.some(({ patch }) =>
+        patch.fixtures.some((fixture) =>
+          fixture.channels.some((channel) => channel.fn === "pan"),
+        ),
+      ),
+    ).toBe(true);
   });
 });

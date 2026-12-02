@@ -112,12 +112,43 @@ describe("DmxTransport", () => {
     transport.close();
   });
 
-  test("une trame de 511 octets est ignorée sans lever", () => {
+  test("la période du throttle est bien 25 ms", () => {
     const { transport, socket } = connectOpen();
 
-    expect(() => transport.send(new Uint8Array(511).fill(9))).not.toThrow();
+    clock = 0;
+    transport.send(frame(1));
+    clock = 24;
+    transport.send(frame(2));
+    expect(socket.sent).toHaveLength(1);
+
+    clock = 25;
+    transport.send(frame(3));
+    expect(socket.sent).toHaveLength(2);
+    expect(lastSent(socket)).toEqual(frame(3));
+    transport.close();
+  });
+
+  test("une trame de mauvaise taille est ignorée sans lever", () => {
+    const { transport, socket } = connectOpen();
+
+    for (const size of [0, 1, 100, 511, 513, 1024, 2048]) {
+      expect(() => transport.send(new Uint8Array(size).fill(9))).not.toThrow();
+    }
     expect(socket.sent).toHaveLength(0);
     expect(transport.status.error).toBe("");
+    transport.close();
+  });
+
+  test("une trame de mauvaise taille ne remplace pas la dernière trame valide", () => {
+    const { transport, socket } = connectOpen();
+
+    clock = 0;
+    transport.send(frame(7));
+    clock = 100;
+    transport.send(new Uint8Array(511).fill(9));
+
+    expect(socket.sent).toHaveLength(1);
+    expect(lastSent(socket)).toEqual(frame(7));
     transport.close();
   });
 
@@ -173,5 +204,89 @@ describe("DmxTransport", () => {
     expect(status.fps).toBe(40);
     expect(status.ageSec).toBe(0.02);
     transport.close();
+  });
+});
+
+/**
+ * Propriétés du transport (issue #153).
+ *
+ * Les 200 cas sont tirés d'un générateur déterministe, avec une horloge
+ * simulée : aucun test n'attend de temps réel ni n'ouvre de socket.
+ */
+function rngFrom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe("DmxTransport : propriétés sur 200 cas générés", () => {
+  test("T1 · le throttle ne dépasse jamais 40 trames par seconde simulée", () => {
+    for (let iteration = 0; iteration < 200; iteration += 1) {
+      const { transport, socket } = connectOpen();
+      const random = rngFrom(iteration + 1);
+      const sentAt: number[] = [];
+
+      clock = 0;
+      for (let step = 0; step < 120; step += 1) {
+        // Pas de 0 à 12 ms : sans throttle, une seconde contiendrait bien plus
+        // de 40 trames, donc la propriété serait rouge.
+        clock += Math.floor(random() * 13);
+        const before = socket.sent.length;
+        transport.send(frame(step % 256));
+        if (socket.sent.length > before) sentAt.push(clock);
+      }
+
+      for (const start of sentAt) {
+        const inWindow = sentAt.filter((at) => at >= start && at < start + 1000).length;
+        expect(inWindow).toBeLessThanOrEqual(40);
+      }
+      transport.close();
+    }
+  });
+
+  test("T2 · la dernière trame passée à send part au tick suivant", () => {
+    for (let iteration = 0; iteration < 200; iteration += 1) {
+      const { transport, socket } = connectOpen();
+      const random = rngFrom(iteration + 101);
+
+      clock = 0;
+      const steps = 1 + Math.floor(random() * 40);
+      for (let step = 0; step < steps; step += 1) {
+        clock += Math.floor(random() * 40);
+        transport.send(frame(step % 256));
+      }
+
+      const last = frame(200 + (iteration % 55));
+      // 25 ms après le dernier envoi accepté, la trame courante n'est plus
+      // retenue par le throttle : elle doit partir telle quelle.
+      clock += 25;
+      transport.send(last);
+
+      expect(lastSent(socket)).toEqual(last);
+      transport.close();
+    }
+  });
+
+  test("T3 · une taille différente de 512 est ignorée sur 200 tirages", () => {
+    for (let iteration = 0; iteration < 200; iteration += 1) {
+      const { transport, socket } = connectOpen();
+      const random = rngFrom(iteration + 201);
+      const size = 1 + Math.floor(random() * 1023);
+      if (size === 512) continue;
+
+      clock = 0;
+      transport.send(frame(4));
+      clock += 100;
+
+      expect(() => transport.send(new Uint8Array(size).fill(9))).not.toThrow();
+      expect(socket.sent).toHaveLength(1);
+      expect(lastSent(socket)).toEqual(frame(4));
+      transport.close();
+    }
   });
 });

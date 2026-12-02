@@ -16,6 +16,7 @@ import {
   parsePatch,
   savePatch,
   serializePatch,
+  UNIVERSE_SIZE,
   validatePatch,
 } from "../../src/core/dmx/patch";
 import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
@@ -115,6 +116,12 @@ describe("createEmptyPatch", () => {
     expect(patch.fixtures).toEqual([]);
     expect(patch.room.width).toBeGreaterThan(0);
     expect(patch.transport.protocol).toBe("open-dmx");
+  });
+
+  test("l'univers fait 512 canaux, adresses 1 à 512", () => {
+    expect(UNIVERSE_SIZE).toBe(512);
+    expect(allocateAddress(createEmptyPatch(), UNIVERSE_SIZE)).toBe(1);
+    expect(allocateAddress(createEmptyPatch(), UNIVERSE_SIZE + 1)).toBeNull();
   });
 });
 
