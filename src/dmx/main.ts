@@ -1610,3 +1610,85 @@ function simulatorLoop(now: number): void {
 }
 
 requestAnimationFrame(simulatorLoop);
+
+/* --------------------------------------------------------- Panneau show */
+
+/**
+ * L'iframe charge la vraie page show : aucun rendu n'est reconstruit ici.
+ *
+ * L'état masqué vit dans `sessionStorage` : il suit la session de travail sans
+ * s'imposer au prochain démarrage, contrairement à un réglage persistant.
+ */
+const SHOW_PANEL_STORAGE_KEY = "night-light-dmx-show-panel-hidden";
+/** Au-delà, on considère que le show ne répond pas : mieux vaut le dire que
+ * laisser une iframe blanche sans explication. */
+const SHOW_PANEL_TIMEOUT_MS = 10_000;
+
+const showPanelBody = byId("show-panel-body");
+const showPanelToggle = byId<HTMLButtonElement>("show-panel-toggle");
+const showPanelStatus = byId("show-panel-status");
+const showFrame = byId<HTMLIFrameElement>("show-frame");
+
+function setShowPanelHidden(hidden: boolean): void {
+  showPanelBody.hidden = hidden;
+  showPanelToggle.textContent = hidden ? "Afficher" : "Masquer";
+  showPanelToggle.setAttribute("aria-expanded", String(!hidden));
+  sessionStorage.setItem(SHOW_PANEL_STORAGE_KEY, hidden ? "1" : "0");
+}
+
+showPanelToggle.addEventListener("click", () => {
+  setShowPanelHidden(!showPanelBody.hidden);
+});
+
+function showFrameReady(): boolean {
+  try {
+    // Même origine : la toile du spectacle prouve que la page show a démarré,
+    // pas seulement qu'une réponse HTTP est arrivée.
+    return showFrame.contentDocument?.getElementById("stage") !== null;
+  } catch {
+    return false;
+  }
+}
+
+function reportShowUnavailable(): void {
+  showPanelStatus.hidden = false;
+  showPanelStatus.textContent =
+    "Le show ne répond pas. La page de setup reste utilisable : le patch, les effets et le simulateur fonctionnent sans lui.";
+  showFrame.hidden = true;
+}
+
+function showReady(): void {
+  showPanelStatus.hidden = true;
+  showFrame.hidden = false;
+}
+
+let showAnswered = false;
+
+function checkShowFrame(): void {
+  if (showAnswered) return;
+  if (showFrameReady()) {
+    showAnswered = true;
+    showReady();
+  }
+}
+
+showFrame.addEventListener("load", checkShowFrame);
+showFrame.addEventListener("error", () => {
+  showAnswered = true;
+  reportShowUnavailable();
+});
+
+if (showFrameReady()) {
+  showAnswered = true;
+  showReady();
+} else {
+  // La page show peut échouer sans déclencher `error` sur l'iframe : le délai
+  // garantit un message explicite au lieu d'un cadre vide.
+  setTimeout(() => {
+    if (showAnswered) return;
+    showAnswered = true;
+    reportShowUnavailable();
+  }, SHOW_PANEL_TIMEOUT_MS);
+}
+
+setShowPanelHidden(sessionStorage.getItem(SHOW_PANEL_STORAGE_KEY) === "1");
