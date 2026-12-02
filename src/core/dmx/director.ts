@@ -115,8 +115,10 @@ export function direct(input: DirectorInput): Uint8Array {
     } else {
       // Un appareil d'accent ne tient pas l'ambiance : il attend sa frappe.
       // Blanc plein sur l'impact, bref éclat sur le temps fort, noir ensuite.
+      // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
+      // sinon un appareil RGB sans canal blanc resterait noir.
       if (canApply(fixture, "couleur")) {
-        writeColor(univers, fixture, 0, 0, 1, accents.punch);
+        writeAccentColor(univers, fixture, accents.punch > 0 ? 1 : 0);
       }
       writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * accents.punch));
     }
@@ -230,12 +232,13 @@ interface Accents {
  * Traduit l'âge d'un impact et d'un temps fort en accents.
  *
  * Le strobe suit une fréquence : plus l'événement est récent, plus elle est
- * haute. Le flash, lui, ne dépend que du budget de flashs de l'utilisateur.
+ * haute. Le budget de flashs règle cette fréquence, pas la lumière elle-même.
  * Le mode réduit annule les deux, sans toucher au reste de l'univers.
  *
  * Un appareil d'accent ne reçoit pas de flash d'ambiance : il est éteint au
- * repos et s'allume en blanc sur la frappe. Il garde en revanche un strobe
- * boosté, puisque c'est son métier.
+ * repos, s'allume en blanc sur l'impact et claque un micro-strobe sur les temps
+ * forts. Son blanc ne dépend pas du curseur de flashs : couper les flashs ne
+ * doit pas rendre l'appareil muet, seulement calmer le strobe.
  */
 function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolean): Accents {
   if (settings.reduced) return { strobeDmx: 0, flash: 0, punch: 0 };
@@ -244,36 +247,71 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
   const budget = clamp01(settings.flashes / 1.5);
   const impact = clamp01(1 - frame.dropAge / TUNING.dropStrobeWindowSec);
   const tempsFort = clamp01(1 - frame.beatAge / TUNING.beatStrobeWindowSec);
-  const boost = ambient ? 1 : TUNING.accentStrobeBoost;
-  const frequence = Math.max(
-    TUNING.dropStrobeHz * impact,
-    TUNING.beatStrobeHz * tempsFort,
-  );
 
   if (!ambient) {
     const punch = clamp01(
-      budget *
-        (clamp01(frame.drop) * TUNING.accentDropGain +
-          clamp01(frame.beat) * TUNING.accentBeatGain),
+      clamp01(frame.drop) * TUNING.accentDropGain +
+        clamp01(frame.beat) * TUNING.accentBeatGain,
+    );
+    const frequence = Math.max(
+      TUNING.accentDropStrobeHz * impact,
+      TUNING.accentBeatStrobeHz * tempsFort,
     );
     return {
-      strobeDmx: Math.round(
-        clamp01((frequence * boost) / TUNING.strobeMaxHz) * budget * 255,
-      ),
+      strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
       flash: 0,
       punch,
     };
   }
 
+  const frequence = Math.max(
+    TUNING.dropStrobeHz * impact,
+    TUNING.beatStrobeHz * tempsFort,
+  );
   return {
-    strobeDmx: Math.round(
-      clamp01(frequence / TUNING.strobeMaxHz) * budget * 255,
-    ),
+    strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
     flash: clamp01(
       budget * (TUNING.dropFlashGain * impact + TUNING.beatFlashGain * tempsFort),
     ),
     punch: 0,
   };
+}
+
+/**
+ * Blanc d'un appareil d'accent, écrit à pleine puissance.
+ *
+ * Un appareil RGB sans canal blanc ne peut pas blanchir par le canal W : il
+ * faut allumer les trois composantes. Sans ce cas, une tête RGB restait noire
+ * en accent, même dimmer ouvert.
+ */
+function writeAccentColor(univers: Uint8Array, fixture: Fixture, level: number): void {
+  const rouge = findChannel(fixture, "rouge");
+  const vert = findChannel(fixture, "vert");
+  const bleu = findChannel(fixture, "bleu");
+  const blanc = findChannel(fixture, "blanc");
+  const full = Math.round(255 * clamp01(level));
+
+  if (rouge !== undefined || vert !== undefined || bleu !== undefined) {
+    if (blanc !== undefined) {
+      writeChannel(univers, rouge, 0);
+      writeChannel(univers, vert, 0);
+      writeChannel(univers, bleu, 0);
+      writeChannel(univers, blanc, full);
+      return;
+    }
+    writeChannel(univers, rouge, full);
+    writeChannel(univers, vert, full);
+    writeChannel(univers, bleu, full);
+    return;
+  }
+
+  if (blanc !== undefined) {
+    writeChannel(univers, blanc, full);
+    return;
+  }
+
+  // Roue de couleurs seule : on prend le cran le plus proche du blanc logique.
+  writeColor(univers, fixture, 0, 0, 1, clamp01(level));
 }
 
 /** Teinte appliquée par la palette, puis projetée sur le matériel de l'appareil. */
