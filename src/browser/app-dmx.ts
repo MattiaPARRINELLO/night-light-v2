@@ -10,9 +10,17 @@ import type { FrameState } from "../core/families/types";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../types";
 import { direct } from "../core/dmx/director";
 import { loadPatch, PATCH_STORAGE_KEY } from "../core/dmx/patch";
+import {
+  loadActivePreset,
+  loadPresets,
+  presetUniverse,
+  saveActivePreset,
+  type ActivePreset,
+  type Preset,
+} from "../core/dmx/presets";
 import { TUNING } from "../core/dmx/tuning";
 import { DmxTransport } from "../core/dmx/transport";
-import type { ChannelFunction, Patch } from "../core/dmx/types";
+import type { ChannelFunction, Patch, TransportConfig } from "../core/dmx/types";
 
 /** Cadence de calcul du directeur : 40 Hz, comme le transport. */
 const COMPUTE_INTERVAL_MS = 25;
@@ -27,27 +35,55 @@ export interface AppDmxRender {
   setFrameObserver(observer: ((frame: FrameState) => void) | null): void;
 }
 
+/**
+ * Sortie DMX minimale.
+ *
+ * `DmxTransport` la remplit, mais une interface structurelle permet de tester
+ * `AppDmx` sans WebSocket ni navigateur.
+ */
+export interface DmxSink {
+  connect(config: TransportConfig): void;
+  send(frame: Uint8Array): void;
+  close(): void;
+}
+
 export interface AppDmxOptions {
   /** Réglages courants du show, relus à chaque image. */
   settings?: () => RenderSettings;
   /** Horloge injectable, pour les tests. */
   now?: () => number;
   /** Transport injectable, pour les tests. */
-  transport?: DmxTransport;
+  transport?: DmxSink;
   /** Chargement du patch injectable, pour les tests. */
   loadPatch?: () => Patch;
+  /** Liste des presets injectable, pour les tests. */
+  loadPresets?: () => Preset[];
+  /** Preset actif injectable, pour les tests. */
+  loadActivePreset?: () => ActivePreset | null;
+  /** Libération injectable, pour les tests. */
+  releaseActivePreset?: () => void;
 }
 
 export class AppDmx {
   private readonly render: AppDmxRender;
   private readonly readSettings: () => RenderSettings;
   private readonly now: () => number;
-  private readonly transport: DmxTransport;
+  private readonly transport: DmxSink;
   private readonly load: () => Patch;
+  private readonly loadPresetList: () => Preset[];
+  private readonly readActivePreset: () => ActivePreset | null;
+  private readonly releasePreset: () => void;
   private patch: Patch | null = null;
   private lastComputeAt = -Infinity;
   /** Dernière valeur lissée de chaque canal de mouvement, par adresse. */
   private readonly smoothed = new Map<number, number>();
+  /** Dernier numéro de déclenchement vu, pour ne pas reconstruire l'univers. */
+  private activeSerial = -1;
+  private activePreset: Preset | null = null;
+  /** Instant de rendu du déclenchement, pour compter le délai de libération. */
+  private triggeredAt = 0;
+  /** Univers imposé par l'effet actif, ou `null` quand le directeur reprend. */
+  private override: Uint8Array | null = null;
   private readonly onStorage = (event: StorageEvent): void => {
     // Un autre onglet (ou la page de setup) a changé le patch : on le relit au
     // prochain calcul, sans toucher à l'univers en cours.
@@ -60,6 +96,9 @@ export class AppDmx {
     this.now = options.now ?? (() => performance.now());
     this.transport = options.transport ?? new DmxTransport();
     this.load = options.loadPatch ?? loadPatch;
+    this.loadPresetList = options.loadPresets ?? loadPresets;
+    this.readActivePreset = options.loadActivePreset ?? loadActivePreset;
+    this.releasePreset = options.releaseActivePreset ?? (() => saveActivePreset(null));
   }
 
   /** Charge le patch, ouvre le transport et branche l'observateur d'image. */
@@ -81,6 +120,9 @@ export class AppDmx {
     this.transport.close();
     this.smoothed.clear();
     this.lastComputeAt = -Infinity;
+    this.activeSerial = -1;
+    this.activePreset = null;
+    this.override = null;
   }
 
   private onFrame(frame: FrameState): void {
@@ -100,7 +142,7 @@ export class AppDmx {
         frame,
         settings: this.readSettings(),
         patch,
-        override: null,
+        override: this.overrideForFrame(now, patch),
       });
       this.smoothMovement(univers, patch, dt);
       this.transport.send(univers);
@@ -108,6 +150,50 @@ export class AppDmx {
       // Un patch incohérent ou une mesure aberrante ne doit jamais interrompre
       // le spectacle : le DMX est optionnel, le rendu ne l'est pas.
     }
+  }
+
+  /**
+   * Univers manuel à appliquer, ou `null` pour laisser le directeur décider.
+   *
+   * Le preset actif est relu à chaque calcul : un déclenchement depuis la page
+   * de setup arrive donc sans message à raccorder. Le délai de libération est
+   * compté avec l'horloge de rendu, pas dans le module pur.
+   */
+  private overrideForFrame(now: number, patch: Patch): Uint8Array | null {
+    const active = this.readActivePreset();
+
+    if (active === null) {
+      this.activeSerial = -1;
+      this.activePreset = null;
+      this.override = null;
+      return null;
+    }
+
+    // Recharger la liste au déclenchement, et pas à chaque image : un effet
+    // créé pendant que le show tourne est tout de suite disponible, sans
+    // relire le stockage quarante fois par seconde.
+    if (active.serial !== this.activeSerial) {
+      this.activeSerial = active.serial;
+      this.triggeredAt = now;
+      const preset = this.loadPresetList().find((entry) => entry.id === active.id) ?? null;
+      this.activePreset = preset;
+      this.override = preset === null ? null : presetUniverse(preset, patch);
+    }
+
+    if (
+      this.activePreset !== null &&
+      !this.activePreset.hold &&
+      now - this.triggeredAt >= TUNING.manualReleaseSec * 1000
+    ) {
+      this.override = null;
+      this.activePreset = null;
+      // Effacer le déclenchement évite qu'un rechargement de page relance un
+      // effet déjà terminé.
+      this.releasePreset();
+      return null;
+    }
+
+    return this.override;
   }
 
   /**
