@@ -1,0 +1,271 @@
+"""Transport WebSocket de l'univers DMX.
+
+Le navigateur pousse un univers de 512 octets ; ce module le fait écrire sur
+une sortie USB-DMX à 40 Hz. La sortie est optionnelle : sans `pyserial` ni
+matériel, `configure` remplit le statut d'une erreur claire et le serveur
+continue de tourner.
+
+La boucle d'envoi écrit toujours le dernier instantané, même quand aucune
+nouvelle trame n'arrive : l'Open DMX ne rafraîchit pas tout seul, sans ce
+maintien les projecteurs s'éteignent entre deux trames.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from typing import Any
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from . import protocols
+from .protocols import DmxUnavailable
+from .universe import UNIVERSE_SIZE, UniverseBuffer
+
+_LOGGER = logging.getLogger("night-light.dmx")
+
+DMX_FPS = 40
+SEND_INTERVAL_SEC = 1 / DMX_FPS
+STATUS_INTERVAL_SEC = 1.0
+BLACKOUT_FRAMES = 3
+
+router = APIRouter()
+
+
+class DmxSession:
+    """Une connexion : reçoit l'univers, écrit la sortie, publie le statut."""
+
+    def __init__(self, websocket: WebSocket) -> None:
+        self._websocket = websocket
+        self._universe = UniverseBuffer()
+        self._output: protocols.DmxOutput | None = None
+        self._protocol = ""
+        self._device = ""
+        self._error = ""
+        # Une erreur de longueur de trame n'est pas une panne : elle disparaît
+        # dès qu'une trame valide arrive. Les erreurs matérielles, elles, ne
+        # s'effacent qu'avec un nouveau `configure`.
+        self._frame_error = False
+        self._send_lock = asyncio.Lock()
+        self._task: asyncio.Task[None] | None = None
+        # Premier statut périodique après une seconde : `configure` publie le
+        # sien immédiatement, le client n'a pas à attendre pour connaître l'état.
+        self._last_status_at = time.monotonic()
+        self._closed = False
+        self._stopping = False
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._send_loop())
+
+    async def stop(self, *, close_socket: bool = False) -> None:
+        """Arrête la boucle, éteint la sortie puis ferme éventuellement le socket."""
+        if self._stopping:
+            return
+        self._stopping = True
+        self._closed = True
+        task = self._task
+        self._task = None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        await self._blackout_and_close()
+        if close_socket:
+            with contextlib.suppress(Exception):
+                await self._websocket.close()
+
+    async def ingest(self, frame: bytes) -> None:
+        """Accepte une trame binaire de 512 octets, ignore et signale le reste."""
+        try:
+            self._universe.set(frame)
+        except ValueError:
+            self._frame_error = True
+            self._error = f"trame ignorée : {len(frame)} octets, attendu {UNIVERSE_SIZE}"
+            await self.send_status()
+            return
+        if self._frame_error:
+            self._frame_error = False
+            self._error = ""
+
+    async def handle_text(self, text: str) -> None:
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            self._error = "message texte invalide"
+            await self.send_status()
+            return
+        if not isinstance(payload, dict):
+            self._error = "message texte invalide"
+            await self.send_status()
+            return
+        kind = payload.get("type")
+        if kind == "configure":
+            protocol = payload.get("protocol")
+            device = payload.get("device")
+            if not isinstance(protocol, str) or not protocol:
+                self._error = "configure incomplet : protocole manquant"
+                await self.send_status()
+                return
+            await self.configure(protocol, device if isinstance(device, str) else "")
+            return
+        if kind == "blackout":
+            await self._blackout_and_close()
+            self._error = ""
+            await self.send_status()
+            return
+        self._error = f"message inconnu : {kind!r}"
+        await self.send_status()
+
+    async def configure(self, protocol: str, device: str) -> None:
+        """Ouvre la sortie demandée. Un échec ne ferme jamais le WebSocket."""
+        self._error = ""
+        self._frame_error = False
+        # Fermer l'ancienne sortie avant d'ouvrir la nouvelle : sur un même
+        # port série, deux ouvertures simultanées échouent.
+        self._close_output()
+        output: protocols.DmxOutput | None = None
+        try:
+            output = await asyncio.to_thread(protocols.make_output, protocol, device)
+            await asyncio.to_thread(output.open)
+        except DmxUnavailable as exc:
+            self._error = str(exc)
+            await self._close_quietly(output)
+            output = None
+        except Exception as exc:  # noqa: BLE001 - le serveur doit rester debout
+            self._error = f"ouverture impossible : {exc}"
+            await self._close_quietly(output)
+            output = None
+        else:
+            self._protocol = protocol
+            self._device = device
+            _LOGGER.info("sortie DMX ouverte · %s · %s", protocol, device)
+
+        self._output = output
+        await self.send_status()
+
+    async def send_status(self) -> None:
+        """Publie l'état courant, sans jamais lever vers l'appelant."""
+        async with self._send_lock:
+            self._last_status_at = time.monotonic()
+            try:
+                await self._websocket.send_text(json.dumps(self._status(), ensure_ascii=False))
+            except Exception:  # noqa: BLE001 - un client parti n'arrête pas le serveur
+                self._closed = True
+
+    def _status(self) -> dict[str, Any]:
+        output = self._output
+        connected = output is not None and bool(getattr(output, "is_open", False))
+        return {
+            "type": "status",
+            "connected": connected,
+            "protocol": self._protocol,
+            "device": self._device,
+            "fps": DMX_FPS,
+            "ageSec": round(self._universe.age_seconds(time.monotonic()), 3),
+            "error": self._error,
+        }
+
+    async def _send_loop(self) -> None:
+        try:
+            while not self._closed:
+                await self._tick()
+                if self._closed:
+                    break
+                await asyncio.sleep(SEND_INTERVAL_SEC)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - aucune exception ne sort de la boucle
+            _LOGGER.exception("boucle DMX interrompue")
+
+    async def _tick(self) -> None:
+        output = self._output
+        if output is not None:
+            frame = self._universe.snapshot()
+            try:
+                await asyncio.to_thread(output.send, frame)
+            except Exception as exc:  # noqa: BLE001 - sortie factice ou pilote cassé
+                self._fail_output(f"écriture impossible : {exc}")
+            else:
+                reported = getattr(output, "error", "")
+                if reported:
+                    self._fail_output(reported)
+        if time.monotonic() - self._last_status_at >= STATUS_INTERVAL_SEC:
+            await self.send_status()
+
+    def _fail_output(self, message: str) -> None:
+        self._error = message
+        self._close_output()
+        _LOGGER.warning("sortie DMX fermée · %s", message)
+
+    def _close_output(self) -> None:
+        output = self._output
+        self._output = None
+        if output is not None:
+            with contextlib.suppress(Exception):
+                output.close()
+
+    async def _close_quietly(self, output: protocols.DmxOutput | None) -> None:
+        if output is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(output.close)
+
+    async def _blackout_and_close(self) -> None:
+        """Zéro, trois trames noires, puis fermeture : la salle s'éteint proprement."""
+        self._universe.blackout()
+        output = self._output
+        self._output = None
+        if output is None:
+            return
+        frame = self._universe.snapshot()
+        for _ in range(BLACKOUT_FRAMES):
+            try:
+                await asyncio.to_thread(output.send, frame)
+            except Exception as exc:  # noqa: BLE001 - voir _tick
+                self._error = f"écriture impossible : {exc}"
+                break
+            reported = getattr(output, "error", "")
+            if reported:
+                self._error = reported
+                break
+        await self._close_quietly(output)
+
+
+_active: DmxSession | None = None
+
+
+@router.websocket("/ws/dmx")
+async def dmx_socket(websocket: WebSocket) -> None:
+    """Un seul client actif : un nouveau remplace l'ancien et ferme sa sortie."""
+    global _active
+    await websocket.accept()
+
+    session = DmxSession(websocket)
+    previous = _active
+    _active = session
+    if previous is not None:
+        await previous.stop(close_socket=True)
+    session.start()
+
+    try:
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            data = message.get("bytes")
+            if data is not None:
+                await session.ingest(data)
+                continue
+            text = message.get("text")
+            if text is not None:
+                await session.handle_text(text)
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # noqa: BLE001 - aucune exception ne remonte du handler
+        _LOGGER.exception("erreur WebSocket DMX")
+    finally:
+        if _active is session:
+            _active = None
+        await session.stop()

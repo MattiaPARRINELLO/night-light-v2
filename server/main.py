@@ -51,6 +51,7 @@ from .config import (
     load_settings,
     settings_view,
 )
+from .dmx import ws as dmx_ws
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -844,6 +845,9 @@ app = FastAPI(
 # Relais du canal de contrôle : indispensable quand le téléphone pilote un
 # écran de show ouvert sur un autre appareil.
 attach_control_relay(app)
+# Transport DMX : optionnel, sans matériel ni pyserial le routeur répond une
+# erreur de configuration et le reste du serveur vit normalement.
+app.include_router(dmx_ws.router)
 
 
 @app.exception_handler(Exception)
