@@ -42,6 +42,8 @@ export interface MovementInput {
   seed?: number;
   /** Index de scène, pour qu'une nouvelle scène change de figure. */
   sceneIndex?: number;
+  /** Échelle du parcours, 0..1 environ, pour calmer une scène douce. */
+  reachScale?: number;
 }
 
 /**
@@ -80,7 +82,11 @@ export function movementPoint(zone: AimZone, input: MovementInput): Point3 {
   // corps suit la musique au lieu de tourner à vide.
   const tighten = 1 - TUNING.movementDropTighten * clamp01(input.drop);
   const swell = 1 + TUNING.movementBuildSwell * clamp01(input.build);
-  const reach = TUNING.movementReach * tighten * swell;
+  const reach =
+    TUNING.movementReach *
+    tighten *
+    swell *
+    clamp(input.reachScale ?? 1, 0.1, 1.5);
 
   const candidate = {
     x: zone.area.center.x + offset.x * reach * zone.area.radius,
@@ -179,4 +185,9 @@ function clampPhase(value: number): number {
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
 }

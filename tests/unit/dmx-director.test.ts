@@ -477,6 +477,32 @@ describe("direct : refrain et écran du show", () => {
     });
     expect(univers[1]).not.toBe(univers[3]);
   });
+  test("une seule tête mobile reçoit aussi le kick du côté opposé", () => {
+    const solo = fixture("solo", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "rouge" },
+      { address: 4, fn: "vert" },
+      { address: 5, fn: "bleu" },
+      { address: 6, fn: "dimmer" },
+    ], { placement: { ...placement({ x: -3, y: 3, z: -3 }) } });
+    const patch = patchWith(solo);
+
+    const normal = run({ patch, frame: frame({ beatIndex: 21, beatGap: 0.8, beatAge: 0 }) });
+    const double = run({
+      patch,
+      frame: frame({
+        beatIndex: 21,
+        beatGap: 0.2,
+        beatGapAverage: 0.5,
+        beatAge: 0,
+        beat: 1,
+        bass: 0.8,
+      }),
+    });
+
+    expect(double[5]).toBeGreaterThan(normal[5] ?? 0);
+  });
 });
 
 describe("direct : effets d'ambiance", () => {

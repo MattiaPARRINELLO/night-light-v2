@@ -14,11 +14,13 @@ import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import { aimAngles, degreesToDmx, type Point3 } from "./aim";
 import { ambientLook, ambientPatternFor } from "./ambient";
+import { lightArc, type LightFocus } from "./arc";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop } from "./color";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
 import { movementPoint } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
+import { rigProfile } from "./rig";
 import { strobeChannelDmx, strobeFor } from "./strobe";
 import type {
   AimZone,
@@ -81,7 +83,9 @@ export function direct(input: DirectorInput): Uint8Array {
   );
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
-  const strobe = strobeFor(input.frame, input.settings);
+  const rig = rigProfile(input.patch);
+  const arc = lightArc(input.frame);
+  const strobe = strobeFor(input.frame, input.settings, rig.mode);
 
   fixtures.forEach((fixture, index) => {
     const ambient = fixture.role !== "accent";
@@ -89,7 +93,9 @@ export function direct(input: DirectorInput): Uint8Array {
     // budget qu'un appareil d'ambiance, même si la frame est commune.
     const accents = accentsFor(input.frame, input.settings, ambient);
     const side = fixtureSide(fixture.placement.position.x);
-    const onKick = kickApplies(kick, side);
+    // En solo, le seul appareil reçoit tous les kicks : un côté vide ne doit
+    // pas le priver de la moitié des frappes.
+    const onKick = rig.mode === "solo" ? kick.active : kickApplies(kick, side);
     const onStrobe =
       strobe.active && (strobe.side === 0 || side === 0 || side === strobe.side);
     const hardwareStrobe = canApply(fixture, "strobe");
@@ -213,6 +219,8 @@ export function direct(input: DirectorInput): Uint8Array {
         rank,
         mobileCount,
         input.frame,
+        rig.mode === "solo" ? arc.focus : null,
+        0.55 + 0.45 * arc.motion,
       );
       writeMovement(univers, fixture, input.frame, target);
     }
@@ -239,6 +247,8 @@ function targetFor(
   deviceIndex: number,
   deviceCount: number,
   frame: FrameState,
+  soloFocus: LightFocus | null,
+  motion: number,
 ): Point3 {
   // Un appareil d'accent frappe une cible fixe : son éclat doit tomber au même
   // endroit à chaque impact, pas balayer la salle.
@@ -257,10 +267,17 @@ function targetFor(
     drop: frame.drop,
     seed: frame.seed,
     sceneIndex: frame.scene.index,
+    reachScale: motion,
   });
-  const blend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
-  if (blend <= 0) return dance;
-  return lerpPoint(dance, screenAimPoint(screen, deviceIndex, deviceCount), blend);
+  const chorusBlend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
+
+  // En solo, l'arc choisit où poser le faisceau : sol au calme, écran sur les
+  // peaks. C'est ce qui donne un récit à une seule tête.
+  const base =
+    soloFocus === "sol" ? lerpPoint(dance, zoneCenterPoint(zone), 0.75) : dance;
+  const blend = soloFocus === "ecran" ? Math.max(chorusBlend, 0.85) : chorusBlend;
+  if (blend <= 0) return base;
+  return lerpPoint(base, screenAimPoint(screen, deviceIndex, deviceCount), blend);
 }
 
 /**

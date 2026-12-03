@@ -14,6 +14,7 @@
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import { hash01 } from "./hash";
+import type { RigMode } from "./rig";
 import { TUNING } from "./tuning";
 
 /** Couleur d'un strobe : blanc pur ou teinte du morceau. */
@@ -51,7 +52,11 @@ const INACTIVE: StrobeState = {
 };
 
 /** Strobe applicable à la frame, ou inactif. */
-export function strobeFor(frame: FrameState, settings: RenderSettings): StrobeState {
+export function strobeFor(
+  frame: FrameState,
+  settings: RenderSettings,
+  mode: RigMode = "troupe",
+): StrobeState {
   if (settings.reduced) return INACTIVE;
   const budget = clamp01(settings.flashes / 1.5);
   if (budget <= 0) return INACTIVE;
@@ -71,7 +76,14 @@ export function strobeFor(frame: FrameState, settings: RenderSettings): StrobeSt
 
   if (candidates.length === 0) return INACTIVE;
   candidates.sort((left, right) => right.intensity - left.intensity);
-  return candidates[0]!;
+  const best = candidates[0]!;
+
+  // Avec une seule tête, un strobe « côtés » n'a aucun sens : elle claque
+  // toujours, au centre. En duo et en troupe, l'alternance reste lisible.
+  if (mode === "solo" && best.style === "cotes") {
+    return { ...best, style: "blanc", color: "blanc", side: 0 };
+  }
+  return best;
 }
 
 /** Valeur DMX d'un canal strobe pour une fréquence donnée. */
