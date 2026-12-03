@@ -21,6 +21,7 @@
     "test": "bun scripts/test.mjs",
     "check": "bun scripts/check.mjs",
     "measure": "bun scripts/measure.ts",
+    "measure:dmx": "bun tools/dmx-metrics.ts",
     "compare-metrics": "bun scripts/compare-metrics.ts",
     "report": "bun tools/plan-report.ts",
     "eval:ref": "bun tools/eval-reference.ts",
