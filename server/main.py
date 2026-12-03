@@ -1031,11 +1031,16 @@ def _diagnostic_text(report: dict[str, Any]) -> str:
     lines.append(f"Plateforme : {system} {release}".strip())
     lines.append(f"État : {'OK' if report.get('ok') else 'dégradé'}")
     lines.append("")
+    # Les chemins (session, cache, exécutables) ne sont pas copiés tels quels :
+    # seul le statut et la remédiation comptent pour le support, le chemin
+    # complet pouvant révéler un nom de compte ou un hôte.
+    chemin_checks = {"session-dir", "cache-dir", "ffmpeg", "ffprobe"}
     lines.append("Vérifications :")
     for check in report.get("checks", []):
         status = "OK" if check.get("ok") else "ECHEC"
-        detail = check.get("detail", "")
-        line = f"- {check.get('id', '?')} : {status} ({detail})"
+        check_id = check.get("id", "?")
+        detail = "" if check_id in chemin_checks else check.get("detail", "")
+        line = f"- {check_id} : {status} ({detail})" if detail else f"- {check_id} : {status}"
         if not check.get("ok") and check.get("remediation"):
             line += f" -> {check['remediation']}"
         lines.append(line)
