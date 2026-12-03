@@ -2,8 +2,9 @@
 
 Précédence explicite : variables d'environnement > fichier `settings.json` >
 défauts. Les dossiers par défaut suivent les conventions du système via
-`platformdirs` ; les secrets (`DEEZER_ARL`, `GROQ_API_KEY`) ne vivent que dans
-l'environnement, ne sont jamais écrits sur disque ni renvoyés en clair.
+`platformdirs` ; les secrets (`DEEZER_ARL`, `GROQ_API_KEY`,
+`NIGHTLIGHT_REMOTE_TOKEN`) ne vivent que dans l'environnement, ne sont jamais
+écrits sur disque ni renvoyés en clair.
 """
 
 from __future__ import annotations
@@ -249,6 +250,8 @@ class Settings:
     language: str = "fr"
     open_browser: bool = True
     log_level: str = "info"
+    # Secret d'accès distant : uniquement dans l'environnement, jamais écrit.
+    remote_token: str = ""
 
     @property
     def max_file_mb(self) -> float:
@@ -329,6 +332,7 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
         * 1024,
         # Secret : uniquement dans l'environnement, jamais dans settings.json.
         deezer_arl=(os.environ.get("DEEZER_ARL") or "").strip(),
+        remote_token=(os.environ.get("NIGHTLIGHT_REMOTE_TOKEN") or "").strip(),
         workers=max(
             1, _int_value(_raw_value("ANALYZE_WORKERS", file_values, "analyzeWorkers", 1), 1)
         ),
@@ -540,6 +544,7 @@ def settings_view(settings: Settings) -> dict[str, Any]:
         "secrets": {
             "deezerArl": {"configured": bool(settings.deezer_arl)},
             "groqApiKey": {"configured": bool((os.environ.get("GROQ_API_KEY") or "").strip())},
+            "remoteToken": {"configured": bool(settings.remote_token)},
         },
         "editable": list(EDITABLE_KEYS),
         "restartRequired": [],

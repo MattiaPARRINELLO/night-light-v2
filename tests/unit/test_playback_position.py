@@ -37,6 +37,19 @@ def test_get_playback_state_none_without_playerctl() -> None:
     assert state.status == "stopped"
 
 
+def test_un_lecteur_absent_declenche_le_repli_energie() -> None:
+    """Sans position de lecteur, le calage est refusé : le front garde le direct.
+
+    C'est ce refus (`no_player`) qui fait basculer sur la corrélation d'énergie
+    au lieu de bloquer le show en attente d'une position injoignable.
+    """
+    state = pp.PlaybackState(source="none", available=False, status="stopped")
+    result = match_playback(state, title="Get Lucky", artist="Daft Punk", duration_sec=240.0)
+    assert result["accepted"] is False
+    assert result["reasons"] == ("no_player",)
+    assert result["duration_delta_sec"] is None
+
+
 def test_choose_prefers_playing_player() -> None:
     with (
         patch.object(pp, "_playerctl_available", return_value=True),

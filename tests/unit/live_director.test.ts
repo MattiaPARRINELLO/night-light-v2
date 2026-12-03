@@ -54,6 +54,9 @@ describe("LiveDirector", () => {
     expect(music.bpm).toBeLessThan(150);
     expect(music.beatInterval).toBeGreaterThan(0.3);
     expect(music.beatInterval).toBeLessThan(0.8);
+    // Le dernier écart est du même ordre que l'intervalle estimé.
+    expect(music.beatGap).toBeGreaterThan(0.3);
+    expect(music.beatGap).toBeLessThan(0.8);
   });
 
   it("ouvre un impact sur un saut de niveau", () => {

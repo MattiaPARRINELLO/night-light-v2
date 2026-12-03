@@ -1,0 +1,174 @@
+/**
+ * Modèle de données du patch DMX.
+ *
+ * Le patch décrit la salle et les appareils qui y sont branchés. Il ne contient
+ * que de la donnée pure : ni rendu, ni envoi DMX, ni formule de couleur. Les
+ * autres modules du dossier dmx lisent ces types, ce qui permet de faire
+ * évoluer l'interface et le transport sans toucher au modèle.
+ */
+
+/** Catégorie d'appareil. Décide des effets applicables, voir #144. */
+export type FixtureCategory = "wash-fixe" | "wash-mobile" | "lyre" | "strobe" | "barre";
+
+/**
+ * Rôle d'un appareil dans le spectacle.
+ *
+ * `ambiance` tient la couleur et le mouvement de fond. `accent` est un
+ * projecteur dédié aux frappes : blanc sur les impacts, strobe sur les temps
+ * forts. Il reste éteint le reste du temps pour que ses éclats tranchent.
+ */
+export type FixtureRole = "ambiance" | "accent";
+
+/** Fonction contrôlée par un canal. */
+export type ChannelFunction =
+  | "pan"
+  | "pan-fin"
+  | "tilt"
+  | "tilt-fin"
+  | "dimmer"
+  | "strobe"
+  | "vitesse"
+  | "rouge"
+  | "vert"
+  | "bleu"
+  | "blanc"
+  | "couleur"
+  | "gobo"
+  | "prisme"
+  | "zoom"
+  | "macro";
+
+/** Un canal physique d'un appareil. */
+export interface ChannelSlot {
+  /** Adresse DMX absolue, 1 à 512. */
+  address: number;
+  fn: ChannelFunction;
+  /** Valeur basse utile, 0 à 255. Défaut 0. */
+  min?: number;
+  /** Valeur haute utile, 0 à 255. Défaut 255. */
+  max?: number;
+  /** Inverse la valeur écrite sur ce canal. Défaut false. */
+  invert?: boolean;
+}
+
+/** Cran d'une roue de couleurs physique. */
+export interface ColorWheelStop {
+  /** Valeur DMX du cran, 0 à 255. */
+  slot: number;
+  /** Teinte du cran, 0 à 360. */
+  hue: number;
+}
+
+/**
+ * Surface d'accroche d'un appareil.
+ *
+ * `sol` et `mur` se déduisent de la position ; `pont` garde la hauteur du pont
+ * pour que déplacer l'appareil le long de la structure ne le fasse pas tomber.
+ */
+export type FixtureMount = "sol" | "mur" | "pont";
+
+/** Position et orientation d'un appareil dans la salle. */
+export interface FixturePlacement {
+  /** Mètres. Origine au sol, centre de la salle. */
+  position: { x: number; y: number; z: number };
+  /** Surface d'accroche. Absente : `sol`. */
+  mount?: FixtureMount;
+  /** Orientation mécanique. */
+  orientation: {
+    /** Angle pan correspondant à la valeur DMX 0. */
+    panZeroDeg: number;
+    /** Angle tilt correspondant à la valeur DMX 0. */
+    tiltZeroDeg: number;
+    /** Amplitude mécanique du pan, en degrés. */
+    panRangeDeg: number;
+    /** Amplitude mécanique du tilt, en degrés. */
+    tiltRangeDeg: number;
+  };
+  /** Inversions mécaniques. */
+  invert: { pan: boolean; tilt: boolean };
+}
+
+/** Un appareil du patch. */
+export interface Fixture {
+  /** Identifiant stable, unique, slug. Ne jamais réutiliser. */
+  id: string;
+  name: string;
+  category: FixtureCategory;
+  /**
+   * Rôle dans le spectacle. Absent vaut `ambiance`, pour que les patches
+   * enregistrés avant les rôles restent valides.
+   */
+  role?: FixtureRole;
+  channels: ChannelSlot[];
+  /** Présent si et seulement si un canal `couleur` existe. */
+  colorWheel?: ColorWheelStop[];
+  placement: FixturePlacement;
+}
+
+/** Disque horizontal de la salle, en mètres. */
+export interface ZoneCircle {
+  /** Centre au sol, en mètres. */
+  center: { x: number; z: number };
+  /** Rayon horizontal, en mètres. */
+  radius: number;
+}
+
+/**
+ * Zone que les appareils éclairent (issue #182).
+ *
+ * La zone utile est la surface balayée par les appareils mobiles. La zone morte
+ * est une surface à l'intérieur de laquelle un faisceau ne doit jamais tomber,
+ * par exemple une table ou un passage. Les deux disques vivent dans le plan du
+ * sol : la hauteur visée est commune et ne dépend pas de la position.
+ */
+export interface AimZone {
+  /** Surface utile éclairée par les appareils mobiles. */
+  area: ZoneCircle;
+  /** Surface à éviter, ou null. */
+  dead: ZoneCircle | null;
+  /** Hauteur visée au-dessus du sol, en mètres. */
+  height: number;
+}
+
+/** Dimensions de la salle, en mètres. */
+export interface Room {
+  width: number;
+  depth: number;
+  height: number;
+  /** Hauteur du pont d'accroche, en mètres. */
+  trussHeight: number;
+}
+
+/**
+ * Écran de projection dans la salle (issue #161).
+ *
+ * Il appartient au patch : sa place et son orientation sont réglées une fois,
+ * puis relues par le simulateur et, plus tard, par la page des effets.
+ */
+export interface ProjectionScreen {
+  /** Centre de l'écran, en mètres. */
+  center: { x: number; y: number; z: number };
+  /** Largeur et hauteur de la toile, en mètres. */
+  width: number;
+  height: number;
+  /** Rotation autour de la verticale. 0 : l'écran regarde le public (+z). */
+  yawDeg: number;
+}
+
+/** Configuration du pont vers le serveur. */
+export interface TransportConfig {
+  protocol: "open-dmx" | "udmx";
+  /** Chemin du port, par exemple `/dev/ttyUSB0`. Vide = détection automatique. */
+  device: string;
+}
+
+export interface Patch {
+  version: 3;
+  room: Room;
+  fixtures: Fixture[];
+  transport: TransportConfig;
+  /** Zone visée par les appareils, toujours présente après validation. */
+  zone: AimZone;
+  /** Écran de projection, toujours présent après validation. */
+  screen: ProjectionScreen;
+}

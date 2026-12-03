@@ -21,6 +21,36 @@ export interface FrameState {
   beatPhase: number;
   /** Numéro du temps fort courant. */
   beatIndex: number;
+  /**
+   * Intervalle depuis le temps fort précédent, en secondes (0 si inconnu).
+   * Un écart court signale un coup doublé : deux kicks rapprochés.
+   */
+  beatGap?: number;
+  /** Intervalle moyen récent entre deux temps forts, en secondes. */
+  beatGapAverage?: number;
+  /** Nombre de temps par mesure : 3 ou 4 (4 par défaut sans analyse). */
+  meterBeats?: number;
+  /** Numéro de la mesure courante, depuis le début du morceau. */
+  barIndex?: number;
+  /** Temps dans la mesure courante, 0..meterBeats-1. */
+  beatInBar?: number;
+  /** Numéro de la phrase courante (quatre mesures). */
+  phraseIndex?: number;
+  /** Temps dans la phrase courante, 0..phraseBeats-1. */
+  beatInPhrase?: number;
+  /** Nombre de temps d'une phrase (meterBeats × 4). */
+  phraseBeats?: number;
+  /**
+   * Enveloppe de la dernière attaque aiguë (charleston, cymbale), 0..1.
+   * Elle naît à 1 sur l'attaque et décroît exponentiellement.
+   */
+  hat?: number;
+  /** Secondes écoulées depuis la dernière attaque aiguë (Infinity si aucune). */
+  hatAge?: number;
+  /** Enveloppe de la dernière attaque de caisse claire, 0..1. */
+  snare?: number;
+  /** Secondes écoulées depuis la dernière attaque de caisse claire (Infinity si aucune). */
+  snareAge?: number;
   /** Progression dans une montée, 0..1 (0 si aucune). */
   build: number;
   /** Force de la montée courante, 0..1. */

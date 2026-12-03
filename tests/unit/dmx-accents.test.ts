@@ -1,0 +1,434 @@
+/**
+ * Tests des accents DMX : impacts, strobes, flashs et mode réduit (issue #147).
+ *
+ * Le directeur reste pur : chaque cas construit une frame et un patch minimaux,
+ * puis lit l'univers attendu. Les constantes viennent de `TUNING`, jamais de
+ * valeurs recopiées, pour que régler la salle ne casse pas les tests.
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import { direct, type DirectorInput } from "../../src/core/dmx/director";
+import { ambientFloor } from "../../src/core/dmx/ambient";
+import { lightArc } from "../../src/core/dmx/arc";
+import { perceptualDimmer } from "../../src/core/dmx/color";
+import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { strobeFor } from "../../src/core/dmx/strobe";
+import type { ChannelSlot, Fixture, FixtureCategory, FixtureRole, Patch } from "../../src/core/dmx/types";
+import { TUNING } from "../../src/core/dmx/tuning";
+import type { FrameState } from "../../src/core/families/types";
+import type { Palette } from "../../src/core/show";
+import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
+
+function palette(overrides: Partial<Palette> = {}): Palette {
+  return {
+    name: "test",
+    hue: 200,
+    accent: 20,
+    spread: 40,
+    saturation: 0.8,
+    lightness: 0.6,
+    ...overrides,
+  };
+}
+
+function frame(overrides: Partial<FrameState> = {}): FrameState {
+  return {
+    t: 10,
+    width: 100,
+    height: 100,
+    dpr: 1,
+    scene: {
+      index: 0,
+      start: 0,
+      end: 20,
+      family: "beams",
+      variant: "tunnel",
+      backdrop: "waves",
+      palette: palette(),
+      intensity: 0.8,
+      fadeIn: 1,
+      fadeOut: 1,
+      mood: "pulse",
+      role: "couplet",
+      reason: "ouverture",
+    },
+    palette: palette(),
+    energy: 0.8,
+    bass: 0.8,
+    mid: 0.5,
+    high: 0.5,
+    beat: 0.9,
+    beatPhase: 0,
+    beatIndex: 3,
+    build: 0,
+    buildStrength: 0,
+    drop: 0,
+    beatAge: Infinity,
+    dropAge: Infinity,
+    surge: 0,
+    intensity: 1,
+    alpha: 1,
+    reduced: false,
+    quality: 1,
+    seed: 1,
+    frame: 0,
+    ...overrides,
+  };
+}
+
+function settings(overrides: Partial<RenderSettings> = {}): RenderSettings {
+  return { ...DEFAULT_SETTINGS, ...overrides };
+}
+
+function fixture(
+  id: string,
+  category: FixtureCategory,
+  channels: ChannelSlot[],
+  role?: FixtureRole,
+): Fixture {
+  const result: Fixture = {
+    id,
+    name: id,
+    category,
+    channels,
+    placement: {
+      position: { x: 0, y: 0, z: 0 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+      invert: { pan: false, tilt: false },
+    },
+  };
+  if (role !== undefined) result.role = role;
+  return result;
+}
+
+function patchWith(...fixtures: Fixture[]): Patch {
+  return { ...createEmptyPatch(), fixtures };
+}
+
+function run(overrides: Partial<DirectorInput> = {}): Uint8Array {
+  return direct({
+    frame: frame(),
+    settings: settings({ flashes: 1.5 }),
+    patch: createEmptyPatch(),
+    ...overrides,
+  });
+}
+
+/** Lyre à deux canaux : dimmer en adresse 1, strobe en adresse 2. */
+function lyreWithStrobe(): Fixture {
+  return fixture("lyre", "lyre", [
+    { address: 1, fn: "dimmer" },
+    { address: 2, fn: "strobe" },
+  ]);
+}
+
+/** Dimmer de #146, sans flash, recalculé depuis la spécification. */
+function dimmerSansFlash01(f: FrameState): number {
+  const base = Math.min(1, Math.max(0, f.intensity / TUNING.intensityScale));
+  const energy = Math.min(1, Math.max(0, f.energy));
+  const chorus = Math.min(1, Math.max(0, f.chorus ?? 0));
+  const floor = ambientFloor(lightArc(f).excitement);
+  const raw = Math.min(
+    1,
+    base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+  );
+  return perceptualDimmer(raw);
+}
+
+describe("direct : strobes et impacts", () => {
+  test("un impact produit un strobe plus fort qu'un temps fort isolé", () => {
+    const patch = patchWith(lyreWithStrobe());
+    const impact = run({ patch, frame: frame({ dropAge: 0, beatAge: Infinity }) });
+    const tempsFort = run({ patch, frame: frame({ dropAge: Infinity, beatAge: 0 }) });
+
+    expect(impact[1]).toBeGreaterThan(0);
+    expect(impact[1]).toBeGreaterThan(tempsFort[1] ?? 0);
+  });
+
+  test("sans impact ni temps fort, le strobe vaut zéro", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ dropAge: Infinity, beatAge: Infinity }),
+    });
+
+    expect(univers[1]).toBe(0);
+  });
+
+  test("un budget de flashs nul éteint le strobe", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ dropAge: 0 }),
+      settings: settings({ flashes: 0 }),
+    });
+
+    expect(univers[1]).toBe(0);
+  });
+
+  test("le strobe reste borné à 255 même au maximum", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ dropAge: 0, beatAge: 0 }),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers[1]).toBeLessThanOrEqual(255);
+  });
+
+  test("un appareil sans capacité strobe garde son canal à zéro", () => {
+    const wash = fixture("wash", "wash-fixe", [
+      { address: 1, fn: "dimmer" },
+      { address: 2, fn: "strobe" },
+    ]);
+    const univers = run({
+      patch: patchWith(wash),
+      frame: frame({ dropAge: 0 }),
+    });
+
+    expect(univers[1]).toBe(0);
+  });
+
+  test("un appareil strobe sans couleur ne reçoit que dimmer et strobe", () => {
+    const strobe = fixture("strobe", "strobe", [
+      { address: 1, fn: "dimmer" },
+      { address: 2, fn: "strobe" },
+    ]);
+    const univers = run({
+      patch: patchWith(strobe),
+      frame: frame({ dropAge: 0 }),
+    });
+
+    expect(univers[0]).toBeGreaterThanOrEqual(0);
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers.slice(2).every((value) => value === 0)).toBe(true);
+  });
+});
+
+describe("direct : flash et mode réduit", () => {
+  test("un impact déclenche un strobe sur une tête d'ambiance", () => {
+    const f = frame({ drop: 1, dropAge: 0, intensity: 1.2, energy: 0.8 });
+    const patch = patchWith(lyreWithStrobe());
+
+    const sansFlash = run({ patch, frame: f, settings: settings({ flashes: 0 }) });
+    const avecFlash = run({ patch, frame: f, settings: settings({ flashes: 1.5 }) });
+
+    expect(sansFlash[1]).toBe(0);
+    expect(avecFlash[1]).toBeGreaterThan(0);
+  });
+
+  test("le dimmer ne dépasse jamais 255 malgré le flash", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ intensity: 1.5, energy: 1, chorus: 1, drop: 1, dropAge: 0, beatAge: 0 }),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[0]).toBe(255);
+  });
+
+  test("le mode réduit éteint le strobe et n'ajoute aucun flash", () => {
+    const f = frame({ drop: 1, dropAge: 0, beatAge: 0, beatIndex: 24, seed: 2 });
+    const patch = patchWith(lyreWithStrobe());
+    const univers = run({
+      frame: f,
+      patch,
+      settings: settings({ flashes: 1.5, reduced: true }),
+    });
+
+    expect(univers[1]).toBe(0);
+    expect(univers[0]).toBe(Math.round(255 * dimmerSansFlash01(f)));
+  });
+
+  test("le blackout reste à zéro même avec un impact", () => {
+    const univers = run({
+      patch: patchWith(lyreWithStrobe()),
+      frame: frame({ dropAge: 0, beatAge: 0 }),
+      settings: settings({ blackout: true }),
+    });
+
+    expect(univers.length).toBe(512);
+    expect(univers.every((value) => value === 0)).toBe(true);
+  });
+});
+
+describe("direct : appareils d'accent", () => {
+  /** Wash d'accent : RGBW + dimmer + strobe, sur les adresses 1 à 6. */
+  function accentWash(role: FixtureRole = "accent"): Fixture {
+    return fixture(
+      "accent",
+      "wash-mobile",
+      [
+        { address: 1, fn: "rouge" },
+        { address: 2, fn: "vert" },
+        { address: 3, fn: "bleu" },
+        { address: 4, fn: "blanc" },
+        { address: 5, fn: "dimmer" },
+        { address: 6, fn: "strobe" },
+      ],
+      role,
+    );
+  }
+
+  test("reste éteint sans impact ni temps fort", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ drop: 0, beat: 0, dropAge: Infinity, beatAge: Infinity }),
+    });
+
+    expect(univers[4]).toBe(0);
+    expect(univers.slice(0, 4).every((value) => value === 0)).toBe(true);
+  });
+
+  test("s'allume en blanc pur sur un impact, quelle que soit la palette", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ drop: 1, dropAge: 0, palette: palette() }),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[4]).toBeGreaterThan(200);
+    expect(univers[3]).toBeGreaterThan(0);
+    // Aucune composante colorée : l'accent ne prend pas la teinte du morceau.
+    expect(univers[0]).toBe(0);
+    expect(univers[1]).toBe(0);
+    expect(univers[2]).toBe(0);
+  });
+
+  test("le budget de flashs calme le strobe mais n'éteint pas le blanc", () => {
+    const patch = patchWith(accentWash());
+    const sansStrobe = run({ patch, frame: frame({ drop: 1, dropAge: 0 }), settings: settings({ flashes: 0 }) });
+    const plein = run({ patch, frame: frame({ drop: 1, dropAge: 0 }), settings: settings({ flashes: 1.5 }) });
+
+    // Le blanc reste : un appareil d'accent allumé ne dépend pas des flashs.
+    expect(sansStrobe[4]).toBeGreaterThan(200);
+    expect(plein[4]).toBeGreaterThan(200);
+    // Le strobe, lui, suit le budget.
+    expect(sansStrobe[5]).toBe(0);
+    expect(plein[5]).toBeGreaterThan(sansStrobe[5] ?? 0);
+  });
+
+  test("claque un micro-strobe sur les temps forts", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ beat: 1, beatAge: 0, drop: 0, dropAge: Infinity }),
+      settings: settings(),
+    });
+
+    expect(univers[4]).toBeGreaterThan(80);
+    expect(univers[5]).toBeGreaterThan(80);
+  });
+
+  test("reste un vrai blanc avec le budget de flashs par défaut", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ drop: 1, dropAge: 0 }),
+      settings: settings(),
+    });
+
+    expect(univers[4]).toBeGreaterThan(180);
+  });
+
+  test("allume aussi un appareil RGB sans canal blanc", () => {
+    const rgbOnly = fixture(
+      "rgb",
+      "wash-mobile",
+      [
+        { address: 1, fn: "rouge" },
+        { address: 2, fn: "vert" },
+        { address: 3, fn: "bleu" },
+        { address: 4, fn: "dimmer" },
+      ],
+      "accent",
+    );
+    const univers = run({
+      patch: patchWith(rgbOnly),
+      frame: frame({ drop: 1, dropAge: 0 }),
+      settings: settings({ flashes: 0 }),
+    });
+
+    expect(univers[0]).toBeGreaterThan(0);
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers[2]).toBeGreaterThan(0);
+    expect(univers[3]).toBeGreaterThan(200);
+  });
+
+  test("le mode réduit l'éteint", () => {
+    const univers = run({
+      patch: patchWith(accentWash()),
+      frame: frame({ drop: 1 }),
+      settings: settings({ flashes: 1.5, reduced: true }),
+    });
+
+    expect(univers[4]).toBe(0);
+    expect(univers[5]).toBe(0);
+  });
+
+  test("un appareil d'ambiance ne se comporte pas comme un accent", () => {
+    const ambient = run({
+      patch: patchWith(accentWash("ambiance")),
+      frame: frame({ drop: 0, beat: 0, dropAge: Infinity, beatAge: Infinity }),
+    });
+
+    expect(ambient[4]).toBeGreaterThan(0);
+  });
+});
+
+describe("direct : transitoires de batterie", () => {
+  /** Wash RGBW à cinq canaux, adresses 1 à 5. */
+  function wash(): Fixture {
+    return fixture("wash", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+      { address: 5, fn: "dimmer" },
+    ]);
+  }
+
+  function quietFrame(overrides: Partial<FrameState> = {}): FrameState {
+    return frame({
+      palette: palette({ hue: 0, accent: 0, saturation: 1 }),
+      hat: 0,
+      hatAge: 0,
+      snare: 0,
+      snareAge: 0,
+      high: 0.2,
+      beat: 0,
+      beatAge: Infinity,
+      dropAge: Infinity,
+      ...overrides,
+    });
+  }
+
+  test("une attaque de hat allume un tick court et froid", () => {
+    // On choisit une graine où le strobe de hat ne part pas, pour isoler le
+    // tick d'ambiance du strobe existant.
+    let seed = 1;
+    while (
+      seed < 100 &&
+      strobeFor(quietFrame({ hat: 1, seed }), settings({ flashes: 1.5 })).active
+    ) {
+      seed += 1;
+    }
+    expect(seed).toBeLessThan(100);
+
+    const patch = patchWith(wash());
+    const sans = run({ patch, frame: quietFrame({ seed }) });
+    const avec = run({ patch, frame: quietFrame({ seed, hat: 1 }) });
+
+    // Le tick monte le dimmer, retire du rouge et ouvre le canal blanc : la
+    // couleur se refroidit au lieu de rester celle de la palette.
+    expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
+    expect(avec[0]).toBeLessThan(sans[0] ?? 0);
+    expect(avec[3]).toBeGreaterThan(sans[3] ?? 0);
+  });
+
+  test("une caisse claire ajoute un accent de corps", () => {
+    const patch = patchWith(wash());
+    const sans = run({ patch, frame: quietFrame({ seed: 1 }) });
+    const avec = run({ patch, frame: quietFrame({ seed: 1, snare: 1 }) });
+
+    expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
+  });
+});

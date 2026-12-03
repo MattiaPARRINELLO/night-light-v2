@@ -1,0 +1,106 @@
+/**
+ * Tests de l'arc dramatique : ce que la scène demande en mouvement et en focus.
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import { lightArc } from "../../src/core/dmx/arc";
+import type { FrameState } from "../../src/core/families/types";
+import type { Palette, Scene } from "../../src/core/show";
+
+function palette(): Palette {
+  return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6 };
+}
+
+function scene(overrides: Partial<Scene> = {}): Scene {
+  return {
+    index: 0,
+    start: 0,
+    end: 20,
+    family: "beams",
+    variant: "tunnel",
+    backdrop: "waves",
+    palette: palette(),
+    intensity: 0.8,
+    fadeIn: 1,
+    fadeOut: 1,
+    mood: "pulse",
+    role: "couplet",
+    reason: "ouverture",
+    ...overrides,
+  };
+}
+
+function frame(overrides: Partial<FrameState> = {}): FrameState {
+  return {
+    t: 10,
+    width: 100,
+    height: 100,
+    dpr: 1,
+    scene: scene(),
+    palette: palette(),
+    energy: 0.6,
+    bass: 0.6,
+    mid: 0.5,
+    high: 0.4,
+    beat: 0.5,
+    beatPhase: 0,
+    beatIndex: 3,
+    build: 0,
+    buildStrength: 0,
+    drop: 0,
+    beatAge: Infinity,
+    dropAge: Infinity,
+    surge: 0,
+    intensity: 1,
+    alpha: 1,
+    reduced: false,
+    quality: 1,
+    seed: 1,
+    frame: 0,
+    ...overrides,
+  };
+}
+
+describe("lightArc", () => {
+  test("le calme vise le sol et bouge peu", () => {
+    const arc = lightArc(frame({ scene: scene({ role: "intro", mood: "calme" }) }));
+
+    expect(arc.focus).toBe("sol");
+    expect(arc.motion).toBeLessThan(0.4);
+    expect(arc.excitement).toBeLessThan(0.4);
+  });
+
+  test("le drop vise l'écran et pousse tout à fond", () => {
+    const arc = lightArc(frame({ scene: scene({ role: "drop", mood: "explosif" }) }));
+
+    expect(arc.focus).toBe("ecran");
+    expect(arc.motion).toBe(1);
+    expect(arc.excitement).toBe(1);
+  });
+
+  test("une montée avancée vise l'écran", () => {
+    const tot = lightArc(frame({ build: 0.2, scene: scene({ role: "montee", reason: "build" }) }));
+    const tard = lightArc(frame({ build: 0.9, scene: scene({ role: "montee", reason: "build" }) }));
+
+    expect(tot.focus).toBe("salle");
+    expect(tard.focus).toBe("ecran");
+    expect(tard.motion).toBeGreaterThan(tot.motion);
+  });
+
+  test("un refrain chanté vise l'écran", () => {
+    const arc = lightArc(
+      frame({ chorus: 0.8, scene: scene({ role: "refrain" }) }),
+    );
+
+    expect(arc.focus).toBe("ecran");
+  });
+
+  test("le profil dynamique pousse un peu plus", () => {
+    const standard = lightArc(frame());
+    const dynamic = lightArc(frame({ dynamic: true }));
+
+    expect(dynamic.excitement).toBeGreaterThan(standard.excitement);
+    expect(dynamic.motion).toBeGreaterThan(standard.motion);
+  });
+});

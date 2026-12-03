@@ -1,0 +1,1165 @@
+/**
+ * Tests du directeur DMX (issue #146).
+ *
+ * Le directeur est pur : chaque test construit une frame et un patch minimal,
+ * puis lit l'univers attendu sans matériel. Les cas figés sont ceux des
+ * critères d'acceptation, plus les règles d'écriture (adresses, bornes,
+ * immuabilité).
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
+import {
+  aimAngles,
+  degreesToDmx,
+  degreesToDmx16,
+  dmxToDegrees,
+  dmxToDegrees16,
+} from "../../src/core/dmx/aim";
+import { ambientFloor } from "../../src/core/dmx/ambient";
+import { lightArc } from "../../src/core/dmx/arc";
+import { direct, type DirectorInput } from "../../src/core/dmx/director";
+import { strobeFor, quantizeSoftwareFrequency } from "../../src/core/dmx/strobe";
+import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
+import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
+import { TUNING } from "../../src/core/dmx/tuning";
+import type { FrameState } from "../../src/core/families/types";
+import type { Palette } from "../../src/core/show";
+import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
+
+function palette(overrides: Partial<Palette> = {}): Palette {
+  return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6, ...overrides };
+}
+
+function frame(overrides: Partial<FrameState> = {}): FrameState {
+  return {
+    t: 10,
+    width: 100,
+    height: 100,
+    dpr: 1,
+    scene: {
+      index: 0,
+      start: 0,
+      end: 20,
+      family: "beams",
+      variant: "tunnel",
+      backdrop: "waves",
+      palette: palette(),
+      intensity: 0.8,
+      fadeIn: 1,
+      fadeOut: 1,
+      mood: "pulse",
+      role: "couplet",
+      reason: "ouverture",
+    },
+    palette: palette(),
+    energy: 0.8,
+    bass: 0.8,
+    mid: 0.5,
+    high: 0.5,
+    beat: 0.9,
+    beatPhase: 0,
+    beatIndex: 3,
+    build: 0,
+    buildStrength: 0,
+    drop: 0,
+    beatAge: Infinity,
+    dropAge: Infinity,
+    surge: 0,
+    intensity: 1,
+    alpha: 1,
+    reduced: false,
+    quality: 1,
+    seed: 1,
+    frame: 0,
+    ...overrides,
+  };
+}
+
+function settings(overrides: Partial<RenderSettings> = {}): RenderSettings {
+  return { ...DEFAULT_SETTINGS, ...overrides };
+}
+
+function placement(
+  position: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 },
+): Fixture["placement"] {
+  return {
+    position,
+    orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+    invert: { pan: false, tilt: false },
+  };
+}
+
+function fixture(
+  id: string,
+  category: FixtureCategory,
+  channels: ChannelSlot[],
+  options: { colorWheel?: Fixture["colorWheel"]; placement?: Fixture["placement"] } = {},
+): Fixture {
+  const result: Fixture = { id, name: id, category, channels, placement: placement() };
+  if (options.colorWheel !== undefined) result.colorWheel = options.colorWheel;
+  if (options.placement !== undefined) result.placement = options.placement;
+  return result;
+}
+
+function patchWith(...fixtures: Fixture[]): Patch {
+  return { ...createEmptyPatch(), fixtures };
+}
+
+function run(overrides: Partial<DirectorInput> = {}): Uint8Array {
+  return direct({
+    frame: frame(),
+    settings: settings(),
+    patch: createEmptyPatch(),
+    ...overrides,
+  });
+}
+
+/**
+ * Reconstruit le point visé au sol depuis l'univers écrit.
+ *
+ * Le test ne refait pas le calcul de la zone : il relit pan et tilt comme le
+ * ferait un appareil, puis prolonge le faisceau jusqu'au plan visé. C'est la
+ * seule façon de vérifier que le directeur écrit bien un point de la zone et
+ * pas seulement une valeur non nulle.
+ */
+function decodedTarget(
+  universe: Uint8Array,
+  placement: Fixture["placement"],
+  zone: AimZone,
+): { inArea: boolean; inDead: boolean } {
+  const { panZeroDeg, tiltZeroDeg, panRangeDeg, tiltRangeDeg } = placement.orientation;
+  const panDeg = panZeroDeg + ((universe[0] ?? 0) / 255) * panRangeDeg;
+  const tiltDeg = tiltZeroDeg + ((universe[1] ?? 0) / 255) * tiltRangeDeg;
+  const pan = (panDeg * Math.PI) / 180;
+  const tilt = (tiltDeg * Math.PI) / 180;
+  const direction = {
+    x: Math.cos(tilt) * Math.sin(pan),
+    y: Math.sin(tilt),
+    z: Math.cos(tilt) * Math.cos(pan),
+  };
+
+  const from = placement.position;
+  const ratio = (zone.height - from.y) / direction.y;
+  const x = from.x + direction.x * ratio;
+  const z = from.z + direction.z * ratio;
+  const areaDistance = Math.hypot(x - zone.area.center.x, z - zone.area.center.z);
+  const deadDistance =
+    zone.dead === null
+      ? Infinity
+      : Math.hypot(x - zone.dead.center.x, z - zone.dead.center.z);
+
+  // La quantification 8 bits décale le point de quelques centimètres : la zone
+  // utile tolère cette marge, la zone morte n'en a pas besoin.
+  return {
+    inArea: areaDistance <= zone.area.radius + 0.15,
+    inDead: zone.dead === null ? false : deadDistance < zone.dead.radius - 0.01,
+  };
+}
+
+/** Dimmer attendu, recalculé depuis la formule de la spécification. */
+function expectedDimmer01(f: FrameState): number {
+  const base = Math.min(1, Math.max(0, f.intensity / TUNING.intensityScale));
+  const energy = Math.min(1, Math.max(0, f.energy));
+  const chorus = Math.min(1, Math.max(0, f.chorus ?? 0));
+  const floor = ambientFloor(lightArc(f).excitement);
+  const raw = Math.min(
+    1,
+    base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+  );
+  return perceptualDimmer(raw);
+}
+
+function expectedDimmer(f: FrameState): number {
+  return Math.round(255 * expectedDimmer01(f));
+}
+
+/** Wash RGBW à quatre canaux à partir de `start`. */
+function rgbwWash(id: string, start: number): Fixture {
+  return fixture(id, "wash-fixe", [
+    { address: start, fn: "rouge" },
+    { address: start + 1, fn: "vert" },
+    { address: start + 2, fn: "bleu" },
+    { address: start + 3, fn: "blanc" },
+    { address: start + 4, fn: "dimmer" },
+  ]);
+}
+
+describe("direct : sécurité et override", () => {
+  test("le blackout rend 512 octets à zéro", () => {
+    const univers = run({ settings: settings({ blackout: true }) });
+
+    expect(univers.length).toBe(512);
+    expect(univers.every((value) => value === 0)).toBe(true);
+  });
+
+  test("le blackout prime sur un override", () => {
+    const override = new Uint8Array(512).fill(200);
+    const univers = run({ settings: settings({ blackout: true }), override });
+
+    expect(univers.every((value) => value === 0)).toBe(true);
+  });
+
+  test("un override est recopié octet pour octet", () => {
+    const override = new Uint8Array(512);
+    for (let address = 0; address < override.length; address += 1) {
+      override[address] = (address * 7) % 256;
+    }
+
+    const univers = run({ override });
+
+    expect([...univers]).toEqual([...override]);
+  });
+
+  test("un override de mauvaise taille est refusé", () => {
+    expect(() => run({ override: new Uint8Array(10) })).toThrow();
+  });
+});
+
+describe("direct : couleur et dimmer", () => {
+  test("l'indice 0 reçoit la teinte principale, l'indice 1 l'accent", () => {
+    // Phrase 0, graine 2 : le look nappe joue la palette par appareil.
+    const f = frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
+    const univers = run({
+      frame: f,
+      patch: patchWith(rgbwWash("a", 1), rgbwWash("b", 11)),
+    });
+
+    const dimmer01 = expectedDimmer01(f);
+    const primary = hslToRgbw(0, 1, TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale));
+    const accent = hslToRgbw(120, 1, TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale));
+
+    expect(univers[0]).toBe(Math.round(primary.r * dimmer01));
+    expect(univers[1]).toBe(Math.round(primary.g * dimmer01));
+    expect(univers[2]).toBe(Math.round(primary.b * dimmer01));
+    expect(univers[3]).toBe(Math.round(primary.w * dimmer01));
+
+    expect(univers[10]).toBe(Math.round(accent.r * dimmer01));
+    expect(univers[11]).toBe(Math.round(accent.g * dimmer01));
+    expect(univers[12]).toBe(Math.round(accent.b * dimmer01));
+    expect(univers[13]).toBe(Math.round(accent.w * dimmer01));
+  });
+
+  test("une hausse d'énergie ne fait jamais baisser le dimmer", () => {
+    const patch = patchWith(rgbwWash("a", 1));
+    const low = run({ patch, frame: frame({ energy: 0.2 }) });
+    const high = run({ patch, frame: frame({ energy: 0.9 }) });
+
+    expect(high[4]).toBeGreaterThanOrEqual(low[4] ?? 0);
+  });
+
+  test("le refrain remonte le dimmer sans changer de couleur", () => {
+    const patch = patchWith(rgbwWash("a", 1));
+    const sans = run({ patch, frame: frame({ chorus: 0 }) });
+    const avec = run({ patch, frame: frame({ chorus: 1 }) });
+
+    expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
+  });
+
+  test("la palette se répartit par côté de la salle", () => {
+    const f = frame({
+      beatIndex: 3,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const left = rgbwWash("gauche", 1);
+    const right = rgbwWash("droite", 11);
+    left.placement = { ...left.placement, position: { x: -3, y: 3, z: -4 } };
+    right.placement = { ...right.placement, position: { x: 3, y: 3, z: -4 } };
+
+    const univers = run({ frame: f, patch: patchWith(left, right) });
+    const dimmer01 = expectedDimmer01(f);
+    const lightness = TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale);
+    const primary = hslToRgbw(0, 1, lightness);
+    const accent = hslToRgbw(120, 1, lightness);
+
+    expect(univers[0]).toBe(Math.round(primary.r * dimmer01));
+    expect(univers[10]).toBe(Math.round(accent.r * dimmer01));
+  });
+
+  test("un appareil sans canal de couleur écrit quand même son dimmer", () => {
+    const stable = frame({ beatIndex: 24, seed: 2 });
+    const univers = run({
+      frame: stable,
+      patch: patchWith(
+        fixture("strobe", "strobe", [
+          { address: 1, fn: "dimmer" },
+          { address: 2, fn: "strobe" },
+        ]),
+      ),
+    });
+
+    expect(univers[0]).toBe(expectedDimmer(stable));
+    expect(univers[1]).toBe(0);
+  });
+
+  test("une roue de couleurs reçoit un cran, jamais une valeur interpolée", () => {
+    const wheel = [
+      { slot: 0, hue: 0 },
+      { slot: 10, hue: 120 },
+      { slot: 20, hue: 240 },
+    ];
+    const univers = run({
+      frame: frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 118, saturation: 1 }) }),
+      patch: patchWith(
+        fixture("lyre", "lyre", [
+          { address: 1, fn: "couleur" },
+          { address: 2, fn: "dimmer" },
+        ], { colorWheel: wheel }),
+      ),
+    });
+
+    expect(univers[0]).toBe(10);
+  });
+
+  test("une lyre utilise sa roue plutôt que son segment blanc", () => {
+    const univers = run({
+      frame: frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 200, saturation: 1 }) }),
+      patch: patchWith(
+        fixture("lyre", "lyre", [
+          { address: 1, fn: "couleur" },
+          { address: 2, fn: "blanc" },
+          { address: 3, fn: "dimmer" },
+        ], {
+          colorWheel: [
+            { slot: 0, hue: 0 },
+            { slot: 20, hue: 200 },
+          ],
+        }),
+      ),
+    });
+
+    expect(univers[0]).toBe(20);
+    expect(univers[1]).toBe(0);
+  });
+});
+
+describe("direct : mouvement", () => {
+  /** Placement symétrique : pan 0 au centre, course complète, tilt vers le haut. */
+  function aimedPlacement(): Fixture["placement"] {
+    return {
+      position: { x: 0, y: 3, z: -4 },
+      orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      invert: { pan: false, tilt: false },
+    };
+  }
+
+  test("une lyre reçoit un pan et un tilt, un wash fixe non", () => {
+    const f = frame({ beatIndex: 4 });
+    const univers = run({
+      frame: f,
+      patch: patchWith(
+        fixture("lyre", "lyre", [
+          { address: 1, fn: "pan" },
+          { address: 2, fn: "tilt" },
+          { address: 3, fn: "dimmer" },
+        ], { placement: aimedPlacement() }),
+        fixture("wash", "wash-fixe", [
+          { address: 11, fn: "pan" },
+          { address: 12, fn: "tilt" },
+          { address: 13, fn: "dimmer" },
+        ]),
+      ),
+    });
+
+    expect(univers[0]).toBeGreaterThan(0);
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers[10]).toBe(0);
+    expect(univers[11]).toBe(0);
+  });
+
+  test("la montée lève le tilt, l'impact l'abaisse", () => {
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], { placement: aimedPlacement() });
+
+    const neutre = run({ patch: patchWith(lyre), frame: frame({ build: 0, drop: 0 }) });
+    const montee = run({ patch: patchWith(lyre), frame: frame({ build: 1, drop: 0 }) });
+    const impact = run({ patch: patchWith(lyre), frame: frame({ build: 0, drop: 1 }) });
+
+    expect(montee[1]).toBeGreaterThan(neutre[1] ?? 0);
+    expect(impact[1]).toBeLessThan(neutre[1] ?? 0);
+  });
+
+  test("le point visé avance en continu entre deux temps", () => {
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], { placement: aimedPlacement() });
+    const panAt = (beatIndex: number, beatPhase: number): number =>
+      run({ patch: patchWith(lyre), frame: frame({ beatIndex, beatPhase }) })[0] ?? 0;
+
+    // À mi-temps, la cible a déjà tourné dans la zone : le faisceau ne doit pas
+    // attendre le prochain beat sur place.
+    const debut = panAt(0, 0);
+    const milieu = panAt(0, 0.5);
+    const suivant = panAt(1, 0);
+
+    expect(milieu).not.toBe(debut);
+    expect(milieu).not.toBe(suivant);
+
+    // La fraction de temps finit à 1 quand le compteur passe au beat suivant :
+    // la position ne doit pas reculer à cette jonction.
+    expect(panAt(1, 1)).toBe(panAt(2, 0));
+  });
+
+  test("un axe 16 bits écrit un couple gros/fin cohérent", () => {
+    const sixteen = fixture("lyre16", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+    ], { placement: aimedPlacement() });
+    const eight = fixture("lyre8", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], { placement: aimedPlacement() });
+
+    const f = frame({ beatIndex: 5, beatPhase: 0.3 });
+    const high = run({ patch: patchWith(sixteen), frame: f });
+    const low = run({ patch: patchWith(eight), frame: f });
+
+    // Les deux appareils visent le même point : l'angle reconstruit en 16 bits
+    // doit tomber dans le pas du canal gros du même axe en 8 bits.
+    const pan16 = dmxToDegrees16(high[0] ?? 0, high[1] ?? 0, -180, 360, false);
+    const pan8 = dmxToDegrees(low[0] ?? 0, -180, 360, false);
+    expect(Math.abs(pan16 - pan8)).toBeLessThanOrEqual(360 / 255 / 2 + 1e-6);
+
+    const tilt16 = dmxToDegrees16(high[2] ?? 0, high[3] ?? 0, -90, 180, false);
+    const tilt8 = dmxToDegrees(low[1] ?? 0, -90, 180, false);
+    expect(Math.abs(tilt16 - tilt8)).toBeLessThanOrEqual(180 / 255 / 2 + 1e-6);
+
+    // Le couple se réencode à l'identique : les deux octets vont ensemble.
+    expect(degreesToDmx16(pan16, -180, 360, false)).toEqual({
+      coarse: high[0] ?? 0,
+      fine: high[1] ?? 0,
+    });
+  });
+
+  test("le canal fin porte une vraie précision, pas un zéro figé", () => {
+    const sixteen = fixture("lyre16", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+    ], { placement: aimedPlacement() });
+
+    const fines = [0, 0.2, 0.4, 0.7].map((beatPhase) => {
+      const univers = run({ patch: patchWith(sixteen), frame: frame({ beatIndex: 5, beatPhase }) });
+      return univers[1] ?? 0;
+    });
+
+    expect(fines.some((fine) => fine !== 0 && fine !== 255)).toBe(true);
+  });
+
+  test("un accent mobile se replace dans le noir, un accent fixe garde sa cible", () => {
+    const mobile = fixture("mobile", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "dimmer" },
+    ], { placement: aimedPlacement() });
+    mobile.role = "accent";
+    const fixed = fixture("fixed", "wash-fixe", [
+      { address: 11, fn: "pan" },
+      { address: 12, fn: "tilt" },
+      { address: 13, fn: "dimmer" },
+    ], { placement: aimedPlacement() });
+    fixed.role = "accent";
+    const patch = patchWith(mobile, fixed);
+
+    const early = run({ patch, frame: frame({ beatIndex: 0 }) });
+    const late = run({ patch, frame: frame({ beatIndex: 1 }) });
+
+    // L'accent mobile se déplace pendant qu'il est éteint ; l'accent fixe, non.
+    expect(early[0]).not.toBe(late[0]);
+    expect(early[10]).toBe(late[10]);
+    expect(early[11]).toBe(late[11]);
+  });
+
+  test("le point visé reste dans la zone utile et hors de la zone morte", () => {
+    const patch = createEmptyPatch();
+    patch.zone = {
+      area: { center: { x: 0.5, z: -0.5 }, radius: 2.5 },
+      dead: { center: { x: 0.5, z: -0.5 }, radius: 0.8 },
+      height: 1.5,
+    };
+    patch.fixtures.push(
+      fixture("lyre", "lyre", [
+        { address: 1, fn: "pan" },
+        { address: 2, fn: "tilt" },
+      ], { placement: aimedPlacement() }),
+    );
+
+    for (let beatIndex = 0; beatIndex < 64; beatIndex += 1) {
+      for (const beatPhase of [0, 0.25, 0.5, 0.75]) {
+        const univers = run({ patch, frame: frame({ beatIndex, beatPhase }) });
+        const point = decodedTarget(univers, aimedPlacement(), patch.zone);
+
+        expect(point.inArea).toBe(true);
+        expect(point.inDead).toBe(false);
+      }
+    }
+  });
+});
+
+describe("direct : refrain et écran du show", () => {
+  /** Lyre sur le devant de la salle, orientée pour couvrir le mur du fond. */
+  function frontLyre(): Fixture {
+    return fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], {
+      placement: {
+        position: { x: 0, y: 3, z: 4 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+  }
+
+  test("un refrain chanté fait monter la tête vers le show", () => {
+    const lyre = frontLyre();
+    const patch = patchWith(lyre);
+    const show = patch.screen.center;
+
+    const sansChant = run({ patch, frame: frame({ chorus: 0 }) });
+    const avecChant = run({ patch, frame: frame({ chorus: 1 }) });
+
+    // La position attendue se déduit de la géométrie, pas d'une valeur recopiée.
+    const angles = aimAngles(lyre.placement.position, show);
+    const orientation = lyre.placement.orientation;
+    const pan = degreesToDmx(angles.panDeg, orientation.panZeroDeg, orientation.panRangeDeg, false);
+    const tilt = degreesToDmx(angles.tiltDeg, orientation.tiltZeroDeg, orientation.tiltRangeDeg, false);
+
+    expect(Math.abs((avecChant[0] ?? 0) - pan)).toBeLessThanOrEqual(1);
+    expect(Math.abs((avecChant[1] ?? 0) - tilt)).toBeLessThanOrEqual(1);
+    expect(avecChant[0]).not.toBe(sansChant[0]);
+  });
+
+  test("le mélange suit le poids des paroles au lieu de sauter", () => {
+    const patch = patchWith(frontLyre());
+    const mi = run({ patch, frame: frame({ chorus: 0.5 }) });
+    const plein = run({ patch, frame: frame({ chorus: 1 }) });
+    const rien = run({ patch, frame: frame({ chorus: 0 }) });
+
+    // À mi-refrain, la cible est entre la piste et l'écran : les valeurs ne
+    // sont ni celles du balayage, ni celles du show plein.
+    expect(mi[0]).not.toBe(plein[0]);
+    expect(mi[0]).not.toBe(rien[0]);
+  });
+
+  test("répartit les têtes sur la largeur orientée de l'écran", () => {
+    function lyreAt(id: string, address: number): Fixture {
+      return fixture(id, "lyre", [
+        { address, fn: "pan" },
+        { address: address + 1, fn: "tilt" },
+      ], {
+        placement: {
+          position: { x: 0, y: 3, z: 4 },
+          orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+          invert: { pan: false, tilt: false },
+        },
+      });
+    }
+
+    const first = lyreAt("a", 1);
+    const second = lyreAt("b", 3);
+    const patch = patchWith(first, second);
+    patch.screen = { center: { x: 0, y: 2, z: -2.5 }, width: 2, height: 1.125, yawDeg: 90 };
+
+    const univers = run({ patch, frame: frame({ chorus: 1 }) });
+    // Écran tourné à 90° : sa largeur part dans l'axe z, pas dans x. Les têtes
+    // ont alors le même pan mais un tilt différent, puisque la distance change.
+    const targets = [-1.7, -3.3];
+    [first, second].forEach((lyre, index) => {
+      const angles = aimAngles(lyre.placement.position, { x: 0, y: 2, z: targets[index]! });
+      const orientation = lyre.placement.orientation;
+      const expectedPan = degreesToDmx(angles.panDeg, orientation.panZeroDeg, orientation.panRangeDeg, false);
+      const expectedTilt = degreesToDmx(angles.tiltDeg, orientation.tiltZeroDeg, orientation.tiltRangeDeg, false);
+
+      expect(Math.abs((univers[index * 2] ?? 0) - expectedPan)).toBeLessThanOrEqual(1);
+      expect(Math.abs((univers[index * 2 + 1] ?? 0) - expectedTilt)).toBeLessThanOrEqual(1);
+    });
+    expect(univers[1]).not.toBe(univers[3]);
+  });
+  test("une seule tête mobile reçoit aussi le kick du côté opposé", () => {
+    const solo = fixture("solo", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "rouge" },
+      { address: 4, fn: "vert" },
+      { address: 5, fn: "bleu" },
+      { address: 6, fn: "dimmer" },
+    ], { placement: { ...placement({ x: -3, y: 3, z: -3 }) } });
+    const patch = patchWith(solo);
+
+    const normal = run({ patch, frame: frame({ beatIndex: 21, beatGap: 0.8, beatAge: 0 }) });
+    const double = run({
+      patch,
+      frame: frame({
+        beatIndex: 21,
+        beatGap: 0.2,
+        beatGapAverage: 0.5,
+        beatAge: 0,
+        beat: 1,
+        bass: 0.8,
+      }),
+    });
+
+    expect(double[5]).toBeGreaterThan(normal[5] ?? 0);
+  });
+});
+
+describe("direct : effets d'ambiance", () => {
+  function staticWash(id: string, address: number, x: number): Fixture {
+    return fixture(id, "wash-fixe", [
+      { address, fn: "rouge" },
+      { address: address + 1, fn: "vert" },
+      { address: address + 2, fn: "bleu" },
+      { address: address + 4, fn: "dimmer" },
+    ], { placement: { ...placement({ x, y: 3, z: -4 }) } });
+  }
+
+  test("le chenillard n'allume pas deux appareils en même temps", () => {
+    const left = staticWash("gauche", 1, -3);
+    const right = staticWash("droite", 20, 3);
+    // Période de chenillard : le motif arrive au rang 3 des effets.
+    const univers = run({
+      patch: patchWith(left, right),
+      frame: frame({ beatIndex: 10, beatPhase: 0.25, energy: 0.8, seed: 1 }),
+    });
+
+    expect(univers[4]).not.toBe(univers[23]);
+  });
+
+  test("une seule tête fixe roule quand même ses couleurs", () => {
+    const patch = patchWith(staticWash("seule", 1, 0));
+    // Graine 4, phrase 0 : le look roue fait tourner la teinte avec le temps.
+    const early = run({ patch, frame: frame({ t: 10, beatIndex: 2, seed: 4 }) });
+    const later = run({ patch, frame: frame({ t: 20, beatIndex: 2, seed: 4 }) });
+
+    expect([early[0], early[1], early[2]]).not.toEqual([later[0], later[1], later[2]]);
+  });
+
+  test("un moment calme ne garde qu'une source allumée", () => {
+    const patch = patchWith(
+      staticWash("a", 1, -3),
+      staticWash("b", 11, -1),
+      staticWash("c", 21, 1),
+      staticWash("d", 31, 3),
+    );
+    const calme = frame({
+      energy: 0.8,
+      intensity: 1,
+      beatIndex: 20,
+      beatPhase: 0.25,
+      scene: {
+        ...frame().scene,
+        role: "intro",
+        mood: "calme",
+        reason: "ouverture",
+      },
+    });
+    const univers = run({ patch, frame: calme });
+    const dimmers = [4, 14, 24, 34].map((index) => univers[index] ?? 0);
+    const allumes = dimmers.filter((value) => value > 20);
+
+    expect(allumes.length).toBe(1);
+    expect(Math.max(...dimmers)).toBeGreaterThan(40);
+  });
+
+  test("une seule tête mobile suffit à varier couleur et mouvement", () => {
+    const mobile = fixture("wash", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "rouge" },
+      { address: 4, fn: "vert" },
+      { address: 5, fn: "bleu" },
+      { address: 6, fn: "dimmer" },
+    ], {
+      placement: {
+        position: { x: -3, y: 0, z: 0 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+    const patch = patchWith(mobile);
+
+    // Graine 4, phrase 0 : le look roue fait tourner couleur et figure.
+    const first = run({ patch, frame: frame({ t: 4, beatIndex: 2, seed: 4 }) });
+    const second = run({ patch, frame: frame({ t: 12, beatIndex: 3, seed: 4 }) });
+
+    expect([first[0], first[1], first[3], first[4], first[5]]).not.toEqual([
+      second[0],
+      second[1],
+      second[3],
+      second[4],
+      second[5],
+    ]);
+  });
+});
+
+describe("direct : duo de têtes mobiles", () => {
+  function sideWash(id: string, address: number, x: number): Fixture {
+    return fixture(id, "wash-mobile", [
+      { address, fn: "pan" },
+      { address: address + 1, fn: "tilt" },
+      { address: address + 2, fn: "dimmer" },
+    ], {
+      placement: {
+        position: { x, y: 0, z: 0 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+  }
+
+  test("une tête mène, l'autre tient l'écran, puis elles échangent", () => {
+    const first = sideWash("a", 1, -5);
+    const second = sideWash("b", 4, 5);
+    const patch = patchWith(first, second);
+    // beatIndex 3 : la première mène. La seconde vise un point entre le centre
+    // de la zone et l'écran.
+    const univers = run({ patch, frame: frame({ beatIndex: 3 }) });
+
+    const screen = patch.screen;
+    const laneOffset = (screen.width * TUNING.showSpreadRatio) / 2;
+    const screenAim = { x: laneOffset, y: screen.center.y, z: screen.center.z };
+    const answer = {
+      x: 0 + (screenAim.x - 0) * 0.6,
+      y: patch.zone.height + (screenAim.y - patch.zone.height) * 0.6,
+      z: 0 + (screenAim.z - 0) * 0.6,
+    };
+    const angles = aimAngles(second.placement.position, answer);
+    const expectedPan = degreesToDmx(angles.panDeg, -180, 360, false);
+    const expectedTilt = degreesToDmx(angles.tiltDeg, 0, 180, false);
+
+    expect(Math.abs((univers[3] ?? 0) - expectedPan)).toBeLessThanOrEqual(1);
+    expect(Math.abs((univers[4] ?? 0) - expectedTilt)).toBeLessThanOrEqual(1);
+    expect(univers[3]).not.toBe(univers[0]);
+  });
+});
+
+describe("direct : kicks doublés", () => {
+  function washAt(id: string, address: number, x: number, role?: "accent"): Fixture {
+    const result = fixture(id, "wash-fixe", [
+      { address, fn: "rouge" },
+      { address: address + 1, fn: "vert" },
+      { address: address + 2, fn: "bleu" },
+      { address: address + 3, fn: "blanc" },
+      { address: address + 4, fn: "dimmer" },
+      { address: address + 5, fn: "strobe" },
+    ], { placement: { ...placement({ x, y: 3, z: -4 }) } });
+    if (role !== undefined) result.role = role;
+    return result;
+  }
+
+  function doubledFrame(beatIndex: number): FrameState {
+    return frame({
+      beatIndex,
+      beat: 1,
+      bass: 0.8,
+      beatAge: 0,
+      beatGap: 0.25,
+      beatGapAverage: 0.5,
+    });
+  }
+
+  test("le côté frappé s'allume, puis l'autre au kick suivant", () => {
+    const left = washAt("gauche", 1, -3);
+    const right = washAt("droite", 20, 3);
+    const patch = patchWith(left, right);
+
+    // beatIndex pair : côté gauche. Les deux appels sont espacés d'un temps.
+    const gauche = run({ patch, frame: doubledFrame(20) });
+    const droite = run({ patch, frame: doubledFrame(21) });
+
+    expect(gauche[4]).toBeGreaterThan(gauche[23] ?? 0);
+    expect(droite[23]).toBeGreaterThan(droite[4] ?? 0);
+  });
+
+  test("un appareil d'accent du côté frappé part en blanc", () => {
+    const left = washAt("gauche", 1, -3, "accent");
+    const right = washAt("droite", 20, 3, "accent");
+    const patch = patchWith(left, right);
+
+    const univers = run({ patch, frame: doubledFrame(20) });
+
+    expect(univers[4]).toBeGreaterThan(200);
+    expect(univers[23]).toBeLessThan(40);
+    // Le côté frappé est blanc, pas coloré.
+    expect(univers[0]).toBe(0);
+    expect(univers[1]).toBe(0);
+    expect(univers[2]).toBe(0);
+    expect(univers[3]).toBe(255);
+  });
+
+  test("les accents de l'écran se répondent en ping-pong sur les temps", () => {
+    const left = washAt("gauche", 1, -3, "accent");
+    const right = washAt("droite", 20, 3, "accent");
+    const patch = patchWith(left, right);
+    const beat = (beatIndex: number) =>
+      frame({ beatIndex, beat: 1, bass: 0, beatAge: Infinity, drop: 0, beatGap: 0 });
+
+    const pair = run({ patch, frame: beat(20) });
+    const impair = run({ patch, frame: beat(21) });
+
+    expect(pair[4]).toBeGreaterThan(pair[23] ?? 0);
+    expect(impair[23]).toBeGreaterThan(impair[4] ?? 0);
+  });
+});
+
+describe("direct : strobe de drop", () => {
+  function strobeWash(): Fixture {
+    return fixture("a", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+      { address: 5, fn: "dimmer" },
+    ]);
+  }
+
+  function dropFrame(t: number): FrameState {
+    const base = frame({ t, seed: 1, drop: 1, dropAge: 0, intensity: 1.2, energy: 0.8 });
+    return {
+      ...base,
+      scene: { ...base.scene, role: "drop", reason: "drop", mood: "explosif" },
+    };
+  }
+
+  test("un appareil sans canal strobe est haché au dimmer", () => {
+    const patch = patchWith(strobeWash());
+    const base = dropFrame(0);
+    const state = strobeFor(base, settings({ flashes: 1.5 }));
+    const open = run({ patch, frame: base, settings: settings({ flashes: 1.5 }) });
+    expect(state.blackout).toBe(false);
+    expect(open[4]).toBeGreaterThan(0);
+    const softwareHz = quantizeSoftwareFrequency(
+      Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz),
+    );
+    const closed = run({
+      patch,
+      frame: { ...base, t: 0.5 / softwareHz },
+      settings: settings({ flashes: 1.5 }),
+    });
+    expect(closed[4]).toBe(0);
+  });
+
+  test("le blanc de drop allume les trois composantes sans canal blanc", () => {
+    const rgb = fixture("rgb", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "dimmer" },
+    ]);
+    const univers = run({
+      patch: patchWith(rgb),
+      frame: dropFrame(0),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[0]).toBeGreaterThan(0);
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers[2]).toBeGreaterThan(0);
+  });
+
+  test("un appareil à canal strobe garde son dimmer et reçoit la fréquence", () => {
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "dimmer" },
+      { address: 2, fn: "strobe" },
+    ]);
+    const univers = run({
+      patch: patchWith(lyre),
+      frame: dropFrame(0),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[0]).toBeGreaterThan(0);
+    expect(univers[1]).toBeGreaterThan(0);
+  });
+});
+
+describe("direct : règles d'écriture", () => {  test("deux appels identiques donnent les mêmes octets", () => {
+    const input = {
+      frame: frame(),
+      settings: settings(),
+      patch: patchWith(rgbwWash("b", 1), rgbwWash("a", 11)),
+    };
+
+    expect([...direct(input)]).toEqual([...direct(input)]);
+  });
+
+  test("l'ordre du patch ne change pas l'univers", () => {
+    const a = rgbwWash("a", 1);
+    const b = rgbwWash("b", 11);
+
+    expect([...direct({ frame: frame(), settings: settings(), patch: patchWith(a, b) })]).toEqual([
+      ...direct({ frame: frame(), settings: settings(), patch: patchWith(b, a) }),
+    ]);
+  });
+
+  test("deux canaux d'appareils différents sur une même adresse lèvent une erreur", () => {
+    const patch = patchWith(
+      fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]),
+      fixture("b", "wash-fixe", [{ address: 1, fn: "dimmer" }]),
+    );
+
+    expect(() => run({ patch })).toThrow();
+  });
+
+  test("une adresse hors de 1..512 lève une erreur", () => {
+    const patch = patchWith(fixture("a", "wash-fixe", [{ address: 513, fn: "dimmer" }]));
+
+    expect(() => run({ patch })).toThrow();
+  });
+
+  test("les entrées ne sont pas modifiées", () => {
+    const f = frame();
+    const patch = patchWith(rgbwWash("b", 1), rgbwWash("a", 11));
+    const beforeFrame = structuredClone(f);
+    const beforePatch = structuredClone(patch);
+
+    direct({ frame: f, settings: settings(), patch });
+
+    expect(f).toEqual(beforeFrame);
+    expect(patch).toEqual(beforePatch);
+  });
+
+  test("min, max et inversion sont appliqués à chaque canal", () => {
+    const univers = run({
+      patch: patchWith(
+        fixture("a", "wash-fixe", [
+          { address: 1, fn: "dimmer", min: 100, max: 200 },
+          { address: 2, fn: "blanc", invert: true },
+        ]),
+      ),
+      frame: frame({ intensity: 0, energy: 0 }),
+    });
+
+    expect(univers[0]).toBeGreaterThanOrEqual(100);
+    expect(univers[0]).toBeLessThanOrEqual(200);
+    expect(univers[1]).toBe(255);
+  });
+
+  test("toutes les valeurs écrites restent dans 0..255", () => {
+    const univers = run({
+      patch: patchWith(
+        rgbwWash("a", 1),
+        fixture("b", "wash-fixe", [{ address: 20, fn: "dimmer", min: 0, max: 300 }]),
+      ),
+    });
+
+    for (const value of univers) {
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThanOrEqual(255);
+    }
+  });
+});
+
+/**
+ * Propriétés de l'issue #153 : les huit règles du directeur, sur 200 cas tirés
+ * d'un générateur déterministe.
+ *
+ * Le générateur ne lit ni `Math.random` ni l'horloge. Un échec pointe donc
+ * toujours le même cas, et la même graine reproduit la même salle.
+ */
+const CAS = 200;
+
+/** Générateur pseudo-aléatoire déterministe (mulberry32), graine explicite. */
+function rngFrom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface GeneratedCase {
+  frame: FrameState;
+  patch: Patch;
+  settings: RenderSettings;
+}
+
+/** Patch valide varié : un strobe, puis zéro à deux autres gabarits. */
+function generatedPatch(random: () => number): Patch {
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const fixtures: Fixture[] = [];
+  let address = 1 + Math.floor(random() * 5);
+
+  // Le strobe est toujours présent : les propriétés 4 et 5 portent sur un
+  // canal qui doit exister, sinon elles passeraient à vide.
+  const strobeTemplate = TEMPLATES.find((template) => template.id === "strobe-2ch");
+  if (strobeTemplate === undefined) throw new Error("gabarit strobe absent");
+  fixtures.push(instantiateTemplate(strobeTemplate, address, "strobe-0"));
+  address += strobeTemplate.channels.length + Math.floor(random() * 4);
+
+  const extra = Math.floor(random() * 3);
+  for (let index = 0; index < extra; index += 1) {
+    const template = pick(TEMPLATES);
+    if (address + template.channels.length - 1 > 512) break;
+    fixtures.push(instantiateTemplate(template, address, `appareil-${index + 1}`));
+    address += template.channels.length + Math.floor(random() * 4);
+  }
+
+  return patchWith(...fixtures);
+}
+
+function generatedFrame(random: () => number): FrameState {
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const age = (): number => pick([Infinity, 0, 0.02, 0.08, 0.2, 0.45, 1]);
+
+  return frame({
+    palette: palette({
+      hue: random() * 360,
+      accent: random() * 360,
+      saturation: random(),
+      lightness: random(),
+      spread: random() * 90,
+    }),
+    intensity: random() * 2,
+    energy: random(),
+    chorus: random() < 0.5 ? undefined : random(),
+    build: random(),
+    drop: random(),
+    beatIndex: Math.floor(random() * 4096),
+    beatAge: age(),
+    dropAge: age(),
+    surge: random(),
+  });
+}
+
+function generatedSettings(random: () => number): RenderSettings {
+  const flashes = [0, 0.3, 0.9, 1.5][Math.floor(random() * 4)]!;
+  return settings({
+    flashes,
+    reduced: random() < 0.2,
+    blackout: random() < 0.1,
+  });
+}
+
+const CASES: GeneratedCase[] = Array.from({ length: CAS }, (_, index) => {
+  const random = rngFrom(index * 7919 + 17);
+  return {
+    frame: generatedFrame(random),
+    patch: generatedPatch(random),
+    settings: generatedSettings(random),
+  };
+});
+
+/** Indices d'univers des canaux de strobe d'un patch. */
+function strobeBytes(patch: Patch): number[] {
+  const bytes: number[] = [];
+  for (const fixture of patch.fixtures) {
+    for (const channel of fixture.channels) {
+      if (channel.fn === "strobe") bytes.push(channel.address - 1);
+    }
+  }
+  return bytes;
+}
+
+function shuffled<T>(items: readonly T[], random: () => number): T[] {
+  const copy = [...items];
+  for (let index = copy.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(random() * (index + 1));
+    const swap = copy[index]!;
+    copy[index] = copy[other]!;
+    copy[other] = swap;
+  }
+  return copy;
+}
+
+describe("direct : propriétés sur 200 cas générés", () => {
+  test("P1 · renvoie toujours exactement 512 octets", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      expect(direct({ frame: f, patch, settings: s }).length).toBe(512);
+    }
+  });
+
+  test("P2 · tous les octets sont des entiers dans 0..255", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      for (const value of direct({ frame: f, patch, settings: s })) {
+        expect(Number.isInteger(value)).toBe(true);
+        expect(value).toBeGreaterThanOrEqual(0);
+        expect(value).toBeLessThanOrEqual(255);
+      }
+    }
+  });
+
+  test("P3 · blackout implique 512 zéros", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const univers = direct({ frame: f, patch, settings: { ...s, blackout: true } });
+
+      expect(univers.every((value) => value === 0)).toBe(true);
+    }
+  });
+
+  test("P4 · reduced implique strobe = 0 sur tous les canaux", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const univers = direct({ frame: f, patch, settings: { ...s, reduced: true } });
+
+      for (const index of strobeBytes(patch)) expect(univers[index]).toBe(0);
+    }
+  });
+
+  test("P5 · flashes = 0 implique strobe = 0 sur tous les canaux", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const univers = direct({ frame: f, patch, settings: { ...s, flashes: 0 } });
+
+      for (const index of strobeBytes(patch)) expect(univers[index]).toBe(0);
+    }
+  });
+
+  test("P6 · deux appels avec les mêmes entrées sont identiques", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const first = direct({ frame: f, patch, settings: s });
+      const second = direct({ frame: f, patch, settings: s });
+
+      expect([...first]).toEqual([...second]);
+    }
+  });
+
+  test("P7 · direct ne modifie ni frame, ni patch, ni settings", () => {
+    for (const { frame: f, patch, settings: s } of CASES) {
+      const beforeFrame = structuredClone(f);
+      const beforePatch = structuredClone(patch);
+      const beforeSettings = structuredClone(s);
+
+      direct({ frame: f, patch, settings: s });
+
+      expect(f).toEqual(beforeFrame);
+      expect(patch).toEqual(beforePatch);
+      expect(s).toEqual(beforeSettings);
+    }
+  });
+
+  test("P8 · le résultat ne dépend pas de l'ordre d'itération des appareils", () => {
+    CASES.forEach(({ frame: f, patch, settings: s }, index) => {
+      const random = rngFrom(index + 4242);
+      const reversed = { ...patch, fixtures: [...patch.fixtures].reverse() };
+      const mixed = { ...patch, fixtures: shuffled(patch.fixtures, random) };
+
+      const référence = direct({ frame: f, patch, settings: s });
+      expect([...direct({ frame: f, patch: reversed, settings: s })]).toEqual([...référence]);
+      expect([...direct({ frame: f, patch: mixed, settings: s })]).toEqual([...référence]);
+    });
+  });
+
+  test("le générateur produit bien des strobes et des appareils mobiles", () => {
+    // Sans cette garde, P4 et P5 passeraient sur des univers sans canal strobe.
+    expect(CASES.some(({ patch }) => strobeBytes(patch).length > 0)).toBe(true);
+    expect(
+      CASES.some(({ patch }) =>
+        patch.fixtures.some((fixture) =>
+          fixture.channels.some((channel) => channel.fn === "pan"),
+        ),
+      ),
+    ).toBe(true);
+  });
+});

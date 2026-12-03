@@ -18,7 +18,15 @@ import {
 import type { FrameState, HazeTarget } from "./families";
 import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
-import { sceneAt, sceneWeight, type ShowPlan } from "./show";
+import {
+  HAT_DECAY_SEC,
+  SNARE_DECAY_SEC,
+  musicalGridAt,
+  sceneAt,
+  sceneWeight,
+  transientAt,
+  type ShowPlan,
+} from "./show";
 import {
   hardStrobeAllowsFull,
   hardStrobeBarsOnly,
@@ -28,6 +36,22 @@ import type { TrackView } from "./view";
 import { type LiveAudioFeatures } from "./liveAudio";
 import { chorusIntensityAt, drawLyrics, outroStateAt } from "./lyrics";
 import type { LiveMusic } from "./liveDirector";
+
+/**
+ * Observateur appelé une fois par image, après construction de `base`.
+ *
+ * Seul point d'accroche autorisé du rendu vers l'extérieur (voir #149) : il
+ * reçoit l'état déjà calculé et ne doit jamais influer sur l'image. Le DMX
+ * s'en sert pour lire la musique sans produire une seule lumière canvas.
+ */
+export type FrameObserver = (frame: FrameState) => void;
+
+let frameObserver: FrameObserver | null = null;
+
+/** Branche ou débranche l'observateur d'image. */
+export function setFrameObserver(observer: FrameObserver | null): void {
+  frameObserver = observer;
+}
 
 export interface RenderInput {
   ctx: CanvasRenderingContext2D;
@@ -1457,6 +1481,20 @@ export function renderFrame(input: RenderInput): void {
       : lastImpact === -Infinity
         ? Infinity
         : featureTime - lastImpact;
+  // Écart entre les deux derniers coups, pour repérer un kick doublé. En direct
+  // il vient du détecteur ; en analysé, de la liste d'attaques du morceau.
+  const beatGap =
+    liveMusic !== undefined
+      ? liveMusic.beatGap
+      : liveAudio !== undefined
+        ? 0
+        : view.beatGapAt(featureTime);
+  const beatGapAverage =
+    liveMusic !== undefined
+      ? liveMusic.beatInterval
+      : liveAudio !== undefined
+        ? 0
+        : view.beatGapAverageAt(featureTime);
   // La couleur vit en permanence : elle glisse dans le temps, fait un saut net
   // à chaque impact (drop) et un autre à chaque variation de phrase, pour que
   // le morceau « change de lumière » sans cesse.
@@ -1498,6 +1536,13 @@ export function renderFrame(input: RenderInput): void {
     ),
   };
 
+  // Grille et transitoires : ils donnent au rendu et au DMX la phrase, la
+  // mesure et les attaques aiguës, sans état accumulé. Tout se recalcule depuis
+  // le plan et le temps musical.
+  const grid = musicalGridAt(plan, view.analysis, featureTime);
+  const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
+  const snareHit = transientAt(plan.midAttacks ?? [], featureTime, SNARE_DECAY_SEC);
+
   const base: FrameState = {
     t: featureTime,
     width,
@@ -1521,6 +1566,13 @@ export function renderFrame(input: RenderInput): void {
     beat,
     beatPhase: liveMusic !== undefined ? liveMusic.beatPhase : view.beatPhase(featureTime),
     beatIndex: liveMusic !== undefined ? liveMusic.beatIndex : view.beatIndexAt(featureTime),
+    beatGap,
+    beatGapAverage,
+    ...grid,
+    hat: hatHit.envelope,
+    hatAge: hatHit.age,
+    snare: snareHit.envelope,
+    snareAge: snareHit.age,
     build,
     buildStrength:
       (liveMusic !== undefined ? liveMusic.buildStrength : (buildNow?.strength ?? 0)) * sortie,
@@ -1552,6 +1604,17 @@ export function renderFrame(input: RenderInput): void {
     flashes: settings.flashes,
     frame,
   };
+
+  // Observateur inerte : il lit la frame, il ne la produit pas. Une exception
+  // ici ne doit jamais casser le spectacle, donc on l'avale et on débranche
+  // l'observateur fautif jusqu'à la prochaine demande explicite.
+  if (frameObserver !== null) {
+    try {
+      frameObserver(base);
+    } catch {
+      frameObserver = null;
+    }
+  }
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalCompositeOperation = "source-over";

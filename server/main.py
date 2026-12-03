@@ -51,6 +51,7 @@ from .config import (
     load_settings,
     settings_view,
 )
+from .dmx import ws as dmx_ws
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -127,6 +128,7 @@ class AppState:
             version=ANALYZER_VERSION,
             max_bytes=settings.analysis_cache_max_bytes,
         )
+        self.audio_cache = AudioCache(Path(settings.cache_dir))
         self.local_cache = LocalUploadCache(
             Path(settings.cache_dir) / "local-uploads",
             max_bytes=settings.local_cache_max_bytes,
@@ -253,6 +255,8 @@ class AppState:
             detected = round(job.created_at * 1000)
         quick_started = time.time()
         should_cancel = self._cancellation_check(track_key) if track_key else None
+        if window is None:
+            window = (0.0, 40.0)
 
         def report(message: str, progress: float) -> None:
             phase = message.split("—")[0].strip() if "—" in message else "Analyse"
@@ -534,7 +538,7 @@ class AppState:
         if lookup.candidate is not None:
             query = track_query(queue_track, lookup.candidate)
         timings["resolutionMethod"] = lookup.method
-        cache = AudioCache(Path(self.settings.cache_dir))
+        cache = self.audio_cache
         _LOGGER.info(
             "Recherche · %r — %r · %s · job %s",
             title,
@@ -721,8 +725,11 @@ class AppState:
         _LOGGER.info("Analyse lancée · %r — %r", title, artist)
         self.resolve_pending = False
         partial_window: tuple[float, float] | None = None
-        if playback is not None and playback.available and playback.status in {"playing", "paused"}:
-            position = max(0.0, playback.position_ms / 1000.0)
+        if playback is not None and playback.available:
+            if playback.status in {"playing", "paused"}:
+                position = max(0.0, playback.position_ms / 1000.0)
+            else:
+                position = 0.0
             partial_window = (max(0.0, position - 5.0), position + 40.0)
         self.run_analysis(
             job_id,
@@ -842,8 +849,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 # Relais du canal de contrôle : indispensable quand le téléphone pilote un
-# écran de show ouvert sur un autre appareil.
-attach_control_relay(app)
+# écran de show ouvert sur un autre appareil. `/api/remote` n'est ouvert que si
+# un jeton d'accès distant est configuré.
+attach_control_relay(app, state.settings.remote_token)
+# Transport DMX : optionnel, sans matériel ni pyserial le routeur répond une
+# erreur de configuration et le reste du serveur vit normalement.
+app.include_router(dmx_ws.router)
 
 
 @app.exception_handler(Exception)
@@ -911,6 +922,11 @@ async def health() -> dict[str, Any]:
     media_detail = state.media.detail()
     capture_available = state.capture.available()
     capture_detail = state.capture.detail()
+    # Une capture qui a démarré puis échoué (périphérique occupé, débranché,
+    # permission refusée) reste « disponible » : l'erreur courante doit remonter.
+    capture_error = state.capture.level().error
+    if capture_error and capture_error not in capture_detail:
+        capture_detail = f"{capture_detail} · {capture_error}"
 
     checks = [
         _health_check("version", True, APP_VERSION),
@@ -973,6 +989,7 @@ async def health() -> dict[str, Any]:
                 "name": state.capture.name,
                 "available": capture_available,
                 "detail": capture_detail,
+                "error": capture_error,
             },
         },
         "workers": current.workers,
@@ -1242,9 +1259,41 @@ async def playback_position(
     return payload
 
 
+def _enrich_now_playing(payload: dict[str, Any]) -> dict[str, Any]:
+    """État du lecteur enrichi de l'état des caches.
+
+    La file d'attente Deezer n'est pas lisible : le front ne découvre la piste
+    suivante qu'au moment où le lecteur la démarre. Sans ces drapeaux, il
+    afficherait l'écran de dépôt et le direct avant d'enchaîner une piste dont
+    l'analyse est déjà sur disque. La vérification est locale et sans réseau.
+    """
+    enriched = dict(payload)
+    enriched["audio_cached"] = False
+    enriched["analysis_cached"] = False
+    title = str(enriched.get("title") or "").strip()
+    if not title:
+        return enriched
+    try:
+        query = TrackQuery(
+            title=title,
+            artist=str(enriched.get("artist") or ""),
+            duration_sec=float(enriched.get("duration_sec") or 0.0),
+        )
+    except (TypeError, ValueError):
+        return enriched
+    key = audio_cache_key(query)
+    enriched["audio_cached"] = state.audio_cache.get(key) is not None
+    enriched["analysis_cached"] = state.analysis_cache.path_for(key).is_file()
+    return enriched
+
+
+def _now_playing_payload() -> dict[str, Any]:
+    return _enrich_now_playing(state.media.now_playing().to_dict())
+
+
 @app.get("/api/now-playing")
 async def now_playing() -> dict[str, Any]:
-    return state.media.now_playing().to_dict()
+    return _now_playing_payload()
 
 
 # Le flux now-playing n'émet que sur changement de métadonnée MPRIS : sans
@@ -1259,7 +1308,7 @@ async def now_playing_stream(request: Request) -> StreamingResponse:
     async def stream() -> asyncio.AsyncIterator[str]:
         subscriber = state.media.subscribe()
         try:
-            last = json.dumps(state.media.now_playing().to_dict(), ensure_ascii=False)
+            last = json.dumps(_now_playing_payload(), ensure_ascii=False)
             yield f"data: {last}\n\n"
             last_sent = time.monotonic()
             wait = min(1.0, NOW_PLAYING_HEARTBEAT_SEC)
@@ -1275,7 +1324,7 @@ async def now_playing_stream(request: Request) -> StreamingResponse:
                         # commentaires `:` ; le client écoute `ping`.
                         yield "event: ping\ndata: {}\n\n"
                     continue
-                body = json.dumps(payload, ensure_ascii=False)
+                body = json.dumps(_enrich_now_playing(payload), ensure_ascii=False)
                 if body != last:
                     last = body
                     last_sent = time.monotonic()
@@ -1339,7 +1388,7 @@ async def deezer_queue(request: Request) -> dict[str, Any]:
 
 @app.get("/api/audio-levels")
 async def audio_levels(request: Request) -> StreamingResponse:
-    """Flux SSE du niveau audio système capturé via PipeWire/PulseAudio."""
+    """Flux SSE du niveau audio système capturé par le backend de la plateforme."""
 
     async def stream() -> asyncio.AsyncIterator[str]:
         capture = state.capture
@@ -1381,6 +1430,20 @@ def mount_frontend() -> None:
         @app.get("/effets", include_in_schema=False)
         async def effets_page() -> FileResponse:
             return FileResponse(effets)
+
+    dmx = dist / "dmx.html"
+    if dmx.is_file():
+
+        @app.get("/dmx", include_in_schema=False)
+        async def dmx_page() -> FileResponse:
+            return FileResponse(dmx)
+
+    remote = dist / "remote.html"
+    if remote.is_file():
+
+        @app.get("/remote", include_in_schema=False)
+        async def remote_page() -> FileResponse:
+            return FileResponse(remote)
 
     app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
 

@@ -7,13 +7,24 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from server.system import get_capture_provider, get_media_provider
+from server.system import (
+    CaptureProvider,
+    MediaProvider,
+    get_capture_provider,
+    get_media_provider,
+)
 from server.system.capture.base import AudioLevel
 from server.system.capture.none import NoneCaptureProvider
+from server.system.capture.pulse import PulseCaptureProvider
+from server.system.capture.wasapi import WasapiCaptureProvider
 from server.system.media.base import NowPlaying, PlaybackState
 from server.system.media.manual import ManualMediaProvider
+from server.system.media.mpris import MprisMediaProvider
+from server.system.media.smtc import SmtcMediaProvider
 
 
 class FakeMediaProvider:
@@ -106,10 +117,10 @@ def test_auto_replie_sur_manuel_quand_aucun_backend_ne_repond() -> None:
 
 
 def test_auto_sans_backend_de_plateforme_reste_manuel() -> None:
-    provider = get_media_provider(settings_for("auto"), platform_name="Windows")
+    provider = get_media_provider(settings_for("auto"), platform_name="FreeBSD")
     assert isinstance(provider, ManualMediaProvider)
     assert provider.available() is False
-    assert "Windows" in provider.detail()
+    assert "FreeBSD" in provider.detail()
 
 
 def test_system_garde_le_backend_meme_indisponible() -> None:
@@ -122,19 +133,10 @@ def test_system_garde_le_backend_meme_indisponible() -> None:
 
 
 def test_system_sans_backend_de_plateforme_est_indisponible_sans_exception() -> None:
-    provider = get_media_provider(settings_for("system"), platform_name="Darwin")
+    provider = get_media_provider(settings_for("system"), platform_name="FreeBSD")
     assert provider.name == "system"
     assert provider.available() is False
-    assert "Darwin" in provider.detail()
-    assert provider.now_playing().available is False
-    assert provider.playback_state().available is False
-
-
-def test_windows_media_provider_est_selectionne_et_indisponible_hors_windows() -> None:
-    provider = get_media_provider(settings_for("system"), platform_name="Windows")
-    assert provider.name == "smtc"
-    assert provider.available() is False
-    assert "Windows" not in provider.detail() or True
+    assert "FreeBSD" in provider.detail()
     assert provider.now_playing().available is False
     assert provider.playback_state().available is False
 
@@ -185,7 +187,7 @@ def test_capture_auto_replie_sur_none() -> None:
 
 
 def test_capture_system_sans_backend_est_indisponible_sans_exception() -> None:
-    provider = get_capture_provider(settings_for("system"), platform_name="Darwin")
+    provider = get_capture_provider(settings_for("system"), platform_name="FreeBSD")
     assert provider.name == "system"
     assert provider.available() is False
     provider.acquire()
@@ -193,13 +195,34 @@ def test_capture_system_sans_backend_est_indisponible_sans_exception() -> None:
     assert provider.level().available is False
 
 
-def test_windows_capture_provider_est_selectionne_et_indisponible_hors_windows() -> None:
-    provider = get_capture_provider(settings_for("system"), platform_name="Windows")
-    assert provider.name == "wasapi"
-    assert provider.available() is False
-    provider.acquire()
-    provider.release()
-    assert provider.level().available is False
+def test_macos_demarre_en_mode_degrade_explicite() -> None:
+    media = get_media_provider(settings_for("auto"), platform_name="Darwin")
+    assert isinstance(media, ManualMediaProvider)
+    assert media.available() is False
+    assert "macOS" in media.detail()
+    assert "MediaRemote" in media.detail()
+    assert media.playback_state(title="x").available is False
+
+    capture = get_capture_provider(settings_for("auto"), platform_name="Darwin")
+    assert isinstance(capture, NoneCaptureProvider)
+    assert capture.available() is False
+    assert "macOS" in capture.detail()
+    assert "ScreenCaptureKit" in capture.detail()
+    capture.acquire()
+    capture.release()
+    level = capture.level()
+    assert level.active is False
+    assert level.available is False
+
+
+def test_macos_en_mode_system_explique_aussi_l_indisponibilite() -> None:
+    media = get_media_provider(settings_for("system"), platform_name="Darwin")
+    assert media.name == "macos"
+    assert media.available() is False
+    assert "macOS" in media.detail()
+    capture = get_capture_provider(settings_for("system"), platform_name="Darwin")
+    assert capture.name == "macos"
+    assert capture.available() is False
 
 
 def test_capture_manual_desactive_sans_erreur() -> None:
@@ -219,3 +242,50 @@ def test_les_fournisseurs_reellement_selectionnes_respectent_le_contrat() -> Non
     assert provider.name == "manual"
     assert isinstance(provider.now_playing(), NowPlaying)
     assert isinstance(provider.playback_state(), PlaybackState)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [MprisMediaProvider, SmtcMediaProvider, ManualMediaProvider],
+    ids=["mpris", "smtc", "manual"],
+)
+def test_chaque_fournisseur_media_respecte_le_contrat(factory) -> None:
+    """Un backend qui perd une méthode du protocole casse la CI, pas la prod."""
+    provider = factory()
+    assert isinstance(provider, MediaProvider)
+    assert isinstance(provider.name, str) and provider.name
+    assert isinstance(provider.detail(), str) and provider.detail()
+    assert isinstance(provider.now_playing(), NowPlaying)
+    assert isinstance(provider.playback_state(), PlaybackState)
+    subscriber = provider.subscribe()
+    provider.unsubscribe(subscriber)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [PulseCaptureProvider, WasapiCaptureProvider, NoneCaptureProvider],
+    ids=["pulse", "wasapi", "none"],
+)
+def test_chaque_fournisseur_capture_respecte_le_contrat(factory) -> None:
+    provider = factory()
+    assert isinstance(provider, CaptureProvider)
+    assert isinstance(provider.name, str) and provider.name
+    assert isinstance(provider.detail(), str) and provider.detail()
+    assert isinstance(provider.level(), AudioLevel)
+    # Le comptage de références ne doit jamais lever, même sans capture réelle.
+    provider.acquire()
+    provider.release()
+
+
+def test_les_modules_de_compatibilite_reexportent_l_api_d_origine() -> None:
+    from server import audio_capture, mpris, playback_position
+    from server.system.capture import pulse
+    from server.system.media import mpris as system_mpris
+    from server.system.media.base import match_playback as system_match_playback
+
+    assert mpris.get_now_playing is system_mpris.get_now_playing
+    assert mpris.subscribe_now_playing is system_mpris.subscribe_now_playing
+    assert playback_position.get_playback_state is system_mpris.get_playback_state
+    assert playback_position.match_playback is system_match_playback
+    assert audio_capture.SystemAudioCapture is pulse.SystemAudioCapture
+    assert audio_capture.get_audio_capture is pulse.get_audio_capture

@@ -1,0 +1,1880 @@
+/**
+ * Page de setup et de test DMX (issue #150).
+ *
+ * La page est volontairement indépendante du spectacle : elle ne lit pas
+ * FrameState, elle règle le patch et pousse des valeurs à la main pour vérifier
+ * le câble. Le patch reste la seule source de vérité, et toute modification
+ * passe par `validatePatch` avant d'être sauvegardée : un patch invalide doit
+ * rester visible et corrigeable, mais ne jamais remplacer la version stockée.
+ */
+
+import {
+  UNIVERSE_SIZE,
+  allocateAddress,
+  loadPatch,
+  parsePatch,
+  savePatch,
+  serializePatch,
+  validatePatch,
+} from "../core/dmx/patch";
+import { defaultScreen } from "../core/dmx/screen";
+import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
+import {
+  addressRange,
+  cloneFixture,
+  hasAddressConflict,
+  slugify,
+  uniqueId,
+  uniqueName,
+} from "../core/dmx/fixtures";
+import {
+  defaultPlacement,
+  orientationTowards,
+  snapPosition,
+} from "../core/dmx/placement";
+import { aimTarget } from "../core/dmx/aim";
+import { hitFixture, screenToPlane } from "../core/dmx/scene";
+import { DmxTransport } from "../core/dmx/transport";
+import {
+  PRESET_BLEND_MODES,
+  createPreset,
+  loadActivePreset,
+  loadPresets,
+  saveActivePreset,
+  savePresets,
+  validatePreset,
+  type Preset,
+  type PresetBlendMode,
+  type PresetTarget,
+} from "../core/dmx/presets";
+import { TUNING } from "../core/dmx/tuning";
+import {
+  SIMULATOR_HEIGHT,
+  SIMULATOR_WIDTH,
+  createSimulatorView,
+  drawSimulator,
+  groundDragDelta,
+  moveZoneCenter,
+  orbitView,
+  resetView,
+  zoneHandleAt,
+  zoomView,
+  type ZoneHandleKind,
+} from "./simulator";
+import { DmxPreviewClient, PREVIEW_STATE_LABELS, type PreviewState } from "./preview";
+import { asShowCanvas } from "./show-source";
+import { createVolumeRenderer } from "./volume";
+import type {
+  AimZone,
+  ChannelFunction,
+  Fixture,
+  FixtureCategory,
+  FixtureMount,
+  FixtureRole,
+  Patch,
+  TransportConfig,
+} from "../core/dmx/types";
+
+const CATEGORY_LABELS: Record<FixtureCategory, string> = {
+  "wash-fixe": "Wash fixe",
+  "wash-mobile": "Wash mobile",
+  lyre: "Lyre",
+  strobe: "Strobe",
+  barre: "Barre",
+};
+
+const FUNCTION_LABELS: Record<ChannelFunction, string> = {
+  pan: "Pan",
+  "pan-fin": "Pan fin",
+  tilt: "Tilt",
+  "tilt-fin": "Tilt fin",
+  dimmer: "Dimmer",
+  strobe: "Strobe",
+  vitesse: "Vitesse",
+  rouge: "Rouge",
+  vert: "Vert",
+  bleu: "Bleu",
+  blanc: "Blanc",
+  couleur: "Roue de couleurs",
+  gobo: "Gobo",
+  prisme: "Prisme",
+  zoom: "Zoom",
+  macro: "Macro",
+};
+
+const PRESET_MODE_LABELS: Record<PresetBlendMode, string> = {
+  replace: "Remplacer",
+  add: "Ajouter",
+  multiply: "Multiplier",
+};
+
+/** Le moniteur se rafraîchit au plus à 20 Hz : au-delà, l'œil ne voit rien. */
+const MONITOR_INTERVAL_MS = 50;
+/** Le statut du transport est relu deux fois par seconde, comme le demande #150. */
+const STATUS_INTERVAL_MS = 500;
+
+function byId<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (node === null) throw new Error(`élément #${id} absent de dmx.html`);
+  return node as T;
+}
+
+const statusEl = byId("dmx-status");
+const protocolSelect = byId<HTMLSelectElement>("dmx-protocol");
+const deviceInput = byId<HTMLInputElement>("dmx-device");
+const connectButton = byId<HTMLButtonElement>("dmx-connect");
+const blackoutButton = byId<HTMLButtonElement>("dmx-blackout");
+
+const roomWidth = byId<HTMLInputElement>("room-width");
+const roomDepth = byId<HTMLInputElement>("room-depth");
+const roomHeight = byId<HTMLInputElement>("room-height");
+const roomTruss = byId<HTMLInputElement>("room-truss");
+const zoneAreaX = byId<HTMLInputElement>("zone-area-x");
+const zoneAreaZ = byId<HTMLInputElement>("zone-area-z");
+const zoneAreaRadius = byId<HTMLInputElement>("zone-area-radius");
+const zoneHeight = byId<HTMLInputElement>("zone-height");
+const zoneDeadEnabled = byId<HTMLInputElement>("zone-dead-enabled");
+const zoneDeadX = byId<HTMLInputElement>("zone-dead-x");
+const zoneDeadZ = byId<HTMLInputElement>("zone-dead-z");
+const zoneDeadRadius = byId<HTMLInputElement>("zone-dead-radius");
+const screenWidth = byId<HTMLInputElement>("screen-width");
+const screenHeight = byId<HTMLInputElement>("screen-height");
+const screenX = byId<HTMLInputElement>("screen-x");
+const screenY = byId<HTMLInputElement>("screen-y");
+const screenZ = byId<HTMLInputElement>("screen-z");
+const screenYaw = byId<HTMLInputElement>("screen-yaw");
+const screenReset = byId<HTMLButtonElement>("screen-reset");
+const fixtureList = byId("fixture-list");
+const fixtureAdd = byId<HTMLButtonElement>("fixture-add");
+const templateSelect = byId<HTMLSelectElement>("fixture-template");
+const patchExport = byId<HTMLButtonElement>("patch-export");
+const patchImport = byId<HTMLInputElement>("patch-import");
+const patchErrors = byId("patch-errors");
+
+const fixtureTag = byId("fixture-tag");
+const fixtureDetail = byId<HTMLFieldSetElement>("fixture-detail");
+const fixtureName = byId<HTMLInputElement>("fixture-name");
+const fixtureCategory = byId<HTMLSelectElement>("fixture-category");
+const fixtureRole = byId<HTMLSelectElement>("fixture-role");
+const fixtureAddress = byId<HTMLInputElement>("fixture-address");
+const fixtureMount = byId<HTMLSelectElement>("fixture-mount");
+const fixtureX = byId<HTMLInputElement>("fixture-x");
+const fixtureY = byId<HTMLInputElement>("fixture-y");
+const fixtureZ = byId<HTMLInputElement>("fixture-z");
+const fixtureAim = byId<HTMLButtonElement>("fixture-aim");
+const fixtureAimReadout = byId("fixture-aim-readout");
+const panZero = byId<HTMLInputElement>("fixture-pan-zero");
+const tiltZero = byId<HTMLInputElement>("fixture-tilt-zero");
+const panRange = byId<HTMLInputElement>("fixture-pan-range");
+const tiltRange = byId<HTMLInputElement>("fixture-tilt-range");
+const panInvert = byId<HTMLInputElement>("fixture-pan-invert");
+const tiltInvert = byId<HTMLInputElement>("fixture-tilt-invert");
+const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
+const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
+const fixtureDuplicate = byId<HTMLButtonElement>("fixture-duplicate");
+const fixtureDelete = byId<HTMLButtonElement>("fixture-delete");
+
+const testAddress = byId<HTMLInputElement>("channel-test-address");
+const testValue = byId<HTMLInputElement>("channel-test-value");
+const testReadout = byId("channel-test-readout");
+const testApply = byId<HTMLButtonElement>("channel-test-apply");
+const testReset = byId<HTMLButtonElement>("channel-test-reset");
+const monitor = byId<HTMLCanvasElement>("universe-monitor");
+
+const presetPads = byId("preset-pads");
+const presetAdd = byId<HTMLButtonElement>("preset-add");
+const presetEditor = byId("preset-editor");
+const presetStatus = byId("preset-status");
+const presetErrors = byId("preset-errors");
+
+let patch: Patch = loadPatch();
+let selectedId: string | null = patch.fixtures[0]?.id ?? null;
+/** Univers local : point de départ du test et source du moniteur. */
+const universe = new Uint8Array(UNIVERSE_SIZE);
+// La page de setup est un pilote de test : elle ne doit jamais déloger le show,
+// qui reste la source de vérité de la salle.
+const transport = new DmxTransport({ source: "test" });
+
+/* ------------------------------------------------------- Effets manuels */
+
+let presets: Preset[] = loadPresets();
+let selectedPresetId: string | null = presets[0]?.id ?? null;
+const initialActive = loadActivePreset();
+let activePresetId: string | null = initialActive?.id ?? null;
+let activeSerial = initialActive?.serial ?? 0;
+let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+
+/* ------------------------------------------------------------ Patche & UI */
+
+/** Applique une modification puis valide et sauvegarde si le patch est sain. */
+function commit(change: () => void): void {
+  change();
+  const result = validatePatch(patch);
+  if (!result.ok) {
+    renderErrors(result.errors);
+    return;
+  }
+  savePatch(patch);
+  renderErrors([]);
+}
+
+function renderErrors(errors: readonly string[]): void {
+  patchErrors.hidden = errors.length === 0;
+  patchErrors.replaceChildren();
+  if (errors.length === 0) return;
+
+  const list = document.createElement("ul");
+  for (const message of errors) {
+    const item = document.createElement("li");
+    item.textContent = message;
+    list.append(item);
+  }
+  patchErrors.append(list);
+}
+
+function selectedFixture(): Fixture | null {
+  return patch.fixtures.find((fixture) => fixture.id === selectedId) ?? null;
+}
+
+function renderAll(): void {
+  roomWidth.value = String(patch.room.width);
+  roomDepth.value = String(patch.room.depth);
+  roomHeight.value = String(patch.room.height);
+  roomTruss.value = String(patch.room.trussHeight);
+  renderZone();
+  renderScreen();
+  renderFixtureList();
+  renderFixtureDetail();
+}
+
+/**
+ * Réaffiche la zone dans le panneau.
+ *
+ * Quand la zone morte est désactivée, ses champs gardent un brouillon plausible
+ * au lieu de vider la zone : la cocher redonne tout de suite une zone morte
+ * utilisable, sans repasser par zéro.
+ */
+function renderZone(): void {
+  const zone = patch.zone;
+  zoneAreaX.value = String(zone.area.center.x);
+  zoneAreaZ.value = String(zone.area.center.z);
+  zoneAreaRadius.value = String(zone.area.radius);
+  zoneHeight.value = String(zone.height);
+
+  const dead = zone.dead;
+  zoneDeadEnabled.checked = dead !== null;
+  zoneDeadX.value = String(dead?.center.x ?? zone.area.center.x);
+  zoneDeadZ.value = String(dead?.center.z ?? zone.area.center.z);
+  zoneDeadRadius.value = String(dead?.radius ?? Math.max(0.1, zone.area.radius * 0.4));
+  for (const input of [zoneDeadX, zoneDeadZ, zoneDeadRadius]) {
+    input.disabled = dead === null;
+  }
+}
+
+/** Réaffiche l'écran de projection dans le panneau. */
+function renderScreen(): void {
+  const screen = patch.screen;
+  screenWidth.value = String(screen.width);
+  screenHeight.value = String(screen.height);
+  screenX.value = String(screen.center.x);
+  screenY.value = String(screen.center.y);
+  screenZ.value = String(screen.center.z);
+  screenYaw.value = String(screen.yawDeg);
+}
+
+function renderFixtureList(): void {
+  fixtureList.replaceChildren();
+
+  if (patch.fixtures.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "fixture-empty";
+    empty.textContent =
+      "Aucun appareil. Choisis un gabarit, ajoute-le, puis place-le dans le simulateur.";
+    fixtureList.append(empty);
+    return;
+  }
+
+  for (const fixture of patch.fixtures) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "fixture-row";
+    if (fixture.id === selectedId) row.classList.add("is-selected");
+    if (hasAddressConflict(patch, fixture.id)) row.classList.add("is-conflict");
+    row.dataset.id = fixture.id;
+    row.addEventListener("click", () => {
+      selectedId = fixture.id;
+      renderFixtureList();
+      renderFixtureDetail();
+    });
+
+    const name = document.createElement("span");
+    name.className = "fixture-name";
+    name.textContent = fixture.name;
+
+    const meta = document.createElement("span");
+    meta.className = "fixture-meta";
+    const conflict = hasAddressConflict(patch, fixture.id) ? " · conflit" : "";
+    const role = fixture.role === "accent" ? "accent · " : "";
+    meta.textContent = `${role}${CATEGORY_LABELS[fixture.category]} · ${addressLabel(fixture)}${conflict}`;
+
+    row.append(name, meta);
+    fixtureList.append(row);
+  }
+}
+
+function addressLabel(fixture: Fixture): string {
+  const range = addressRange(fixture);
+  if (range === null) return "aucun canal";
+  return range.first === range.last
+    ? `adresse ${range.first}`
+    : `adresses ${range.first} à ${range.last}`;
+}
+
+function renderFixtureDetail(): void {
+  fixtureChannels.replaceChildren();
+  const fixture = selectedFixture();
+  const hasFixture = fixture !== null;
+  fixtureDelete.disabled = !hasFixture;
+  fixtureAddressAuto.disabled = !hasFixture;
+  fixtureDuplicate.disabled = !hasFixture;
+
+  // Le choix des cibles d'un effet suit le patch : un appareil renommé ou
+  // supprimé doit disparaître de l'éditeur sans recharger la page.
+  renderPresets();
+
+  if (fixture === null) {
+    fixtureDetail.disabled = true;
+    fixtureTag.textContent = "aucun";
+    for (const input of [
+      fixtureName,
+      fixtureAddress,
+      fixtureX,
+      fixtureY,
+      fixtureZ,
+      panZero,
+      tiltZero,
+      panRange,
+      tiltRange,
+    ]) {
+      input.value = "";
+    }
+    fixtureMount.value = "sol";
+    fixtureAimReadout.textContent = "pan 0° · tilt 0°";
+    panInvert.checked = false;
+    tiltInvert.checked = false;
+    fixtureRole.value = "ambiance";
+    return;
+  }
+
+  fixtureDetail.disabled = false;
+  fixtureTag.textContent = `${fixture.category} · ${fixture.id}`;
+  fixtureName.value = fixture.name;
+  fixtureCategory.value = fixture.category;
+  fixtureRole.value = fixture.role ?? "ambiance";
+  fixtureAddress.value = String(fixture.channels[0]?.address ?? 1);
+  fixtureMount.value = fixture.placement.mount ?? mountFromHeight(fixture.placement.position.y);
+  fixtureX.value = String(fixture.placement.position.x);
+  fixtureY.value = String(fixture.placement.position.y);
+  fixtureZ.value = String(fixture.placement.position.z);
+  renderAimReadout(fixture);
+  panZero.value = String(fixture.placement.orientation.panZeroDeg);
+  tiltZero.value = String(fixture.placement.orientation.tiltZeroDeg);
+  panRange.value = String(fixture.placement.orientation.panRangeDeg);
+  tiltRange.value = String(fixture.placement.orientation.tiltRangeDeg);
+  panInvert.checked = fixture.placement.invert.pan;
+  tiltInvert.checked = fixture.placement.invert.tilt;
+
+  fixture.channels.forEach((_channel, index) => {
+    fixtureChannels.append(channelRow(fixture, index));
+  });
+}
+
+/** Accroche déduite de la hauteur, pour un patch migré sans `mount`. */
+function mountFromHeight(y: number): FixtureMount {
+  if (y <= 0.05) return "sol";
+  if (Math.abs(y - patch.room.trussHeight) <= 0.3) return "pont";
+  return "mur";
+}
+
+/** Affiche la visée réelle, en degrés, à côté du bouton. */
+function renderAimReadout(fixture: Fixture): void {
+  const { panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
+  fixtureAimReadout.textContent = `pan ${panZeroDeg}° · tilt ${tiltZeroDeg}°`;
+}
+
+/** Met à jour X/Y/Z sans reconstruire la table des canaux pendant un glisser. */
+function renderPositionInputs(fixture: Fixture): void {
+  fixtureX.value = String(fixture.placement.position.x);
+  fixtureY.value = String(fixture.placement.position.y);
+  fixtureZ.value = String(fixture.placement.position.z);
+}
+
+function channelRow(fixture: Fixture, index: number): HTMLTableRowElement {
+  const channel = fixture.channels[index];
+  const row = document.createElement("tr");
+
+  const offset = document.createElement("td");
+  offset.textContent = String(index + 1);
+
+  const fnCell = document.createElement("td");
+  const fnSelect = document.createElement("select");
+  for (const [value, label] of Object.entries(FUNCTION_LABELS)) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    if (channel !== undefined && channel.fn === value) option.selected = true;
+    fnSelect.append(option);
+  }
+  fnSelect.addEventListener("change", () => {
+    const target = fixture.channels[index];
+    if (target === undefined) return;
+    commit(() => {
+      target.fn = fnSelect.value as ChannelFunction;
+    });
+    renderFixtureList();
+  });
+  fnCell.append(fnSelect);
+
+  const minCell = document.createElement("td");
+  const minInput = document.createElement("input");
+  minInput.type = "number";
+  minInput.min = "0";
+  minInput.max = "255";
+  minInput.value = channel?.min === undefined ? "" : String(channel.min);
+  minInput.placeholder = "0";
+  minInput.addEventListener("input", () => {
+    const target = fixture.channels[index];
+    if (target === undefined) return;
+    commit(() => {
+      assignOptionalNumber(target, "min", minInput.value);
+    });
+  });
+  minCell.append(minInput);
+
+  const maxCell = document.createElement("td");
+  const maxInput = document.createElement("input");
+  maxInput.type = "number";
+  maxInput.min = "0";
+  maxInput.max = "255";
+  maxInput.value = channel?.max === undefined ? "" : String(channel.max);
+  maxInput.placeholder = "255";
+  maxInput.addEventListener("input", () => {
+    const target = fixture.channels[index];
+    if (target === undefined) return;
+    commit(() => {
+      assignOptionalNumber(target, "max", maxInput.value);
+    });
+  });
+  maxCell.append(maxInput);
+
+  const invertCell = document.createElement("td");
+  const invertInput = document.createElement("input");
+  invertInput.type = "checkbox";
+  invertInput.checked = channel?.invert === true;
+  invertInput.addEventListener("change", () => {
+    const target = fixture.channels[index];
+    if (target === undefined) return;
+    commit(() => {
+      target.invert = invertInput.checked;
+    });
+  });
+  invertCell.append(invertInput);
+
+  row.append(offset, fnCell, minCell, maxCell, invertCell);
+  return row;
+}
+
+function assignOptionalNumber(
+  channel: { min?: number; max?: number },
+  key: "min" | "max",
+  raw: string,
+): void {
+  if (raw.trim() === "") {
+    delete channel[key];
+    return;
+  }
+  channel[key] = Number(raw);
+}
+
+/** Nombre saisi, ou NaN : la validation signalera la valeur absente. */
+function readNumber(input: HTMLInputElement): number {
+  return input.value.trim() === "" ? Number.NaN : Number(input.value);
+}
+
+/* ----------------------------------------------------------------- Actions */
+
+fixtureAdd.addEventListener("click", () => {
+  const template = TEMPLATES.find((entry) => entry.id === templateSelect.value);
+  if (template === undefined) return;
+
+  // allocateAddress place tout l'appareil d'un bloc : sans plage libre, on
+  // n'insère rien plutôt que de créer un patch qui se chevauche.
+  const start = allocateAddress(patch, template.channels.length);
+  if (start === null) {
+    renderErrors(["plus de place dans l'univers"]);
+    return;
+  }
+
+  const name = uniqueName(
+    template.name,
+    patch.fixtures.map((entry) => entry.name),
+  );
+  const fixture = instantiateTemplate(
+    template,
+    start,
+    uniqueId(
+      slugify(name),
+      patch.fixtures.map((entry) => entry.id),
+    ),
+    name,
+  );
+  // Placement de départ cohérent avec la catégorie et la salle : l'appareil
+  // arrive à un endroit plausible au lieu de l'origine, et vise déjà le centre.
+  fixture.placement = defaultPlacement(template.category, patch.room, patch.room.trussHeight);
+  commit(() => {
+    patch.fixtures.push(fixture);
+  });
+  selectedId = fixture.id;
+  renderAll();
+});
+
+fixtureDelete.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  commit(() => {
+    patch.fixtures = patch.fixtures.filter((entry) => entry.id !== fixture.id);
+  });
+  selectedId = patch.fixtures[0]?.id ?? null;
+  renderFixtureList();
+  renderFixtureDetail();
+});
+
+fixtureName.addEventListener("input", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  commit(() => {
+    fixture.name = fixtureName.value;
+  });
+  renderFixtureList();
+});
+
+fixtureCategory.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  commit(() => {
+    fixture.category = fixtureCategory.value as FixtureCategory;
+  });
+  renderFixtureList();
+  renderFixtureDetail();
+});
+
+fixtureRole.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  commit(() => {
+    fixture.role = fixtureRole.value as FixtureRole;
+  });
+  renderFixtureList();
+});
+
+/** Décale toute la plage d'un appareil, offsets relatifs compris. */
+function shiftAddresses(fixture: Fixture, target: number): void {
+  const range = addressRange(fixture);
+  if (range === null) return;
+
+  const delta = target - range.first;
+  if (delta === 0) return;
+  commit(() => {
+    for (const channel of fixture.channels) channel.address += delta;
+  });
+  renderFixtureList();
+}
+
+fixtureAddress.addEventListener("input", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  const target = Number(fixtureAddress.value);
+  if (!Number.isInteger(target)) return;
+  shiftAddresses(fixture, target);
+});
+
+fixtureAddressAuto.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  // allocateAddress place tout l'appareil d'un bloc : sans plage libre, on
+  // laisse les adresses en place et on explique pourquoi.
+  const start = allocateAddress(patch, fixture.channels.length);
+  if (start === null) {
+    renderErrors(["plus de place dans l'univers"]);
+    return;
+  }
+  shiftAddresses(fixture, start);
+  renderFixtureDetail();
+});
+
+fixtureDuplicate.addEventListener("click", () => {
+  const source = selectedFixture();
+  if (source === null) return;
+
+  const start = allocateAddress(patch, source.channels.length);
+  if (start === null) {
+    renderErrors(["plus de place dans l'univers"]);
+    return;
+  }
+
+  const name = uniqueName(
+    source.name,
+    patch.fixtures.map((entry) => entry.name),
+  );
+  const id = uniqueId(
+    slugify(name),
+    patch.fixtures.map((entry) => entry.id),
+  );
+  const clone = cloneFixture(source, start, id, name);
+  commit(() => {
+    patch.fixtures.push(clone);
+  });
+  selectedId = id;
+  renderAll();
+});
+
+bindPlacement(fixtureX, (fixture, value) => {
+  fixture.placement.position.x = value;
+});
+bindPlacement(fixtureY, (fixture, value) => {
+  fixture.placement.position.y = value;
+});
+bindPlacement(fixtureZ, (fixture, value) => {
+  fixture.placement.position.z = value;
+});
+bindPlacement(panZero, (fixture, value) => {
+  fixture.placement.orientation.panZeroDeg = value;
+});
+bindPlacement(tiltZero, (fixture, value) => {
+  fixture.placement.orientation.tiltZeroDeg = value;
+});
+bindPlacement(panRange, (fixture, value) => {
+  fixture.placement.orientation.panRangeDeg = value;
+});
+bindPlacement(tiltRange, (fixture, value) => {
+  fixture.placement.orientation.tiltRangeDeg = value;
+});
+
+function bindPlacement(input: HTMLInputElement, write: (fixture: Fixture, value: number) => void): void {
+  input.addEventListener("input", () => {
+    const fixture = selectedFixture();
+    if (fixture === null) return;
+    if (input.value.trim() === "") return;
+    const value = readNumber(input);
+    if (Number.isNaN(value)) return;
+    // La valeur n'est écrite que si elle est lisible : sinon on garderait un
+    // NaN dans le patch, que la sérialisation transformerait en null.
+    commit(() => {
+      write(fixture, value);
+    });
+  });
+}
+
+fixtureMount.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  const mount = fixtureMount.value as FixtureMount;
+  const y =
+    mount === "sol"
+      ? 0
+      : mount === "pont"
+        ? patch.room.trussHeight
+        : fixture.placement.position.y > 0.05
+          ? fixture.placement.position.y
+          : patch.room.height / 2;
+  const position = snapPosition({ ...fixture.placement.position, y }, patch.room, {
+    trussHeightM: patch.room.trussHeight,
+  });
+
+  commit(() => {
+    fixture.placement.mount = mount;
+    fixture.placement.position = position;
+  });
+  renderFixtureDetail();
+});
+
+fixtureAim.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  // Viser ne change que le zéro mécanique : les courses et les inversions
+  // restent celles réglées pour l'appareil.
+  commit(() => {
+    fixture.placement.orientation = orientationTowards(
+      fixture.placement.position,
+      aimTarget(patch.room),
+      fixture.placement.orientation.panRangeDeg,
+      fixture.placement.orientation.tiltRangeDeg,
+    );
+  });
+  renderFixtureDetail();
+});
+
+panInvert.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  commit(() => {
+    fixture.placement.invert.pan = panInvert.checked;
+  });
+});
+
+tiltInvert.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  commit(() => {
+    fixture.placement.invert.tilt = tiltInvert.checked;
+  });
+});
+
+for (const [input, axis] of [
+  [roomWidth, "width"],
+  [roomDepth, "depth"],
+  [roomHeight, "height"],
+  [roomTruss, "trussHeight"],
+] as const) {
+  input.addEventListener("input", () => {
+    commit(() => {
+      patch.room[axis] = readNumber(input);
+    });
+  });
+}
+
+/* --------------------------------------------------------- Zone visée */
+
+/** Applique un champ numérique de zone, avec le même garde-fou que le reste. */
+function bindZoneNumber(
+  input: HTMLInputElement,
+  write: (zone: AimZone, value: number) => void,
+  needsDead = false,
+): void {
+  input.addEventListener("input", () => {
+    // Les champs de la zone morte restent visibles quand elle est désactivée :
+    // les modifier ne doit pas la ressusciter par surprise.
+    if (needsDead && patch.zone.dead === null) return;
+    if (input.value.trim() === "") return;
+    const value = readNumber(input);
+    if (Number.isNaN(value)) return;
+    commit(() => {
+      write(patch.zone, value);
+    });
+    paintSimulator();
+  });
+}
+
+bindZoneNumber(zoneAreaX, (zone, value) => {
+  zone.area.center.x = value;
+});
+bindZoneNumber(zoneAreaZ, (zone, value) => {
+  zone.area.center.z = value;
+});
+bindZoneNumber(zoneAreaRadius, (zone, value) => {
+  zone.area.radius = value;
+});
+bindZoneNumber(zoneHeight, (zone, value) => {
+  zone.height = value;
+});
+bindZoneNumber(zoneDeadX, (zone, value) => {
+  if (zone.dead !== null) zone.dead.center.x = value;
+}, true);
+bindZoneNumber(zoneDeadZ, (zone, value) => {
+  if (zone.dead !== null) zone.dead.center.z = value;
+}, true);
+bindZoneNumber(zoneDeadRadius, (zone, value) => {
+  if (zone.dead !== null) zone.dead.radius = value;
+}, true);
+
+zoneDeadEnabled.addEventListener("change", () => {
+  if (!zoneDeadEnabled.checked) {
+    commit(() => {
+      patch.zone.dead = null;
+    });
+    renderZone();
+    paintSimulator();
+    return;
+  }
+
+  const radius = readNumber(zoneDeadRadius);
+  const deadX = readNumber(zoneDeadX);
+  const deadZ = readNumber(zoneDeadZ);
+  commit(() => {
+    patch.zone.dead = {
+      center: {
+        x: Number.isFinite(deadX) ? deadX : patch.zone.area.center.x,
+        z: Number.isFinite(deadZ) ? deadZ : patch.zone.area.center.z,
+      },
+      radius: Number.isFinite(radius) && radius > 0 ? radius : patch.zone.area.radius * 0.4,
+    };
+  });
+  renderZone();
+  paintSimulator();
+});
+
+/* ------------------------------------------------------ Écran de projection */
+
+/** Applique un champ numérique de l'écran, avec le même garde-fou que la zone. */
+function bindScreenNumber(
+  input: HTMLInputElement,
+  write: (screen: Patch["screen"], value: number) => void,
+): void {
+  input.addEventListener("input", () => {
+    if (input.value.trim() === "") return;
+    const value = readNumber(input);
+    if (Number.isNaN(value)) return;
+    commit(() => {
+      write(patch.screen, value);
+    });
+    paintSimulator();
+  });
+}
+
+bindScreenNumber(screenWidth, (screen, value) => {
+  screen.width = value;
+});
+bindScreenNumber(screenHeight, (screen, value) => {
+  screen.height = value;
+});
+bindScreenNumber(screenX, (screen, value) => {
+  screen.center.x = value;
+});
+bindScreenNumber(screenY, (screen, value) => {
+  screen.center.y = value;
+});
+bindScreenNumber(screenZ, (screen, value) => {
+  screen.center.z = value;
+});
+bindScreenNumber(screenYaw, (screen, value) => {
+  screen.yawDeg = value;
+});
+
+screenReset.addEventListener("click", () => {
+  commit(() => {
+    patch.screen = defaultScreen(patch.room);
+  });
+  renderScreen();
+  paintSimulator();
+});
+
+/* ------------------------------------------------------- Export / import */
+
+patchExport.addEventListener("click", () => {
+  const blob = new Blob([serializePatch(patch)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "night-light-patch.json";
+  link.click();
+  // Révocation différée : Safari annule le téléchargement si l'URL disparaît
+  // dans le même tour de boucle que le clic.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+});
+
+patchImport.addEventListener("change", () => {
+  const file = patchImport.files?.[0];
+  if (file === undefined) return;
+
+  void file.text().then((text) => {
+    const result = parsePatch(text);
+    if (!result.ok) {
+      // Un import invalide ne remplace jamais le patch courant : l'utilisateur
+      // garde sa configuration et lit ce qui cloche dans le fichier.
+      renderErrors(result.errors);
+      return;
+    }
+    patch = result.patch;
+    selectedId = patch.fixtures[0]?.id ?? null;
+    savePatch(patch);
+    renderAll();
+    renderErrors([]);
+  });
+
+  // Autorise de réimporter le même fichier juste après une première tentative.
+  patchImport.value = "";
+});
+
+/* --------------------------------------------------------------- Transport */
+
+function transportConfig(): TransportConfig {
+  return {
+    protocol: protocolSelect.value === "udmx" ? "udmx" : "open-dmx",
+    device: deviceInput.value.trim(),
+  };
+}
+
+function renderStatus(): void {
+  const status = transport.status;
+  const parts = status.connected
+    ? ["connecté", status.protocol, status.device === "" ? "port auto" : status.device, `${status.fps} i/s`]
+    : ["déconnecté"];
+  if (status.error !== "") parts.push(status.error);
+  statusEl.textContent = parts.join(" · ");
+}
+
+connectButton.addEventListener("click", () => {
+  const config = transportConfig();
+  commit(() => {
+    patch.transport = { protocol: config.protocol, device: config.device };
+  });
+  transport.connect(config);
+  renderStatus();
+});
+
+blackoutButton.addEventListener("click", () => {
+  const config = transportConfig();
+  // Couper la lumière d'abord, puis repartir d'un univers noir : sans ça, la
+  // trame de test encore mémorisée rallumerait tout à la reconnexion.
+  transport.close();
+  universe.fill(0);
+  transport.send(universe);
+  transport.connect(config);
+  renderStatus();
+});
+
+setInterval(renderStatus, STATUS_INTERVAL_MS);
+
+/* ------------------------------------------------------ Test et moniteur */
+
+function writeChannel(): void {
+  const address = Math.min(UNIVERSE_SIZE, Math.max(1, Math.round(Number(testAddress.value) || 1)));
+  const level = Math.min(255, Math.max(0, Math.round(Number(testValue.value) || 0)));
+  testAddress.value = String(address);
+  testValue.value = String(level);
+  testReadout.textContent = String(level);
+  universe[address - 1] = level;
+  transport.send(universe);
+}
+
+testValue.addEventListener("input", () => {
+  testReadout.textContent = String(Number(testValue.value) || 0);
+});
+
+testApply.addEventListener("click", () => {
+  writeChannel();
+});
+
+testReset.addEventListener("click", () => {
+  testValue.value = "0";
+  writeChannel();
+});
+
+const monitorContext = monitor.getContext("2d");
+let lastMonitorPaint = -Infinity;
+
+function paintMonitor(): void {
+  if (monitorContext === null) return;
+  const { width, height } = monitor;
+  monitorContext.fillStyle = "#171717";
+  monitorContext.fillRect(0, 0, width, height);
+
+  const barWidth = width / UNIVERSE_SIZE;
+  monitorContext.fillStyle = "#6fc3ff";
+  for (let index = 0; index < UNIVERSE_SIZE; index += 1) {
+    const value = universe[index] ?? 0;
+    if (value === 0) continue;
+    const barHeight = (value / 255) * height;
+    monitorContext.fillRect(index * barWidth, height - barHeight, barWidth, barHeight);
+  }
+}
+
+function monitorLoop(now: number): void {
+  if (now - lastMonitorPaint >= MONITOR_INTERVAL_MS) {
+    lastMonitorPaint = now;
+    paintMonitor();
+  }
+  requestAnimationFrame(monitorLoop);
+}
+
+requestAnimationFrame(monitorLoop);
+
+/* ------------------------------------------------------- Effets manuels */
+
+function selectedPreset(): Preset | null {
+  return presets.find((preset) => preset.id === selectedPresetId) ?? null;
+}
+
+function renderPresets(): void {
+  renderPresetPads();
+  renderPresetEditor();
+  presetStatus.textContent =
+    activePresetId === null ? "aucun" : `actif · ${presetName(activePresetId)}`;
+}
+
+function presetName(id: string): string {
+  return presets.find((preset) => preset.id === id)?.name ?? id;
+}
+
+function renderPresetPads(): void {
+  presetPads.replaceChildren();
+
+  if (presets.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "preset-empty";
+    empty.textContent = "Aucun effet. Ajoute un pad pour prendre la main sur le directeur.";
+    presetPads.append(empty);
+    return;
+  }
+
+  for (const preset of presets) {
+    const pad = document.createElement("button");
+    pad.type = "button";
+    pad.className = "preset-pad";
+    pad.dataset.presetId = preset.id;
+    if (preset.id === activePresetId) pad.classList.add("is-active");
+
+    const label = document.createElement("span");
+    label.textContent = preset.name;
+    pad.append(label);
+
+    if (preset.hold) {
+      const hold = document.createElement("span");
+      hold.className = "preset-pad-hold";
+      hold.textContent = "maintien";
+      pad.append(hold);
+    }
+
+    // Un second clic sur le pad actif le libère : le geste reste le même que
+    // pour allumer, on n'ajoute pas un bouton d'arrêt séparé.
+    pad.addEventListener("click", () => {
+      selectedPresetId = preset.id;
+      if (activePresetId === preset.id) releasePreset();
+      else triggerPreset(preset);
+      renderPresets();
+    });
+
+    presetPads.append(pad);
+  }
+}
+
+function triggerPreset(preset: Preset): void {
+  clearReleaseTimer();
+  activePresetId = preset.id;
+  activeSerial += 1;
+  saveActivePreset({ id: preset.id, serial: activeSerial, at: Date.now() });
+  if (!preset.hold) scheduleRelease(preset.id, TUNING.manualReleaseSec * 1000);
+}
+
+function releasePreset(): void {
+  clearReleaseTimer();
+  activePresetId = null;
+  saveActivePreset(null);
+}
+
+function scheduleRelease(presetId: string, delayMs: number): void {
+  clearReleaseTimer();
+  releaseTimer = setTimeout(() => {
+    if (activePresetId !== presetId) return;
+    activePresetId = null;
+    saveActivePreset(null);
+    renderPresets();
+  }, Math.max(0, delayMs));
+}
+
+function clearReleaseTimer(): void {
+  if (releaseTimer === null) return;
+  clearTimeout(releaseTimer);
+  releaseTimer = null;
+}
+
+function renderPresetEditor(): void {
+  presetEditor.replaceChildren();
+  const preset = selectedPreset();
+  if (preset === null) return;
+
+  const identity = document.createElement("div");
+  identity.className = "field-row";
+
+  const chooser = document.createElement("select");
+  for (const entry of presets) {
+    const option = document.createElement("option");
+    option.value = entry.id;
+    option.textContent = entry.name;
+    if (entry.id === preset.id) option.selected = true;
+    chooser.append(option);
+  }
+  chooser.addEventListener("change", () => {
+    selectedPresetId = chooser.value;
+    renderPresets();
+  });
+  identity.append(field("Effet édité", chooser));
+
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.value = preset.name;
+  nameInput.addEventListener("input", () => {
+    preset.name = nameInput.value;
+    commitPresets();
+  });
+  identity.append(field("Nom", nameInput));
+
+  // Le mode décide comment la couche se pose sur la salle vivante : remplacer
+  // le canal visé, l'ajouter (flash), ou l'atténuer sans l'éteindre.
+  const modeSelect = document.createElement("select");
+  for (const mode of PRESET_BLEND_MODES) {
+    const option = document.createElement("option");
+    option.value = mode;
+    option.textContent = PRESET_MODE_LABELS[mode];
+    option.selected = (preset.mode ?? "replace") === mode;
+    modeSelect.append(option);
+  }
+  modeSelect.addEventListener("change", () => {
+    preset.mode = modeSelect.value as PresetBlendMode;
+    commitPresets();
+  });
+  identity.append(field("Mode de fusion", modeSelect));
+
+  const holdSwitch = document.createElement("label");
+  holdSwitch.className = "switch";
+  const holdInput = document.createElement("input");
+  holdInput.type = "checkbox";
+  holdInput.checked = preset.hold;
+  holdInput.addEventListener("change", () => {
+    preset.hold = holdInput.checked;
+    // Basculer en maintien pendant que l'effet est actif doit annuler la
+    // libération déjà programmée, et inversement.
+    if (activePresetId === preset.id) {
+      if (preset.hold) clearReleaseTimer();
+      else scheduleRelease(preset.id, TUNING.manualReleaseSec * 1000);
+    }
+    commitPresets();
+  });
+  const holdLabel = document.createElement("span");
+  holdLabel.textContent = "Maintenir jusqu'à libération";
+  holdSwitch.append(holdInput, holdLabel);
+  identity.append(holdSwitch);
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn btn-danger";
+  remove.textContent = "Supprimer l'effet";
+  remove.addEventListener("click", () => {
+    presets = presets.filter((entry) => entry.id !== preset.id);
+    if (activePresetId === preset.id) releasePreset();
+    selectedPresetId = presets[0]?.id ?? null;
+    commitPresets();
+    renderPresets();
+  });
+  identity.append(remove);
+
+  presetEditor.append(identity);
+
+  preset.targets.forEach((target, index) => {
+    presetEditor.append(targetEditor(preset, target, index));
+  });
+
+  const addTarget = document.createElement("button");
+  addTarget.type = "button";
+  addTarget.className = "btn";
+  addTarget.textContent = "Ajouter une cible";
+  addTarget.addEventListener("click", () => {
+    preset.targets.push({ category: "wash-fixe", values: {} });
+    commitPresets();
+    renderPresets();
+  });
+  presetEditor.append(addTarget);
+}
+
+function targetEditor(preset: Preset, target: PresetTarget, index: number): HTMLElement {
+  const container = document.createElement("div");
+  container.className = "preset-target";
+
+  const head = document.createElement("div");
+  head.className = "preset-target-head";
+
+  const kind = document.createElement("select");
+  for (const [value, label] of [
+    ["category", "Toute une catégorie"],
+    ["fixture", "Un appareil"],
+  ] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    option.selected = (target.fixtureId === undefined) === (value === "category");
+    kind.append(option);
+  }
+
+  const targetSelect = document.createElement("select");
+  const fillTargets = (): void => {
+    targetSelect.replaceChildren();
+    if (kind.value === "category") {
+      for (const [value, label] of Object.entries(CATEGORY_LABELS)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        if (target.category === value) option.selected = true;
+        targetSelect.append(option);
+      }
+      return;
+    }
+    for (const fixture of patch.fixtures) {
+      const option = document.createElement("option");
+      option.value = fixture.id;
+      option.textContent = `${fixture.name} (${fixture.id})`;
+      if (target.fixtureId === fixture.id) option.selected = true;
+      targetSelect.append(option);
+    }
+  };
+  fillTargets();
+
+  kind.addEventListener("change", () => {
+    // Une cible ne porte qu'un mode : changer de mode efface l'ancien pour
+    // éviter qu'un fixtureId fantôme l'emporte sur la catégorie.
+    if (kind.value === "category") {
+      delete target.fixtureId;
+      target.category = "wash-fixe";
+    } else {
+      delete target.category;
+      target.fixtureId = patch.fixtures[0]?.id ?? "appareil";
+    }
+    fillTargets();
+    commitPresets();
+    renderPresets();
+  });
+
+  targetSelect.addEventListener("change", () => {
+    if (kind.value === "category") target.category = targetSelect.value as FixtureCategory;
+    else target.fixtureId = targetSelect.value;
+    // Les fonctions disponibles changent avec la cible : on reconstruit les
+    // champs de valeur pour ne pas garder un canal absent.
+    commitPresets();
+    renderPresets();
+  });
+
+  head.append(field(kind.value === "category" ? "Catégorie" : "Appareil", targetSelect));
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn btn-danger";
+  remove.textContent = "Retirer la cible";
+  remove.addEventListener("click", () => {
+    preset.targets.splice(index, 1);
+    commitPresets();
+    renderPresets();
+  });
+  head.append(remove);
+  container.append(head);
+
+  const values = document.createElement("div");
+  values.className = "preset-values";
+  for (const fn of targetFunctions(target)) {
+    const valueInput = document.createElement("input");
+    valueInput.type = "number";
+    valueInput.min = "0";
+    valueInput.max = "255";
+    valueInput.value = target.values[fn] === undefined ? "" : String(target.values[fn]);
+    valueInput.placeholder = "0";
+    valueInput.addEventListener("input", () => {
+      const raw = valueInput.value.trim();
+      if (raw === "") {
+        delete target.values[fn];
+      } else {
+        target.values[fn] = Number(raw);
+      }
+      commitPresets();
+    });
+
+    const wrapper = document.createElement("label");
+    const caption = document.createElement("span");
+    caption.textContent = FUNCTION_LABELS[fn];
+    wrapper.append(caption, valueInput);
+    values.append(wrapper);
+  }
+  container.append(values);
+
+  return container;
+}
+
+/** Fonctions présentes sur les appareils visés, pour ne proposer que du réel. */
+function targetFunctions(target: PresetTarget): ChannelFunction[] {
+  const fixtures =
+    target.fixtureId === undefined
+      ? patch.fixtures.filter((fixture) => fixture.category === target.category)
+      : patch.fixtures.filter((fixture) => fixture.id === target.fixtureId);
+
+  const functions = new Set<ChannelFunction>();
+  for (const fixture of fixtures) {
+    for (const channel of fixture.channels) functions.add(channel.fn);
+  }
+  // Sans appareil correspondant, on garde de quoi saisir un effet valide.
+  if (functions.size === 0) return ["dimmer"];
+  return [...functions].sort((a, b) => a.localeCompare(b));
+}
+
+/** Sauvegarde seulement un jeu sain, mais laisse toujours corriger à l'écran. */
+function commitPresets(): void {
+  const errors = presets.flatMap((preset) =>
+    validatePreset(preset).map((message) => `${preset.name || preset.id} : ${message}`),
+  );
+  renderPresetErrors(errors);
+  if (errors.length === 0) savePresets(presets);
+
+  renderPresetPads();
+  presetStatus.textContent =
+    activePresetId === null ? "aucun" : `actif · ${presetName(activePresetId)}`;
+}
+
+function renderPresetErrors(errors: readonly string[]): void {
+  presetErrors.hidden = errors.length === 0;
+  presetErrors.replaceChildren();
+  if (errors.length === 0) return;
+
+  const list = document.createElement("ul");
+  for (const message of errors) {
+    const item = document.createElement("li");
+    item.textContent = message;
+    list.append(item);
+  }
+  presetErrors.append(list);
+}
+
+function field(labelText: string, control: HTMLElement): HTMLElement {
+  const wrapper = document.createElement("label");
+  wrapper.className = "field";
+  const caption = document.createElement("span");
+  caption.textContent = labelText;
+  wrapper.append(caption, control);
+  return wrapper;
+}
+
+function uniquePresetName(): string {
+  const names = new Set(presets.map((preset) => preset.name));
+  let counter = 1;
+  while (names.has(`Effet ${counter}`)) counter += 1;
+  return `Effet ${counter}`;
+}
+
+function uniquePresetId(name: string): string {
+  const ids = new Set(presets.map((preset) => preset.id));
+  const base = slugify(name);
+  if (!ids.has(base)) return base;
+  let counter = 2;
+  while (ids.has(`${base}-${counter}`)) counter += 1;
+  return `${base}-${counter}`;
+}
+
+presetAdd.addEventListener("click", () => {
+  const name = uniquePresetName();
+  const preset = createPreset(uniquePresetId(name), name, []);
+  // Un pad manuel sert d'abord à tenir une ambiance : le maintien est le
+  // défaut utile, l'effet ponctuel reste un choix explicite.
+  preset.hold = true;
+  presets.push(preset);
+  selectedPresetId = preset.id;
+  commitPresets();
+  renderPresets();
+});
+
+/* ------------------------------------------------------------------- Init */
+
+for (const template of TEMPLATES) {
+  const option = document.createElement("option");
+  option.value = template.id;
+  option.textContent = `${template.name} (${template.channels.length} canaux)`;
+  templateSelect.append(option);
+}
+
+for (const [value, label] of Object.entries(CATEGORY_LABELS)) {
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = label;
+  fixtureCategory.append(option);
+}
+
+protocolSelect.value = patch.transport.protocol;
+deviceInput.value = patch.transport.device;
+renderAll();
+renderStatus();
+renderPresets();
+
+// Un effet ponctuel déclenché avant le rechargement ne doit pas rester
+// affiché comme actif : on reprend le délai restant, ou on libère tout de suite.
+if (initialActive !== null) {
+  const preset = presets.find((entry) => entry.id === initialActive.id);
+  if (preset === undefined) {
+    releasePreset();
+  } else if (!preset.hold) {
+    scheduleRelease(preset.id, TUNING.manualReleaseSec * 1000 - (Date.now() - initialActive.at));
+  }
+}
+
+/* ------------------------------------------------------------- Simulateur */
+
+const simulator = byId<HTMLCanvasElement>("simulator");
+const simulatorContext = simulator.getContext("2d");
+let simulatorView = createSimulatorView();
+
+// Le tactile ne doit pas faire défiler la page quand on tourne autour de la
+// salle : c'est la toile qui capte le geste. Le curseur annonce qu'on peut la
+// saisir, puis qu'elle est saisie.
+simulator.style.touchAction = "none";
+simulator.style.cursor = "grab";
+
+/** Geste en cours dans le simulateur : tourner la caméra ou poser un appareil. */
+type DragMode = "orbit" | "fixture";
+let dragMode: DragMode | null = null;
+let dragFixtureId: string | null = null;
+/** Décalage entre le point saisi et le centre de l'appareil, en mètres. */
+let dragOffset = { x: 0, z: 0 };
+/** Zone dont le centre est en cours de déplacement, sinon null. */
+let zoneDrag: ZoneHandleKind | null = null;
+let simulatorPointer = { x: 0, y: 0 };
+
+/**
+ * Taille logique de la toile, en pixels CSS.
+ *
+ * Le simulateur se dessine dans le repère de sa taille affichée : en plein
+ * écran, la toile change de dimensions sans être étirée, donc les appareils et
+ * les zones restent attrapables au même endroit sous le curseur.
+ */
+function simulatorLogicalSize(): { width: number; height: number } {
+  const rect = simulator.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return { width: SIMULATOR_WIDTH, height: SIMULATOR_HEIGHT };
+  }
+  return { width: rect.width, height: rect.height };
+}
+
+/** Coordonnées d'un événement pointeur dans le repère logique de la toile. */
+function simulatorPoint(event: PointerEvent): { x: number; y: number } {
+  const rect = simulator.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
+  return {
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+  };
+}
+
+const followButton = byId<HTMLButtonElement>("simulator-follow");
+const fullscreenButton = byId<HTMLButtonElement>("simulator-fullscreen");
+const simulatorSection = byId<HTMLElement>("simulator-section");
+const simulatorState = byId("simulator-state");
+
+// Le suivi ne sert qu'à regarder : la page ne joue aucun son et n'envoie rien
+// au serveur, elle lit le même flux que celui écrit sur le câble DMX.
+let followingShow = false;
+const previewClient = new DmxPreviewClient({ onState: renderPreviewState });
+// Sans WebGL2, le rendu 2D garde la main : la page ne dépend pas du volume.
+const volumeRenderer = createVolumeRenderer();
+
+function renderPreviewState(state: PreviewState): void {
+  simulatorState.textContent = PREVIEW_STATE_LABELS[state];
+  followButton.setAttribute("aria-pressed", String(followingShow));
+}
+
+followButton.addEventListener("click", () => {
+  followingShow = !followingShow;
+  if (followingShow) previewClient.start();
+  else previewClient.stop();
+  renderPreviewState(previewClient.currentState);
+});
+
+// Quitter la page doit couper le canal : sans ça le serveur garde une
+// connexion ouverte jusqu'au délai de garde du proxy.
+window.addEventListener("pagehide", () => {
+  if (!followingShow) return;
+  followingShow = false;
+  previewClient.stop();
+  renderPreviewState("absent");
+});
+
+function paintSimulator(): void {
+  if (simulatorContext === null) return;
+
+  // Le plafond à 2 évite de payer quatre fois le remplissage sur un écran
+  // Retina, sans perdre la finesse des arêtes sur un écran classique.
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const size = simulatorLogicalSize();
+  const pixelWidth = Math.max(1, Math.round(size.width * ratio));
+  const pixelHeight = Math.max(1, Math.round(size.height * ratio));
+  if (simulator.width !== pixelWidth || simulator.height !== pixelHeight) {
+    simulator.width = pixelWidth;
+    simulator.height = pixelHeight;
+  }
+
+  // Le redimensionnement remet la transformation à zéro : on la réapplique à
+  // chaque frame pour que le dessin reste en unités CSS.
+  simulatorContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+  // Une trame fraîche vient du show ; sinon la page retrouve son univers de
+  // test, ce qui garde le simulateur utile sans musique lancée.
+  const sample = previewClient.sample();
+  const frame = sample?.frame ?? universe;
+  const blend = sample?.blend ?? null;
+  const nowMs = performance.now();
+
+  volumeRenderer?.draw(patch, frame, simulatorView, pixelWidth, pixelHeight, nowMs, blend);
+
+  drawSimulator(
+    simulatorContext,
+    patch,
+    frame,
+    simulatorView,
+    size.width,
+    size.height,
+    {
+      selectedId,
+      screenSource: showCanvas(),
+      volumeSource: volumeRenderer?.canvas ?? null,
+      nowMs,
+      blend,
+    },
+  );
+}
+
+/**
+ * Toile du show lue dans l'iframe same-origin, ou `null`.
+ *
+ * Sans page chargée, sans toile ou sur une origine devenue étrangère, l'écran
+ * du simulateur retombe sur sa surface neutre : la page de setup ne casse
+ * jamais pour un aperçu absent.
+ */
+function showCanvas(): HTMLCanvasElement | null {
+  try {
+    return asShowCanvas(showFrame.contentDocument?.getElementById("stage"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ouvre ou referme la salle en plein écran.
+ *
+ * Le navigateur peut refuser hors geste utilisateur : on garde alors le bouton
+ * dans son état, sans casser la page.
+ */
+async function toggleSimulatorFullscreen(): Promise<void> {
+  try {
+    if (document.fullscreenElement === null) await simulatorSection.requestFullscreen();
+    else await document.exitFullscreen();
+  } catch {
+    // Refus ou sortie déjà en cours : rien à rétablir.
+  }
+}
+
+fullscreenButton.addEventListener("click", () => void toggleSimulatorFullscreen());
+
+document.addEventListener("fullscreenchange", () => {
+  const full = document.fullscreenElement === simulatorSection;
+  fullscreenButton.textContent = full ? "Quitter" : "Plein écran";
+  fullscreenButton.setAttribute("aria-pressed", String(full));
+  // La toile change de taille : une trame immédiate évite un cadre étiré.
+  paintSimulator();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "f" || event.altKey || event.ctrlKey || event.metaKey) return;
+  const target = event.target;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  ) {
+    return;
+  }
+  void toggleSimulatorFullscreen();
+});
+
+simulator.addEventListener("pointerdown", (event) => {
+  // Bouton gauche seulement à la souris : le clic droit garde son menu, et un
+  // doigt arrive avec le bouton 0, ce qui couvre déjà le tactile.
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+
+  // Un marqueur de zone sous le curseur capte le geste ; un appareil ensuite,
+  // puis partout ailleurs le glisser fait tourner la caméra.
+  const point = simulatorPoint(event);
+  const size = simulatorLogicalSize();
+  const handle = zoneHandleAt(
+    point.x,
+    point.y,
+    patch,
+    simulatorView,
+    size.width,
+    size.height,
+  );
+  if (handle !== null) {
+    zoneDrag = handle;
+    simulatorPointer = { x: event.clientX, y: event.clientY };
+    simulator.setPointerCapture(event.pointerId);
+    simulator.style.cursor = "grabbing";
+    return;
+  }
+
+  simulatorPointer = { x: event.clientX, y: event.clientY };
+  // La capture garde les mouvements même quand le curseur sort de la toile :
+  // sans elle, un geste rapide s'arrêterait au bord.
+  simulator.setPointerCapture(event.pointerId);
+
+  const hit = hitFixture(point, patch, simulatorView, size.width, size.height);
+  if (hit !== null) {
+    selectedId = hit.id;
+    renderFixtureList();
+    renderFixtureDetail();
+
+    const plane = screenToPlane(
+      point,
+      patch.room,
+      simulatorView,
+      size.width,
+      size.height,
+      hit.placement.position.y,
+    );
+    if (plane !== null) {
+      dragMode = "fixture";
+      dragFixtureId = hit.id;
+      dragOffset = {
+        x: hit.placement.position.x - plane.x,
+        z: hit.placement.position.z - plane.z,
+      };
+      simulator.style.cursor = "grabbing";
+      paintSimulator();
+      return;
+    }
+  }
+
+  dragMode = "orbit";
+  simulator.style.cursor = "grabbing";
+});
+
+simulator.addEventListener("pointermove", (event) => {
+  const size = simulatorLogicalSize();
+  if (zoneDrag !== null) {
+    // `groundDragDelta` attend des pixels de la toile, et la toile se dessine
+    // dans le repère de sa taille affichée.
+    const dx = event.clientX - simulatorPointer.x;
+    const dy = event.clientY - simulatorPointer.y;
+    simulatorPointer = { x: event.clientX, y: event.clientY };
+    if (dx === 0 && dy === 0) return;
+
+    const center =
+      zoneDrag === "dead" ? patch.zone.dead?.center : patch.zone.area.center;
+    if (center === undefined) return;
+    const delta = groundDragDelta(
+      center,
+      dx,
+      dy,
+      patch,
+      simulatorView,
+      size.width,
+      size.height,
+    );
+    if (delta === null) return;
+
+    const kind = zoneDrag;
+    commit(() => {
+      patch.zone = moveZoneCenter(patch.zone, kind, delta.x, delta.z, patch.room);
+    });
+    // Les champs suivent le geste : déplacer à la souris et lire les valeurs
+    // exactes restent le même geste mental.
+    renderZone();
+    paintSimulator();
+    return;
+  }
+
+  if (dragMode === null) {
+    // Le curseur annonce ce que le prochain geste fera.
+    const point = simulatorPoint(event);
+    const handle = zoneHandleAt(
+      point.x,
+      point.y,
+      patch,
+      simulatorView,
+      size.width,
+      size.height,
+    );
+    simulator.style.cursor = handle === null ? "grab" : "move";
+    return;
+  }
+
+  const dx = event.clientX - simulatorPointer.x;
+  const dy = event.clientY - simulatorPointer.y;
+  simulatorPointer = { x: event.clientX, y: event.clientY };
+  if (dx === 0 && dy === 0) return;
+
+  if (dragMode === "orbit") {
+    simulatorView = orbitView(simulatorView, dx, dy);
+    // Redessiner tout de suite fait suivre la salle au doigt ; la boucle de fond
+    // reste à 20 Hz pour le rafraîchissement de l'univers.
+    paintSimulator();
+    return;
+  }
+
+  const fixture = patch.fixtures.find((entry) => entry.id === dragFixtureId);
+  if (fixture === undefined) return;
+
+  // Le glisser reste sur le plan où l'appareil est posé : une lyre au pont
+  // coulisse le long du pont au lieu de tomber au sol.
+  const plane = screenToPlane(
+    simulatorPoint(event),
+    patch.room,
+    simulatorView,
+    size.width,
+    size.height,
+    fixture.placement.position.y,
+  );
+  if (plane === null) return;
+
+  const position = snapPosition(
+    { x: plane.x + dragOffset.x, y: fixture.placement.position.y, z: plane.z + dragOffset.z },
+    patch.room,
+    { trussHeightM: patch.room.trussHeight },
+  );
+  commit(() => {
+    fixture.placement.position = position;
+  });
+  renderPositionInputs(fixture);
+  paintSimulator();
+});
+
+function stopDrag(event: PointerEvent): void {
+  if (dragMode === null && zoneDrag === null) return;
+  const wasFixture = dragMode === "fixture";
+  dragMode = null;
+  dragFixtureId = null;
+  zoneDrag = null;
+  simulator.style.cursor = "grab";
+  if (simulator.hasPointerCapture(event.pointerId)) {
+    simulator.releasePointerCapture(event.pointerId);
+  }
+  if (wasFixture) {
+    renderFixtureList();
+    renderFixtureDetail();
+  }
+}
+
+simulator.addEventListener("pointerup", stopDrag);
+simulator.addEventListener("pointercancel", stopDrag);
+
+/**
+ * Ramène le déplacement de molette en pixels.
+ *
+ * Firefox et les réglages système peuvent compter en lignes ou en pages :
+ * `zoomView` attend une échelle unique pour que le zoom reste régulier d'un
+ * navigateur à l'autre.
+ */
+function wheelDeltaPx(event: WheelEvent): number {
+  if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY * 16;
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+    return event.deltaY * simulatorLogicalSize().height;
+  }
+  return event.deltaY;
+}
+
+simulator.addEventListener(
+  "wheel",
+  (event) => {
+    // Sans cela, la page défilerait pendant qu'on zoome sur la salle.
+    event.preventDefault();
+    simulatorView = zoomView(simulatorView, wheelDeltaPx(event));
+    paintSimulator();
+  },
+  // Le navigateur rend l'écouteur passif par défaut : sans cette option,
+  // `preventDefault` serait ignoré et le zoom ferait aussi défiler la page.
+  { passive: false },
+);
+
+simulator.addEventListener("dblclick", () => {
+  // Un cadrage perdu se retrouve d'un geste, sans bouton dédié qui encombrerait
+  // la page de setup.
+  simulatorView = resetView(simulatorView);
+  paintSimulator();
+});
+
+/**
+ * Boucle d'affichage à la fréquence de l'écran.
+ *
+ * Le transport n'émet qu'à 40 Hz : peindre à 20 Hz faisait sauter une trame sur
+ * deux, d'où des déplacements saccadés. Le rendu suit maintenant le
+ * rafraîchissement et interpole les axes entre les deux dernières trames.
+ */
+function simulatorLoop(): void {
+  paintSimulator();
+  requestAnimationFrame(simulatorLoop);
+}
+
+requestAnimationFrame(simulatorLoop);
+
+/* --------------------------------------------------------- Panneau show */
+
+/**
+ * L'iframe charge la vraie page show : aucun rendu n'est reconstruit ici.
+ *
+ * L'état masqué vit dans `sessionStorage` : il suit la session de travail sans
+ * s'imposer au prochain démarrage, contrairement à un réglage persistant.
+ */
+const SHOW_PANEL_STORAGE_KEY = "night-light-dmx-show-panel-hidden";
+/** Au-delà, on considère que le show ne répond pas : mieux vaut le dire que
+ * laisser une iframe blanche sans explication. */
+const SHOW_PANEL_TIMEOUT_MS = 10_000;
+
+const showPanelBody = byId("show-panel-body");
+const showPanelToggle = byId<HTMLButtonElement>("show-panel-toggle");
+const showPanelStatus = byId("show-panel-status");
+const showFrame = byId<HTMLIFrameElement>("show-frame");
+
+function setShowPanelHidden(hidden: boolean): void {
+  showPanelBody.hidden = hidden;
+  showPanelToggle.textContent = hidden ? "Afficher" : "Masquer";
+  showPanelToggle.setAttribute("aria-expanded", String(!hidden));
+  sessionStorage.setItem(SHOW_PANEL_STORAGE_KEY, hidden ? "1" : "0");
+}
+
+showPanelToggle.addEventListener("click", () => {
+  setShowPanelHidden(!showPanelBody.hidden);
+});
+
+function showFrameReady(): boolean {
+  try {
+    // Même origine : la toile du spectacle prouve que la page show a démarré,
+    // pas seulement qu'une réponse HTTP est arrivée.
+    return showFrame.contentDocument?.getElementById("stage") !== null;
+  } catch {
+    return false;
+  }
+}
+
+function reportShowUnavailable(): void {
+  showPanelStatus.hidden = false;
+  showPanelStatus.textContent =
+    "Le show ne répond pas. La page de setup reste utilisable : le patch, les effets et le simulateur fonctionnent sans lui.";
+  showFrame.hidden = true;
+}
+
+function showReady(): void {
+  showPanelStatus.hidden = true;
+  showFrame.hidden = false;
+}
+
+let showAnswered = false;
+
+function checkShowFrame(): void {
+  if (showAnswered) return;
+  if (showFrameReady()) {
+    showAnswered = true;
+    showReady();
+  }
+}
+
+showFrame.addEventListener("load", checkShowFrame);
+showFrame.addEventListener("error", () => {
+  showAnswered = true;
+  reportShowUnavailable();
+});
+
+if (showFrameReady()) {
+  showAnswered = true;
+  showReady();
+} else {
+  // La page show peut échouer sans déclencher `error` sur l'iframe : le délai
+  // garantit un message explicite au lieu d'un cadre vide.
+  setTimeout(() => {
+    if (showAnswered) return;
+    showAnswered = true;
+    reportShowUnavailable();
+  }, SHOW_PANEL_TIMEOUT_MS);
+}
+
+setShowPanelHidden(sessionStorage.getItem(SHOW_PANEL_STORAGE_KEY) === "1");

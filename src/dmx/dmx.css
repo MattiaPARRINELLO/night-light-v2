@@ -1,0 +1,745 @@
+/* ============================================================================
+   Night Light, page de setup DMX.
+
+   Même direction que le tableau de bord : fond noir, élévation par paliers de
+   luminosité, aucun flou ni ombre. La couleur ne sert qu'à la donnée : le cyan
+   des lumières pour les valeurs, le rouge pour le blackout et les erreurs.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  --ground: #000000;
+  --surface: #0e0e0e;
+  --surface-2: #171717;
+  --raised: #202020;
+  --rule: #1c1c1c;
+  --control: #3d3d3d;
+
+  --text: #f2f2f2;
+  --muted: #b4b4b4;
+  --faint: #949494;
+
+  --accent: #6fc3ff;
+  --positive: #3fc07a;
+  --negative: #e5566f;
+
+  --radius-card: 20px;
+  --radius-inner: 12px;
+  --radius-chip: 4px;
+  --gap: 16px;
+  --card-pad: 20px;
+  --col: 1200px;
+
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--ground);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* ------------------------------------------------------------------ Barre */
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding: 14px 24px;
+  background: var(--ground);
+  border-bottom: 1px solid var(--rule);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.brand-mark {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.brand-text b {
+  font-size: 14px;
+}
+
+.brand-text span {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.topbar-links {
+  display: flex;
+  gap: 16px;
+  margin-left: auto;
+}
+
+.topbar-links a {
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.topbar-links a:hover {
+  color: var(--accent);
+}
+
+/* ------------------------------------------------------------------- Page */
+
+.canvas {
+  max-width: var(--col);
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.title-row h1 {
+  margin: 0 0 6px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.lede {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ Cartes */
+
+.card {
+  margin: 0;
+  padding: var(--card-pad);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.card-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: var(--radius-chip);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card .tag#dmx-status {
+  max-width: 55%;
+}
+
+.note {
+  margin: 12px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+/* ----------------------------------------------------------------- Champs */
+
+.group {
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+  min-width: 0;
+}
+
+.group:disabled {
+  opacity: 0.45;
+}
+
+/* Une zone morte désactivée garde ses valeurs en mémoire mais ne se règle pas. */
+#zone-dead-fields input:disabled {
+  opacity: 0.45;
+}
+
+.group legend {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.field > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field input,
+.field select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.field input:focus,
+.field select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.field-range {
+  flex: 2 1 260px;
+}
+
+.field-range input[type="range"] {
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.field-range b {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+.add-row {
+  align-items: flex-end;
+  margin-bottom: 16px;
+}
+
+.add-row .field {
+  max-width: 320px;
+}
+
+.actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.aim-readout {
+  align-self: center;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.switch input {
+  accent-color: var(--accent);
+}
+
+/* ----------------------------------------------------------------- Boutons */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 16px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn:hover {
+  border-color: var(--faint);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn:disabled:hover {
+  border-color: var(--control);
+}
+
+.btn-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #04121b;
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  background: #8bd0ff;
+}
+
+.btn-danger {
+  border-color: transparent;
+  background: var(--negative);
+  color: #1b0407;
+  font-weight: 600;
+}
+
+.btn-danger:hover {
+  background: #ee7287;
+}
+
+.file-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.file-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* ------------------------------------------------------------- Liste patch */
+
+.fixture-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fixture-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fixture-row:hover {
+  border-color: var(--control);
+}
+
+.fixture-row.is-selected {
+  border-color: var(--accent);
+}
+
+.fixture-row.is-conflict {
+  border-color: var(--negative);
+}
+
+.fixture-row.is-conflict .fixture-meta {
+  color: var(--negative);
+}
+
+.fixture-row .fixture-name {
+  font-weight: 600;
+}
+
+.fixture-row .fixture-meta {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.fixture-empty {
+  margin: 0;
+  padding: 14px;
+  border: 1px dashed var(--rule);
+  border-radius: var(--radius-inner);
+  color: var(--faint);
+  text-align: center;
+}
+
+/* --------------------------------------------------------------- Erreurs */
+
+.errors {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-inner);
+  background: #2a0d12;
+  color: #ffbcc6;
+  font-size: 13px;
+}
+
+.errors ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+/* --------------------------------------------------------------- Canaux */
+
+.channels-wrap {
+  margin-top: 16px;
+  overflow-x: auto;
+}
+
+.channels {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.channels th {
+  padding: 6px 8px;
+  color: var(--faint);
+  font-weight: 500;
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+}
+
+.channels td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.channels td:first-child {
+  color: var(--faint);
+  font-family: var(--mono);
+}
+
+.channels select,
+.channels input[type="number"] {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.channels input[type="number"] {
+  max-width: 90px;
+}
+
+.channels input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* ------------------------------------------------------------- Moniteur */
+
+#universe-monitor {
+  display: block;
+  width: 100%;
+  height: 200px;
+  margin-top: 18px;
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+}
+
+/* ------------------------------------------------------------ Simulateur */
+
+#simulator-section {
+  margin-top: var(--gap);
+  padding: var(--card-pad);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+#simulator {
+  display: block;
+  width: 800px;
+  max-width: 100%;
+  /* Le facteur d'aspect suit les 800 × 450 demandés : réduire la largeur
+     garde des pixels carrés au lieu d'écraser la salle. */
+  aspect-ratio: 16 / 9;
+  height: auto;
+  border-radius: var(--radius-inner);
+  background: #070709;
+}
+
+/* Plein écran : la salle occupe le moniteur, sans barre ni marge. */
+#simulator-section:fullscreen {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+}
+
+#simulator-section:fullscreen .card-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  justify-content: flex-end;
+  padding: 12px 16px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.72), transparent);
+}
+
+#simulator-section:fullscreen .card-head h2,
+#simulator-section:fullscreen .note {
+  display: none;
+}
+
+#simulator-section:fullscreen #simulator {
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  max-width: none;
+  border-radius: 0;
+  background: #000;
+}
+
+/* Le bouton de suivi et son état restent groupés à droite du titre. */
+.simulator-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#simulator-follow[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ----------------------------------------------------------- Panneau show */
+
+#show-panel {
+  margin-top: var(--gap);
+  padding: var(--card-pad);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.show-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.show-panel-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#show-panel-body {
+  margin-top: 16px;
+}
+
+#show-frame {
+  display: block;
+  width: 100%;
+  /* Même cadre que le simulateur : le show et la salle se comparent à
+     géométrie identique. */
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: #070709;
+}
+
+.show-panel-status {
+  margin: 0 0 12px;
+  padding: 14px;
+  border: 1px dashed var(--rule);
+  border-radius: var(--radius-inner);
+  color: var(--faint);
+  text-align: center;
+}
+
+/* ------------------------------------------------------- Effets manuels */
+
+.preset-pads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0 0;
+}
+
+.preset-pad {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.preset-pad:hover {
+  border-color: var(--faint);
+}
+
+.preset-pad.is-active {
+  border-color: var(--accent);
+  background: #082334;
+  color: var(--accent);
+}
+
+.preset-pad .preset-pad-hold {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.preset-empty {
+  margin: 0;
+  padding: 14px;
+  border: 1px dashed var(--rule);
+  border-radius: var(--radius-inner);
+  color: var(--faint);
+  text-align: center;
+}
+
+.preset-editor:empty {
+  display: none;
+}
+
+.preset-editor {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: var(--radius-inner);
+  background: var(--surface-2);
+}
+
+.preset-target {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-inner);
+}
+
+.preset-target-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.preset-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.preset-values label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.preset-values input {
+  padding: 5px 8px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.preset-editor .actions-row {
+  margin-top: 12px;
+}
+
+@media (max-width: 720px) {
+  .canvas {
+    padding: 20px 14px 48px;
+  }
+
+  .topbar {
+    padding: 12px 14px;
+  }
+
+  .topbar-links {
+    display: none;
+  }
+
+  .field {
+    flex-basis: 100%;
+  }
+}

@@ -42,6 +42,18 @@ __all__ = [
 
 MODES = ("auto", "system", "manual")
 
+# macOS n'a pas de backend complet en v1 : MediaRemote est une API privée
+# fragile, et ScreenCaptureKit demande une autorisation, une signature et un
+# travail d'intégration. Le mode dégradé est assumé et expliqué, jamais silencieux.
+MACOS_MEDIA_REASON = (
+    "macOS : métadonnées du lecteur indisponibles en v1 (MediaRemote est une API "
+    "privée). Mode manuel actif, le dépôt de fichier reste utilisable."
+)
+MACOS_CAPTURE_REASON = (
+    "macOS : capture audio système indisponible en v1 (ScreenCaptureKit demande "
+    "une autorisation et une signature). Le show reste utilisable sans niveau capté."
+)
+
 
 def _mode_from(settings: Any) -> str:
     raw = getattr(settings, "audio_backend", "auto") if settings is not None else "auto"
@@ -50,20 +62,25 @@ def _mode_from(settings: Any) -> str:
 
 
 def _platform_media_candidates(system_name: str) -> list[MediaProvider]:
-    # #129 (Windows SMTC) est branche ; #131 (macOS) reste en mode degrade.
+    # Point d'extension : chaque plateforme ajoute son fournisseur ici, sans
+    # toucher au reste du serveur.
     if system_name == "Linux":
         return [MprisMediaProvider()]
     if system_name == "Windows":
         return [SmtcMediaProvider()]
+    if system_name == "Darwin":
+        return [ManualMediaProvider(name="macos", reason=MACOS_MEDIA_REASON)]
     return []
 
 
 def _platform_capture_candidates(system_name: str) -> list[CaptureProvider]:
-    # #130 (WASAPI loopback) est branche ; #131 (macOS) reste en mode degrade.
+    # Point d'extension : une capture macOS passerait par ScreenCaptureKit.
     if system_name == "Linux":
         return [PulseCaptureProvider()]
     if system_name == "Windows":
         return [WasapiCaptureProvider()]
+    if system_name == "Darwin":
+        return [NoneCaptureProvider(name="macos", reason=MACOS_CAPTURE_REASON)]
     return []
 
 

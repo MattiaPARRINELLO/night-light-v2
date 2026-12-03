@@ -1,0 +1,151 @@
+/**
+ * Tests de l'espace négatif DMX : creux d'ambiance et source unique.
+ *
+ * Le directeur doit savoir éteindre pour faire ressortir un impact. Ces creux
+ * restent courts, déterministes et annulés par le mode réduit.
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import type { LightArc } from "../../src/core/dmx/arc";
+import { negativeSpaceFor, soloSourceRank } from "../../src/core/dmx/duck";
+import { TUNING } from "../../src/core/dmx/tuning";
+import type { FrameState } from "../../src/core/families/types";
+import type { Palette, Scene } from "../../src/core/show";
+
+function palette(): Palette {
+  return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6 };
+}
+
+function scene(overrides: Partial<Scene> = {}): Scene {
+  return {
+    index: 0,
+    start: 0,
+    end: 20,
+    family: "beams",
+    variant: "tunnel",
+    backdrop: "waves",
+    palette: palette(),
+    intensity: 0.8,
+    fadeIn: 1,
+    fadeOut: 1,
+    mood: "pulse",
+    role: "couplet",
+    reason: "ouverture",
+    ...overrides,
+  };
+}
+
+function frame(overrides: Partial<FrameState> = {}): FrameState {
+  return {
+    t: 10,
+    width: 100,
+    height: 100,
+    dpr: 1,
+    scene: scene(),
+    palette: palette(),
+    energy: 0.8,
+    bass: 0.8,
+    mid: 0.5,
+    high: 0.5,
+    beat: 1,
+    beatPhase: 0,
+    beatIndex: 3,
+    build: 0,
+    buildStrength: 0,
+    drop: 0,
+    beatAge: Infinity,
+    dropAge: Infinity,
+    surge: 0,
+    intensity: 1,
+    alpha: 1,
+    reduced: false,
+    quality: 1,
+    seed: 1,
+    frame: 0,
+    ...overrides,
+  };
+}
+
+function arc(overrides: Partial<LightArc> = {}): LightArc {
+  return { excitement: 0.6, motion: 0.5, focus: "salle", ...overrides };
+}
+
+describe("negativeSpaceFor", () => {
+  test("aucun creux sur une frame ordinaire", () => {
+    const space = negativeSpaceFor(frame(), false);
+
+    expect(space.active).toBe(false);
+    expect(space.factor).toBe(1);
+  });
+
+  test("un impact ouvre un creux franc", () => {
+    const space = negativeSpaceFor(frame({ drop: 1, dropAge: 0 }), false);
+
+    expect(space.active).toBe(true);
+    expect(space.factor).toBeLessThanOrEqual(1 - TUNING.duckDropDepth);
+  });
+
+  test("le creux se referme après la fenêtre d'impact", () => {
+    const debut = negativeSpaceFor(frame({ dropAge: 0 }), false);
+    const fin = negativeSpaceFor(frame({ dropAge: TUNING.duckDropSec + 0.01 }), false);
+
+    expect(fin.factor).toBeGreaterThan(debut.factor);
+    expect(fin.active).toBe(false);
+  });
+
+  test("un changement de scène creuse aussi un court trou", () => {
+    const space = negativeSpaceFor(
+      frame({ t: 0.02, scene: scene({ start: 0, index: 3 }) }),
+      false,
+    );
+
+    expect(space.active).toBe(true);
+    expect(space.factor).toBeLessThan(1);
+    expect(space.factor).toBeGreaterThanOrEqual(1 - TUNING.duckSceneDepth);
+  });
+
+  test("le mode réduit n'éteint rien", () => {
+    const space = negativeSpaceFor(frame({ drop: 1, dropAge: 0 }), true);
+
+    expect(space.active).toBe(false);
+    expect(space.factor).toBe(1);
+  });
+
+  test("deux appels identiques donnent le même creux", () => {
+    const f = frame({ drop: 1, dropAge: 0.03, t: 0.4 });
+
+    expect(negativeSpaceFor(f, false)).toEqual(negativeSpaceFor(f, false));
+  });
+});
+
+describe("soloSourceRank", () => {
+  test("ne choisit rien quand la scène regarde la salle", () => {
+    expect(soloSourceRank(frame(), arc(), false, 4)).toBe(-1);
+  });
+
+  test("choisit un appareil pendant un moment calme au sol", () => {
+    const rang = soloSourceRank(frame(), arc({ focus: "sol", excitement: 0.2 }), false, 4);
+
+    expect(rang).toBeGreaterThanOrEqual(0);
+    expect(rang).toBeLessThan(4);
+  });
+
+  test("le choix ne dépend ni de l'ordre du patch ni du temps", () => {
+    const f = frame();
+    const premier = soloSourceRank(f, arc({ focus: "sol", excitement: 0.2 }), false, 4);
+    const second = soloSourceRank(
+      { ...f, t: 3, frame: 12 },
+      arc({ focus: "sol", excitement: 0.2 }),
+      false,
+      4,
+    );
+
+    expect(second).toBe(premier);
+  });
+
+  test("le mode réduit ou une salle vide annulent le moment solo", () => {
+    expect(soloSourceRank(frame(), arc({ focus: "sol", excitement: 0.2 }), true, 4)).toBe(-1);
+    expect(soloSourceRank(frame(), arc({ focus: "sol", excitement: 0.2 }), false, 0)).toBe(-1);
+  });
+});

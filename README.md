@@ -31,9 +31,9 @@ L'image est une **fonction du temps musical**, pas une réaction au volume :
 ```
 musique qui joue sur le PC
    │
-   ├─ audio système (PipeWire/PulseAudio) ──► ambiance live immédiate (Canvas)
+   ├─ audio système (PipeWire/PulseAudio, WASAPI loopback) ──► ambiance live immédiate (Canvas)
    │
-   └─ MPRIS / playerctl : titre, artiste, position
+   └─ MPRIS (Linux) / SMTC (Windows) : titre, artiste, position
          │
          ▼
       résolution du morceau (Deezer, streamrip, 128 kbps)
@@ -103,6 +103,40 @@ uv run python -m server
 `uv sync` crée `.venv\Scripts\python.exe`. Pour l'utiliser directement :
 `.venv\Scripts\Activate.ps1`, puis `python -m server`. Si le navigateur ne s'ouvre pas
 automatiquement, va sur l'adresse affichée dans la console.
+
+Sous Windows, le lecteur est suivi par SMTC (`GlobalSystemMediaTransportControlsSessionManager`),
+lu par PowerShell : Spotify, VLC et les navigateurs compatibles sont reconnus sans
+installation supplémentaire. `bun run check` et `GET /api/health` disent lequel des
+lecteurs est suivi, ou pourquoi aucun ne l'est.
+
+### Suivi du lecteur par plateforme
+
+| plateforme | médias | capture audio |
+| --- | --- | --- |
+| Linux | MPRIS via `playerctl` | PulseAudio/PipeWire via `parec` |
+| Windows | SMTC via PowerShell WinRT | WASAPI loopback via `soundcard` |
+| macOS | mode manuel explicite (voir #131) | aucune (voir #131) |
+
+Le détail du contrat et des diagnostics est dans
+[`docs/system-backends.md`](docs/system-backends.md).
+
+### macOS
+
+macOS fonctionne en mode dégradé explicite : dépôt de fichier, analyse et show
+sont disponibles, mais ni le lecteur ni l'audio système ne sont suivis. Le
+diagnostic ne prétend jamais le contraire :
+
+```bash
+uv run python -m server
+curl http://127.0.0.1:8787/api/health
+# backends.media  : { "name": "manual", "available": false, "detail": "macOS : …" }
+# backends.capture: { "name": "macos",  "available": false, "detail": "macOS : …" }
+```
+
+Les pistes MediaRemote (API privée) et ScreenCaptureKit (autorisation et
+signature) sont documentées dans
+[`docs/system-backends.md`](docs/system-backends.md#macos--mode-dégradé-assumé)
+et restent hors v1.
 
 ### Fichier de configuration
 
@@ -763,6 +797,7 @@ en créer un.
 | `NIGHTLIGHT_LAN` | *(vide)* | `1` publie l'interface sur le réseau local (mode `dev:lan`, téléphone) |
 | `NIGHTLIGHT_NO_PORTLESS` | *(vide)* | `1` force Vite direct, sans Portless |
 | `NIGHTLIGHT_PLAYERCTL` | `playerctl` | commande de lecture remplacée (utilisée par les tests) |
+| `NIGHTLIGHT_SMTC` | *(vide)* | flux JSON SMTC remplacé, liste d'arguments JSON (utilisé par les tests) |
 | `ALLOW_NETWORK` | *(vide)* | lève le refus de démarrer sur une adresse non locale (voir Sécurité) |
 
 ## Le tableau de bord (`/dashboard`)
@@ -795,7 +830,7 @@ Deux transports dans `src/shared/control.ts` :
 L'émission choisit un seul transport (le WebSocket dès qu'il est ouvert) pour ne pas doubler
 les commandes. Le show **publie** son état complet 5 fois par seconde ; le dashboard et le
 studio **envoient** des commandes (`set-latency`, `set-settings`, `capture`, `force-live`,
-`force-show`, `debug-overlay`, `analysis-ready`, `set-effect`…).
+`force-show`, `debug-overlay`, `analysis-ready`, `set-effect`, `strobe-boost`…).
 
 Aucun état applicatif n'est conservé sur le serveur : le relais diffuse les messages tels
 quels et n'entend jamais l'expéditeur. Le protocole est versionné — deux versions différentes
@@ -826,6 +861,38 @@ Portless continue de servir `https://nightlight.localhost` sur le PC ; Vite éco
 toutes les interfaces et le script affiche l'URL LAN avec le port réellement choisi par
 Portless. L'API reste sur `127.0.0.1` : seul le proxy Vite est exposé au réseau local, et il
 relaie `/api` ainsi que le WebSocket de contrôle.
+
+### La télécommande mobile (`/remote`)
+
+`/remote` est une page pensée pour le pouce, ouverte sur le téléphone pendant que l'écran de
+show tourne sur le PC. Elle affiche le morceau en cours et permet de régler, sans quitter la
+piste :
+
+- l'intensité et les flashs, avec le même réglage que le dashboard ;
+- un boost de strobe **maintenir pour booster** : le bouton envoie des impulsions courtes,
+  le show compose le boost avec le réglage utilisateur et le relâche seul à l'échéance ;
+- le blackout, le mode réduit et le mode sans flashs.
+
+Le boost ne survit jamais à la durée demandée : même si le téléphone se déconnecte ou si le
+navigateur est verrouillé, le show restaure le réglage de flashs d'origine. Le mode sans
+flashs et le mode réduit gagnent toujours sur la télécommande.
+
+Pour l'ouvrir depuis un téléphone sur le même réseau :
+
+```bash
+bun run dev:lan     # puis http://<ip-du-pc>:<port>/remote
+```
+
+Comme pour le studio d'effets, seul le proxy Vite est exposé au LAN : l'API et son garde-fou
+`enforce_network_guard` restent inchangés. **Cette page n'a aucune authentification** et peut
+couper la lumière de la salle : ne jamais la publier sur Internet ni la laisser accessible sur
+un réseau non maîtrisé. Pour un build servi directement par l'API, `HOST` reste local et
+`ALLOW_NETWORK=1` n'est pas nécessaire.
+
+Pour un accès hors du réseau local, ce n'est pas `/remote` qu'il faut publier, mais le
+WebSocket `/api/remote`, protégé par `NIGHTLIGHT_REMOTE_TOKEN` et exposé par le tunnel du VPS
+Oracle. L'APK Android et la procédure complète sont décrits dans
+[`docs/remote-deck.md`](docs/remote-deck.md).
 
 ### L'écran de show sait vivre seul
 

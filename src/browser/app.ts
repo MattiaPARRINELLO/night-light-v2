@@ -20,6 +20,7 @@
  */
 
 import { AudioEngine } from "./audio";
+import { DmxTransport } from "../core/dmx/transport";
 import { fetchHealth, type Limits, type NowPlayingResponse } from "../core/api";
 import { dbgLog, type DebugCategory } from "../core/debug";
 import type { HazeTarget } from "../core/families";
@@ -30,12 +31,15 @@ import type { ExternalPlaybackState } from "../core/playback";
 import { renderPixelRatio } from "../core/series";
 import { SyncProbe } from "../core/syncProbe";
 import type { ShowPlan } from "../core/show";
+import type { TrackGap } from "../core/trackGap";
 import type { TrackView } from "../core/view";
 import type { EffectTimeline } from "../core/effects";
 import { ControlLink, type EffectOverride, type TrackTimings } from "../shared/control";
 import { DEFAULT_SETTINGS, type Analysis, type RenderSettings } from "../types";
 import { el, setStatus, setUploadState, showScreen } from "./ui";
 import { detectRenderBackend, type RenderBackend } from "./renderBackend";
+import { AppDmx } from "./app-dmx";
+import { setFrameObserver } from "../core/render";
 
 import { installControl } from "./app-control";
 import { installDrop } from "./app-drop";
@@ -116,6 +120,12 @@ interface SyncDebug {
   resyncAt: number;
 }
 
+/** Options de démarrage de la page show. */
+export interface AppOptions {
+  /** Page intégrée dans une autre : le son est coupé pour ne pas se superposer. */
+  embed?: boolean;
+}
+
 export class App {
   readonly canvas: HTMLCanvasElement;
   readonly ctx: CanvasRenderingContext2D;
@@ -126,6 +136,13 @@ export class App {
   };
   haze: HazeTarget | undefined = undefined;
   readonly audio = new AudioEngine();
+  /**
+   * Pont DMX, monté uniquement sur la page de show.
+   *
+   * Le tableau de bord et les autres pages n'ont pas de toile `#stage` : y
+   * instancier `AppDmx` ouvrirait un WebSocket et lirait un patch pour rien.
+   */
+  readonly dmx: AppDmx | null;
 
   view: TrackView | null = null;
   plan: ShowPlan | null = null;
@@ -171,6 +188,11 @@ export class App {
   nowPlayingPollTimer: number | null = null;
   nowPlayingWatchdog: number | null = null;
   nowPlayingLastEventAt = 0;
+  /**
+   * Attente d'une piste suivante en cache, à la place de l'écran de dépôt.
+   * `null` quand aucune attente n'est en cours.
+   */
+  gapHold: TrackGap | null = null;
   /** Dernière piste détectée, pour ne pas réinitialiser la chronologie en boucle. */
   lastDetectedKey = "";
   liveCapture: EventSource | null = null;
@@ -317,7 +339,7 @@ export class App {
   private lastCssWidth = 0;
   private lastCssHeight = 0;
 
-  constructor() {
+  constructor(options: AppOptions = {}) {
     const canvas = el<HTMLCanvasElement>("stage");
     const ctx = canvas.getContext("2d", { alpha: false });
     if (ctx === null) throw new Error("Canvas 2D indisponible dans ce navigateur.");
@@ -327,6 +349,18 @@ export class App {
     this.reducedMotion = this.mediaQuery.matches;
     this.mediaQuery.addEventListener("change", this.onReducedMotionChange);
     this.checkRenderBackend();
+    // Une copie intégrée publie seulement pour les simulateurs : elle ne doit
+    // pas ouvrir le câble que la page hôte utilise pour ses tests.
+    this.dmx = shouldMountDmx()
+      ? new AppDmx(
+          { setFrameObserver },
+          {
+            settings: () => this.settings,
+            transport:
+              options.embed === true ? new DmxTransport({ source: "preview" }) : undefined,
+          },
+        )
+      : null;
     this.bindDrop();
     this.bindResolve();
     this.bindLiveCapture();
@@ -336,12 +370,17 @@ export class App {
     this.bindNowPlayingStream();
     this.bindAnalysis();
     this.bindShow();
+    // Après `bindShow`, qui règle le volume par défaut : le mode intégré doit
+    // rester muet même si l'interface rappelle `setVolume` plus tard.
+    if (options.embed === true) this.audio.mute();
     this.bindKeyboard();
     this.bindDebugToggle();
     this.debugTimer = window.setInterval(() => this.updateDebugOverlay(), 500);
     this.bindControl();
     window.addEventListener("resize", this.resize);
     this.resize();
+    // Après l'initialisation du rendu : le DMX lit des frames qui existent.
+    this.dmx?.start();
     void this.loadHealth();
   }
 
@@ -407,6 +446,7 @@ export class App {
     if (this.crossfade?.timer != null) window.clearTimeout(this.crossfade.timer);
     this.crossfade = null;
     this.stopLoop();
+    this.dmx?.stop();
     this.audio.dispose();
   }
 
@@ -446,6 +486,7 @@ export class App {
   backToDrop(options: { fade?: boolean; reason?: string } = {}): void {
     // Copie de l'image AVANT tout arrêt : c'est elle qui portera le fondu.
     const sortie = options.fade === true && this.syncedMode ? this.snapshot() : null;
+    this.gapHold = null;
     this.stopSyncedMode();
     this.stopLoop();
     this.audio.pause();
@@ -530,6 +571,19 @@ export class App {
       return null;
     }
   }
+}
+
+/**
+ * Le DMX ne concerne que la page de show.
+ *
+ * `data-page` fait foi quand il existe ; sinon on se fie à la toile du
+ * spectacle (`#stage`), absente du tableau de bord, du studio d'effets et de la
+ * future page de setup DMX.
+ */
+function shouldMountDmx(): boolean {
+  const page = document.body.dataset.page;
+  if (page !== undefined) return page === "show";
+  return document.getElementById("stage") !== null;
 }
 
 // Greffe les méthodes de chaque domaine sur le prototype, avant toute création.

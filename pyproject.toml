@@ -12,6 +12,8 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
     "platformdirs>=4.0",
+    # Capture audio système Windows : WASAPI loopback, sans Stereo Mix.
+    "soundcard>=0.4.3; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -21,9 +23,12 @@ align = ["faster-whisper>=1.1.0"]
 # Backends Windows (SMTC + WASAPI loopback). Optionnels, jamais dans les deps
 # de base : sur Linux/macOS le fournisseur correspondant reste indisponible.
 windows = [
-     "winsdk>=1.0.0b10; sys_platform == 'win32'",
+    "winsdk>=1.0.0b10; sys_platform == 'win32'",
     "pyaudiowpatch>=0.2.12; sys_platform == 'win32'",
 ]
+# Sortie USB-DMX. Optionnel : sans elle le serveur démarre et répond
+# normalement, seuls les projecteurs restent éteints.
+dmx = ["pyserial>=3.5"]
 
 [dependency-groups]
 dev = [
@@ -49,6 +54,8 @@ pythonpath = ["."]
 markers = [
     "integration: démarrage réel du serveur, plus lent que les tests unitaires",
     "linux: dépend d'un mécanisme propre à Linux",
+    "windows: dépend d'un mécanisme propre à Windows",
+    "macos: dépend d'un mécanisme propre à macOS",
 ]
 
 [tool.uv]

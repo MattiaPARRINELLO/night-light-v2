@@ -16,6 +16,7 @@ import {
   renderFrame,
   sceneAnchor,
   sceneHue,
+  setFrameObserver,
   transitionAlpha,
   visibleEnergy,
 } from "../../src/core/render";
@@ -2048,5 +2049,37 @@ describe("lumière de salle pendant un refrain", () => {
 
   test("le profil standard garde son fond inchangé", () => {
     expect(backgroundTop(withChorus(true), "off")).toBe(backgroundTop(withChorus(false), "off"));
+  });
+});
+
+describe("observateur d'image (issue #149)", () => {
+  test("reçoit la frame sans changer une seule opération de dessin", () => {
+    setFrameObserver(null);
+    const sansObservateur = renderAt(3.5);
+
+    let vue: FrameState | null = null;
+    setFrameObserver((frame) => {
+      vue = frame;
+    });
+    const avecObservateur = renderAt(3.5);
+
+    expect(avecObservateur).toEqual(sansObservateur);
+    expect(vue).not.toBeNull();
+    expect(vue!.t).toBeCloseTo(3.5, 6);
+    setFrameObserver(null);
+  });
+
+  test("une exception de l'observateur est avalée et le désactive", () => {
+    let appels = 0;
+    setFrameObserver(() => {
+      appels += 1;
+      throw new Error("observateur fautif");
+    });
+
+    expect(() => renderAt(3.5)).not.toThrow();
+    // L'observateur fautif ne doit pas être rappelé à l'image suivante.
+    expect(() => renderAt(4)).not.toThrow();
+    expect(appels).toBe(1);
+    setFrameObserver(null);
   });
 });
