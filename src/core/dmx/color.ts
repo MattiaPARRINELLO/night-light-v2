@@ -7,6 +7,8 @@
  * tester au centième près sans matériel.
  */
 
+import { TUNING } from "./tuning";
+
 export interface Rgbw {
   r: number;
   g: number;
@@ -18,16 +20,29 @@ export interface Rgbw {
 export function hslToRgbw(hue: number, saturation: number, lightness: number): Rgbw {
   const { r, g, b } = hslToRgb(hue, saturation, lightness);
 
-  // Le blanc est la part commune aux trois canaux : la retirer des composantes
-  // colorées évite d'ajouter du gris et garde une teinte saturée. C'est aussi
-  // la traduction physique du canal W, qui éclaire sans colorer.
-  const w = Math.min(r, g, b);
+  // Le blanc est la part commune aux trois canaux. On ne la retire pas toute :
+  // une couleur saturée ne doit pas être délavée par le canal W. La part blanche
+  // est donc pondérée par l'absence de saturation, et une teinte pleine garde
+  // ses trois composantes intactes.
+  const white = Math.min(r, g, b) * (1 - clamp01(saturation));
+  const w = Math.round(white);
   return {
-    r: Math.round(r - w),
-    g: Math.round(g - w),
-    b: Math.round(b - w),
-    w: Math.round(w),
+    r: Math.round(r - white),
+    g: Math.round(g - white),
+    b: Math.round(b - white),
+    w,
   };
+}
+
+/**
+ * Courbe gamma du dimmer.
+ *
+ * Le DMX est linéaire en lumière, l'œil ne l'est pas : sans courbe, les bas
+ * niveaux paraissent trop lumineux et la salle manque de contraste. La courbe
+ * garde les extrêmes (0 et 1) et assombrit les valeurs intermédiaires.
+ */
+export function perceptualDimmer(level: number): number {
+  return Math.pow(clamp01(level), TUNING.dimmerGamma);
 }
 
 /** Cran de roue le plus proche d'une teinte, par distance circulaire. */
