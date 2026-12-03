@@ -20,6 +20,12 @@ dependencies = [
 # Alignement mot à mot des paroles existantes. Lourd (CTranslate2 + modèles),
 # donc optionnel : sans lui, le serveur garde les timings LRCLIB.
 align = ["faster-whisper>=1.1.0"]
+# Backends Windows (SMTC + WASAPI loopback). Optionnels, jamais dans les deps
+# de base : sur Linux/macOS le fournisseur correspondant reste indisponible.
+windows = [
+    "winsdk>=1.0.0b10; sys_platform == 'win32'",
+    "pyaudiowpatch>=0.2.12; sys_platform == 'win32'",
+]
 # Sortie USB-DMX. Optionnel : sans elle le serveur démarre et répond
 # normalement, seuls les projecteurs restent éteints.
 dmx = ["pyserial>=3.5"]

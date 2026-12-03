@@ -194,7 +194,7 @@ class WasapiCapture:
         self._silent_since = None
         self._level = AudioLevel(
             active=False,
-            available=True,
+            available=False,
             state="starting",
             source="loopback",
             updated_at=time.time(),
@@ -227,6 +227,7 @@ class WasapiCapture:
                 with self._lock:
                     self._level.state = "active"
                     self._level.active = True
+                    self._level.available = True
                 while not self._stop.is_set():
                     samples = blocks_to_samples(recorder.record(numframes=BLOCK_FRAMES))
                     if not samples:
@@ -244,6 +245,7 @@ class WasapiCapture:
         with self._lock:
             previous = AudioLevel(**self._level.to_dict())
         level = smooth(previous, analyze(samples, previous_energy=previous.energy))
+        level.available = self._available
         with self._lock:
             self._level = level
             if level.rms < SILENCE_RMS_THRESHOLD:
