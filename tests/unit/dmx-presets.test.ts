@@ -556,6 +556,28 @@ describe("AppDmx et effet manuel", () => {
     expect(scene.lastFrame()[3]).toBe(64);
   });
 
+  test("un preset conserve la position maximale d'une course de 540°", () => {
+    const lyre = fixture("a", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+      { address: 5, fn: "dimmer" },
+    ]);
+    const scene = manualScene(
+      preset([{ fixtureId: "a", values: { pan: 255, "pan-fin": 255 } }], true),
+      undefined,
+      {},
+      patchWith(lyre),
+    );
+
+    // 540° demandés en 16 bits ne doivent pas être ramenés à 180°.
+    for (let at = 0; at <= 4000; at += 25) scene.advance(at);
+
+    expect(scene.lastFrame()[0]).toBe(255);
+    expect(scene.lastFrame()[1]).toBe(255);
+  });
+
   test("un preset pendant un blackout ne produit aucune lumière", () => {
     const scene = manualScene(
       preset([{ fixtureId: "a", values: { dimmer: 255 } }], true),

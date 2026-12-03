@@ -10,13 +10,13 @@ import type { FrameState } from "../core/families/types";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../types";
 import { direct } from "../core/dmx/director";
 import {
-  degreesToDmx,
-  degreesToDmx16,
   dmxToDegrees,
   dmxToDegrees16,
-  leadAngleDeg,
-  limitAngleStep,
-  smoothAngle,
+  leadCoordinateDeg,
+  limitCoordinateStep,
+  motorDegreesToDmx,
+  motorDegreesToDmx16,
+  smoothCoordinate,
 } from "../core/dmx/aim";
 import { loadPatch, PATCH_STORAGE_KEY } from "../core/dmx/patch";
 import {
@@ -301,21 +301,30 @@ export class AppDmx {
       return;
     }
 
-    const lead = leadAngleDeg(targetDeg, previousTarget, dt, TUNING.smoothTauSec, maxSpeed);
-    const eased = smoothAngle(previous, lead, dt, TUNING.smoothTauSec);
+    const lead = leadCoordinateDeg(
+      targetDeg,
+      previousTarget,
+      dt,
+      TUNING.smoothTauSec,
+      maxSpeed,
+      zeroDeg,
+      zeroDeg + rangeDeg,
+    );
+    const eased = smoothCoordinate(previous, lead, dt, TUNING.smoothTauSec);
     // Le filtre seul rejoindrait trop vite une cible lointaine : la limite de
     // vitesse garde une allure de moteur sur les sauts de preset.
-    const next = limitAngleStep(previous, eased, maxSpeed, dt);
+    const next = limitCoordinateStep(previous, eased, maxSpeed, dt);
     this.smoothed.set(key, next);
 
     if (fine === undefined) {
-      univers[index] = clampByte(degreesToDmx(next, zeroDeg, rangeDeg, invert));
+      univers[index] = clampByte(motorDegreesToDmx(next, zeroDeg, rangeDeg, invert));
       return;
     }
 
     // Lisser en degrés puis encoder les deux canaux : lisser le fin séparément
-    // le ramènerait vers zéro et casserait le couple.
-    const pair = degreesToDmx16(next, zeroDeg, rangeDeg, invert);
+    // le ramènerait vers zéro et casserait le couple. L'encodage moteur ne
+    // ramène pas la position dans un tour, donc 540° reste 540°.
+    const pair = motorDegreesToDmx16(next, zeroDeg, rangeDeg, invert);
     univers[index] = clampByte(pair.coarse);
     univers[fine.address - 1] = clampByte(pair.fine);
   }

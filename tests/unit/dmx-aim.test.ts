@@ -17,10 +17,15 @@ import {
   dmxToDegrees,
   dmxToDegrees16,
   leadAngleDeg,
+  leadCoordinateDeg,
   limitAngleStep,
+  limitCoordinateStep,
   limitStep,
+  motorDegreesToDmx,
+  motorDegreesToDmx16,
   offsetAngleDeg,
   smoothAngle,
+  smoothCoordinate,
   tiltOffsetAngleDeg,
   usableSpanDeg,
   type DmxPair,
@@ -309,5 +314,33 @@ describe("limitAngleStep", () => {
 
   test("sans temps écoulé, la position ne bouge pas", () => {
     expect(limitAngleStep(50, 200, 180, 0)).toBe(50);
+  });
+});
+
+describe("coordonnées moteur bornées", () => {
+  test("encode 540° sans le ramener à 180°", () => {
+    expect(motorDegreesToDmx16(540, 0, 540, false)).toEqual({ coarse: 255, fine: 255 });
+    expect(dmxToDegrees16(255, 255, 0, 540, false)).toBeCloseTo(540, 6);
+  });
+
+  test("borne une coordonnée hors course sans repli de tour", () => {
+    expect(motorDegreesToDmx16(720, 0, 540, false)).toEqual({ coarse: 255, fine: 255 });
+    expect(motorDegreesToDmx(-10, 0, 540, false)).toBe(0);
+  });
+
+  test("lisse linéairement entre deux positions de la course", () => {
+    const next = smoothCoordinate(540, 180, 0.025, 0.12);
+    expect(next).toBeLessThan(540);
+    expect(next).toBeGreaterThan(180);
+  });
+
+  test("borne le pas sans sauter par-dessus le tour", () => {
+    const next = limitCoordinateStep(539, 180, 180, 0.025);
+    expect(next).toBeCloseTo(534.5, 6);
+  });
+
+  test("garde l'avance dans les butées", () => {
+    const lead = leadCoordinateDeg(400, 380, 0.025, 0.12, 180, 0, 540);
+    expect(lead).toBeCloseTo(421.6, 6);
   });
 });

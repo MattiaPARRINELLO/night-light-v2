@@ -114,6 +114,47 @@ export function dmxToDegrees16(
   return zeroDeg + ratio * rangeDeg;
 }
 
+/** Coordonnée moteur déjà bornée, encodée sans repli de tour. */
+function motorRelative(deg: number, zeroDeg: number, rangeDeg: number): number {
+  return clamp(deg - zeroDeg, 0, rangeDeg);
+}
+
+/**
+ * Conversion d'une coordonnée moteur en couple 16 bits, sans repli de tour.
+ *
+ * `degreesToDmx16` ramène une direction dans un tour : sur une course de 540°,
+ * une position moteur de 540° redeviendrait 180° et le preset perdrait sa
+ * position. Ici la coordonnée est déjà bornée à la course, donc 540° reste
+ * 540° et le lissage peut traverser 360° sans sauter.
+ */
+export function motorDegreesToDmx16(
+  deg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  invert: boolean,
+): DmxPair {
+  if (rangeDeg <= 0) throw new Error("rangeDeg doit être strictement positif");
+
+  const relative = motorRelative(deg, zeroDeg, rangeDeg);
+  const raw = Math.round((relative / rangeDeg) * 65535);
+  const value = invert ? 65535 - raw : raw;
+  return { coarse: value >> 8, fine: value & 255 };
+}
+
+/** Même conversion en 8 bits, sans repli de tour. */
+export function motorDegreesToDmx(
+  deg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  invert: boolean,
+): number {
+  if (rangeDeg <= 0) throw new Error("rangeDeg doit être strictement positif");
+
+  const relative = motorRelative(deg, zeroDeg, rangeDeg);
+  const value = Math.round((relative / rangeDeg) * 255);
+  return invert ? 255 - value : value;
+}
+
 /**
  * Course utilisable autour d'un angle de repos.
  *
@@ -230,6 +271,70 @@ export function leadAngleDeg(
   const limit = Math.abs(maxSpeedDegPerSec) * tauSec;
   const lead = clamp(velocity * tauSec, -limit, limit);
   return currentDeg + lead;
+}
+
+/**
+ * Lissage d'une coordonnée moteur bornée.
+ *
+ * Un axe à course finie n'est pas un cercle : passer de 540° à 180° est un
+ * déplacement de 360°, pas un saut de l'autre côté du tour. On interpole donc
+ * la coordonnée elle-même, sans delta angulaire modulo 360.
+ */
+export function smoothCoordinate(
+  currentDeg: number,
+  targetDeg: number,
+  dtSec: number,
+  tauSec: number,
+): number {
+  const dt = clamp(dtSec, 0, 0.1);
+  if (tauSec <= 0) return targetDeg;
+
+  const factor = 1 - Math.exp(-dt / tauSec);
+  return currentDeg + (targetDeg - currentDeg) * factor;
+}
+
+/** Borne le pas linéaire d'un moteur à course finie. */
+export function limitCoordinateStep(
+  previousDeg: number,
+  targetDeg: number,
+  maxSpeedDegPerSec: number,
+  dtSec: number,
+): number {
+  if (dtSec <= 0 || maxSpeedDegPerSec <= 0) return previousDeg;
+
+  const maxStep = maxSpeedDegPerSec * dtSec;
+  const delta = targetDeg - previousDeg;
+  if (Math.abs(delta) <= maxStep) return targetDeg;
+  return previousDeg + Math.sign(delta) * maxStep;
+}
+
+/**
+ * Avance linéaire d'une cible moteur pour compenser le retard du lissage.
+ *
+ * L'avance reste dans la course mécanique : un preset ou un saut de scène ne
+ * peut pas demander au moteur de sortir de ses butées.
+ */
+export function leadCoordinateDeg(
+  targetDeg: number,
+  previousTargetDeg: number | undefined,
+  dtSec: number,
+  tauSec: number,
+  maxSpeedDegPerSec: number,
+  minDeg: number,
+  maxDeg: number,
+): number {
+  if (
+    previousTargetDeg === undefined ||
+    !Number.isFinite(previousTargetDeg) ||
+    dtSec <= 0 ||
+    tauSec <= 0
+  ) {
+    return clamp(targetDeg, minDeg, maxDeg);
+  }
+
+  const velocity = (targetDeg - previousTargetDeg) / dtSec;
+  const limited = clamp(velocity, -maxSpeedDegPerSec, maxSpeedDegPerSec);
+  return clamp(targetDeg + limited * tauSec, minDeg, maxDeg);
 }
 
 /**
