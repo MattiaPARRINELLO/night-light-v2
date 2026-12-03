@@ -255,6 +255,40 @@ describe("strobeFor : aigus, montée et cadence", () => {
     ).toBe(false);
   });
 
+  test("l'enveloppe de hat prime sur l'ancien seuil de bande", () => {
+    // Le niveau d'aigus est haut, mais l'enveloppe réelle dit qu'aucune attaque
+    // n'a eu lieu : le transitoire gagne et rien ne claque.
+    const sansAttaque = frame({
+      hat: 0,
+      hatAge: 0,
+      high: 0.95,
+      beat: 0,
+      beatAge: Infinity,
+      seed: 1,
+    });
+
+    expect(strobeFor(sansAttaque, settings({ flashes: 1.5 })).active).toBe(false);
+  });
+
+  test("une attaque de hat claque, une attaque trop vieille non", () => {
+    let actifs = 0;
+    for (let seed = 1; seed <= 30; seed += 1) {
+      const state = strobeFor(
+        frame({ hat: 1, hatAge: 0, high: 0.2, beat: 0, beatAge: Infinity, seed, beatIndex: 5 }),
+        settings({ flashes: 1.5 }),
+      );
+      if (state.active) actifs += 1;
+    }
+
+    expect(actifs).toBeGreaterThan(0);
+    expect(
+      strobeFor(
+        frame({ hat: 1, hatAge: TUNING.hatStrobeWindowSec + 0.05, high: 0.2, beat: 0, beatAge: Infinity }),
+        settings({ flashes: 1.5 }),
+      ).active,
+    ).toBe(false);
+  });
+
   test("une montée du signal accélère le riser", () => {
     const base = frame({
       build: 0.55,
