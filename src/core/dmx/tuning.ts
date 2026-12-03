@@ -60,6 +60,12 @@ export const TUNING = {
   movementMinFigurePeriodSec: 0.2,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
   ambientPatternBeats: 8,
+  /** Durée d'une phrase quand la grille musicale n'en fournit pas, en temps forts. */
+  lookPhraseBeats: 16,
+  /** Durée du fondu entre deux looks, en temps forts depuis le début de la phrase. */
+  lookTransitionBeats: 1.5,
+  /** Biais de solo à partir duquel un look impose une source unique. */
+  soloBiasForce: 2,
   /** Vitesse de roulement des couleurs, en degrés par seconde. */
   colorRollDegPerSec: 14,
   /** Décalage de teinte entre deux appareils dans un roulement, en degrés. */
