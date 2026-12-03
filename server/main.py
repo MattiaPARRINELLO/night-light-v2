@@ -1022,10 +1022,15 @@ async def health() -> dict[str, Any]:
 
 
 def _redact_paths(text: object) -> str:
-    """Masque les chemins et noms d'hôte dans un texte d'erreur copiable."""
+    """Masque les chemins (y compris avec espaces et UNC) dans un texte copiable.
+
+    Un chemin est reconnu par la présence d'un séparateur (barre oblique ou
+    anti-slash) ou d'une lettre de lecteur. Dès qu'un tel motif apparaît, le
+    fragment entier est remplacé, pour éviter toute fuite partielle.
+    """
     value = "" if text is None else str(text)
-    value = re.sub(r"[A-Za-z]:\\[^\s]*", "...", value)
-    value = re.sub(r"/[^\s]+", "...", value)
+    if re.search(r"[A-Za-z]:\\|\\\\|/", value):
+        return "..."
     return value
 
 
