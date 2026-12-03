@@ -19,7 +19,7 @@ import { loadPatch, PATCH_STORAGE_KEY } from "../core/dmx/patch";
 import {
   loadActivePreset,
   loadPresets,
-  presetUniverse,
+  overlayPreset,
   saveActivePreset,
   type ActivePreset,
   type Preset,
@@ -32,6 +32,10 @@ import type { ChannelFunction, Patch, TransportConfig } from "../core/dmx/types"
 const COMPUTE_INTERVAL_MS = 25;
 /** Au-delà, un à-coup du navigateur ne doit pas faire sauter les faisceaux. */
 const MAX_STEP_SEC = 0.1;
+/** Fondu d'entrée d'un effet manuel, en secondes. */
+const PRESET_FADE_IN_SEC = 0.25;
+/** Fondu de sortie d'un effet manuel, en secondes. */
+const PRESET_FADE_OUT_SEC = 0.4;
 
 /** Canaux mécaniques à lisser : le moteur a une inertie, pas le calcul. */
 const SMOOTHED_FUNCTIONS: readonly ChannelFunction[] = ["pan", "pan-fin", "tilt", "tilt-fin"];
@@ -83,13 +87,13 @@ export class AppDmx {
   private lastComputeAt = -Infinity;
   /** Dernier angle lissé de chaque canal de mouvement, par adresse. */
   private readonly smoothed = new Map<number, number>();
-  /** Dernier numéro de déclenchement vu, pour ne pas reconstruire l'univers. */
+  /** Dernier numéro de déclenchement vu, pour ne pas reconstruire la couche. */
   private activeSerial = -1;
   private activePreset: Preset | null = null;
   /** Instant de rendu du déclenchement, pour compter le délai de libération. */
   private triggeredAt = 0;
-  /** Univers imposé par l'effet actif, ou `null` quand le directeur reprend. */
-  private override: Uint8Array | null = null;
+  /** Instant de début du fondu de sortie, ou `null` tant que l'effet tient. */
+  private releaseStartedAt: number | null = null;
   private readonly onStorage = (event: StorageEvent): void => {
     // Un autre onglet (ou la page de setup) a changé le patch : on le relit au
     // prochain calcul, sans toucher à l'univers en cours.
@@ -128,7 +132,7 @@ export class AppDmx {
     this.lastComputeAt = -Infinity;
     this.activeSerial = -1;
     this.activePreset = null;
-    this.override = null;
+    this.releaseStartedAt = null;
   }
 
   private onFrame(frame: FrameState): void {
@@ -144,12 +148,11 @@ export class AppDmx {
       const dt = Math.min(MAX_STEP_SEC, (now - this.lastComputeAt) / 1000);
       this.lastComputeAt = now;
 
-      const univers = direct({
-        frame,
-        settings: this.readSettings(),
-        patch,
-        override: this.overrideForFrame(now, patch),
-      });
+      const settings = this.readSettings();
+      // Le directeur produit la salle vivante, puis l'effet manuel s'y
+      // superpose : un pad n'éteint plus les appareils qu'il ne vise pas.
+      const base = direct({ frame, settings, patch });
+      const univers = this.applyPresetLayer(base, now, patch, settings.blackout);
       this.smoothMovement(univers, patch, dt);
       this.transport.send(univers);
     } catch {
@@ -159,47 +162,73 @@ export class AppDmx {
   }
 
   /**
-   * Univers manuel à appliquer, ou `null` pour laisser le directeur décider.
+   * Superpose l'effet manuel actif à l'univers du directeur.
    *
-   * Le preset actif est relu à chaque calcul : un déclenchement depuis la page
-   * de setup arrive donc sans message à raccorder. Le délai de libération est
-   * compté avec l'horloge de rendu, pas dans le module pur.
+   * L'état de fondu vit ici, dans la couche navigateur : le cœur reste une
+   * fonction pure du temps musical et du preset. Le blackout garde la priorité,
+   * mais la machine à états continue d'avancer pour ne pas rallumer un effet
+   * périmé en sortant du noir.
    */
-  private overrideForFrame(now: number, patch: Patch): Uint8Array | null {
+  private applyPresetLayer(
+    base: Uint8Array,
+    now: number,
+    patch: Patch,
+    blackout: boolean,
+  ): Uint8Array {
     const active = this.readActivePreset();
-
-    if (active === null) {
-      this.activeSerial = -1;
-      this.activePreset = null;
-      this.override = null;
-      return null;
-    }
 
     // Recharger la liste au déclenchement, et pas à chaque image : un effet
     // créé pendant que le show tourne est tout de suite disponible, sans
     // relire le stockage quarante fois par seconde.
-    if (active.serial !== this.activeSerial) {
+    if (active !== null && active.serial !== this.activeSerial) {
       this.activeSerial = active.serial;
       this.triggeredAt = now;
-      const preset = this.loadPresetList().find((entry) => entry.id === active.id) ?? null;
-      this.activePreset = preset;
-      this.override = preset === null ? null : presetUniverse(preset, patch);
+      this.releaseStartedAt = null;
+      this.activePreset =
+        this.loadPresetList().find((entry) => entry.id === active.id) ?? null;
+    }
+
+    if (this.activePreset === null) return base;
+
+    // Libération depuis une autre fenêtre (pad relâché en maintien) : on garde
+    // le preset le temps du fondu de sortie au lieu de couper net.
+    if (active === null && this.releaseStartedAt === null) {
+      this.releaseStartedAt = now;
     }
 
     if (
-      this.activePreset !== null &&
+      this.releaseStartedAt === null &&
       !this.activePreset.hold &&
       now - this.triggeredAt >= TUNING.manualReleaseSec * 1000
     ) {
-      this.override = null;
-      this.activePreset = null;
+      this.releaseStartedAt = now;
       // Effacer le déclenchement évite qu'un rechargement de page relance un
       // effet déjà terminé.
       this.releasePreset();
-      return null;
     }
 
-    return this.override;
+    let amount = clamp01((now - this.triggeredAt) / (PRESET_FADE_IN_SEC * 1000));
+    if (this.releaseStartedAt !== null) {
+      const remaining = 1 - (now - this.releaseStartedAt) / (PRESET_FADE_OUT_SEC * 1000);
+      amount = Math.min(amount, clamp01(remaining));
+    }
+
+    if (amount <= 0) {
+      // Zéro au tout début est normal : le fondu d'entrée n'a pas commencé.
+      // On ne libère l'état qu'une fois le fondu de sortie arrivé à zéro.
+      if (this.releaseStartedAt !== null) this.clearPresetLayer();
+      return base;
+    }
+    // Sécurité de salle : un effet ne doit jamais rallumer un blackout.
+    if (blackout) return base;
+
+    return overlayPreset(base, this.activePreset, patch, { amount });
+  }
+
+  private clearPresetLayer(): void {
+    this.activeSerial = -1;
+    this.activePreset = null;
+    this.releaseStartedAt = null;
   }
 
   /**
@@ -254,4 +283,8 @@ export class AppDmx {
 
 function clampByte(value: number): number {
   return Math.min(255, Math.max(0, value));
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }
