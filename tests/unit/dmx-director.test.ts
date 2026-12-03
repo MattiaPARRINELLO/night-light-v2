@@ -9,8 +9,10 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { hslToRgbw } from "../../src/core/dmx/color";
+import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
 import { aimAngles, degreesToDmx } from "../../src/core/dmx/aim";
+import { ambientFloor } from "../../src/core/dmx/ambient";
+import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
 import { strobeFor, quantizeSoftwareFrequency } from "../../src/core/dmx/strobe";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
@@ -156,7 +158,12 @@ function expectedDimmer01(f: FrameState): number {
   const base = Math.min(1, Math.max(0, f.intensity / TUNING.intensityScale));
   const energy = Math.min(1, Math.max(0, f.energy));
   const chorus = Math.min(1, Math.max(0, f.chorus ?? 0));
-  return Math.min(1, base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus);
+  const floor = ambientFloor(lightArc(f).excitement);
+  const raw = Math.min(
+    1,
+    base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+  );
+  return perceptualDimmer(raw);
 }
 
 function expectedDimmer(f: FrameState): number {
@@ -556,6 +563,32 @@ describe("direct : effets d'ambiance", () => {
     expect([early[0], early[1], early[2]]).not.toEqual([later[0], later[1], later[2]]);
   });
 
+  test("un moment calme ne garde qu'une source allumée", () => {
+    const patch = patchWith(
+      staticWash("a", 1, -3),
+      staticWash("b", 11, -1),
+      staticWash("c", 21, 1),
+      staticWash("d", 31, 3),
+    );
+    const calme = frame({
+      energy: 0.8,
+      intensity: 1,
+      beatPhase: 0.25,
+      scene: {
+        ...frame().scene,
+        role: "intro",
+        mood: "calme",
+        reason: "ouverture",
+      },
+    });
+    const univers = run({ patch, frame: calme });
+    const dimmers = [4, 14, 24, 34].map((index) => univers[index] ?? 0);
+    const allumes = dimmers.filter((value) => value > 20);
+
+    expect(allumes.length).toBe(1);
+    expect(Math.max(...dimmers)).toBeGreaterThan(40);
+  });
+
   test("une seule tête mobile suffit à varier couleur et mouvement", () => {
     const mobile = fixture("wash", "wash-mobile", [
       { address: 1, fn: "pan" },
@@ -714,6 +747,8 @@ describe("direct : strobe de drop", () => {
     const base = dropFrame(0);
     const state = strobeFor(base, settings({ flashes: 1.5 }));
     const open = run({ patch, frame: base, settings: settings({ flashes: 1.5 }) });
+    expect(state.blackout).toBe(false);
+    expect(open[4]).toBeGreaterThan(0);
     const softwareHz = quantizeSoftwareFrequency(
       Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz),
     );
@@ -722,9 +757,6 @@ describe("direct : strobe de drop", () => {
       frame: { ...base, t: 0.5 / softwareHz },
       settings: settings({ flashes: 1.5 }),
     });
-
-    expect(state.blackout).toBe(false);
-    expect(open[4]).toBeGreaterThan(0);
     expect(closed[4]).toBe(0);
   });
 

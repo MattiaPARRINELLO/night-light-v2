@@ -9,6 +9,9 @@
 import { describe, expect, test } from "bun:test";
 
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
+import { ambientFloor } from "../../src/core/dmx/ambient";
+import { lightArc } from "../../src/core/dmx/arc";
+import { perceptualDimmer } from "../../src/core/dmx/color";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import type { ChannelSlot, Fixture, FixtureCategory, FixtureRole, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
@@ -116,7 +119,12 @@ function dimmerSansFlash01(f: FrameState): number {
   const base = Math.min(1, Math.max(0, f.intensity / TUNING.intensityScale));
   const energy = Math.min(1, Math.max(0, f.energy));
   const chorus = Math.min(1, Math.max(0, f.chorus ?? 0));
-  return Math.min(1, base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus);
+  const floor = ambientFloor(lightArc(f).excitement);
+  const raw = Math.min(
+    1,
+    base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+  );
+  return perceptualDimmer(raw);
 }
 
 describe("direct : strobes et impacts", () => {
