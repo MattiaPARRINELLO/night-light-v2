@@ -16,6 +16,7 @@ describe("protocole de contrôle", () => {
     expect(state.controlled).toBe(false);
     expect(state.analysis).toBeNull();
     expect(state.effect).toBeNull();
+    expect(state.dmxPresets).toEqual([]);
     expect(state.log).toEqual([]);
     // Les valeurs audio de repli sont normalisées : pas de NaN dans l'interface.
     for (const value of [state.audio.rms, state.audio.energy, state.smooth.rms]) {
@@ -51,6 +52,7 @@ describe("protocole de contrôle", () => {
       { type: "cancel-analysis" },
       { type: "debug-overlay", on: true },
       { type: "request-analysis" },
+      { type: "dmx-preset", id: "preset-1" },
       {
         type: "set-effect",
         effect: {

@@ -6,10 +6,20 @@
 
 import type { App } from "./app";
 import { dbgLog, debugLog } from "../core/debug";
+import { loadActivePreset, loadPresets, saveActivePreset } from "../core/dmx/presets";
 import { estimatePlayerPositionMs } from "../core/playback";
 import { FAMILY_LABELS } from "../core/show";
 import { ControlLink, type DashboardCommand, type ShowMode, type ShowState } from "../shared/control";
 import { num, seconds } from "./format";
+
+/**
+ * Dernier numéro de déclenchement écrit par cet écran.
+ *
+ * Un clic sur le même pad doit compter comme un nouvel évènement : le serial
+ * doit donc strictement croître, même si deux déclenchements tombent dans la
+ * même milliseconde.
+ */
+const presetSerials = new WeakMap<App, number>();
 
 declare module "./app" {
   interface App {
@@ -18,6 +28,7 @@ declare module "./app" {
     receiveAnalysis(command: Extract<DashboardCommand, { type: "analysis-ready" }>): void;
     setLatency(ms: number): void;
     applySettings(patch: Partial<ShowState["settings"]>): void;
+    applyDmxPreset(id: string): void;
     setDebugOverlay(on: boolean): void;
     showMode(): ShowMode;
     publishState(): void;
@@ -101,6 +112,9 @@ export function installControl(Target: { prototype: App }): void {
       case "strobe-boost":
         this.setStrobeBoost(command.active, command.durationSec);
         break;
+      case "dmx-preset":
+        this.applyDmxPreset(command.id);
+        break;
       case "analysis-ready":
         this.receiveAnalysis(command);
         break;
@@ -164,6 +178,25 @@ export function installControl(Target: { prototype: App }): void {
     }
     this.syncFlashes();
     this.refreshPlan(patch.hard !== undefined || patch.reduced !== undefined);
+  };
+
+  /**
+   * Déclenche un effet manuel DMX venu de la télécommande.
+   *
+   * `AppDmx` guette le preset actif dans `localStorage` : écrire un serial
+   * strictement croissant suffit à relancer le fondu, y compris pour le même
+   * preset. Un identifiant inconnu est ignoré sans bruit.
+   */
+  Target.prototype.applyDmxPreset = function (this: App, id: string): void {
+    const preset = loadPresets().find((entry) => entry.id === id);
+    if (preset === undefined) return;
+    const active = loadActivePreset();
+    // Une autre fenêtre (page de setup) peut avoir avancé le compteur : le
+    // nôtre repart toujours au-dessus pour rester strictement croissant.
+    const previous = Math.max(presetSerials.get(this) ?? 0, active?.serial ?? 0);
+    const serial = previous + 1;
+    presetSerials.set(this, serial);
+    saveActivePreset({ id: preset.id, serial, at: Date.now() });
   };
 
   Target.prototype.setDebugOverlay = function (this: App, on: boolean): void {
@@ -263,6 +296,11 @@ export function installControl(Target: { prototype: App }): void {
         this.effectOverride === null
           ? null
           : { family: this.effectOverride.family, label: FAMILY_LABELS[this.effectOverride.family] },
+      dmxPresets: loadPresets().map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        hold: preset.hold,
+      })),
       log: debugLog.lines(10),
     };
     link.publishState(state);
