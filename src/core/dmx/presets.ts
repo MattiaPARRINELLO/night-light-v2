@@ -2,8 +2,8 @@
  * Effets manuels DMX (issue #152).
  *
  * Un preset est une photo de valeurs imposées à un ou plusieurs appareils. Il
- * ne remplace pas le directeur : il fournit seulement l'univers d'override que
- * `AppDmx` applique tant qu'un effet est actif. Les fonctions de ce module
+ * ne remplace pas le directeur : il fournit une couche (overlay) que `AppDmx`
+ * superpose à l'univers vivant tant qu'un effet est actif. Les fonctions de ce module
  * restent pures (sauf la persistance), pour être testables sans matériel.
  *
  * Le déclenchement vient de la page de setup, qui vit dans une autre fenêtre du
@@ -14,12 +14,24 @@
 import { UNIVERSE_SIZE } from "./patch";
 import type { ChannelFunction, ChannelSlot, Fixture, FixtureCategory, Patch } from "./types";
 
+/**
+ * Façon dont une cible se superpose à l'univers du directeur.
+ *
+ * `replace` impose la valeur, `add` l'ajoute (utile pour un flash), et
+ * `multiply` atténue ce qui existe déjà sans jamais l'éteindre complètement.
+ */
+export const PRESET_BLEND_MODES = ["replace", "add", "multiply"] as const;
+
+export type PresetBlendMode = (typeof PRESET_BLEND_MODES)[number];
+
 export interface PresetTarget {
   /** Cible un appareil précis, ou tous ceux d'une catégorie si `fixtureId` est absent. */
   fixtureId?: string;
   category?: FixtureCategory;
   /** Valeurs imposées, 0 à 255. Une fonction absente n'est pas modifiée. */
   values: Partial<Record<ChannelFunction, number>>;
+  /** Mode propre à la cible. Absent : mode du preset, puis `replace`. */
+  mode?: PresetBlendMode;
 }
 
 export interface Preset {
@@ -28,6 +40,8 @@ export interface Preset {
   targets: PresetTarget[];
   /** Si vrai, l'effet reste actif jusqu'à un nouveau déclenchement. */
   hold: boolean;
+  /** Mode par défaut des cibles. Absent : `replace`. */
+  mode?: PresetBlendMode;
 }
 
 /** Preset actuellement déclenché, partagé entre la page de setup et le show. */
@@ -81,8 +95,15 @@ export function loadPresets(): Preset[] {
   if (!Array.isArray(value)) return [];
 
   // Un preset abîmé ne doit pas masquer les autres : on garde ce qui est
-  // exploitable et on jette le reste, comme pour le patch.
-  return value.filter(isPreset);
+  // exploitable et on jette le reste, comme pour le patch. Les champs ajoutés
+  // depuis (mode de fusion) ou manquants (hold) sont normalisés au passage :
+  // un preset enregistré par une version précédente reste utilisable.
+  const presets: Preset[] = [];
+  for (const entry of value) {
+    const preset = readPreset(entry);
+    if (preset !== null) presets.push(preset);
+  }
+  return presets;
 }
 
 /** Sauvegarde silencieuse : un quota plein ne casse pas la page de setup. */
@@ -152,6 +173,9 @@ export function validatePreset(preset: Preset): string[] {
     errors.push("targets : au moins une cible attendue");
     return errors;
   }
+  if (preset.mode !== undefined && !isBlendMode(preset.mode)) {
+    errors.push("mode : replace, add ou multiply attendu");
+  }
 
   preset.targets.forEach((target, index) => {
     const label = `cible ${index + 1}`;
@@ -166,6 +190,9 @@ export function validatePreset(preset: Preset): string[] {
       CATEGORIES.includes(target.category as FixtureCategory);
     if (!hasFixture && !hasCategory) {
       errors.push(`${label} : fixtureId ou category attendu`);
+    }
+    if (target.mode !== undefined && !isBlendMode(target.mode)) {
+      errors.push(`${label} : mode replace, add ou multiply attendu`);
     }
 
     if (!isRecord(target.values)) {
@@ -186,16 +213,35 @@ export function validatePreset(preset: Preset): string[] {
   return errors;
 }
 
+/** Options de superposition d'un preset sur un univers existant. */
+export interface OverlayOptions {
+  /** Part du preset appliquée, 0 à 1. Sert au fondu de la couche navigateur. */
+  amount?: number;
+  /** Mode imposé, prioritaire sur le preset et sur chaque cible. */
+  mode?: PresetBlendMode;
+}
+
 /**
- * Univers produit par un preset, en partant d'un univers noir.
+ * Superpose un preset à un univers existant.
  *
- * Une cible inconnue est ignorée, jamais levée : un appareil supprimé du patch
- * ne doit pas empêcher de déclencher les autres effets.
+ * L'univers du directeur n'est jamais remplacé : seuls les canaux visés par une
+ * cible changent, les autres gardent leur valeur. `amount` permet d'entrer et
+ * de sortir en fondu sans que le reste de la salle ne s'éteigne, et le mode
+ * (`replace`, `add`, `multiply`) se résout dans cet ordre :
+ * option d'appel, cible, preset, puis `replace`.
  */
-export function presetUniverse(preset: Preset, patch: Patch): Uint8Array {
-  const univers = new Uint8Array(UNIVERSE_SIZE);
+export function overlayPreset(
+  base: Uint8Array,
+  preset: Preset,
+  patch: Patch,
+  options: OverlayOptions = {},
+): Uint8Array {
+  const univers = Uint8Array.from(base);
+  const amount = clamp(options.amount ?? 1, 0, 1);
+  if (amount <= 0) return univers;
 
   for (const target of preset.targets) {
+    const mode = resolveBlendMode(options.mode, target.mode, preset.mode);
     const fixtures = matchingFixtures(target, patch);
     if (fixtures.length === 0) continue;
 
@@ -205,12 +251,25 @@ export function presetUniverse(preset: Preset, patch: Patch): Uint8Array {
         if (!isDmxValue(value)) continue;
         const slot = fixture.channels.find((channel) => channel.fn === fn);
         if (slot === undefined) continue;
-        writeSlot(univers, slot, value);
+        const index = slot.address - 1;
+        const current = univers[index];
+        if (current === undefined) continue;
+        univers[index] = blend(current, slotValue(slot, value), mode, amount);
       }
     }
   }
 
   return univers;
+}
+
+/**
+ * Univers produit par un preset, en partant d'un univers noir.
+ *
+ * Conservé pour les appelants qui veulent une photo isolée. Pour agir en direct
+ * sans éteindre la salle, utiliser `overlayPreset` sur l'univers du directeur.
+ */
+export function presetUniverse(preset: Preset, patch: Patch): Uint8Array {
+  return overlayPreset(new Uint8Array(UNIVERSE_SIZE), preset, patch);
 }
 
 /** Appareils visés : l'identifiant précis l'emporte sur la catégorie. */
@@ -223,34 +282,90 @@ function matchingFixtures(target: PresetTarget, patch: Patch): Fixture[] {
   return patch.fixtures.filter((fixture) => fixture.category === target.category);
 }
 
-/** Écrit une valeur sur un canal, avec la même règle min/max/invert que le directeur. */
-function writeSlot(univers: Uint8Array, slot: ChannelSlot, raw: number): void {
+/** Valeur de canal après min/max/invert, avant fusion. */
+function slotValue(slot: ChannelSlot, raw: number): number {
   const min = slot.min ?? 0;
   const max = slot.max ?? 255;
   const scaled = Math.round(min + ((max - min) * clamp(raw, 0, 255)) / 255);
-  const value = slot.invert === true ? 255 - scaled : scaled;
-  const index = slot.address - 1;
-  if (index < 0 || index >= univers.length) return;
-  univers[index] = clamp(Math.round(value), 0, 255);
+  return slot.invert === true ? 255 - scaled : scaled;
 }
 
-function isPreset(value: unknown): value is Preset {
-  if (!isRecord(value)) return false;
-  if (typeof value.id !== "string" || value.id === "") return false;
-  if (typeof value.name !== "string" || value.name === "") return false;
-  if (typeof value.hold !== "boolean") return false;
-  if (!Array.isArray(value.targets)) return false;
-  return value.targets.every(isTarget);
+/** Fusionne une valeur cible avec la valeur courante, sans jamais déborder. */
+function blend(
+  current: number,
+  target: number,
+  mode: PresetBlendMode,
+  amount: number,
+): number {
+  switch (mode) {
+    case "add":
+      return clamp(Math.round(current + target * amount), 0, 255);
+    case "multiply":
+      // amount = 0 laisse la valeur courante, amount = 1 applique le facteur.
+      return clamp(Math.round(current * (1 + (target / 255 - 1) * amount)), 0, 255);
+    default:
+      return clamp(Math.round(current + (target - current) * amount), 0, 255);
+  }
 }
 
-function isTarget(value: unknown): value is PresetTarget {
-  if (!isRecord(value)) return false;
-  const hasFixture = typeof value.fixtureId === "string" && value.fixtureId !== "";
-  const hasCategory =
-    typeof value.category === "string" &&
-    CATEGORIES.includes(value.category as FixtureCategory);
-  if (!hasFixture && !hasCategory) return false;
-  return isRecord(value.values);
+/** Premier mode valide de la liste, ou `replace`. */
+function resolveBlendMode(...candidates: (PresetBlendMode | undefined)[]): PresetBlendMode {
+  for (const candidate of candidates) {
+    if (isBlendMode(candidate)) return candidate;
+  }
+  return "replace";
+}
+
+/**
+ * Relit un preset stocké, en tolérant les champs ajoutés ou manquants.
+ *
+ * Un preset de la première version n'a ni `mode` ni forcément `hold` : on le
+ * normalise au lieu de le jeter, et on ignore les valeurs de canal invalides.
+ */
+function readPreset(value: unknown): Preset | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id === "") return null;
+  if (typeof value.name !== "string" || value.name === "") return null;
+  if (!Array.isArray(value.targets)) return null;
+
+  const targets: PresetTarget[] = [];
+  for (const entry of value.targets) {
+    const target = readTarget(entry);
+    if (target !== null) targets.push(target);
+  }
+  if (targets.length === 0) return null;
+
+  const preset: Preset = {
+    id: value.id,
+    name: value.name,
+    targets,
+    hold: value.hold === true,
+  };
+  if (isBlendMode(value.mode)) preset.mode = value.mode;
+  return preset;
+}
+
+/** Cible stockée, ou `null` quand ni l'appareil ni la catégorie ne sont valides. */
+function readTarget(value: unknown): PresetTarget | null {
+  if (!isRecord(value)) return null;
+
+  const target: PresetTarget = { values: {} };
+  if (typeof value.fixtureId === "string" && value.fixtureId !== "") {
+    target.fixtureId = value.fixtureId;
+  } else if (isCategory(value.category)) {
+    target.category = value.category;
+  } else {
+    return null;
+  }
+  if (isBlendMode(value.mode)) target.mode = value.mode;
+
+  if (isRecord(value.values)) {
+    for (const [fn, raw] of Object.entries(value.values)) {
+      if (!isDmxValue(raw)) continue;
+      target.values[fn as ChannelFunction] = raw;
+    }
+  }
+  return target;
 }
 
 function localStorageOrNull(): Storage | null {
@@ -263,6 +378,14 @@ function localStorageOrNull(): Storage | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isCategory(value: unknown): value is FixtureCategory {
+  return typeof value === "string" && CATEGORIES.includes(value as FixtureCategory);
+}
+
+function isBlendMode(value: unknown): value is PresetBlendMode {
+  return typeof value === "string" && PRESET_BLEND_MODES.includes(value as PresetBlendMode);
 }
 
 function isDmxValue(value: unknown): value is number {
