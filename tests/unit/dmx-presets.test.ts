@@ -543,10 +543,10 @@ describe("AppDmx et effet manuel", () => {
       patchWith(lyre),
     );
 
-    scene.advance(0);
-    scene.advance(25);
-    scene.advance(50);
-    scene.advance(75);
+    // Laisser le moteur finir sa course : la vitesse maximale l'empêche de
+    // rejoindre la cible en quelques images, mais il doit y arriver sans perdre
+    // le canal fin.
+    for (let at = 0; at <= 4000; at += 25) scene.advance(at);
 
     // Lisser les degrés puis encoder le couple laisse les octets intacts :
     // lisser le canal fin comme un angle le ramènerait vers 0.
