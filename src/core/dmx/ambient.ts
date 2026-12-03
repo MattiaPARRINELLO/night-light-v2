@@ -79,7 +79,8 @@ export function ambientFloor(excitement: number): number {
 }
 
 /** Couleur et dimmer d'un appareil d'ambiance pour la frame courante. */
-export function ambientLook(input: AmbientLookInput): AmbientLook {  const { frame, fixtureIndex, positionRatio, pattern } = input;
+export function ambientLook(input: AmbientLookInput): AmbientLook {
+  const { frame, fixtureIndex, positionRatio, pattern } = input;
   const chorus = clamp01(frame.chorus ?? 0);
   const energy = clamp01(frame.energy);
   const beats = frame.beatIndex + clamp01(frame.beatPhase);
