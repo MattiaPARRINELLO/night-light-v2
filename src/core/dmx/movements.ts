@@ -49,6 +49,11 @@ export interface MovementInput {
   amplitudeScale?: number;
   /** Multiple entier de la période musicale, pour ralentir la figure. */
   cycleStretch?: number;
+  /**
+   * Figure imposée par le look courant. Absente, la figure est tirée de la
+   * graine, de la scène et de la phrase comme avant.
+   */
+  figure?: MovementKind;
 }
 
 /** Contraintes mécaniques d'un appareil, pour planifier sa figure. */
@@ -104,7 +109,8 @@ function figureIndex(phrase: number, seed: number, sceneIndex: number): number {
  */
 export function movementPoint(zone: AimZone, input: MovementInput): Point3 {
   const beats = input.beatIndex + clampPhase(input.beatPhase);
-  const figure = movementFor(input.beatIndex, input.seed ?? 0, input.sceneIndex ?? 0);
+  const figure =
+    input.figure ?? movementFor(input.beatIndex, input.seed ?? 0, input.sceneIndex ?? 0);
   const offset = pattern(figure, input, beats);
 
   // L'impact resserre la figure sous les faisceaux, la montée l'ouvre : le
@@ -160,9 +166,9 @@ export function planMovement(
     limits.beatPeriodSec * TUNING.movementCycleBeats,
     TUNING.movementMinFigurePeriodSec,
   );
-  const peakFactor = figurePeakFactor(
-    movementFor(input.beatIndex, input.seed ?? 0, input.sceneIndex ?? 0),
-  );
+  const figure =
+    input.figure ?? movementFor(input.beatIndex, input.seed ?? 0, input.sceneIndex ?? 0);
+  const peakFactor = figurePeakFactor(figure);
 
   const pan = planSwing(
     offsetAngleDeg(reach, limits.distanceM),
