@@ -220,7 +220,8 @@ describe("direct : sécurité et override", () => {
 
 describe("direct : couleur et dimmer", () => {
   test("l'indice 0 reçoit la teinte principale, l'indice 1 l'accent", () => {
-    const f = frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
+    // Phrase 0, graine 2 : le look nappe joue la palette par appareil.
+    const f = frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
     const univers = run({
       frame: f,
       patch: patchWith(rgbwWash("a", 1), rgbwWash("b", 11)),
@@ -259,7 +260,7 @@ describe("direct : couleur et dimmer", () => {
 
   test("la palette se répartit par côté de la salle", () => {
     const f = frame({
-      beatIndex: 24,
+      beatIndex: 3,
       seed: 2,
       palette: palette({ hue: 0, accent: 120, saturation: 1 }),
     });
@@ -301,7 +302,7 @@ describe("direct : couleur et dimmer", () => {
       { slot: 20, hue: 240 },
     ];
     const univers = run({
-      frame: frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 118, saturation: 1 }) }),
+      frame: frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 118, saturation: 1 }) }),
       patch: patchWith(
         fixture("lyre", "lyre", [
           { address: 1, fn: "couleur" },
@@ -315,7 +316,7 @@ describe("direct : couleur et dimmer", () => {
 
   test("une lyre utilise sa roue plutôt que son segment blanc", () => {
     const univers = run({
-      frame: frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 200, saturation: 1 }) }),
+      frame: frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 200, saturation: 1 }) }),
       patch: patchWith(
         fixture("lyre", "lyre", [
           { address: 1, fn: "couleur" },
@@ -628,7 +629,7 @@ describe("direct : effets d'ambiance", () => {
     // Période de chenillard : le motif arrive au rang 3 des effets.
     const univers = run({
       patch: patchWith(left, right),
-      frame: frame({ beatIndex: 10, beatPhase: 0.25, energy: 0.8, seed: 4 }),
+      frame: frame({ beatIndex: 10, beatPhase: 0.25, energy: 0.8, seed: 1 }),
     });
 
     expect(univers[4]).not.toBe(univers[23]);
@@ -636,8 +637,9 @@ describe("direct : effets d'ambiance", () => {
 
   test("une seule tête fixe roule quand même ses couleurs", () => {
     const patch = patchWith(staticWash("seule", 1, 0));
-    const early = run({ patch, frame: frame({ t: 10, beatIndex: 2, seed: 2 }) });
-    const later = run({ patch, frame: frame({ t: 20, beatIndex: 2, seed: 2 }) });
+    // Graine 4, phrase 0 : le look roue fait tourner la teinte avec le temps.
+    const early = run({ patch, frame: frame({ t: 10, beatIndex: 2, seed: 4 }) });
+    const later = run({ patch, frame: frame({ t: 20, beatIndex: 2, seed: 4 }) });
 
     expect([early[0], early[1], early[2]]).not.toEqual([later[0], later[1], later[2]]);
   });
@@ -652,6 +654,7 @@ describe("direct : effets d'ambiance", () => {
     const calme = frame({
       energy: 0.8,
       intensity: 1,
+      beatIndex: 20,
       beatPhase: 0.25,
       scene: {
         ...frame().scene,
@@ -676,11 +679,18 @@ describe("direct : effets d'ambiance", () => {
       { address: 4, fn: "vert" },
       { address: 5, fn: "bleu" },
       { address: 6, fn: "dimmer" },
-    ]);
+    ], {
+      placement: {
+        position: { x: -3, y: 0, z: 0 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
     const patch = patchWith(mobile);
 
-    const first = run({ patch, frame: frame({ t: 4, beatIndex: 2 }) });
-    const second = run({ patch, frame: frame({ t: 12, beatIndex: 3 }) });
+    // Graine 4, phrase 0 : le look roue fait tourner couleur et figure.
+    const first = run({ patch, frame: frame({ t: 4, beatIndex: 2, seed: 4 }) });
+    const second = run({ patch, frame: frame({ t: 12, beatIndex: 3, seed: 4 }) });
 
     expect([first[0], first[1], first[3], first[4], first[5]]).not.toEqual([
       second[0],

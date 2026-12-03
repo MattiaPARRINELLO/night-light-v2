@@ -98,9 +98,10 @@ describe("univers de référence", () => {
     });
 
     expect(univers.length).toBe(512);
-    // Un seul appareil d'ambiance : couleur, puis dimmer. Le strobe reste à
-    // zéro, faute d'événement sur cette frame.
-    expect(Array.from(univers.slice(0, 6))).toEqual([21, 35, 49, 14, 74, 0]);
+    // Phrase 1, graine 42 : le look chenillard assombrit le chenillard au
+    // milieu de la salle. Un seul appareil d'ambiance, donc couleur puis
+    // dimmer. Le strobe reste à zéro, faute d'événement sur cette frame.
+    expect(Array.from(univers.slice(0, 6))).toEqual([3, 7, 12, 1, 16, 0]);
     expect(univers.slice(6).every((value) => value === 0)).toBe(true);
   });
 

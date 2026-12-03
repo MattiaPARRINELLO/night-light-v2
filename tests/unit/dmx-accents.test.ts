@@ -13,14 +13,23 @@ import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { perceptualDimmer } from "../../src/core/dmx/color";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { strobeFor } from "../../src/core/dmx/strobe";
 import type { ChannelSlot, Fixture, FixtureCategory, FixtureRole, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
 import type { Palette } from "../../src/core/show";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
 
-function palette(): Palette {
-  return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6 };
+function palette(overrides: Partial<Palette> = {}): Palette {
+  return {
+    name: "test",
+    hue: 200,
+    accent: 20,
+    spread: 40,
+    saturation: 0.8,
+    lightness: 0.6,
+    ...overrides,
+  };
 }
 
 function frame(overrides: Partial<FrameState> = {}): FrameState {
@@ -362,5 +371,64 @@ describe("direct : appareils d'accent", () => {
     });
 
     expect(ambient[4]).toBeGreaterThan(0);
+  });
+});
+
+describe("direct : transitoires de batterie", () => {
+  /** Wash RGBW à cinq canaux, adresses 1 à 5. */
+  function wash(): Fixture {
+    return fixture("wash", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+      { address: 5, fn: "dimmer" },
+    ]);
+  }
+
+  function quietFrame(overrides: Partial<FrameState> = {}): FrameState {
+    return frame({
+      palette: palette({ hue: 0, accent: 0, saturation: 1 }),
+      hat: 0,
+      hatAge: 0,
+      snare: 0,
+      snareAge: 0,
+      high: 0.2,
+      beat: 0,
+      beatAge: Infinity,
+      dropAge: Infinity,
+      ...overrides,
+    });
+  }
+
+  test("une attaque de hat allume un tick court et froid", () => {
+    // On choisit une graine où le strobe de hat ne part pas, pour isoler le
+    // tick d'ambiance du strobe existant.
+    let seed = 1;
+    while (
+      seed < 100 &&
+      strobeFor(quietFrame({ hat: 1, seed }), settings({ flashes: 1.5 })).active
+    ) {
+      seed += 1;
+    }
+    expect(seed).toBeLessThan(100);
+
+    const patch = patchWith(wash());
+    const sans = run({ patch, frame: quietFrame({ seed }) });
+    const avec = run({ patch, frame: quietFrame({ seed, hat: 1 }) });
+
+    // Le tick monte le dimmer, retire du rouge et ouvre le canal blanc : la
+    // couleur se refroidit au lieu de rester celle de la palette.
+    expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
+    expect(avec[0]).toBeLessThan(sans[0] ?? 0);
+    expect(avec[3]).toBeGreaterThan(sans[3] ?? 0);
+  });
+
+  test("une caisse claire ajoute un accent de corps", () => {
+    const patch = patchWith(wash());
+    const sans = run({ patch, frame: quietFrame({ seed: 1 }) });
+    const avec = run({ patch, frame: quietFrame({ seed: 1, snare: 1 }) });
+
+    expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
   });
 });

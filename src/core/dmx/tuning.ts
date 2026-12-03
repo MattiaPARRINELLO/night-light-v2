@@ -192,12 +192,36 @@ export const TUNING = {
   beatPulseHz: 13,
   /** Seuil d'aigus à partir duquel les hats claquent, 0..1. */
   hatStrobeHigh: 0.62,
+  /** Seuil de l'enveloppe de hat quand la frame fournit le transitoire, 0..1. */
+  hatStrobeEnvelope: 0.5,
+  /** Fenêtre après une attaque aiguë où le strobe de hat peut partir, en secondes. */
+  hatStrobeWindowSec: 0.14,
   /** Probabilité qu'un hat claque, 0..1. */
   hatStrobeChance: 0.45,
   /** Fréquence d'un strobe de hats, en hertz. */
   hatStrobeHz: 14,
   /** Intensité maximale d'un strobe de hats, 0..1. */
   hatStrobeGain: 0.5,
+  /** Descente du tick froid d'ambiance après une attaque aiguë, en secondes. */
+  hatTickDecaySec: 0.07,
+  /** Gain du tick froid sur le dimmer d'ambiance. */
+  hatTickGain: 0.28,
+  /** Poids du virage vers le blanc froid pendant un tick de hat, 0..1. */
+  hatColdGain: 0.8,
+  /** Teinte du blanc froid des ticks de hat, en degrés. */
+  hatColdHue: 205,
+  /** Saturation du blanc froid des ticks de hat, 0..1. */
+  hatColdSaturation: 0.12,
+  /** Gain de luminosité du blanc froid, 0..1. */
+  hatColdLightness: 0.12,
+  /** Descente de l'accent de corps après une caisse claire, en secondes. */
+  snareBodyDecaySec: 0.16,
+  /** Gain de l'accent de corps sur le dimmer d'ambiance. */
+  snareBodyGain: 0.3,
+  /** Gain de luminosité de l'accent de corps. */
+  snareBodyLightness: 0.08,
+  /** Gain du blanc d'accent sur une caisse claire. */
+  snareAccentPunchGain: 0.35,
   /** Période du garde-fou de cadence, en secondes. */
   strobeRestPeriodSec: 6,
   /** Durée de repos imposée dans chaque période, en secondes. */
