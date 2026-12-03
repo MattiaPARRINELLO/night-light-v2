@@ -244,6 +244,27 @@ describe("direct : couleur et dimmer", () => {
     expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
   });
 
+  test("la palette se répartit par côté de la salle", () => {
+    const f = frame({
+      beatIndex: 24,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const left = rgbwWash("gauche", 1);
+    const right = rgbwWash("droite", 11);
+    left.placement = { ...left.placement, position: { x: -3, y: 3, z: -4 } };
+    right.placement = { ...right.placement, position: { x: 3, y: 3, z: -4 } };
+
+    const univers = run({ frame: f, patch: patchWith(left, right) });
+    const dimmer01 = expectedDimmer01(f);
+    const lightness = TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale);
+    const primary = hslToRgbw(0, 1, lightness);
+    const accent = hslToRgbw(120, 1, lightness);
+
+    expect(univers[0]).toBe(Math.round(primary.r * dimmer01));
+    expect(univers[10]).toBe(Math.round(accent.r * dimmer01));
+  });
+
   test("un appareil sans canal de couleur écrit quand même son dimmer", () => {
     const stable = frame({ beatIndex: 24, seed: 2 });
     const univers = run({
@@ -559,6 +580,47 @@ describe("direct : effets d'ambiance", () => {
   });
 });
 
+describe("direct : duo de têtes mobiles", () => {
+  function sideWash(id: string, address: number, x: number): Fixture {
+    return fixture(id, "wash-mobile", [
+      { address, fn: "pan" },
+      { address: address + 1, fn: "tilt" },
+      { address: address + 2, fn: "dimmer" },
+    ], {
+      placement: {
+        position: { x, y: 0, z: 0 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+  }
+
+  test("une tête mène, l'autre tient l'écran, puis elles échangent", () => {
+    const first = sideWash("a", 1, -5);
+    const second = sideWash("b", 4, 5);
+    const patch = patchWith(first, second);
+    // beatIndex 3 : la première mène. La seconde vise un point entre le centre
+    // de la zone et l'écran.
+    const univers = run({ patch, frame: frame({ beatIndex: 3 }) });
+
+    const screen = patch.screen;
+    const laneOffset = (screen.width * TUNING.showSpreadRatio) / 2;
+    const screenAim = { x: laneOffset, y: screen.center.y, z: screen.center.z };
+    const answer = {
+      x: 0 + (screenAim.x - 0) * 0.6,
+      y: patch.zone.height + (screenAim.y - patch.zone.height) * 0.6,
+      z: 0 + (screenAim.z - 0) * 0.6,
+    };
+    const angles = aimAngles(second.placement.position, answer);
+    const expectedPan = degreesToDmx(angles.panDeg, -180, 360, false);
+    const expectedTilt = degreesToDmx(angles.tiltDeg, 0, 180, false);
+
+    expect(Math.abs((univers[3] ?? 0) - expectedPan)).toBeLessThanOrEqual(1);
+    expect(Math.abs((univers[4] ?? 0) - expectedTilt)).toBeLessThanOrEqual(1);
+    expect(univers[3]).not.toBe(univers[0]);
+  });
+});
+
 describe("direct : kicks doublés", () => {
   function washAt(id: string, address: number, x: number, role?: "accent"): Fixture {
     const result = fixture(id, "wash-fixe", [
@@ -611,6 +673,20 @@ describe("direct : kicks doublés", () => {
     expect(univers[1]).toBe(0);
     expect(univers[2]).toBe(0);
     expect(univers[3]).toBe(255);
+  });
+
+  test("les accents de l'écran se répondent en ping-pong sur les temps", () => {
+    const left = washAt("gauche", 1, -3, "accent");
+    const right = washAt("droite", 20, 3, "accent");
+    const patch = patchWith(left, right);
+    const beat = (beatIndex: number) =>
+      frame({ beatIndex, beat: 1, bass: 0, beatAge: Infinity, drop: 0, beatGap: 0 });
+
+    const pair = run({ patch, frame: beat(20) });
+    const impair = run({ patch, frame: beat(21) });
+
+    expect(pair[4]).toBeGreaterThan(pair[23] ?? 0);
+    expect(impair[23]).toBeGreaterThan(impair[4] ?? 0);
   });
 });
 

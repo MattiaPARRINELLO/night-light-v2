@@ -14,13 +14,13 @@ import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import { aimAngles, degreesToDmx, type Point3 } from "./aim";
 import { ambientLook, ambientPatternFor } from "./ambient";
-import { lightArc, type LightFocus } from "./arc";
+import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop } from "./color";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
 import { movementPoint } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
-import { rigProfile } from "./rig";
+import { rigProfile, type RigMode } from "./rig";
 import { strobeChannelDmx, strobeFor } from "./strobe";
 import type {
   AimZone,
@@ -149,7 +149,21 @@ export function direct(input: DirectorInput): Uint8Array {
         let lightness = clamp01(
           TUNING.baseLightness + TUNING.lightnessGain * base + look.lightnessDelta,
         );
-        let hue = look.hue;
+        // La palette se répartit par côté de la salle, pas par ordre du patch :
+        // les PAR de gauche prennent la teinte principale, ceux de droite
+        // l'accent. Un appareil au centre garde l'alternance de l'ambiance.
+        const x = fixture.placement.position.x;
+        const sideHue =
+          x < -TUNING.doubleKickSideMarginM
+            ? input.frame.palette.hue
+            : x > TUNING.doubleKickSideMarginM
+              ? input.frame.palette.accent
+              : look.hue;
+        let hue = ambientPattern === "palette" ? sideHue : look.hue;
+
+        // Le directeur suit le fondu de scène : une transition de la projection
+        // ne laisse pas le DMX changer de couleur d'un coup.
+        dimmer01 *= 0.35 + 0.65 * clamp01(input.frame.alpha);
 
         // Kick doublé : le côté qui frappe prend un flash de couleur, l'autre
         // reste dans son ambiance. Le côté gauche garde la teinte principale, le
@@ -190,6 +204,11 @@ export function direct(input: DirectorInput): Uint8Array {
           // Le côté choisi claque en blanc, l'autre s'efface pour laisser passer
           // le flash : deux kicks rapprochés font donc gauche puis droite.
           punch = onKick ? Math.max(punch, kick.strength) : punch * 0.15;
+        } else if (side !== 0 && clamp01(input.frame.drop) < 0.35) {
+          // Sur les temps ordinaires, les accents de l'écran se répondent en
+          // ping-pong : gauche, droite, gauche. Sur un impact, les deux claquent.
+          const beatSide = input.frame.beatIndex % 2 === 0 ? -1 : 1;
+          if (side !== beatSide) punch *= 0.12;
         }
         if (canApply(fixture, "couleur")) {
           writeAccentColor(univers, fixture, punch > 0 ? 1 : 0);
@@ -219,8 +238,8 @@ export function direct(input: DirectorInput): Uint8Array {
         rank,
         mobileCount,
         input.frame,
-        rig.mode === "solo" ? arc.focus : null,
-        0.55 + 0.45 * arc.motion,
+        rig.mode,
+        arc,
       );
       writeMovement(univers, fixture, input.frame, target);
     }
@@ -247,8 +266,8 @@ function targetFor(
   deviceIndex: number,
   deviceCount: number,
   frame: FrameState,
-  soloFocus: LightFocus | null,
-  motion: number,
+  mode: RigMode,
+  arc: LightArc,
 ): Point3 {
   // Un appareil d'accent frappe une cible fixe : son éclat doit tomber au même
   // endroit à chaque impact, pas balayer la salle.
@@ -267,17 +286,30 @@ function targetFor(
     drop: frame.drop,
     seed: frame.seed,
     sceneIndex: frame.scene.index,
-    reachScale: motion,
+    reachScale: 0.55 + 0.45 * arc.motion,
   });
+  const screenAim = screenAimPoint(screen, deviceIndex, deviceCount);
   const chorusBlend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
 
-  // En solo, l'arc choisit où poser le faisceau : sol au calme, écran sur les
-  // peaks. C'est ce qui donne un récit à une seule tête.
-  const base =
-    soloFocus === "sol" ? lerpPoint(dance, zoneCenterPoint(zone), 0.75) : dance;
-  const blend = soloFocus === "ecran" ? Math.max(chorusBlend, 0.85) : chorusBlend;
+  let base = dance;
+  let blend = chorusBlend;
+
+  if (mode === "solo") {
+    // Une seule tête : l'arc choisit où poser le faisceau. Calme au sol, peaks
+    // vers l'écran, sinon balayage de la salle.
+    if (arc.focus === "sol") base = lerpPoint(dance, zoneCenterPoint(zone), 0.75);
+    if (arc.focus === "ecran") blend = Math.max(blend, 0.85);
+  } else if (mode === "duo" && arc.excitement < 0.75 && arc.focus !== "ecran") {
+    // Deux têtes : l'une mène, l'autre répond en tenant l'écran. Elles échangent
+    // leur rôle toutes les huit pulsations, au lieu de faire le même geste.
+    const leader = Math.floor(frame.beatIndex / 8) % 2;
+    if (deviceIndex !== leader) {
+      base = lerpPoint(zoneCenterPoint(zone), screenAim, 0.6);
+    }
+  }
+
   if (blend <= 0) return base;
-  return lerpPoint(base, screenAimPoint(screen, deviceIndex, deviceCount), blend);
+  return lerpPoint(base, screenAim, blend);
 }
 
 /**
