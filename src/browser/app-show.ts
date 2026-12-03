@@ -596,7 +596,7 @@ export function installShow(Target: { prototype: App }): void {
     if (strobeBoost !== null && !strobeBoostActive(strobeBoost, now)) strobeBoost = null;
     this.settings.flashes = effectiveFlashes(
       this.flashSlider,
-      { noflash: this.noflash, reduced: this.settings.reduced },
+      { noflash: this.noflash, reduced: this.effectiveReduced() },
       strobeBoost,
       now,
     );
