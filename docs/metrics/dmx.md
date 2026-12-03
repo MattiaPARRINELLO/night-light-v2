@@ -86,6 +86,32 @@ morceaux et un agrégat (`meanDimmer`, `meanStrobeShare`,
   de repos, hors fenêtre de drop autorisée. `rest.strobeShare` doit rester
   proche de zéro ; toute valeur franche signale une violation de la cadence.
 
+## Comparaison avant / après les looks
+
+Deux mesures datées encadrent l'arrivée des looks tenus :
+
+- `dmx-pre-looks.json` : avant les looks, après le contraste, le mouvement et
+  la télécommande.
+- `dmx-post-looks.json` : après les looks et les transitoires de hats/snares.
+
+Moyennes sur les dix morceaux du corpus :
+
+| indicateur | avant | après |
+| --- | ---: | ---: |
+| dimmer moyen | 0.095 | 0.172 |
+| contraste | 0.097 | 0.152 |
+| temps noir | 20.0 % | 10.4 % |
+| strobe actif | 7.5 % | 6.9 % |
+| événements de strobe | 25.8 / min | 37.7 / min |
+| teinte, écart-type | 56.5° | 80.4° |
+| vitesse angulaire moyenne | 2.06 °/s | 2.06 °/s |
+| vitesse angulaire max | 220.5 °/s | 220.5 °/s |
+
+Les looks rendent la salle plus présente et plus contrastée, avec davantage
+d'événements de strobe mais des salves plus courtes. La vitesse mécanique ne
+bouge pas, ce qui confirme que le changement vient de la grammaire lumineuse,
+pas d'une accélération irréaliste des moteurs.
+
 ## Limites
 
 - La mesure porte sur les octets DMX et sur l'état du directeur, pas sur la
