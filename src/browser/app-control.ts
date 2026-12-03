@@ -241,6 +241,8 @@ export function installControl(Target: { prototype: App }): void {
       screen:
         (document.querySelector(".screen.is-active")?.id?.replace("screen-", "") as ShowState["screen"]) ?? "drop",
       mode: this.showMode(),
+      // Les looks DMX sont toujours choisis par le directeur, jamais à la main.
+      autoLooks: true,
       profile: (this.plan ?? this.syncedPlan ?? this.livePlan)?.profile ?? null,
       controlled,
       capture: {

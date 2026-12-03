@@ -240,6 +240,8 @@ export interface ShowState {
   timings: TrackTimings | null;
   /** Effet forcé depuis le studio, s'il y en a un à l'écran. */
   effect: { family: FamilyId; label: string } | null;
+  /** Vrai quand le directeur DMX choisit lui-même les looks. */
+  autoLooks: boolean;
   /** Effets manuels DMX disponibles, pour que la télécommande les déclenche. */
   dmxPresets: DmxPresetSummary[];
   /** Dernières lignes du journal de debug, pour le journal du dashboard. */
@@ -504,6 +506,7 @@ export function emptyShowState(): ShowState {
     resolve: null,
     timings: null,
     effect: null,
+    autoLooks: true,
     dmxPresets: [],
     log: [],
   };
