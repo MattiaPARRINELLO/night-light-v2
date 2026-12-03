@@ -13,6 +13,7 @@ import logging
 import os
 import platform
 import queue
+import re
 import shutil
 import sys
 import tempfile
@@ -1020,6 +1021,14 @@ async def health() -> dict[str, Any]:
     return _collect_diagnostics()
 
 
+def _redact_paths(text: object) -> str:
+    """Masque les chemins et noms d'hôte dans un texte d'erreur copiable."""
+    value = "" if text is None else str(text)
+    value = re.sub(r"[A-Za-z]:\\[^\s]*", "...", value)
+    value = re.sub(r"/[^\s]+", "...", value)
+    return value
+
+
 def _diagnostic_text(report: dict[str, Any]) -> str:
     """Rapport texte copiable, sans secret ni nom d'utilisateur complet."""
     lines: list[str] = []
@@ -1039,7 +1048,7 @@ def _diagnostic_text(report: dict[str, Any]) -> str:
     for check in report.get("checks", []):
         status = "OK" if check.get("ok") else "ECHEC"
         check_id = check.get("id", "?")
-        detail = "" if check_id in chemin_checks else check.get("detail", "")
+        detail = "" if check_id in chemin_checks else _redact_paths(check.get("detail", ""))
         line = f"- {check_id} : {status} ({detail})" if detail else f"- {check_id} : {status}"
         if not check.get("ok") and check.get("remediation"):
             line += f" -> {check['remediation']}"
@@ -1049,13 +1058,15 @@ def _diagnostic_text(report: dict[str, Any]) -> str:
     media = backends.get("media", {})
     capture = backends.get("capture", {})
     media_status = "disponible" if media.get("available") else "indisponible"
-    lines.append(f"Médias : {media.get('name', '?')} ({media_status}) - {media.get('detail', '')}")
+    media_detail = _redact_paths(media.get("detail", ""))
+    lines.append(f"Médias : {media.get('name', '?')} ({media_status}) - {media_detail}")
     capture_status = "disponible" if capture.get("available") else "indisponible"
     capture_name = capture.get("name", "?")
-    capture_detail = capture.get("detail", "")
+    capture_detail = _redact_paths(capture.get("detail", ""))
     lines.append(f"Capture : {capture_name} ({capture_status}) - {capture_detail}")
-    if capture.get("error"):
-        lines.append(f"  erreur capture : {capture['error']}")
+    # L'erreur brute de capture (WASAPI, SMTC) peut contenir un nom de
+    # périphérique ou un chemin d'exécutable : on ne la recopie pas telle
+    # quelle dans un rapport destiné à être transféré.
     lines.append("")
     tools = report.get("tools", {}) if isinstance(report.get("tools"), dict) else {}
     if tools:
