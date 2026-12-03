@@ -563,7 +563,7 @@ function printTable(tracks: Record<string, ReturnType<typeof computeDmxMetrics>>
     "teinte°".padStart(8),
     "vit.moy".padStart(8),
     "vit.max".padStart(8),
-    "repos".padStart(7),
+    "repos.str".padStart(9),
   ].join(" ");
   process.stdout.write(`${header}\n`);
   process.stdout.write(`${"-".repeat(header.length)}\n`);
@@ -580,7 +580,7 @@ function printTable(tracks: Record<string, ReturnType<typeof computeDmxMetrics>>
       number(metrics.hueStdDevDeg ?? 0, 1).padStart(8),
       number(metrics.angularSpeedMeanDegPerSec, 1).padStart(8),
       number(metrics.angularSpeedMaxDegPerSec, 1).padStart(8),
-      percent(metrics.rest.strobeShare).padStart(7),
+      percent(metrics.rest.strobeShare).padStart(9),
     ].join(" ");
     process.stdout.write(`${line}\n`);
   }
