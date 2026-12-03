@@ -392,6 +392,30 @@ describe("direct : mouvement", () => {
     expect(panAt(1, 1)).toBe(panAt(2, 0));
   });
 
+  test("un accent mobile se replace dans le noir, un accent fixe garde sa cible", () => {
+    const mobile = fixture("mobile", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "dimmer" },
+    ], { placement: aimedPlacement() });
+    mobile.role = "accent";
+    const fixed = fixture("fixed", "wash-fixe", [
+      { address: 11, fn: "pan" },
+      { address: 12, fn: "tilt" },
+      { address: 13, fn: "dimmer" },
+    ], { placement: aimedPlacement() });
+    fixed.role = "accent";
+    const patch = patchWith(mobile, fixed);
+
+    const early = run({ patch, frame: frame({ beatIndex: 0 }) });
+    const late = run({ patch, frame: frame({ beatIndex: 1 }) });
+
+    // L'accent mobile se déplace pendant qu'il est éteint ; l'accent fixe, non.
+    expect(early[0]).not.toBe(late[0]);
+    expect(early[10]).toBe(late[10]);
+    expect(early[11]).toBe(late[11]);
+  });
+
   test("le point visé reste dans la zone utile et hors de la zone morte", () => {
     const patch = createEmptyPatch();
     patch.zone = {

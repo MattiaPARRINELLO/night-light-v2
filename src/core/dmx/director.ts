@@ -20,7 +20,7 @@ import { hslToRgbw, nearestWheelStop } from "./color";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
 import { movementPoint } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
-import { rigProfile, type RigMode } from "./rig";
+import { isMobile, rigProfile, type RigMode } from "./rig";
 import { strobeChannelDmx, strobeFor } from "./strobe";
 import type {
   AimZone,
@@ -269,9 +269,11 @@ function targetFor(
   mode: RigMode,
   arc: LightArc,
 ): Point3 {
-  // Un appareil d'accent frappe une cible fixe : son éclat doit tomber au même
-  // endroit à chaque impact, pas balayer la salle.
-  if (fixture.role === "accent") return zoneCenterPoint(zone);
+  // Un appareil d'accent fixe frappe une cible fixe : son éclat doit tomber au
+  // même endroit à chaque impact, pas balayer la salle. Un accent mobile, lui,
+  // se replace pendant qu'il est éteint (move-in-black) : le déplacement est
+  // invisible entre deux frappes, et l'éclat suivant tombe dans la figure.
+  if (fixture.role === "accent" && !isMobile(fixture)) return zoneCenterPoint(zone);
   if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
     return zoneCenterPoint(zone);
   }
