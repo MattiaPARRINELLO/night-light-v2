@@ -102,6 +102,13 @@ describe("ambientPatternFor", () => {
       expect(ambientPatternFor(beatIndex)).toBe(ambientPatternFor(0));
     }
   });
+
+  test("deux graines ne défilent pas les mêmes effets", () => {
+    const sequence = (seed: number): string =>
+      [0, 8, 16, 24, 32].map((beat) => ambientPatternFor(beat, seed, 0)).join("·");
+
+    expect(sequence(1)).not.toBe(sequence(2));
+  });
 });
 
 describe("ambientLook", () => {

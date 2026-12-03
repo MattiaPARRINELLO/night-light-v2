@@ -19,6 +19,7 @@ import { hslToRgbw, nearestWheelStop } from "./color";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
 import { movementPoint } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
+import { strobeChannelDmx, strobeFor } from "./strobe";
 import type {
   AimZone,
   ChannelSlot,
@@ -73,79 +74,134 @@ export function direct(input: DirectorInput): Uint8Array {
 
   // L'ambiance est commune à la salle : un même effet, décalé par la position
   // de chaque appareil. Le refrain chanté rapproche les têtes du show.
-  const ambientPattern = ambientPatternFor(input.frame.beatIndex);
+  const ambientPattern = ambientPatternFor(
+    input.frame.beatIndex,
+    input.frame.seed,
+    input.frame.scene.index,
+  );
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
+  const strobe = strobeFor(input.frame, input.settings);
 
   fixtures.forEach((fixture, index) => {
     const ambient = fixture.role !== "accent";
     // Chaque appareil reçoit ses accents : un appareil d'accent n'a pas le même
     // budget qu'un appareil d'ambiance, même si la frame est commune.
     const accents = accentsFor(input.frame, input.settings, ambient);
-    const onKick = kickApplies(kick, fixtureSide(fixture.placement.position.x));
+    const side = fixtureSide(fixture.placement.position.x);
+    const onKick = kickApplies(kick, side);
+    const onStrobe =
+      strobe.active && (strobe.side === 0 || side === 0 || side === strobe.side);
+    const hardwareStrobe = canApply(fixture, "strobe");
+    // Un appareil qui sait strober reçoit sa fréquence sur le canal dédié ; les
+    // autres sont hachés au dimmer, sinon ils ne pourraient pas claquer.
+    const strobeLevel = strobe.blackout
+      ? 0
+      : strobe.intensity * (hardwareStrobe ? 1 : strobe.gate);
 
     if (ambient) {
-      const base = clamp01(input.frame.intensity / TUNING.intensityScale);
-      const energy = clamp01(input.frame.energy);
-      const chorus = clamp01(input.frame.chorus ?? 0);
-      const look = ambientLook({
-        frame: input.frame,
-        fixtureIndex: index,
-        positionRatio: clamp01(fixture.placement.position.x / input.patch.room.width + 0.5),
-        pattern: ambientPattern,
-      });
+      if (onStrobe) {
+        const white = strobe.color === "blanc";
+        const hue = white
+          ? 0
+          : strobe.side === -1
+            ? input.frame.palette.hue
+            : input.frame.palette.accent;
+        if (canApply(fixture, "couleur")) {
+          if (white) {
+            // Même règle que pour un accent : sans canal W, blanchir exige
+            // d'allumer les trois composantes.
+            writeAccentColor(univers, fixture, 1);
+          } else {
+            writeColor(
+              univers,
+              fixture,
+              hue,
+              clamp01(input.frame.palette.saturation),
+              0.72,
+              1,
+            );
+          }
+        }
+        writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * strobeLevel));
+      } else {
+        const base = clamp01(input.frame.intensity / TUNING.intensityScale);
+        const energy = clamp01(input.frame.energy);
+        const chorus = clamp01(input.frame.chorus ?? 0);
+        const look = ambientLook({
+          frame: input.frame,
+          fixtureIndex: index,
+          positionRatio: clamp01(fixture.placement.position.x / input.patch.room.width + 0.5),
+          pattern: ambientPattern,
+        });
 
-      // Même à faible énergie l'appareil reste visible, puis l'énergie prend le
-      // relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
-      let dimmer01 = clamp01(
-        base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
-      ) * look.dimmerScale;
-      let lightness = clamp01(
-        TUNING.baseLightness + TUNING.lightnessGain * base + look.lightnessDelta,
-      );
-      let hue = look.hue;
+        // Même à faible énergie l'appareil reste visible, puis l'énergie prend
+        // le relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
+        let dimmer01 = clamp01(
+          base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+        ) * look.dimmerScale;
+        let lightness = clamp01(
+          TUNING.baseLightness + TUNING.lightnessGain * base + look.lightnessDelta,
+        );
+        let hue = look.hue;
 
-      // Kick doublé : le côté qui frappe prend un flash de couleur, l'autre
-      // reste dans son ambiance. Le côté gauche garde la teinte principale, le
-      // droit prend l'accent, pour que les deux côtés se répondent.
-      if (onKick) {
-        dimmer01 = clamp01(dimmer01 + kick.strength * TUNING.doubleKickColorGain);
-        lightness = clamp01(lightness + kick.strength * TUNING.doubleKickLightness);
-        hue = kick.side < 0 ? input.frame.palette.hue : input.frame.palette.accent;
+        // Kick doublé : le côté qui frappe prend un flash de couleur, l'autre
+        // reste dans son ambiance. Le côté gauche garde la teinte principale, le
+        // droit prend l'accent, pour que les deux côtés se répondent.
+        if (onKick) {
+          dimmer01 = clamp01(dimmer01 + kick.strength * TUNING.doubleKickColorGain);
+          lightness = clamp01(lightness + kick.strength * TUNING.doubleKickLightness);
+          hue = kick.side < 0 ? input.frame.palette.hue : input.frame.palette.accent;
+        }
+
+        if (canApply(fixture, "couleur")) {
+          writeColor(univers, fixture, hue, look.saturation, lightness, dimmer01);
+        }
+
+        // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
+        // délaver la palette au lieu de faire clignoter l'appareil.
+        writeChannel(
+          univers,
+          findChannel(fixture, "dimmer"),
+          Math.round(255 * clamp01(dimmer01 + accents.flash)),
+        );
       }
-
-      if (canApply(fixture, "couleur")) {
-        writeColor(univers, fixture, hue, look.saturation, lightness, dimmer01);
-      }
-
-      // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
-      // délaver la palette au lieu de faire clignoter l'appareil.
-      writeChannel(
-        univers,
-        findChannel(fixture, "dimmer"),
-        Math.round(255 * clamp01(dimmer01 + accents.flash)),
-      );
     } else {
       // Un appareil d'accent ne tient pas l'ambiance : il attend sa frappe.
       // Blanc plein sur l'impact, bref éclat sur le temps fort, noir ensuite.
       // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
       // sinon un appareil RGB sans canal blanc resterait noir.
-      let punch = accents.punch;
-      if (kick.active) {
-        // Le côté choisi claque en blanc, l'autre s'efface pour laisser passer
-        // le flash : deux kicks rapprochés font donc gauche puis droite.
-        punch = onKick ? Math.max(punch, kick.strength) : punch * 0.15;
+      if (onStrobe) {
+        writeAccentColor(univers, fixture, 1);
+        writeChannel(
+          univers,
+          findChannel(fixture, "dimmer"),
+          Math.round(255 * clamp01(Math.max(accents.punch, strobeLevel))),
+        );
+      } else {
+        let punch = accents.punch;
+        if (kick.active) {
+          // Le côté choisi claque en blanc, l'autre s'efface pour laisser passer
+          // le flash : deux kicks rapprochés font donc gauche puis droite.
+          punch = onKick ? Math.max(punch, kick.strength) : punch * 0.15;
+        }
+        if (canApply(fixture, "couleur")) {
+          writeAccentColor(univers, fixture, punch > 0 ? 1 : 0);
+        }
+        writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * punch));
       }
-      if (canApply(fixture, "couleur")) {
-        writeAccentColor(univers, fixture, punch > 0 ? 1 : 0);
-      }
-      writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * punch));
     }
 
     // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un
     // canal que l'appareil ne sait pas interpréter.
-    if (canApply(fixture, "strobe")) {
-      writeChannel(univers, findChannel(fixture, "strobe"), accents.strobeDmx);
+    if (hardwareStrobe) {
+      const value =
+        onStrobe && !strobe.blackout
+          ? strobeChannelDmx(strobe.frequencyHz)
+          : onStrobe
+            ? 0
+            : accents.strobeDmx;
+      writeChannel(univers, findChannel(fixture, "strobe"), value);
     }
 
     if (canApply(fixture, "mouvement")) {
@@ -199,6 +255,8 @@ function targetFor(
     energy: frame.energy,
     build: frame.build,
     drop: frame.drop,
+    seed: frame.seed,
+    sceneIndex: frame.scene.index,
   });
   const blend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
   if (blend <= 0) return dance;

@@ -12,6 +12,7 @@
  */
 
 import type { Point3 } from "./aim";
+import { hash01 } from "./hash";
 import { TUNING } from "./tuning";
 import type { AimZone } from "./types";
 import { clampToArea, pushOutOfDead, zonePoint } from "./zone";
@@ -37,18 +38,30 @@ export interface MovementInput {
   energy: number;
   build: number;
   drop: number;
+  /** Graine du morceau, pour varier l'ordre des figures. */
+  seed?: number;
+  /** Index de scène, pour qu'une nouvelle scène change de figure. */
+  sceneIndex?: number;
 }
 
 /**
  * Figure de la phrase courante.
  *
- * Le passage se fait toutes les `movementPhraseBeats` pulsations, décalé pour
- * qu'une salle qui démarre au milieu d'une phrase ne commence pas toujours par
- * la même figure.
+ * L'ordre n'est plus un cycle fixe : la graine et la scène le mélangent, et
+ * deux phrases voisines ne peuvent pas tomber sur la même figure. La salle
+ * varie donc d'un morceau à l'autre sans jamais tirer au hasard.
  */
-export function movementFor(beatIndex: number): MovementKind {
+export function movementFor(beatIndex: number, seed = 0, sceneIndex = 0): MovementKind {
   const phrase = Math.floor((beatIndex + TUNING.movementPhraseBeats) / TUNING.movementPhraseBeats);
-  return MOVEMENT_KINDS[((phrase % MOVEMENT_KINDS.length) + MOVEMENT_KINDS.length) % MOVEMENT_KINDS.length]!;
+  const previous = figureIndex(phrase - 1, seed, sceneIndex);
+  let index = figureIndex(phrase, seed, sceneIndex);
+  if (index === previous) index = (index + 1) % MOVEMENT_KINDS.length;
+  return MOVEMENT_KINDS[index]!;
+}
+
+function figureIndex(phrase: number, seed: number, sceneIndex: number): number {
+  const raw = Math.floor(hash01(seed, sceneIndex, phrase) * MOVEMENT_KINDS.length);
+  return ((raw % MOVEMENT_KINDS.length) + MOVEMENT_KINDS.length) % MOVEMENT_KINDS.length;
 }
 
 /**
@@ -60,7 +73,7 @@ export function movementFor(beatIndex: number): MovementKind {
  */
 export function movementPoint(zone: AimZone, input: MovementInput): Point3 {
   const beats = input.beatIndex + clampPhase(input.beatPhase);
-  const figure = movementFor(input.beatIndex);
+  const figure = movementFor(input.beatIndex, input.seed ?? 0, input.sceneIndex ?? 0);
   const offset = pattern(figure, input, beats);
 
   // L'impact resserre la figure sous les faisceaux, la montée l'ouvre : le
