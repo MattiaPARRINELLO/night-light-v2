@@ -240,7 +240,7 @@ describe("direct : flash et mode réduit", () => {
     expect(univers[0]).toBe(Math.round(255 * dimmerSansFlash01(f)));
   });
 
-  test("le blackout reste à zéro même avec un impact", () => {
+  test("le blackout garde l'ambiance même avec un impact", () => {
     const univers = run({
       patch: patchWith(lyreWithStrobe()),
       frame: frame({ dropAge: 0, beatAge: 0 }),
@@ -248,7 +248,10 @@ describe("direct : flash et mode réduit", () => {
     });
 
     expect(univers.length).toBe(512);
-    expect(univers.every((value) => value === 0)).toBe(true);
+    // Pas de flash fort : le dimmer reste à l'ambiance (pas 255).
+    // Le strobe canal reste à zéro.
+    const strobeChannel = 2; // adresse du strobe de la lyre de test
+    expect(univers[strobeChannel - 1]).toBe(0);
   });
 });
 

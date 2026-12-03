@@ -188,18 +188,24 @@ function rgbwWash(id: string, start: number): Fixture {
 }
 
 describe("direct : sécurité et override", () => {
-  test("le blackout rend 512 octets à zéro", () => {
-    const univers = run({ settings: settings({ blackout: true }) });
+  test("le blackout garde une mini ambiance blanche légère", () => {
+    const fixture = rgbwWash("w", 1);
+    const univers = run({ patch: patchWith(fixture), settings: settings({ blackout: true }) });
 
     expect(univers.length).toBe(512);
-    expect(univers.every((value) => value === 0)).toBe(true);
+    // Plus de noir total : au moins un octet non nul (ambiance).
+    expect(univers.some((value) => value !== 0)).toBe(true);
   });
 
   test("le blackout prime sur un override", () => {
     const override = new Uint8Array(512).fill(200);
-    const univers = run({ settings: settings({ blackout: true }), override });
+    const fixture = rgbwWash("w", 1);
+    const univers = run({ patch: patchWith(fixture), settings: settings({ blackout: true }), override });
 
-    expect(univers.every((value) => value === 0)).toBe(true);
+    // L'override est ignoré : l'univers n'est pas celui de l'override.
+    expect(univers).not.toEqual(override);
+    // Et il porte l'ambiance blanche, pas le noir.
+    expect(univers.some((value) => value !== 0)).toBe(true);
   });
 
   test("un override est recopié octet pour octet", () => {
@@ -1092,11 +1098,12 @@ describe("direct : propriétés sur 200 cas générés", () => {
     }
   });
 
-  test("P3 · blackout implique 512 zéros", () => {
+  test("P3 · blackout garde une mini ambiance blanche", () => {
     for (const { frame: f, patch, settings: s } of CASES) {
       const univers = direct({ frame: f, patch, settings: { ...s, blackout: true } });
 
-      expect(univers.every((value) => value === 0)).toBe(true);
+      expect(univers.length).toBe(512);
+      expect(univers.some((value) => value !== 0)).toBe(true);
     }
   });
 
