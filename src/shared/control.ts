@@ -117,6 +117,19 @@ export interface TrackTimings {
   phases: Record<string, number> | null;
 }
 
+/**
+ * Effet manuel DMX exposé à la télécommande.
+ *
+ * Seuls l'identité et le maintien traversent le canal : les valeurs de canaux
+ * restent locales à l'écran de show, qui relit le preset complet au
+ * déclenchement.
+ */
+export interface DmxPresetSummary {
+  id: string;
+  name: string;
+  hold: boolean;
+}
+
 /** Ce que l'écran de show sait de lui-même, publié pour le dashboard. */
 export interface ShowState {
   version: number;
@@ -227,6 +240,8 @@ export interface ShowState {
   timings: TrackTimings | null;
   /** Effet forcé depuis le studio, s'il y en a un à l'écran. */
   effect: { family: FamilyId; label: string } | null;
+  /** Effets manuels DMX disponibles, pour que la télécommande les déclenche. */
+  dmxPresets: DmxPresetSummary[];
   /** Dernières lignes du journal de debug, pour le journal du dashboard. */
   log: string[];
 }
@@ -282,6 +297,8 @@ export type DashboardCommand =
   | { type: "strobe-boost"; active: boolean; durationSec?: number }
   /** Le dashboard réclame l'analyse complète du morceau en cours. */
   | { type: "request-analysis" }
+  /** Déclenche un effet manuel DMX par son identifiant. */
+  | { type: "dmx-preset"; id: string }
   | {
       /** Analyse terminée côté dashboard : le show prend le relais et se cale. */
       type: "analysis-ready";
@@ -487,6 +504,7 @@ export function emptyShowState(): ShowState {
     resolve: null,
     timings: null,
     effect: null,
+    dmxPresets: [],
     log: [],
   };
 }
