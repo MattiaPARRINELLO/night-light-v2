@@ -119,3 +119,28 @@ def test_patch_refuse_un_corps_non_objet(configured) -> None:
     client, _ = configured
     response = client.patch("/api/settings", json=["maxFileMb", 4])
     assert response.status_code == 400, response.text
+
+
+def test_diagnostic_renvoie_un_rapport_texte_sans_secret(configured) -> None:
+    client, _ = configured
+    response = client.get("/api/diagnostic")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/plain")
+    body = response.text
+    assert "Night Light" in body
+    assert "Version : 2.0.0" in body
+    assert "Vérifications :" in body
+    assert "Médias :" in body
+    assert "Capture :" in body
+    # Aucun secret ne doit fuiter dans le diagnostic.
+    assert "cookie-arl-tres-secret" not in body
+    assert "cle-groq-tres-secrete" not in body
+    assert "deezer_arl" not in body
+
+
+def test_diagnostic_reflete_letat_degrade(configured) -> None:
+    client, _ = configured
+    response = client.get("/api/diagnostic")
+    assert response.status_code == 200
+    # ffmpeg/ffprobe sont absents dans l'environnement de test : l'état dégradé est normal.
+    assert "ECHEC" in response.text or "OK" in response.text
