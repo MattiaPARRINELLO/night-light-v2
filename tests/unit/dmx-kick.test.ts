@@ -96,6 +96,14 @@ describe("doubleKickFor", () => {
     expect(doubleKickFor(frame({ beat: 0, bass: 0 })).active).toBe(false);
     expect(doubleKickFor(frame({ beat: 1, bass: 1 })).strength).toBeLessThanOrEqual(1);
   });
+
+  test("la frappe retombe pendant la fenêtre du doublé", () => {
+    const debut = doubleKickFor(frame({ beatAge: 0 }));
+    const tard = doubleKickFor(frame({ beatAge: 0.12 }));
+
+    expect(tard.active).toBe(true);
+    expect(tard.strength).toBeLessThan(debut.strength);
+  });
 });
 
 describe("fixtureSide", () => {
