@@ -34,6 +34,9 @@ def server_env(tmp_path: Path, port: int) -> dict[str, str]:
     (dist / "index.html").write_text(
         "<!doctype html><title>Night Light</title><p>accueil</p>", encoding="utf-8"
     )
+    (dist / "remote.html").write_text(
+        "<!doctype html><title>Night Light</title><p>télécommande</p>", encoding="utf-8"
+    )
     return {
         **os.environ,
         "NIGHTLIGHT_DIST": str(dist),
@@ -150,6 +153,12 @@ def test_demarrage_health_accueil_arret(tmp_path: Path) -> None:
             page = response.read().decode("utf-8")
         assert response.status == 200
         assert "Night Light" in page
+
+        # La télécommande a sa propre URL propre, comme le dashboard et le DMX.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/remote", timeout=10) as response:
+            remote_page = response.read().decode("utf-8")
+        assert response.status == 200
+        assert "télécommande" in remote_page
 
         # Un second lancement doit s'arrêter sur un message clair, pas sur un
         # port occupé ni une trace d'exception.
