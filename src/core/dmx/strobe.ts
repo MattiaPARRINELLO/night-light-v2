@@ -247,20 +247,33 @@ function pulseStrobe(frame: FrameState, force: number): StrobeState | null {
 /**
  * Strobe de hats : un éclat sec quand les aigus frappent.
  *
- * Les hats ne font pas un drop, mais ils donnent le grain du morceau. Le seuil
- * haut les garde rares, et la graine décide lesquels claquent pour ne pas
+ * Les hats ne font pas un drop, mais ils donnent le grain du morceau. Quand la
+ * frame fournit l'enveloppe du transitoire, elle est prioritaire sur l'ancien
+ * seuil de bande : une attaque réelle est plus précise qu'un niveau moyen. Le
+ * seuil garde les hats rares, et la graine décide lesquels claquent pour ne pas
  * transformer la charleston en métronome.
  */
 function hatStrobe(frame: FrameState, force: number): StrobeState | null {
-  const high = clamp01(frame.high);
-  if (high < TUNING.hatStrobeHigh) return null;
+  const hat = frame.hat;
+  const hasEnvelope = hat !== undefined && Number.isFinite(hat);
+  const level = hasEnvelope ? clamp01(hat) : clamp01(frame.high);
+  const threshold = hasEnvelope ? TUNING.hatStrobeEnvelope : TUNING.hatStrobeHigh;
+  if (level < threshold) return null;
+  const hatAge = frame.hatAge;
+  if (
+    hasEnvelope &&
+    hatAge !== undefined &&
+    (!Number.isFinite(hatAge) || hatAge > TUNING.hatStrobeWindowSec)
+  ) {
+    return null;
+  }
 
   const slot = frame.beatIndex * 2 + (clamp01(frame.beatPhase) >= 0.5 ? 1 : 0);
   const chance = hash01(frame.seed, frame.scene.index, slot + 211);
   if (chance > TUNING.hatStrobeChance) return null;
 
-  const strength = (high - TUNING.hatStrobeHigh) / (1 - TUNING.hatStrobeHigh);
-  const intensity = clamp01(TUNING.hatStrobeGain * strength + 0.15 * high) * force;
+  const strength = (level - threshold) / Math.max(1 - threshold, 0.001);
+  const intensity = clamp01(TUNING.hatStrobeGain * strength + 0.15 * level) * force;
   const style: StrobeStyle = chance < TUNING.hatStrobeChance * 0.4 ? "couleur" : "blanc";
   return stateOf(frame, style, intensity, TUNING.hatStrobeHz);
 }

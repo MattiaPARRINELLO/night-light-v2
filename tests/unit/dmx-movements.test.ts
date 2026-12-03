@@ -10,6 +10,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  movementFor,
   movementPoint,
   planMovement,
   planSwing,
@@ -212,5 +213,49 @@ describe("movementPoint avec planification", () => {
     expect(same.x).toBeCloseTo(first.x, 9);
     expect(same.z).toBeCloseTo(first.z, 9);
     expect(Math.hypot(half.x - first.x, half.z - first.z)).toBeGreaterThan(0.01);
+  });
+});
+
+describe("figure imposée par le look", () => {
+  test("une figure explicite remplace le tirage de phrase", () => {
+    const cercle = movementPoint(ZONE, input({ beatIndex: 5, beatPhase: 0.25, figure: "cercle" }));
+    const balayage = movementPoint(
+      ZONE,
+      input({ beatIndex: 5, beatPhase: 0.25, figure: "balayage" }),
+    );
+
+    expect(cercle).not.toEqual(balayage);
+  });
+
+  test("la figure naturelle reste le comportement par défaut", () => {
+    let beatIndex = 0;
+    while (movementFor(beatIndex, 0, 0) !== "cercle") beatIndex += 1;
+
+    const naturel = movementPoint(ZONE, input({ beatIndex, beatPhase: 0.3 }));
+    const impose = movementPoint(
+      ZONE,
+      input({ beatIndex, beatPhase: 0.3, figure: "cercle" }),
+    );
+
+    expect(impose).toEqual(naturel);
+  });
+
+  test("la planification lit la même figure que le point", () => {
+    const bounds = limits({
+      distanceM: 2,
+      panMaxSpeedDegPerSec: 30,
+      tiltMaxSpeedDegPerSec: 30,
+      beatPeriodSec: 0.25,
+    });
+    const vague = planMovement(ZONE, input({ beatIndex: 5, figure: "vague" }), bounds);
+    const balayage = planMovement(
+      ZONE,
+      input({ beatIndex: 5, figure: "balayage" }),
+      bounds,
+    );
+
+    // La vague a un second harmonique : à limites égales, elle demande plus de
+    // réduction ou d'étirement que le balayage.
+    expect(vague.amplitudeScale).toBeLessThanOrEqual(balayage.amplitudeScale);
   });
 });
