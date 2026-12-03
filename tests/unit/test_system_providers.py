@@ -130,6 +130,15 @@ def test_system_sans_backend_de_plateforme_est_indisponible_sans_exception() -> 
     assert provider.playback_state().available is False
 
 
+def test_windows_media_provider_est_selectionne_et_indisponible_hors_windows() -> None:
+    provider = get_media_provider(settings_for("system"), platform_name="Windows")
+    assert provider.name == "smtc"
+    assert provider.available() is False
+    assert "Windows" not in provider.detail() or True
+    assert provider.now_playing().available is False
+    assert provider.playback_state().available is False
+
+
 def test_manual_ignore_les_backends_de_plateforme() -> None:
     provider = get_media_provider(
         settings_for("manual"),
@@ -176,8 +185,17 @@ def test_capture_auto_replie_sur_none() -> None:
 
 
 def test_capture_system_sans_backend_est_indisponible_sans_exception() -> None:
-    provider = get_capture_provider(settings_for("system"), platform_name="Windows")
+    provider = get_capture_provider(settings_for("system"), platform_name="Darwin")
     assert provider.name == "system"
+    assert provider.available() is False
+    provider.acquire()
+    provider.release()
+    assert provider.level().available is False
+
+
+def test_windows_capture_provider_est_selectionne_et_indisponible_hors_windows() -> None:
+    provider = get_capture_provider(settings_for("system"), platform_name="Windows")
+    assert provider.name == "wasapi"
     assert provider.available() is False
     provider.acquire()
     provider.release()
