@@ -8,15 +8,30 @@
  */
 
 import { UNIVERSE_SIZE } from "../core/dmx/patch";
+import type { UniverseBlend } from "../core/dmx/beam";
 
 /** Au-delà, l'univers reçu est considéré comme périmé : le show n'émet plus. */
 const PREVIEW_FRESH_MS = 1000;
+/**
+ * Retard maximal appliqué à l'affichage pour interpoler.
+ *
+ * Le transport émet à 40 Hz : un retard d'une trame suffit à toujours disposer
+ * d'un intervalle entre deux trames. Le plafond évite d'accumuler du retard si
+ * le réseau ralentit.
+ */
+const INTERPOLATION_DELAY_MAX_MS = 60;
 /** Délai de reconnexion initial, doublé à chaque échec. */
 const RECONNECT_MIN_MS = 500;
 /** Plafond du délai de reconnexion : inutile d'attendre plus longtemps. */
 const RECONNECT_MAX_MS = 4000;
 
 export type PreviewState = "absent" | "waiting" | "synced";
+
+/** Trame à dessiner, avec de quoi interpoler les axes mécaniques. */
+export interface PreviewSample {
+  frame: Uint8Array;
+  blend: UniverseBlend | null;
+}
 
 /** Libellés affichés à côté du bouton de suivi. */
 export const PREVIEW_STATE_LABELS: Record<PreviewState, string> = {
@@ -75,6 +90,8 @@ export class DmxPreviewClient {
   private state: PreviewState = "absent";
   private lastFrame: Uint8Array | null = null;
   private lastFrameAt = 0;
+  private previousFrame: Uint8Array | null = null;
+  private previousFrameAt = 0;
   private startedAt = 0;
   private reconnectDelayMs = RECONNECT_MIN_MS;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -98,6 +115,8 @@ export class DmxPreviewClient {
     this.following = true;
     this.lastFrame = null;
     this.lastFrameAt = 0;
+    this.previousFrame = null;
+    this.previousFrameAt = 0;
     this.startedAt = this.now();
     this.reconnectDelayMs = RECONNECT_MIN_MS;
     this.setState("waiting");
@@ -110,6 +129,7 @@ export class DmxPreviewClient {
     this.clearReconnect();
     this.disposeSocket();
     this.lastFrame = null;
+    this.previousFrame = null;
     this.setState("absent");
   }
 
@@ -140,6 +160,29 @@ export class DmxPreviewClient {
 
     this.setState("absent");
     return null;
+  }
+
+  /**
+   * Échantillon prêt à dessiner, avec interpolation entre deux trames.
+   *
+   * Le rendu peut tourner à 60 Hz alors que le transport émet à 40 Hz : sans
+   * mélange, chaque pas de pan saute et le mouvement paraît saccadé. On rend
+   * donc avec une trame de retard, ce qui laisse toujours un intervalle entre
+   * la trame précédente et la courante à parcourir.
+   */
+  sample(now: number = this.now()): PreviewSample | null {
+    const frame = this.read(now);
+    if (frame === null) return null;
+
+    const previous = this.previousFrame;
+    if (previous === null) return { frame, blend: null };
+
+    const interval = this.lastFrameAt - this.previousFrameAt;
+    if (!(interval > 0)) return { frame, blend: { previous, mix: 1 } };
+
+    const delay = Math.min(INTERPOLATION_DELAY_MAX_MS, interval);
+    const mix = clamp01((now - delay - this.previousFrameAt) / interval);
+    return { frame, blend: { previous, mix } };
   }
 
   private open(): void {
@@ -175,6 +218,8 @@ export class DmxPreviewClient {
     if (this.socket !== socket || !this.following) return;
     if (!(data instanceof ArrayBuffer) || data.byteLength !== UNIVERSE_SIZE) return;
 
+    this.previousFrame = this.lastFrame;
+    this.previousFrameAt = this.lastFrameAt;
     this.lastFrame = new Uint8Array(data.slice(0));
     this.lastFrameAt = this.now();
     this.setState("synced");
@@ -223,4 +268,8 @@ export class DmxPreviewClient {
     this.state = state;
     this.onState?.(state);
   }
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }

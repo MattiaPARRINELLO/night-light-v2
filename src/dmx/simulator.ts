@@ -10,17 +10,23 @@
  * `z` vers le public, origine au sol au centre de la salle, tout en mètres.
  */
 
-import { aimAngles, aimTarget, dmxToDegrees } from "../core/dmx/aim";
+import { aimTarget } from "../core/dmx/aim";
+import {
+  beamGeometry,
+  channelValue,
+  goboPattern,
+  strobeGate,
+  type BeamGeometry,
+  type UniverseBlend,
+} from "../core/dmx/beam";
 import { hslToRgbw } from "../core/dmx/color";
 import {
   projectPoint,
   type SceneView,
   type ScreenPoint,
-  type Vec3,
 } from "../core/dmx/scene";
 import { projectScreenQuad, type ScreenQuad } from "../core/dmx/screen";
-import type { AimZone, ChannelSlot, Fixture, Patch, Room, ZoneCircle } from "../core/dmx/types";
-import { zoneCenterPoint } from "../core/dmx/zone";
+import type { AimZone, Fixture, Patch, Room, ZoneCircle } from "../core/dmx/types";
 
 // La projection vient du cœur pur : le simulateur ne fait que dessiner. Le
 // type est ré-exporté pour que les appelants n'aient qu'un seul import.
@@ -56,12 +62,12 @@ const ORBIT_DEG_PER_PX = 0.3;
 /** Un cran de molette (100 px) change la distance d'environ 16 %. */
 const ZOOM_PER_PX = 0.0015;
 
-/** Au-delà, un faisceau traverse la salle et perd toute lisibilité. */
-const MAX_BEAM_LENGTH = 12;
-/** Demi-largeur du cône à son extrémité, en fraction de la petite dimension. */
-const BEAM_SPREAD = 0.05;
 /** Opacité maximale d'un faisceau à dimmer plein. */
 const BEAM_ALPHA = 0.6;
+/** Part du rayon occupée par le cœur brillant du cône. */
+const BEAM_CORE_RATIO = 0.38;
+/** Part de l'opacité du faisceau déposée sur la paroi d'impact. */
+const IMPACT_ALPHA = 0.7;
 /** Côté du carré qui représente le corps d'un appareil, en pixels CSS. */
 const BODY_SIZE = 6;
 
@@ -254,6 +260,20 @@ function movedCircle(circle: ZoneCircle, dx: number, dz: number, room: Room): Zo
   };
 }
 
+/** Options de rendu : tout ce qui ne vient pas du patch ni de l'univers. */
+export interface SimulatorOptions {
+  /** Appareil mis en avant et relié à son point de visée. */
+  selectedId?: string | null;
+  /** Toile du show à plaquer sur l'écran, ou `null`. */
+  screenSource?: CanvasImageSource | null;
+  /** Rendu volumétrique hors écran, composé en additif sous les appareils. */
+  volumeSource?: CanvasImageSource | null;
+  /** Horloge du rendu, en millisecondes : elle anime le strobe matériel. */
+  nowMs?: number;
+  /** Trames précédente et courante, pour interpoler les axes mécaniques. */
+  blend?: UniverseBlend | null;
+}
+
 /**
  * Dessine la salle, les appareils et leurs faisceaux.
  *
@@ -261,6 +281,8 @@ function movedCircle(circle: ZoneCircle, dx: number, dz: number, room: Room): Zo
  * repère qui permet de suivre ce que l'on déplace à la souris.
  * `screenSource` est la toile du show à plaquer sur l'écran ; sans elle, la
  * surface reste neutre et le simulateur continue de fonctionner.
+ * `blend` interpole les axes entre deux trames DMX : sans lui, un mouvement
+ * continu avance par sauts à la cadence du transport.
  */
 export function drawSimulator(
   ctx: CanvasRenderingContext2D,
@@ -269,9 +291,12 @@ export function drawSimulator(
   view: SimulatorView,
   width: number,
   height: number,
-  selectedId: string | null = null,
-  screenSource: CanvasImageSource | null = null,
+  options: SimulatorOptions = {},
 ): void {
+  const screenSource = options.screenSource ?? null;
+  const nowSec = (options.nowMs ?? 0) / 1000;
+  const blend = options.blend ?? undefined;
+
   ctx.save();
   ctx.fillStyle = "#070709";
   ctx.fillRect(0, 0, width, height);
@@ -290,15 +315,40 @@ export function drawSimulator(
     drawZoneMarker(ctx, patch, view, width, height, patch.zone.dead.center, DEAD_STROKE);
   }
 
-  // Les corps passent avant les faisceaux : sinon un cône additif posé sur un
-  // appareil voisin effacerait son carré et l'on perdrait sa position.
-  const bodies: { screen: { x: number; y: number }; fixture: Fixture }[] = [];
+  // Le volume WebGL apporte l'épaisseur et les croisements ; le rendu 2D ne
+  // garde alors que les corps, la salle et les zones. Sans lui, les faisceaux
+  // sont peints ici, en polygones projetés.
+  const volumeSource = options.volumeSource ?? null;
+  if (volumeSource !== null) {
+    ctx.globalCompositeOperation = "lighter";
+    ctx.drawImage(volumeSource, 0, 0, width, height);
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  // Le tri se fait sur la profondeur projetée : les appareils du fond passent
+  // d'abord, ceux du premier plan se posent dessus. Sans cela, un cône additif
+  // effacerait le corps d'un appareil plus proche.
+  const bodies: { screen: ScreenPoint; fixture: Fixture; depth: number }[] = [];
   for (const fixture of patch.fixtures) {
     // Un appareil sans dimmer ne peut rien émettre : on ne dessine même pas son
     // corps, pour qu'un patch incomplet reste lisible au lieu de mentir.
-    if (findChannel(fixture, "dimmer") === undefined) continue;
+    if (channelValue(universe, fixture, "dimmer") === null) continue;
     const screen = projectPoint(fixture.placement.position, patch.room, view, width, height);
-    if (screen !== null) bodies.push({ screen, fixture });
+    if (screen !== null) bodies.push({ screen, fixture, depth: screen.depth });
+  }
+  bodies.sort((a, b) => b.depth - a.depth);
+
+  if (volumeSource === null) {
+    for (const { fixture } of bodies) {
+      drawBeam(ctx, patch, universe, view, width, height, fixture, nowSec, blend);
+    }
+  } else {
+    // Un gobo découpe une forme que la shader volumétrique ne sait pas
+    // dessiner : ces appareils restent en 2D, avec leur motif.
+    for (const { fixture } of bodies) {
+      if (goboPattern(fixture, universe) === null) continue;
+      drawBeam(ctx, patch, universe, view, width, height, fixture, nowSec, blend);
+    }
   }
 
   for (const { screen } of bodies) {
@@ -306,11 +356,9 @@ export function drawSimulator(
     ctx.fillRect(screen.x - BODY_SIZE / 2, screen.y - BODY_SIZE / 2, BODY_SIZE, BODY_SIZE);
   }
 
-  for (const { fixture } of bodies) {
-    drawBeam(ctx, patch, universe, view, width, height, fixture);
+  if (options.selectedId !== undefined && options.selectedId !== null) {
+    drawSelection(ctx, patch, view, width, height, options.selectedId);
   }
-
-  if (selectedId !== null) drawSelection(ctx, patch, view, width, height, selectedId);
 
   ctx.restore();
 }
@@ -614,46 +662,55 @@ function drawBeam(
   width: number,
   height: number,
   fixture: Fixture,
+  nowSec: number,
+  blend: UniverseBlend | undefined,
 ): void {
-  const dimmer = channelValue(universe, findChannel(fixture, "dimmer"));
+  const dimmer = channelValue(universe, fixture, "dimmer");
   // Sans dimmer, l'appareil n'émet rien de représentable : le carré du corps
   // suffit, et un cône à opacité nulle ne ferait que salir la toile.
   if (dimmer === null || dimmer === 0) return;
 
-  const start = fixture.placement.position;
-  const direction = beamDirection(fixture, patch.zone, universe);
-  const length = Math.min(MAX_BEAM_LENGTH, patch.room.depth);
-  const end = {
-    x: start.x + direction.x * length,
-    y: start.y + direction.y * length,
-    z: start.z + direction.z * length,
-  };
+  // Le shutter matériel découpe le niveau : à 40 Hz de rendu, un strobe à 14 Hz
+  // n'est lisible que si l'on calcule sa phase au lieu de moyenne le canal.
+  const gate = strobeGate(fixture, universe, nowSec);
+  if (gate <= 0) return;
 
-  const apex = projectPoint(start, patch.room, view, width, height);
-  const tip = projectPoint(end, patch.room, view, width, height);
-  if (apex === null || tip === null) return;
+  const geometry = beamGeometry(fixture, patch, universe, blend);
+  if (geometry === null) return;
 
-  // La largeur du cône est calculée à l'écran : une projection du rayon réel
-  // obligerait à simuler l'optique, hors du périmètre de l'issue.
-  const deltaX = tip.x - apex.x;
-  const deltaY = tip.y - apex.y;
-  const screenLength = Math.hypot(deltaX, deltaY);
-  if (screenLength < 1) return;
+  const apex = projectPoint(geometry.origin, patch.room, view, width, height);
+  const impact = projectPoint(geometry.impact, patch.room, view, width, height);
+  if (apex === null || impact === null) return;
 
-  const normalX = -deltaY / screenLength;
-  const normalY = deltaX / screenLength;
-  const spread = Math.min(width, height) * BEAM_SPREAD;
+  const rim = projectRim(geometry, patch.room, view, width, height);
+  if (rim === null) return;
+
   const color = fixtureColor(fixture, universe);
+  const level = (dimmer / 255) * gate;
+  const alpha = level * BEAM_ALPHA;
+  const gobo = goboPattern(fixture, universe);
 
   ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = (dimmer / 255) * BEAM_ALPHA;
-  ctx.fillStyle = `rgb(${color.r}, ${color.g}, ${color.b})`;
-  ctx.beginPath();
-  ctx.moveTo(apex.x, apex.y);
-  ctx.lineTo(tip.x + normalX * spread, tip.y + normalY * spread);
-  ctx.lineTo(tip.x - normalX * spread, tip.y - normalY * spread);
-  ctx.closePath();
-  ctx.fill();
+
+  // Trois couches additives se composent comme un vrai volume : une nappe
+  // large très faible, le corps du cône, puis un cœur étroit plus brillant.
+  // Un seul aplat triangulaire donnait un faisceau plat, sans épaisseur.
+  fillCone(ctx, apex, rim, color, alpha * 0.45);
+  fillCone(ctx, apex, rim, color, alpha);
+
+  const core = projectCoreRim(geometry, patch.room, view, width, height);
+  if (core !== null) fillCone(ctx, apex, core, color, alpha * BEAM_ALPHA * 1.4);
+
+  const radius = impactRadius(impact, rim);
+  if (gobo === null) {
+    paintImpact(ctx, impact, radius, color, alpha * IMPACT_ALPHA);
+  } else {
+    // Un gobo découpe la lumière : le disque plein baisse et des taches
+    // prennent sa place. Le motif dépend du cran, pas d'un aléa, pour que
+    // deux images au même instant restent identiques.
+    paintImpact(ctx, impact, radius, color, alpha * IMPACT_ALPHA * 0.22);
+    paintGobo(ctx, impact, radius, color, alpha * IMPACT_ALPHA, gobo.index);
+  }
 
   // L'état est rendu au dessin suivant : une seule toile partagée, et la
   // prochaine frame repart d'un composite normal.
@@ -661,47 +718,157 @@ function drawBeam(
   ctx.globalCompositeOperation = "source-over";
 }
 
+/** Projette le bord du cône, ou `null` si un point passe derrière la caméra. */
+function projectRim(
+  geometry: BeamGeometry,
+  room: Room,
+  view: SimulatorView,
+  width: number,
+  height: number,
+): ScreenPoint[] | null {
+  const points: ScreenPoint[] = [];
+  for (const point of geometry.rim) {
+    const projected = projectPoint(point, room, view, width, height);
+    if (projected === null) return null;
+    points.push(projected);
+  }
+  return points;
+}
+
+/** Bord du cœur du faisceau : le même cône, resserré vers l'impact. */
+function projectCoreRim(
+  geometry: BeamGeometry,
+  room: Room,
+  view: SimulatorView,
+  width: number,
+  height: number,
+): ScreenPoint[] | null {
+  const points: ScreenPoint[] = [];
+  for (const point of geometry.rim) {
+    const narrowed = {
+      x: geometry.impact.x + (point.x - geometry.impact.x) * BEAM_CORE_RATIO,
+      y: geometry.impact.y + (point.y - geometry.impact.y) * BEAM_CORE_RATIO,
+      z: geometry.impact.z + (point.z - geometry.impact.z) * BEAM_CORE_RATIO,
+    };
+    const projected = projectPoint(narrowed, room, view, width, height);
+    if (projected === null) return null;
+    points.push(projected);
+  }
+  return points;
+}
+
 /**
- * Direction du faisceau, lue dans l'univers et non dans le patch.
+ * Remplit le cône avec un dégradé le long de l'axe.
  *
- * `degreesToDmx` est inversé canal par canal : zéro mécanique, amplitude, puis
- * inversion. Un appareil fixe, sans pan ni tilt, vise le centre de la zone
- * utile pour rester visible au lieu d'être projeté droit dans le sol.
+ * La lumière perd de l'intensité en s'éloignant de la lentille : le dégradé
+ * porte cette décroissance, que l'alpha global seul ne savait pas rendre.
  */
-function beamDirection(fixture: Fixture, zone: AimZone, universe: Uint8Array): Vec3 {
-  const { orientation, invert } = fixture.placement;
-  const defaultAim = aimAngles(fixture.placement.position, zoneCenterPoint(zone));
+function fillCone(
+  ctx: CanvasRenderingContext2D,
+  apex: ScreenPoint,
+  rim: ScreenPoint[],
+  color: Rgb,
+  alpha: number,
+): void {
+  const gradient = ctx.createLinearGradient(apex.x, apex.y, centroid(rim).x, centroid(rim).y);
+  gradient.addColorStop(0, rgba(color, alpha));
+  gradient.addColorStop(0.55, rgba(color, alpha * 0.32));
+  gradient.addColorStop(1, rgba(color, 0));
 
-  const panValue = channelValue(universe, findChannel(fixture, "pan"));
-  const tiltValue = channelValue(universe, findChannel(fixture, "tilt"));
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.moveTo(apex.x, apex.y);
+  for (const point of rim) ctx.lineTo(point.x, point.y);
+  ctx.closePath();
+  ctx.fill();
+}
 
-  const panDeg =
-    panValue === null
-      ? defaultAim.panDeg
-      : dmxToDegrees(panValue, orientation.panZeroDeg, orientation.panRangeDeg, invert.pan);
-  const tiltDeg =
-    tiltValue === null
-      ? defaultAim.tiltDeg
-      : dmxToDegrees(tiltValue, orientation.tiltZeroDeg, orientation.tiltRangeDeg, invert.tilt);
+/** Tache d'impact sur la paroi, en dégradé radial. */
+function paintImpact(
+  ctx: CanvasRenderingContext2D,
+  center: ScreenPoint,
+  radius: number,
+  color: Rgb,
+  alpha: number,
+): void {
+  const gradient = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, radius);
+  gradient.addColorStop(0, rgba(color, alpha));
+  gradient.addColorStop(0.5, rgba(color, alpha * 0.45));
+  gradient.addColorStop(1, rgba(color, 0));
 
-  // Pan 0° vers +z, positif vers +x ; tilt 0° horizontal, positif vers le haut.
-  const pan = degreesToRadians(panDeg);
-  const tilt = degreesToRadians(tiltDeg);
-  const horizontal = Math.cos(tilt);
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
 
-  return {
-    x: horizontal * Math.sin(pan),
-    y: Math.sin(tilt),
-    z: horizontal * Math.cos(pan),
-  };
+/**
+ * Motif de gobo : quelques taches réparties dans le disque d'impact.
+ *
+ * Le rendu ne connaît pas le catalogue du constructeur ; il montre seulement
+ * qu'un gobo découpe le faisceau, avec un nombre et un décalage stables pour un
+ * cran donné.
+ */
+function paintGobo(
+  ctx: CanvasRenderingContext2D,
+  center: ScreenPoint,
+  radius: number,
+  color: Rgb,
+  alpha: number,
+  index: number,
+): void {
+  const spots = 3 + (index % 4);
+  const offset = (index % 7) * 0.7;
+  const spotRadius = Math.max(2, radius * 0.16);
+  const ring = radius * 0.55;
+
+  // Le centre reste allumé : un gobo troué laisse passer un point plein.
+  paintImpact(ctx, center, spotRadius * 1.6, color, alpha * 0.8);
+
+  for (let spot = 0; spot < spots; spot += 1) {
+    const angle = (2 * Math.PI * spot) / spots + offset;
+    paintImpact(
+      ctx,
+      { x: center.x + Math.cos(angle) * ring, y: center.y + Math.sin(angle) * ring },
+      spotRadius,
+      color,
+      alpha * 0.75,
+    );
+  }
+}
+
+/** Rayon écran du disque d'impact, déduit du bord projeté. */
+function impactRadius(center: ScreenPoint, rim: ScreenPoint[]): number {
+  let radius = 0;
+  for (const point of rim) {
+    radius = Math.max(radius, Math.hypot(point.x - center.x, point.y - center.y));
+  }
+  return Math.max(2, radius);
+}
+
+function centroid(points: ScreenPoint[]): ScreenPoint {
+  let x = 0;
+  let y = 0;
+  for (const point of points) {
+    x += point.x;
+    y += point.y;
+  }
+  return { x: x / points.length, y: y / points.length };
+}
+
+/** Couleur perçue d'un faisceau, chaque composante de 0 à 255. */
+interface Rgb {
+  r: number;
+  g: number;
+  b: number;
 }
 
 /** Couleur du faisceau : mélange RVB additif, sinon cran de roue, sinon blanc. */
-function fixtureColor(fixture: Fixture, universe: Uint8Array): { r: number; g: number; b: number } {
-  const rouge = channelValue(universe, findChannel(fixture, "rouge"));
-  const vert = channelValue(universe, findChannel(fixture, "vert"));
-  const bleu = channelValue(universe, findChannel(fixture, "bleu"));
-  const blanc = channelValue(universe, findChannel(fixture, "blanc"));
+function fixtureColor(fixture: Fixture, universe: Uint8Array): Rgb {
+  const rouge = channelValue(universe, fixture, "rouge");
+  const vert = channelValue(universe, fixture, "vert");
+  const bleu = channelValue(universe, fixture, "bleu");
+  const blanc = channelValue(universe, fixture, "blanc");
 
   if (rouge !== null || vert !== null || bleu !== null || blanc !== null) {
     // Le directeur retire la part blanche des composantes RVB : on la remet
@@ -714,7 +881,7 @@ function fixtureColor(fixture: Fixture, universe: Uint8Array): { r: number; g: n
     };
   }
 
-  const wheelValue = channelValue(universe, findChannel(fixture, "couleur"));
+  const wheelValue = channelValue(universe, fixture, "couleur");
   const wheel = fixture.colorWheel;
   if (wheelValue !== null && wheel !== undefined && wheel.length > 0) {
     const stop = nearestStop(wheel, wheelValue);
@@ -743,18 +910,9 @@ function nearestStop(
   return best;
 }
 
-function findChannel(fixture: Fixture, fn: ChannelSlot["fn"]): ChannelSlot | undefined {
-  return fixture.channels.find((channel) => channel.fn === fn);
-}
-
-/** Valeur brute d'un canal, ou `null` si l'appareil n'en a pas. */
-function channelValue(universe: Uint8Array, slot: ChannelSlot | undefined): number | null {
-  if (slot === undefined) return null;
-  return universe[slot.address - 1] ?? 0;
-}
-
-function degreesToRadians(degrees: number): number {
-  return (degrees * Math.PI) / 180;
+/** Chaîne `rgba()` à partir d'une couleur et d'une opacité. */
+function rgba(color: Rgb, alpha: number): string {
+  return `rgba(${color.r}, ${color.g}, ${color.b}, ${clamp(alpha, 0, 1)})`;
 }
 
 /**

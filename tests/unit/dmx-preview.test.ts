@@ -121,8 +121,36 @@ describe("DmxPreviewClient", () => {
     expect(states).toContain("synced");
   });
 
-  test("une trame d'une autre taille est ignorée", () => {
+  test("deux trames donnent un mélange interpolable", () => {
     const client = makeClient();
+    client.start();
+    lastSocket().open();
+
+    clock = 100;
+    lastSocket().receive(frame(1));
+    clock = 125;
+    lastSocket().receive(frame(2));
+
+    const sample = client.sample(137);
+
+    expect(sample?.frame[0]).toBe(2);
+    expect(sample?.blend?.previous[0]).toBe(1);
+    // Une trame de retard : 137 − 25 = 112, soit 12 ms sur les 25 ms.
+    expect(sample?.blend?.mix).toBeCloseTo(0.48, 2);
+  });
+
+  test("une seule trame n'a rien à interpoler", () => {
+    const client = makeClient();
+    client.start();
+    lastSocket().open();
+
+    clock = 100;
+    lastSocket().receive(frame(3));
+
+    expect(client.sample(125)?.blend).toBeNull();
+  });
+
+  test("une trame d'une autre taille est ignorée", () => {    const client = makeClient();
     client.start();
     lastSocket().open();
 
