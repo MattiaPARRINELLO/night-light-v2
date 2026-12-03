@@ -110,7 +110,8 @@ une panne du tunnel.
 
 - Branche : `feat/android-deck`
 - Source : `android/`
-- APK construit : `dist/android/nightlight-deck.apk`
+- APK construit : `android/build/nightlight-deck.apk` sur la branche
+  `feat/android-deck`, et copie locale `~/Bureau/nightlight-deck.apk`
 - Package : `fr.mprnl.nightlight.deck`
 - URL par défaut : `wss://main.mprnl.fr/nightlight/api/remote`
 - Jeton : à coller dans les réglages de l'application, jamais dans le dépôt.
