@@ -13,10 +13,12 @@
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import { aimAngles, degreesToDmx, type Point3 } from "./aim";
-import { ambientLook, ambientPatternFor } from "./ambient";
+import { ambientFloor, ambientLook, ambientPatternFor } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
-import { hslToRgbw, nearestWheelStop } from "./color";
+import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
+import { negativeSpaceFor, soloSourceRank } from "./duck";
+import { envelopeAt } from "./envelope";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
 import { movementPoint } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
@@ -67,10 +69,16 @@ export function direct(input: DirectorInput): Uint8Array {
   // que du patch trié, jamais de l'ordre d'insertion.
   const mobileRank = new Map<string, number>();
   let mobileCount = 0;
+  const ambientRank = new Map<string, number>();
+  let ambientCount = 0;
   for (const fixture of fixtures) {
     if (fixture.category === "lyre" || fixture.category === "wash-mobile") {
       mobileRank.set(fixture.id, mobileCount);
       mobileCount += 1;
+    }
+    if (fixture.role !== "accent") {
+      ambientRank.set(fixture.id, ambientCount);
+      ambientCount += 1;
     }
   }
 
@@ -86,6 +94,8 @@ export function direct(input: DirectorInput): Uint8Array {
   const rig = rigProfile(input.patch);
   const arc = lightArc(input.frame);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
+  const negativeSpace = negativeSpaceFor(input.frame, input.settings.reduced);
+  const soloRank = soloSourceRank(input.frame, arc, input.settings.reduced, ambientCount);
 
   fixtures.forEach((fixture, index) => {
     const ambient = fixture.role !== "accent";
@@ -134,6 +144,7 @@ export function direct(input: DirectorInput): Uint8Array {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
         const chorus = clamp01(input.frame.chorus ?? 0);
+        const floor = ambientFloor(arc.excitement);
         const look = ambientLook({
           frame: input.frame,
           fixtureIndex: index,
@@ -144,7 +155,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // Même à faible énergie l'appareil reste visible, puis l'énergie prend
         // le relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
         let dimmer01 = clamp01(
-          base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+          base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
         ) * look.dimmerScale;
         let lightness = clamp01(
           TUNING.baseLightness + TUNING.lightnessGain * base + look.lightnessDelta,
@@ -174,12 +185,21 @@ export function direct(input: DirectorInput): Uint8Array {
           hue = kick.side < 0 ? input.frame.palette.hue : input.frame.palette.accent;
         }
 
+        // Espace négatif : un creux court autour d'un impact ou d'une scène qui
+        // vient de changer, et une seule source pendant les moments calmes. Le
+        // dimmer passe ensuite par la courbe gamma, pour que les bas niveaux
+        // paraissent vraiment bas au lieu de laver la salle.
+        const rank = ambientRank.get(fixture.id) ?? 0;
+        if (soloRank >= 0 && rank !== soloRank) dimmer01 *= TUNING.soloSourceDuck;
+        dimmer01 = perceptualDimmer(clamp01(dimmer01 * negativeSpace.factor));
+
         if (canApply(fixture, "couleur")) {
           writeColor(univers, fixture, hue, look.saturation, lightness, dimmer01);
         }
 
         // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
-        // délaver la palette au lieu de faire clignoter l'appareil.
+        // délaver la palette au lieu de faire clignoter l'appareil. Il s'ajoute
+        // après la courbe pour garder sa force d'accent.
         writeChannel(
           univers,
           findChannel(fixture, "dimmer"),
@@ -196,7 +216,9 @@ export function direct(input: DirectorInput): Uint8Array {
         writeChannel(
           univers,
           findChannel(fixture, "dimmer"),
-          Math.round(255 * clamp01(Math.max(accents.punch, strobeLevel))),
+          Math.round(
+            255 * clamp01(Math.max(perceptualDimmer(accents.punch), strobeLevel)),
+          ),
         );
       } else {
         let punch = accents.punch;
@@ -213,7 +235,11 @@ export function direct(input: DirectorInput): Uint8Array {
         if (canApply(fixture, "couleur")) {
           writeAccentColor(univers, fixture, punch > 0 ? 1 : 0);
         }
-        writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * punch));
+        writeChannel(
+          univers,
+          findChannel(fixture, "dimmer"),
+          Math.round(255 * perceptualDimmer(clamp01(punch))),
+        );
       }
     }
 
@@ -371,12 +397,30 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
 
   // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
   const budget = clamp01(settings.flashes / 1.5);
-  const impact = clamp01(1 - frame.dropAge / TUNING.dropStrobeWindowSec);
-  const tempsFort = clamp01(1 - frame.beatAge / TUNING.beatStrobeWindowSec);
+  const impact = envelopeAt(frame.dropAge, {
+    attackSec: 0,
+    decaySec: TUNING.dropStrobeWindowSec,
+  });
+  const tempsFort = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.beatStrobeWindowSec,
+  });
+  const flashImpact = envelopeAt(frame.dropAge, {
+    attackSec: 0,
+    decaySec: TUNING.dropFlashDecaySec,
+  });
+  const flashBeat = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.beatFlashDecaySec,
+  });
+  const dropPunch = envelopeAt(frame.dropAge, {
+    attackSec: TUNING.envelopeAttackSec,
+    decaySec: TUNING.accentDropDecaySec,
+  });
 
   if (!ambient) {
     const punch = clamp01(
-      clamp01(frame.drop) * TUNING.accentDropGain +
+      clamp01(frame.drop) * dropPunch * TUNING.accentDropGain +
         clamp01(frame.beat) * TUNING.accentBeatGain,
     );
     const frequence = Math.max(
@@ -397,7 +441,7 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
   return {
     strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
     flash: clamp01(
-      budget * (TUNING.dropFlashGain * impact + TUNING.beatFlashGain * tempsFort),
+      budget * (TUNING.dropFlashGain * flashImpact + TUNING.beatFlashGain * flashBeat),
     ),
     punch: 0,
   };
@@ -455,8 +499,9 @@ function writeColor(
   const blanc = findChannel(fixture, "blanc");
 
   // Un mélange RVB l'emporte sur la roue : c'est la manière la plus fine de
-  // suivre la palette. Le canal blanc éventuel est traité comme un quatrième
-  // canal du mélange, sauf sur une lyre où il ne sert qu'au segment dédié.
+  // suivre la palette. Le canal blanc ne reçoit que la part achromatique du
+  // mélange, jamais une couleur saturée, donc une lyre à roue et segment blanc
+  // garde sa roue tant qu'elle n'a pas de canaux RVB.
   if (rouge !== undefined || vert !== undefined || bleu !== undefined) {
     const color = hslToRgbw(hue, clamp01(saturation), lightness);
     writeChannel(univers, rouge, Math.round(color.r * dimmer01));

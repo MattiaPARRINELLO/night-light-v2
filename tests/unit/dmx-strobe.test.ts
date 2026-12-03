@@ -9,10 +9,13 @@
 import { describe, expect, test } from "bun:test";
 
 import { hash01 } from "../../src/core/dmx/hash";
+import { TUNING } from "../../src/core/dmx/tuning";
 import {
+  quantizeSoftwareFrequency,
   strobeChannelDmx,
   strobeFor,
   strobeGate,
+  strobeRestWindow,
   type StrobeStyle,
 } from "../../src/core/dmx/strobe";
 import type { FrameState } from "../../src/core/families/types";
@@ -206,7 +209,6 @@ describe("strobeGate et canal strobe", () => {
     expect(ouvert).toBe(1);
     expect(ferme).toBe(0);
   });
-
   test("le canal strobe est croissant avec la fréquence", () => {
     expect(strobeChannelDmx(4)).toBe(0);
     expect(strobeChannelDmx(25)).toBe(255);
@@ -218,5 +220,119 @@ describe("strobeGate et canal strobe", () => {
     expect(hash01(1, 2, 3)).not.toBe(hash01(1, 2, 4));
     expect(hash01(1, 2, 3)).toBeGreaterThanOrEqual(0);
     expect(hash01(1, 2, 3)).toBeLessThan(1);
+  });
+});
+
+describe("strobeFor : aigus, montée et cadence", () => {
+  test("un temps fort ordinaire claque parfois par défaut", () => {
+    let actifs = 0;
+    for (let seed = 1; seed <= 60; seed += 1) {
+      const state = strobeFor(
+        frame({ beat: 0.95, beatAge: 0, beatIndex: 7, high: 0.5, seed }),
+        settings({ flashes: 0.9 }),
+      );
+      if (state.active) actifs += 1;
+    }
+
+    expect(actifs).toBeGreaterThan(0);
+    expect(actifs).toBeLessThan(60);
+  });
+
+  test("les hats déclenchent des coups, une frame sans aigus non", () => {
+    let actifs = 0;
+    for (let seed = 1; seed <= 60; seed += 1) {
+      const state = strobeFor(
+        frame({ high: 0.95, beat: 0, beatAge: Infinity, seed, beatIndex: 5 }),
+        settings({ flashes: 1.5 }),
+      );
+      if (state.active) actifs += 1;
+    }
+
+    expect(actifs).toBeGreaterThan(0);
+    expect(
+      strobeFor(frame({ high: 0.4, beat: 0, beatAge: Infinity }), settings({ flashes: 1.5 }))
+        .active,
+    ).toBe(false);
+  });
+
+  test("une montée du signal accélère le riser", () => {
+    const base = frame({
+      build: 0.55,
+      buildStrength: 0.5,
+      scene: scene({ role: "montee", reason: "build" }),
+      seed: 1,
+    });
+    const calme = strobeFor({ ...base, surge: 0 }, settings({ flashes: 1.5 }));
+    const monte = strobeFor({ ...base, surge: 1 }, settings({ flashes: 1.5 }));
+
+    expect(monte.frequencyHz).toBeGreaterThan(calme.frequencyHz);
+  });
+
+  test("la fréquence logicielle tombe sur la grille 40 Hz", () => {
+    for (const demande of [4, 6, 9.7, 11, 14, 18, 25]) {
+      const frequence = quantizeSoftwareFrequency(demande);
+      const trames = TUNING.dmxRefreshHz / frequence;
+
+      expect(frequence).toBeGreaterThan(0);
+      expect(frequence).toBeLessThanOrEqual(TUNING.strobeSoftwareMaxHz);
+      expect(Math.abs(trames - Math.round(trames))).toBeLessThan(1e-9);
+    }
+
+    expect(quantizeSoftwareFrequency(14)).toBeCloseTo(TUNING.dmxRefreshHz / 3, 6);
+    expect(quantizeSoftwareFrequency(0)).toBe(0);
+  });
+
+  test("le hachage respecte le rapport cyclique sur la grille", () => {
+    const frequence = quantizeSoftwareFrequency(10);
+    let ouverts = 0;
+
+    for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
+      ouverts += strobeGate(trame / TUNING.dmxRefreshHz, frequence);
+    }
+
+    expect(ouverts).toBe(Math.round(TUNING.dmxRefreshHz * TUNING.strobeDutyCycle));
+  });
+
+  test("le garde-fou impose des fenêtres de repos déterministes", () => {
+    let repos = 0;
+    let actifs = 0;
+
+    for (let t = 0; t < 24; t += 0.05) {
+      if (strobeRestWindow(t, 1, 0)) repos += 1;
+      else actifs += 1;
+    }
+
+    expect(repos).toBeGreaterThan(0);
+    expect(actifs).toBeGreaterThan(0);
+    // Un garde-fou qui reposerait plus de la moitié du temps éteindrait le show.
+    expect(repos).toBeLessThan(actifs);
+    expect(strobeRestWindow(3.1, 1, 0)).toBe(strobeRestWindow(3.1, 1, 0));
+  });
+
+  test("le repos coupe une source continue mais jamais un drop", () => {
+    let repos = 0;
+    for (let t = 0; t < 12; t += 0.05) {
+      if (strobeRestWindow(t, 1, 0)) {
+        repos = t;
+        break;
+      }
+    }
+
+    expect(strobeRestWindow(repos, 1, 0)).toBe(true);
+
+    const continu = frame({
+      t: repos,
+      chorus: 1,
+      beat: 1,
+      beatAge: 0,
+      high: 0.95,
+      dropAge: Infinity,
+      beatIndex: 4,
+      seed: 1,
+    });
+    expect(strobeFor(continu, settings({ flashes: 1.5 })).active).toBe(false);
+
+    const impact = drop({ t: repos, seed: 1 });
+    expect(strobeFor(impact, settings({ flashes: 1.5 })).active).toBe(true);
   });
 });

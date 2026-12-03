@@ -8,7 +8,8 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { hslToRgbw, nearestWheelStop } from "../../src/core/dmx/color";
+import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "../../src/core/dmx/color";
+import { TUNING } from "../../src/core/dmx/tuning";
 
 const WHEEL = [
   { slot: 0, hue: 0 },
@@ -56,6 +57,40 @@ describe("hslToRgbw", () => {
         }
       }
     }
+  });
+
+  test("une couleur saturée ne reçoit pas de blanc", () => {
+    const sature = hslToRgbw(0, 0.9, 0.6);
+    const pale = hslToRgbw(0, 0.2, 0.6);
+
+    expect(sature.w).toBeLessThan(pale.w);
+    expect(sature.r).toBeGreaterThan(0);
+  });
+});
+
+describe("perceptualDimmer", () => {
+  test("garde les extrêmes", () => {
+    expect(perceptualDimmer(0)).toBe(0);
+    expect(perceptualDimmer(1)).toBe(1);
+  });
+
+  test("est monotone et borné", () => {
+    let precedent = perceptualDimmer(0);
+
+    for (let niveau = 0; niveau <= 1; niveau += 0.02) {
+      const valeur = perceptualDimmer(niveau);
+      expect(valeur).toBeGreaterThanOrEqual(precedent);
+      expect(valeur).toBeGreaterThanOrEqual(0);
+      expect(valeur).toBeLessThanOrEqual(1);
+      precedent = valeur;
+    }
+  });
+
+  test("assombrit les niveaux intermédiaires", () => {
+    for (const niveau of [0.2, 0.4, 0.6, 0.8]) {
+      expect(perceptualDimmer(niveau)).toBeLessThan(niveau);
+    }
+    expect(TUNING.dimmerGamma).toBeGreaterThan(1);
   });
 });
 
