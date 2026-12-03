@@ -64,9 +64,22 @@ function patternIndex(period: number, seed: number, sceneIndex: number): number 
   return ((raw % AMBIENT_PATTERNS.length) + AMBIENT_PATTERNS.length) % AMBIENT_PATTERNS.length;
 }
 
+/**
+ * Plancher du dimmer d'ambiance selon l'excitation de la scène.
+ *
+ * Un plancher fixe garde la salle allumée même sur un couplet nu : l'écart avec
+ * un drop se réduit alors à peu de chose. Le plancher suit l'arc, bas au calme,
+ * haut quand la scène pousse, pour rendre l'espace négatif lisible.
+ */
+export function ambientFloor(excitement: number): number {
+  const level = clamp01(excitement);
+  return (
+    TUNING.dimmerFloorCalm + (TUNING.dimmerFloor - TUNING.dimmerFloorCalm) * level
+  );
+}
+
 /** Couleur et dimmer d'un appareil d'ambiance pour la frame courante. */
-export function ambientLook(input: AmbientLookInput): AmbientLook {
-  const { frame, fixtureIndex, positionRatio, pattern } = input;
+export function ambientLook(input: AmbientLookInput): AmbientLook {  const { frame, fixtureIndex, positionRatio, pattern } = input;
   const chorus = clamp01(frame.chorus ?? 0);
   const energy = clamp01(frame.energy);
   const beats = frame.beatIndex + clamp01(frame.beatPhase);
