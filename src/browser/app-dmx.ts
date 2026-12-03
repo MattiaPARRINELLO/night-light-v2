@@ -11,7 +11,10 @@ import { DEFAULT_SETTINGS, type RenderSettings } from "../types";
 import { direct } from "../core/dmx/director";
 import {
   degreesToDmx,
+  degreesToDmx16,
   dmxToDegrees,
+  dmxToDegrees16,
+  leadAngleDeg,
   limitAngleStep,
   smoothAngle,
 } from "../core/dmx/aim";
@@ -26,15 +29,17 @@ import {
 } from "../core/dmx/presets";
 import { TUNING } from "../core/dmx/tuning";
 import { DmxTransport } from "../core/dmx/transport";
-import type { ChannelFunction, Patch, TransportConfig } from "../core/dmx/types";
+import type { Fixture, Patch, TransportConfig } from "../core/dmx/types";
 
 /** Cadence de calcul du directeur : 40 Hz, comme le transport. */
 const COMPUTE_INTERVAL_MS = 25;
 /** Au-delà, un à-coup du navigateur ne doit pas faire sauter les faisceaux. */
 const MAX_STEP_SEC = 0.1;
 
-/** Canaux mécaniques à lisser : le moteur a une inertie, pas le calcul. */
-const SMOOTHED_FUNCTIONS: readonly ChannelFunction[] = ["pan", "pan-fin", "tilt", "tilt-fin"];
+/** Axes mécaniques à lisser : le moteur a une inertie, pas le calcul. */
+type MoveAxis = "pan" | "tilt";
+
+const SMOOTHED_AXES: readonly MoveAxis[] = ["pan", "tilt"];
 
 /** Pont minimal vers le rendu : la seule chose dont `AppDmx` a besoin. */
 export interface AppDmxRender {
@@ -81,8 +86,10 @@ export class AppDmx {
   private readonly releasePreset: () => void;
   private patch: Patch | null = null;
   private lastComputeAt = -Infinity;
-  /** Dernier angle lissé de chaque canal de mouvement, par adresse. */
-  private readonly smoothed = new Map<number, number>();
+  /** Dernier angle lissé de chaque axe, par appareil. */
+  private readonly smoothed = new Map<string, number>();
+  /** Dernière cible de chaque axe, pour calculer l'avance de latence. */
+  private readonly lastTarget = new Map<string, number>();
   /** Dernier numéro de déclenchement vu, pour ne pas reconstruire l'univers. */
   private activeSerial = -1;
   private activePreset: Preset | null = null;
@@ -125,6 +132,7 @@ export class AppDmx {
     }
     this.transport.close();
     this.smoothed.clear();
+    this.lastTarget.clear();
     this.lastComputeAt = -Infinity;
     this.activeSerial = -1;
     this.activePreset = null;
@@ -205,50 +213,82 @@ export class AppDmx {
   /**
    * Lisse pan et tilt dans le domaine angulaire.
    *
-   * Le directeur convertit déjà en valeurs de canal, mais une valeur DMX ne
+   * Le directeur écrit déjà des valeurs de canal, mais une valeur DMX ne
    * contient pas le tour : un pan qui passe de 358° à 2° sauterait de 255 à 0.
-   * On décode donc l'angle, on le lisse en prenant le delta le plus court, puis
-   * on réencode. Le moteur suit un chemin voisin au lieu de traverser la salle.
+   * On décode donc l'angle (les deux canaux ensemble sur un axe 16 bits), on le
+   * lisse en prenant le delta le plus court, puis on réencode. Le moteur suit un
+   * chemin voisin au lieu de traverser la salle.
+   *
+   * Le lissage retarde le faisceau : on vise la position future, calculée depuis
+   * la vitesse angulaire et la constante de temps, pour que le faisceau
+   * atterrisse sur le temps au lieu de le suivre.
    */
   private smoothMovement(univers: Uint8Array, patch: Patch, dt: number): void {
     for (const fixture of patch.fixtures) {
-      for (const fn of SMOOTHED_FUNCTIONS) {
-        const channel = fixture.channels.find((candidate) => candidate.fn === fn);
-        if (channel === undefined) continue;
-
-        const index = channel.address - 1;
-        const target = univers[index];
-        if (target === undefined) continue;
-
-        const isPan = fn === "pan" || fn === "pan-fin";
-        const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } =
-          fixture.placement.orientation;
-        const rangeDeg = isPan ? panRangeDeg : tiltRangeDeg;
-        const zeroDeg = isPan ? panZeroDeg : tiltZeroDeg;
-        const invert = isPan ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
-
-        const targetDeg = dmxToDegrees(target, zeroDeg, rangeDeg, invert);
-        const previous = this.smoothed.get(channel.address);
-        if (previous === undefined) {
-          // Première image : on part de la position calculée, sinon le faisceau
-          // balaierait la salle depuis une position arbitraire.
-          this.smoothed.set(channel.address, targetDeg);
-          continue;
-        }
-
-        const eased = smoothAngle(previous, targetDeg, dt, TUNING.smoothTauSec);
-        // Le filtre seul rejoindrait trop vite une cible lointaine : la limite
-        // de vitesse garde une allure de moteur sur les sauts de preset.
-        const next = limitAngleStep(
-          previous,
-          eased,
-          isPan ? TUNING.panMaxSpeedDegPerSec : TUNING.tiltMaxSpeedDegPerSec,
-          dt,
-        );
-        univers[index] = clampByte(degreesToDmx(next, zeroDeg, rangeDeg, invert));
-        this.smoothed.set(channel.address, next);
+      for (const axis of SMOOTHED_AXES) {
+        this.smoothAxis(univers, fixture, axis, dt);
       }
     }
+  }
+
+  /** Lissage d'un axe, avec avance de latence et écriture 8 ou 16 bits. */
+  private smoothAxis(univers: Uint8Array, fixture: Fixture, axis: MoveAxis, dt: number): void {
+    const coarse = fixture.channels.find((channel) => channel.fn === axis);
+    if (coarse === undefined) return;
+    const fine = fixture.channels.find(
+      (channel) => channel.fn === (axis === "pan" ? "pan-fin" : "tilt-fin"),
+    );
+
+    const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } =
+      fixture.placement.orientation;
+    const rangeDeg = axis === "pan" ? panRangeDeg : tiltRangeDeg;
+    const zeroDeg = axis === "pan" ? panZeroDeg : tiltZeroDeg;
+    const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
+    const maxSpeed =
+      axis === "pan" ? TUNING.panMaxSpeedDegPerSec : TUNING.tiltMaxSpeedDegPerSec;
+
+    const index = coarse.address - 1;
+    const targetDeg =
+      fine === undefined
+        ? dmxToDegrees(univers[index] ?? 0, zeroDeg, rangeDeg, invert)
+        : dmxToDegrees16(
+            univers[index] ?? 0,
+            univers[fine.address - 1] ?? 0,
+            zeroDeg,
+            rangeDeg,
+            invert,
+          );
+
+    const key = `${fixture.id}:${axis}`;
+    const previous = this.smoothed.get(key);
+    const previousTarget = this.lastTarget.get(key);
+    this.lastTarget.set(key, targetDeg);
+
+    if (previous === undefined) {
+      // Première image : on part de la position calculée, sinon le faisceau
+      // balaierait la salle depuis une position arbitraire. Le directeur a déjà
+      // écrit les deux canaux, rien à corriger.
+      this.smoothed.set(key, targetDeg);
+      return;
+    }
+
+    const lead = leadAngleDeg(targetDeg, previousTarget, dt, TUNING.smoothTauSec, maxSpeed);
+    const eased = smoothAngle(previous, lead, dt, TUNING.smoothTauSec);
+    // Le filtre seul rejoindrait trop vite une cible lointaine : la limite de
+    // vitesse garde une allure de moteur sur les sauts de preset.
+    const next = limitAngleStep(previous, eased, maxSpeed, dt);
+    this.smoothed.set(key, next);
+
+    if (fine === undefined) {
+      univers[index] = clampByte(degreesToDmx(next, zeroDeg, rangeDeg, invert));
+      return;
+    }
+
+    // Lisser en degrés puis encoder les deux canaux : lisser le fin séparément
+    // le ramènerait vers zéro et casserait le couple.
+    const pair = degreesToDmx16(next, zeroDeg, rangeDeg, invert);
+    univers[index] = clampByte(pair.coarse);
+    univers[fine.address - 1] = clampByte(pair.fine);
   }
 }
 

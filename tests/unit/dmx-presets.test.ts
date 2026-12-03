@@ -9,6 +9,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { AppDmx } from "../../src/browser/app-dmx";
+import { angularDeltaDeg, dmxToDegrees16 } from "../../src/core/dmx/aim";
 import type { FrameState } from "../../src/core/families/types";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import {
@@ -266,6 +267,67 @@ describe("AppDmx et effet manuel", () => {
     expect(premier).not.toBe(depart);
     expect(Math.abs(premier - depart)).toBeLessThanOrEqual(pasMax);
     expect(Math.abs(second - premier)).toBeLessThanOrEqual(pasMax);
+  });
+
+  test("un saut d'axe 16 bits respecte aussi la vitesse maximale", () => {
+    const lyre = fixture("a", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+      { address: 5, fn: "dimmer" },
+    ]);
+    const target = preset([
+      { fixtureId: "a", values: { pan: 255, "pan-fin": 255 } },
+    ], true);
+    const scene = manualScene(target, undefined, {}, patchWith(lyre));
+
+    // Position de repos du directeur, puis saut vers le preset.
+    scene.release();
+    scene.advance(0);
+    const depart = dmxToDegrees16(scene.lastFrame()[0] ?? 0, scene.lastFrame()[1] ?? 0, 0, 540, false);
+
+    scene.retrigger(target);
+    scene.advance(25);
+    const premier = dmxToDegrees16(scene.lastFrame()[0] ?? 0, scene.lastFrame()[1] ?? 0, 0, 540, false);
+
+    // Le lissage 16 bits passe par les degrés : la borne de vitesse s'applique
+    // au couple entier, pas à chaque octet séparément.
+    const pasMax = TUNING.panMaxSpeedDegPerSec * 0.025;
+    expect(Math.abs(angularDeltaDeg(depart, premier))).toBeLessThanOrEqual(pasMax + 1e-3);
+  });
+
+  test("le lissage d'un axe 16 bits garde le canal fin au lieu de le ramener à zéro", () => {
+    const lyre = fixture("a", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+      { address: 5, fn: "dimmer" },
+    ]);
+    const scene = manualScene(
+      preset([
+        {
+          fixtureId: "a",
+          values: { pan: 100, "pan-fin": 128, tilt: 90, "tilt-fin": 64 },
+        },
+      ], true),
+      undefined,
+      {},
+      patchWith(lyre),
+    );
+
+    scene.advance(0);
+    scene.advance(25);
+    scene.advance(50);
+    scene.advance(75);
+
+    // Lisser les degrés puis encoder le couple laisse les octets intacts :
+    // lisser le canal fin comme un angle le ramènerait vers 0.
+    expect(scene.lastFrame()[0]).toBe(100);
+    expect(scene.lastFrame()[1]).toBe(128);
+    expect(scene.lastFrame()[2]).toBe(90);
+    expect(scene.lastFrame()[3]).toBe(64);
   });
 
   test("un preset pendant un blackout ne produit aucune lumière", () => {
