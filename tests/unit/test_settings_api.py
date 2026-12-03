@@ -138,9 +138,12 @@ def test_diagnostic_renvoie_un_rapport_texte_sans_secret(configured) -> None:
     assert "deezer_arl" not in body
 
 
-def test_diagnostic_reflete_letat_degrade(configured) -> None:
+def test_diagnostic_reflete_letat_degrade(configured, monkeypatch) -> None:
     client, _ = configured
+    # Forcer l'absence de ffmpeg et ffprobe pour un état dégradé déterministe.
+    monkeypatch.setattr("shutil.which", lambda name: None)
     response = client.get("/api/diagnostic")
     assert response.status_code == 200
-    # ffmpeg/ffprobe sont absents dans l'environnement de test : l'état dégradé est normal.
-    assert "ECHEC" in response.text or "OK" in response.text
+    assert "État : dégradé" in response.text
+    assert "ffmpeg : ECHEC" in response.text
+    assert "Installe ffmpeg" in response.text
