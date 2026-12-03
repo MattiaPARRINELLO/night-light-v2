@@ -578,7 +578,7 @@ describe("AppDmx et effet manuel", () => {
     expect(scene.lastFrame()[1]).toBe(255);
   });
 
-  test("un preset pendant un blackout ne produit aucune lumière", () => {
+  test("un preset pendant un blackout est ignoré (ambiance conservée)", () => {
     const scene = manualScene(
       preset([{ fixtureId: "a", values: { dimmer: 255 } }], true),
       undefined,
@@ -586,7 +586,8 @@ describe("AppDmx et effet manuel", () => {
     );
 
     scene.advance(0);
-    expect(scene.lastFrame().every((value) => value === 0)).toBe(true);
+    // Le preset demande 255, mais le blackout garde l'ambiance (115).
+    expect(scene.lastFrame()[0]).toBe(115);
   });
 
   test("un preset inconnu ne lève pas et laisse le directeur décider", () => {

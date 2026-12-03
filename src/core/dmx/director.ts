@@ -53,9 +53,27 @@ export interface DirectorInput {
 export function direct(input: DirectorInput): Uint8Array {
   const univers = new Uint8Array(UNIVERSE_SIZE);
 
-  // Le blackout coupe tout, y compris un éventuel override : c'est la sécurité
-  // de salle, elle doit passer avant toute autre intention lumineuse.
-  if (input.settings.blackout) return univers;
+  // Le blackout coupe les effets et remet les moteurs à zéro, mais garde une
+  // mini ambiance blanche légère pour ne pas plonger la salle dans le noir.
+  // C'est la sécurité de salle : elle doit passer avant toute autre intention
+  // lumineuse, y compris un éventuel override.
+  if (input.settings.blackout) {
+    const LEVEL = 0.45;
+    const fixtures = [...input.patch.fixtures].sort((a, b) => compareIds(a.id, b.id));
+    checkAddresses(fixtures);
+    for (const fixture of fixtures) {
+      const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
+      const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
+      writeAxis(univers, fixture, "pan", panZeroDeg, panZeroDeg, panRangeDeg, invertPan);
+      writeAxis(univers, fixture, "tilt", tiltZeroDeg, tiltZeroDeg, tiltRangeDeg, invertTilt);
+      if (canApply(fixture, "couleur")) {
+        writeColor(univers, fixture, 0, 0, 1, LEVEL);
+      }
+      writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * LEVEL));
+      writeChannel(univers, findChannel(fixture, "strobe"), 0);
+    }
+    return univers;
+  }
 
   if (input.override !== undefined && input.override !== null) {
     if (input.override.length !== UNIVERSE_SIZE) {
