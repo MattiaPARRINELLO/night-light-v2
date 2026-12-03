@@ -12,7 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { hslToRgbw } from "../../src/core/dmx/color";
 import { aimAngles, degreesToDmx } from "../../src/core/dmx/aim";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
-import { strobeFor } from "../../src/core/dmx/strobe";
+import { strobeFor, quantizeSoftwareFrequency } from "../../src/core/dmx/strobe";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
@@ -714,9 +714,12 @@ describe("direct : strobe de drop", () => {
     const base = dropFrame(0);
     const state = strobeFor(base, settings({ flashes: 1.5 }));
     const open = run({ patch, frame: base, settings: settings({ flashes: 1.5 }) });
+    const softwareHz = quantizeSoftwareFrequency(
+      Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz),
+    );
     const closed = run({
       patch,
-      frame: { ...base, t: 0.5 / Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz) },
+      frame: { ...base, t: 0.5 / softwareHz },
       settings: settings({ flashes: 1.5 }),
     });
 
