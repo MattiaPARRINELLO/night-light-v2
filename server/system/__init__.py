@@ -14,6 +14,7 @@ from typing import Any
 from .capture.base import AudioLevel, CaptureProvider
 from .capture.none import NoneCaptureProvider
 from .capture.pulse import PulseCaptureProvider
+from .capture.wasapi import WasapiCaptureProvider
 from .media.base import (
     MediaProvider,
     NowPlaying,
@@ -24,6 +25,7 @@ from .media.base import (
 )
 from .media.manual import ManualMediaProvider
 from .media.mpris import MprisMediaProvider
+from .media.smtc import SmtcMediaProvider
 
 __all__ = [
     "AudioLevel",
@@ -48,17 +50,20 @@ def _mode_from(settings: Any) -> str:
 
 
 def _platform_media_candidates(system_name: str) -> list[MediaProvider]:
-    # Point d'extension : #129 (Windows SMTC) et #131 (macOS MediaRemote)
-    # ajoutent leur fournisseur ici, sans toucher au reste du serveur.
+    # #129 (Windows SMTC) est branche ; #131 (macOS) reste en mode degrade.
     if system_name == "Linux":
         return [MprisMediaProvider()]
+    if system_name == "Windows":
+        return [SmtcMediaProvider()]
     return []
 
 
 def _platform_capture_candidates(system_name: str) -> list[CaptureProvider]:
-    # Point d'extension : #130 (WASAPI loopback) et #131 (ScreenCaptureKit).
+    # #130 (WASAPI loopback) est branche ; #131 (macOS) reste en mode degrade.
     if system_name == "Linux":
         return [PulseCaptureProvider()]
+    if system_name == "Windows":
+        return [WasapiCaptureProvider()]
     return []
 
 
