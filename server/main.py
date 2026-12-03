@@ -255,6 +255,8 @@ class AppState:
             detected = round(job.created_at * 1000)
         quick_started = time.time()
         should_cancel = self._cancellation_check(track_key) if track_key else None
+        if window is None:
+            window = (0.0, 40.0)
 
         def report(message: str, progress: float) -> None:
             phase = message.split("—")[0].strip() if "—" in message else "Analyse"
@@ -723,8 +725,11 @@ class AppState:
         _LOGGER.info("Analyse lancée · %r — %r", title, artist)
         self.resolve_pending = False
         partial_window: tuple[float, float] | None = None
-        if playback is not None and playback.available and playback.status in {"playing", "paused"}:
-            position = max(0.0, playback.position_ms / 1000.0)
+        if playback is not None and playback.available:
+            if playback.status in {"playing", "paused"}:
+                position = max(0.0, playback.position_ms / 1000.0)
+            else:
+                position = 0.0
             partial_window = (max(0.0, position - 5.0), position + 40.0)
         self.run_analysis(
             job_id,
