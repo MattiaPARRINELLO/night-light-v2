@@ -13,11 +13,11 @@ cd android
 ./build.sh
 ```
 
-L'APK est copié dans `dist/android/nightlight-deck.apk` (debug, signé avec la clé
+L'APK est copié dans `android/build/nightlight-deck.apk` (debug, signé avec la clé
 de debug locale). Installation :
 
 ```bash
-adb install -r dist/android/nightlight-deck.apk
+adb install -r android/build/nightlight-deck.apk
 ```
 
 ## Utiliser

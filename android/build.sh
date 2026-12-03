@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Construit l'APK de debug et la copie dans dist/android/.
+# Construit l'APK de debug et le copie dans android/build/, hors du dist web.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -28,7 +28,7 @@ fi
 "$GRADLE_BIN" :app:assembleDebug --no-daemon --console=plain
 
 APK="app/build/outputs/apk/debug/app-debug.apk"
-DEST="../dist/android/nightlight-deck.apk"
+DEST="build/nightlight-deck.apk"
 mkdir -p "$(dirname "$DEST")"
 cp "$APK" "$DEST"
 
