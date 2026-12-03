@@ -11,8 +11,12 @@ export const TUNING = {
   intensityScale: 1.6,
   /** Part fixe du dimmer, pour qu'un appareil reste allumé même à faible énergie. */
   dimmerFloor: 0.35,
+  /** Plancher du dimmer quand l'arc est calme : la salle s'éteint un peu. */
+  dimmerFloorCalm: 0.18,
   /** Part du dimmer pilotée par l'énergie. */
   dimmerGain: 0.65,
+  /** Exposant de la courbe gamma du dimmer : plus grand rend les bas plus sombres. */
+  dimmerGamma: 1.6,
   /** Gain du dimmer pendant un refrain chanté. */
   chorusBoost: 0.2,
   /** Luminosité de base de la couleur. */
@@ -91,6 +95,28 @@ export const TUNING = {
   accentBeatStrobeHz: 18,
   /** Durée du flash de kick doublé après l'attaque, en secondes. */
   doubleKickWindowSec: 0.16,
+  /** Durée d'attaque des enveloppes d'accent, en secondes. */
+  envelopeAttackSec: 0.012,
+  /** Exposant de descente des enveloppes : 1 est linéaire. */
+  envelopeDecayCurve: 1.6,
+  /** Descente du flash de dimmer après un impact, en secondes. */
+  dropFlashDecaySec: 0.3,
+  /** Descente du flash de dimmer après un temps fort, en secondes. */
+  beatFlashDecaySec: 0.12,
+  /** Descente du blanc d'accent après un impact, en secondes. */
+  accentDropDecaySec: 0.28,
+  /** Profondeur du creux d'ambiance juste après un impact, 0..1. */
+  duckDropDepth: 0.8,
+  /** Durée du creux d'ambiance après un impact, en secondes. */
+  duckDropSec: 0.12,
+  /** Profondeur du creux d'ambiance au changement de scène, 0..1. */
+  duckSceneDepth: 0.45,
+  /** Durée du creux d'ambiance au changement de scène, en secondes. */
+  duckSceneSec: 0.35,
+  /** Excitation en dessous de laquelle une seule source éclaire, 0..1. */
+  soloSourceExcitement: 0.35,
+  /** Part du dimmer gardée par les sources éteintes d'un moment solo. */
+  soloSourceDuck: 0.12,
   /** Écart maximal entre deux kicks pour parler de doublé, en secondes. */
   doubleKickMaxGapSec: 0.52,
   /** Un doublé doit être plus court que cette part de l'écart habituel. */
@@ -120,23 +146,49 @@ export const TUNING = {
   /** Fréquence gagnée par variation de style sur un drop, en hertz. */
   dropStrobeHzSpan: 11,
   /** Part de montée à partir de laquelle le riser strobe. */
-  buildStrobeStart: 0.45,
+  buildStrobeStart: 0.4,
+  /** Fréquence gagnée quand le signal monte fort pendant la montée, en hertz. */
+  buildSurgeHzSpan: 8,
+  /** Abaissement du seuil de montée quand le signal monte fort. */
+  buildSurgeRelief: 0.12,
   /** Fréquence de base d'un strobe de montée, en hertz. */
   buildStrobeBaseHz: 6,
   /** Fréquence gagnée à la fin d'une montée, en hertz. */
   buildStrobeHzSpan: 18,
   /** Probabilité qu'un temps de refrain claque, 0..1. */
-  chorusStrobeChance: 0.55,
+  chorusStrobeChance: 0.65,
   /** Fréquence d'un strobe de refrain, en hertz. */
   chorusStrobeHz: 15,
   /** Probabilité qu'un temps explosif claque, 0..1. */
-  explosiveStrobeChance: 0.3,
+  explosiveStrobeChance: 0.38,
   /** Fréquence d'un strobe explosif, en hertz. */
   explosiveStrobeHz: 18,
+  /** Fenêtre après un temps fort où un pouls de strobe peut partir, en secondes. */
+  beatPulseWindowSec: 0.18,
+  /** Probabilité qu'un temps fort isolé claque, 0..1. */
+  beatPulseChance: 0.22,
+  /** Part de l'attaque convertie en intensité de pouls. */
+  beatPulseGain: 0.5,
+  /** Fréquence d'un pouls de strobe, en hertz. */
+  beatPulseHz: 13,
+  /** Seuil d'aigus à partir duquel les hats claquent, 0..1. */
+  hatStrobeHigh: 0.62,
+  /** Probabilité qu'un hat claque, 0..1. */
+  hatStrobeChance: 0.45,
+  /** Fréquence d'un strobe de hats, en hertz. */
+  hatStrobeHz: 14,
+  /** Intensité maximale d'un strobe de hats, 0..1. */
+  hatStrobeGain: 0.5,
+  /** Période du garde-fou de cadence, en secondes. */
+  strobeRestPeriodSec: 6,
+  /** Durée de repos imposée dans chaque période, en secondes. */
+  strobeRestSec: 1.4,
+  /** Cadence du transport DMX, en hertz. */
+  dmxRefreshHz: 40,
   /** Alternance des côtés dans un strobe latéral, en hertz. */
   strobeSideSwitchHz: 4,
   /** Part du budget de flashs toujours accordée au strobe, 0..1. */
-  strobeBudgetFloor: 0.45,
+  strobeBudgetFloor: 0.55,
   /** Valeur DMX d'un canal d'appareil absent. */
   absent: 0,
   /**
