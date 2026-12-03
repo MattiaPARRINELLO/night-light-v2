@@ -1549,7 +1549,8 @@ export function renderFrame(input: RenderInput): void {
     height,
     dpr,
     scene,
-    palette,    // Refrain chanté : les paroles datées sont la seule source fiable. En
+    palette,
+    // Refrain chanté : les paroles datées sont la seule source fiable. En
     // direct, aucune parole n'est calée sur l'audio, donc la salle reste noire.
     chorus:
       isLive ? 0 : chorusIntensityAt(view.analysis.lyrics, featureTime, view.analysis.sections) * sortie,
