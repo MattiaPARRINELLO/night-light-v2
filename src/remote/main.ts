@@ -125,6 +125,9 @@ boost.addEventListener("keydown", (event) => {
 boost.addEventListener("keyup", (event) => {
   if (event.key === " " || event.key === "Enter") stopBoost(event);
 });
+// La tabulation peut déplacer le focus avant le keyup : sans cela, le boost
+// resterait armé et continuerait à se renouveler.
+boost.addEventListener("blur", () => stopBoost());
 
 // Un appel, un changement d'onglet ou un téléphone verrouillé ne doit pas
 // laisser le doigt "collé" : on relâche explicitement.
