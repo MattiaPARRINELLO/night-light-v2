@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#05060a" />
+    <meta
+      name="description"
+      content="Télécommande Night Light : intensité, flashs, boost de strobe et blackout depuis un téléphone."
+    />
+    <title>Night Light, télécommande</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%92%A1%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/styles/base.css" />
+    <link rel="stylesheet" href="/src/remote/remote.css" />
+  </head>
+  <body class="remote">
+    <div class="rm-shell">
+      <header class="rm-head">
+        <a class="rm-brand" href="/dashboard" aria-label="Night Light, tableau de bord">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>
+            <b>Night Light</b>
+            <small>télécommande</small>
+          </span>
+        </a>
+        <span id="rm-status" class="rm-status" role="status" aria-live="polite">connexion…</span>
+      </header>
+
+      <main class="rm-main">
+        <section class="rm-track" aria-labelledby="rm-track-label">
+          <p class="rm-kicker" id="rm-track-label">En cours</p>
+          <h1 id="rm-title">Aucun morceau</h1>
+          <p id="rm-meta" class="rm-meta">En attente de l'écran de show.</p>
+        </section>
+
+        <section class="rm-card" aria-labelledby="rm-light-label">
+          <h2 class="rm-card-title" id="rm-light-label">Lumière</h2>
+
+          <div class="rm-field">
+            <label class="rm-label" for="rm-intensity">
+              <span>Intensité</span>
+              <output id="rm-intensity-value" for="rm-intensity">100 %</output>
+            </label>
+            <input
+              id="rm-intensity"
+              type="range"
+              min="0"
+              max="200"
+              step="1"
+              value="100"
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="rm-field">
+            <label class="rm-label" for="rm-flashes">
+              <span>Flashs</span>
+              <output id="rm-flashes-value" for="rm-flashes">90 %</output>
+            </label>
+            <input
+              id="rm-flashes"
+              type="range"
+              min="0"
+              max="200"
+              step="1"
+              value="90"
+              autocomplete="off"
+            />
+          </div>
+        </section>
+
+        <button
+          id="rm-boost"
+          class="rm-boost"
+          type="button"
+          aria-describedby="rm-boost-hint"
+          aria-pressed="false"
+        >
+          <span class="rm-boost-title">Strobe</span>
+          <span class="rm-boost-sub">Maintenir pour booster</span>
+        </button>
+        <p id="rm-boost-hint" class="rm-hint">
+          Le boost s'arrête seul au relâchement et après quelques secondes, même si le téléphone
+          se déconnecte.
+        </p>
+
+        <section class="rm-card rm-safety" aria-labelledby="rm-safety-label">
+          <h2 class="rm-card-title" id="rm-safety-label">Confort</h2>
+          <button
+            id="rm-reduced"
+            class="rm-toggle"
+            type="button"
+            aria-pressed="false"
+            aria-describedby="rm-reduced-help"
+          >
+            <span>Mode réduit</span>
+            <small id="rm-reduced-help">Moins de mouvement, jamais de flash.</small>
+          </button>
+          <button
+            id="rm-noflash"
+            class="rm-toggle"
+            type="button"
+            aria-pressed="false"
+            aria-describedby="rm-noflash-help"
+          >
+            <span>Sans flashs</span>
+            <small id="rm-noflash-help">Coupe tous les flashs et le boost.</small>
+          </button>
+        </section>
+
+        <button id="rm-blackout" class="rm-blackout" type="button" aria-pressed="false">
+          <span id="rm-blackout-label">Blackout</span>
+          <small>Écran noir, la musique continue.</small>
+        </button>
+      </main>
+
+      <footer class="rm-foot">
+        <p>Réseau local uniquement. Aucune authentification : ne jamais exposer au public.</p>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/remote/main.ts"></script>
+  </body>
+</html>

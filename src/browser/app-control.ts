@@ -98,6 +98,9 @@ export function installControl(Target: { prototype: App }): void {
       case "set-effect":
         this.applyEffectOverride(command.effect);
         break;
+      case "strobe-boost":
+        this.setStrobeBoost(command.active, command.durationSec);
+        break;
       case "analysis-ready":
         this.receiveAnalysis(command);
         break;
@@ -140,17 +143,26 @@ export function installControl(Target: { prototype: App }): void {
   Target.prototype.applySettings = function (this: App, patch: Partial<ShowState["settings"]>): void {
     if (patch.intensity !== undefined) this.settings.intensity = Math.max(0, Math.min(2, patch.intensity));
     if (patch.flashes !== undefined) this.flashSlider = Math.max(0, Math.min(2, patch.flashes));
-    if (patch.reduced !== undefined) this.settings.reduced = patch.reduced;
+    if (patch.reduced !== undefined) {
+      this.settings.reduced = patch.reduced;
+      // Le mode réduit est un garde-fou : il coupe aussi le boost.
+      if (this.settings.reduced) this.setStrobeBoost(false);
+    }
     if (patch.hard !== undefined) this.settings.hard = patch.hard;
     if (patch.blackout !== undefined) this.settings.blackout = patch.blackout;
-    if (patch.noflash !== undefined) this.noflash = patch.noflash;
+    if (patch.noflash !== undefined) {
+      this.noflash = patch.noflash;
+      // Le garde-fou « sans flashs » gagne sur toute télécommande : il coupe
+      // aussi un boost en cours.
+      if (this.noflash) this.setStrobeBoost(false);
+    }
     const blackoutBox = document.getElementById("chk-blackout");
     if (blackoutBox instanceof HTMLInputElement) blackoutBox.checked = this.settings.blackout;
     if (patch.transition !== undefined) {
       this.transitionMode = patch.transition === "black" ? "black" : "crossfade";
       localStorage.setItem("night-light-transition", this.transitionMode);
     }
-    this.settings.flashes = this.noflash ? 0 : this.flashSlider;
+    this.syncFlashes();
     this.refreshPlan(patch.hard !== undefined || patch.reduced !== undefined);
   };
 
@@ -174,6 +186,9 @@ export function installControl(Target: { prototype: App }): void {
   Target.prototype.publishState = function (this: App): void {
     const link = this.control;
     if (link === null) return;
+    // Filet de sécurité : si le minuteur du boost a été retardé (onglet en
+    // arrière-plan), la publication suivante restaure le réglage utilisateur.
+    this.syncFlashes();
     const controlled = Date.now() - this.controllerAt < 3000;
     const etaitKiosk = document.body.classList.contains("kiosk");
     document.body.classList.toggle("kiosk", controlled);
@@ -237,6 +252,7 @@ export function installControl(Target: { prototype: App }): void {
         blackout: this.settings.blackout,
         transition: this.transitionMode,
       },
+      strobeBoost: this.currentStrobeBoost(),
       limits: this.limits === null ? null : { ...this.limits },
       debugOverlay: this.debugOverlayActive,
       error: this.lastError,

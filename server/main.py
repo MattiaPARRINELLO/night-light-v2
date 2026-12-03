@@ -1432,6 +1432,13 @@ def mount_frontend() -> None:
         async def dmx_page() -> FileResponse:
             return FileResponse(dmx)
 
+    remote = dist / "remote.html"
+    if remote.is_file():
+
+        @app.get("/remote", include_in_schema=False)
+        async def remote_page() -> FileResponse:
+            return FileResponse(remote)
+
     app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
 
 
