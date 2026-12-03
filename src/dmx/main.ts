@@ -63,6 +63,7 @@ import {
 } from "./simulator";
 import { DmxPreviewClient, PREVIEW_STATE_LABELS, type PreviewState } from "./preview";
 import { asShowCanvas } from "./show-source";
+import { createVolumeRenderer } from "./volume";
 import type {
   AimZone,
   ChannelFunction,
@@ -1457,6 +1458,8 @@ const simulatorState = byId("simulator-state");
 // au serveur, elle lit le même flux que celui écrit sur le câble DMX.
 let followingShow = false;
 const previewClient = new DmxPreviewClient({ onState: renderPreviewState });
+// Sans WebGL2, le rendu 2D garde la main : la page ne dépend pas du volume.
+const volumeRenderer = createVolumeRenderer();
 
 function renderPreviewState(state: PreviewState): void {
   simulatorState.textContent = PREVIEW_STATE_LABELS[state];
@@ -1479,9 +1482,6 @@ window.addEventListener("pagehide", () => {
   renderPreviewState("absent");
 });
 
-/** Comme le moniteur, 20 Hz suffisent : au-delà l'œil ne distingue rien. */
-const SIMULATOR_INTERVAL_MS = 50;
-
 function paintSimulator(): void {
   if (simulatorContext === null) return;
 
@@ -1501,16 +1501,27 @@ function paintSimulator(): void {
   simulatorContext.setTransform(ratio, 0, 0, ratio, 0, 0);
   // Une trame fraîche vient du show ; sinon la page retrouve son univers de
   // test, ce qui garde le simulateur utile sans musique lancée.
-  const live = previewClient.read();
+  const sample = previewClient.sample();
+  const frame = sample?.frame ?? universe;
+  const blend = sample?.blend ?? null;
+  const nowMs = performance.now();
+
+  volumeRenderer?.draw(patch, frame, simulatorView, pixelWidth, pixelHeight, nowMs, blend);
+
   drawSimulator(
     simulatorContext,
     patch,
-    live ?? universe,
+    frame,
     simulatorView,
     size.width,
     size.height,
-    selectedId,
-    showCanvas(),
+    {
+      selectedId,
+      screenSource: showCanvas(),
+      volumeSource: volumeRenderer?.canvas ?? null,
+      nowMs,
+      blend,
+    },
   );
 }
 
@@ -1772,13 +1783,15 @@ simulator.addEventListener("dblclick", () => {
   paintSimulator();
 });
 
-let lastSimulatorPaint = -Infinity;
-
-function simulatorLoop(now: number): void {
-  if (now - lastSimulatorPaint >= SIMULATOR_INTERVAL_MS) {
-    lastSimulatorPaint = now;
-    paintSimulator();
-  }
+/**
+ * Boucle d'affichage à la fréquence de l'écran.
+ *
+ * Le transport n'émet qu'à 40 Hz : peindre à 20 Hz faisait sauter une trame sur
+ * deux, d'où des déplacements saccadés. Le rendu suit maintenant le
+ * rafraîchissement et interpole les axes entre les deux dernières trames.
+ */
+function simulatorLoop(): void {
+  paintSimulator();
   requestAnimationFrame(simulatorLoop);
 }
 

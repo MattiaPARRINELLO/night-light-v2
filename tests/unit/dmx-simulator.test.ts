@@ -35,9 +35,14 @@ import {
 
 interface Fill {
   composite: string;
-  fillStyle: string;
+  fillStyle: unknown;
   alpha: number;
   points: { x: number; y: number }[];
+}
+
+interface FakeGradient {
+  kind: "linear" | "radial";
+  stops: { offset: number; color: string }[];
 }
 
 /** Faux contexte : seuls les appels utilisés par le simulateur existent. */
@@ -49,14 +54,24 @@ function stubContext(): {
   clips: number;
   transforms: number;
   images: number;
+  gradients: FakeGradient[];
 } {
   const fills: Fill[] = [];
+  const gradients: FakeGradient[] = [];
   let path: { x: number; y: number }[] = [];
   let strokes = 0;
   let rects = 0;
   let clips = 0;
   let transforms = 0;
   let images = 0;
+
+  const makeGradient = (kind: FakeGradient["kind"]): FakeGradient => {
+    const gradient: FakeGradient = {
+      kind,
+      stops: [],
+    };
+    return gradient;
+  };
 
   const ctx = {
     fillStyle: "",
@@ -79,6 +94,25 @@ function stubContext(): {
       path.push({ x, y });
     },
     closePath() {},
+    arc() {},
+    createLinearGradient() {
+      const gradient = makeGradient("linear");
+      gradients.push(gradient);
+      return {
+        addColorStop(offset: number, color: string) {
+          gradient.stops.push({ offset, color });
+        },
+      };
+    },
+    createRadialGradient() {
+      const gradient = makeGradient("radial");
+      gradients.push(gradient);
+      return {
+        addColorStop(offset: number, color: string) {
+          gradient.stops.push({ offset, color });
+        },
+      };
+    },
     fill() {
       fills.push({
         composite: ctx.globalCompositeOperation,
@@ -104,6 +138,7 @@ function stubContext(): {
   return {
     ctx: ctx as unknown as CanvasRenderingContext2D,
     fills,
+    gradients,
     get strokes() {
       return strokes;
     },
@@ -415,7 +450,7 @@ describe("dessin", () => {
   });
 
   test("un appareil allumé dessine un faisceau additif", () => {
-    const { ctx, fills } = stubContext();
+    const { ctx, fills, gradients } = stubContext();
 
     drawSimulator(
       ctx,
@@ -427,10 +462,12 @@ describe("dessin", () => {
     );
 
     const beams = fills.filter((fill) => fill.composite === "lighter");
-    expect(beams).toHaveLength(1);
-    expect(beams[0]?.alpha).toBeCloseTo(0.6, 6);
-    expect(beams[0]?.fillStyle).toBe("rgb(255, 0, 0)");
-    expect(beams[0]?.points).toHaveLength(3);
+    expect(beams.length).toBeGreaterThan(0);
+    // Le volume se compose de couches dégradées : une nappe, un corps, un cœur
+    // et la tache d'impact, toutes additives.
+    expect(gradients.length).toBeGreaterThan(0);
+    const colors = gradients.flatMap((gradient) => gradient.stops.map((stop) => stop.color));
+    expect(colors.some((color) => color.startsWith("rgba(255, 0, 0"))).toBe(true);
   });
 
   test("tourner le pan déplace le faisceau à l'écran", () => {
@@ -530,8 +567,7 @@ describe("écran de projection", () => {
       createSimulatorView(),
       SIMULATOR_WIDTH,
       SIMULATOR_HEIGHT,
-      null,
-      source,
+      { screenSource: source },
     );
 
     expect(stub.images).toBe(2);
