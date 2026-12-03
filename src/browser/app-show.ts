@@ -10,11 +10,29 @@ import { clamp, formatTime } from "../core/series";
 import { buildShowPlan, type ShowPlan } from "../core/show";
 import { TrackView } from "../core/view";
 import { el, setPlaying, setShowError, setStatus, showScreen } from "./ui";
+import {
+  effectiveFlashes,
+  startStrobeBoost,
+  strobeBoostActive,
+  type StrobeBoostState,
+} from "../shared/control";
 import type { Analysis, HardMode } from "../types";
+
+/**
+ * Boost de strobe en cours sur la page de show.
+ *
+ * L'état vit ici et non dans le téléphone : l'échéance est absolue, donc le
+ * boost s'éteint même si la télécommande se déconnecte.
+ */
+let strobeBoost: StrobeBoostState | null = null;
+let strobeBoostTimer: number | null = null;
 
 declare module "./app" {
   interface App {
     bindShow(): void;
+    setStrobeBoost(active: boolean, durationSec?: number): void;
+    syncFlashes(now?: number): void;
+    currentStrobeBoost(now?: number): StrobeBoostState | null;
     startShow(analysis: Analysis): Promise<void>;
     startShowCrossfade(): void;
     buildPlan(analysis: Analysis, seed?: number): ShowPlan;
@@ -85,17 +103,19 @@ export function installShow(Target: { prototype: App }): void {
     this.settings.intensity = Number(el<HTMLInputElement>("intensity").value) / 100;
     this.flashSlider = Number(el<HTMLInputElement>("flashes").value) / 100;
     this.noflash = el<HTMLInputElement>("chk-noflash").checked;
-    this.settings.flashes = this.noflash ? 0 : this.flashSlider;
+    this.syncFlashes();
 
     el<HTMLInputElement>("intensity").addEventListener("input", () => {
       this.settings.intensity = Number(el<HTMLInputElement>("intensity").value) / 100;
     });
     el<HTMLInputElement>("flashes").addEventListener("input", () => {
       this.flashSlider = Number(el<HTMLInputElement>("flashes").value) / 100;
-      this.settings.flashes = this.noflash ? 0 : this.flashSlider;
+      this.syncFlashes();
     });
     el<HTMLInputElement>("chk-reduced").addEventListener("change", () => {
       this.settings.reduced = el<HTMLInputElement>("chk-reduced").checked;
+      if (this.settings.reduced) this.setStrobeBoost(false);
+      else this.syncFlashes();
       this.refreshPlan(true);
     });
     const hardMode = el<HTMLSelectElement>("hard-mode");
@@ -109,7 +129,10 @@ export function installShow(Target: { prototype: App }): void {
     });
     el<HTMLInputElement>("chk-noflash").addEventListener("change", () => {
       this.noflash = el<HTMLInputElement>("chk-noflash").checked;
-      this.settings.flashes = this.noflash ? 0 : this.flashSlider;
+      // Sans flashs est un garde-fou d'accessibilité : il annule un boost en
+      // cours et ne peut jamais être contourné par la télécommande.
+      if (this.noflash) this.setStrobeBoost(false);
+      else this.syncFlashes();
     });
     el<HTMLInputElement>("chk-blackout").addEventListener("change", () => {
       this.settings.blackout = el<HTMLInputElement>("chk-blackout").checked;
@@ -561,6 +584,69 @@ export function installShow(Target: { prototype: App }): void {
     const wordSynced = lyrics.wordSynced;
     badge.textContent = wordSynced ? "paroles : mot à mot" : "paroles : ligne à ligne";
     badge.className = `np-lyrics ${wordSynced ? "is-words" : "is-lines"}`;
+  };
+
+  /**
+   * Compose le réglage utilisateur de flashs avec le boost momentané.
+   *
+   * `this.settings.flashes` est la valeur réellement rendue. `flashSlider`
+   * reste la valeur choisie par l'utilisateur : le boost ne l'écrase jamais.
+   */
+  Target.prototype.syncFlashes = function (this: App, now = Date.now()): void {
+    if (strobeBoost !== null && !strobeBoostActive(strobeBoost, now)) strobeBoost = null;
+    this.settings.flashes = effectiveFlashes(
+      this.flashSlider,
+      { noflash: this.noflash, reduced: this.settings.reduced },
+      strobeBoost,
+      now,
+    );
+  };
+
+  /** Boost courant, déjà purgé de son échéance. */
+  Target.prototype.currentStrobeBoost = function (
+    this: App,
+    now = Date.now(),
+  ): StrobeBoostState | null {
+    if (strobeBoost !== null && !strobeBoostActive(strobeBoost, now)) strobeBoost = null;
+    return strobeBoost === null ? null : { ...strobeBoost };
+  };
+
+  /**
+   * Arme ou libère un boost de strobe.
+   *
+   * Le téléphone envoie des impulsions courtes tant que le bouton est tenu.
+   * La libération est portée par un minuteur local et par l'échéance absolue :
+   * une déconnexion ne peut donc pas laisser la salle en strobe.
+   */
+  Target.prototype.setStrobeBoost = function (
+    this: App,
+    active: boolean,
+    durationSec?: number,
+  ): void {
+    if (strobeBoostTimer !== null) {
+      window.clearTimeout(strobeBoostTimer);
+      strobeBoostTimer = null;
+    }
+    if (!active) {
+      strobeBoost = null;
+      this.syncFlashes();
+      this.publishState();
+      return;
+    }
+    const boost = startStrobeBoost(Date.now(), durationSec);
+    strobeBoost = boost;
+    this.syncFlashes();
+    this.publishState();
+    strobeBoostTimer = window.setTimeout(
+      () => {
+        strobeBoostTimer = null;
+        if (strobeBoost !== boost) return;
+        strobeBoost = null;
+        this.syncFlashes();
+        this.publishState();
+      },
+      Math.max(0, boost.until - Date.now()),
+    );
   };
 
   Target.prototype.bumpVolume = function (this: App, delta: number): void {
