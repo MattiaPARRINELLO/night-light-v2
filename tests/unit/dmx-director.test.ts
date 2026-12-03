@@ -10,7 +10,13 @@
 import { describe, expect, test } from "bun:test";
 
 import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
-import { aimAngles, degreesToDmx } from "../../src/core/dmx/aim";
+import {
+  aimAngles,
+  degreesToDmx,
+  degreesToDmx16,
+  dmxToDegrees,
+  dmxToDegrees16,
+} from "../../src/core/dmx/aim";
 import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
@@ -397,6 +403,79 @@ describe("direct : mouvement", () => {
     // La fraction de temps finit à 1 quand le compteur passe au beat suivant :
     // la position ne doit pas reculer à cette jonction.
     expect(panAt(1, 1)).toBe(panAt(2, 0));
+  });
+
+  test("un axe 16 bits écrit un couple gros/fin cohérent", () => {
+    const sixteen = fixture("lyre16", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+    ], { placement: aimedPlacement() });
+    const eight = fixture("lyre8", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], { placement: aimedPlacement() });
+
+    const f = frame({ beatIndex: 5, beatPhase: 0.3 });
+    const high = run({ patch: patchWith(sixteen), frame: f });
+    const low = run({ patch: patchWith(eight), frame: f });
+
+    // Les deux appareils visent le même point : l'angle reconstruit en 16 bits
+    // doit tomber dans le pas du canal gros du même axe en 8 bits.
+    const pan16 = dmxToDegrees16(high[0] ?? 0, high[1] ?? 0, -180, 360, false);
+    const pan8 = dmxToDegrees(low[0] ?? 0, -180, 360, false);
+    expect(Math.abs(pan16 - pan8)).toBeLessThanOrEqual(360 / 255 / 2 + 1e-6);
+
+    const tilt16 = dmxToDegrees16(high[2] ?? 0, high[3] ?? 0, -90, 180, false);
+    const tilt8 = dmxToDegrees(low[1] ?? 0, -90, 180, false);
+    expect(Math.abs(tilt16 - tilt8)).toBeLessThanOrEqual(180 / 255 / 2 + 1e-6);
+
+    // Le couple se réencode à l'identique : les deux octets vont ensemble.
+    expect(degreesToDmx16(pan16, -180, 360, false)).toEqual({
+      coarse: high[0] ?? 0,
+      fine: high[1] ?? 0,
+    });
+  });
+
+  test("le canal fin porte une vraie précision, pas un zéro figé", () => {
+    const sixteen = fixture("lyre16", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+    ], { placement: aimedPlacement() });
+
+    const fines = [0, 0.2, 0.4, 0.7].map((beatPhase) => {
+      const univers = run({ patch: patchWith(sixteen), frame: frame({ beatIndex: 5, beatPhase }) });
+      return univers[1] ?? 0;
+    });
+
+    expect(fines.some((fine) => fine !== 0 && fine !== 255)).toBe(true);
+  });
+
+  test("un accent mobile se replace dans le noir, un accent fixe garde sa cible", () => {
+    const mobile = fixture("mobile", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "dimmer" },
+    ], { placement: aimedPlacement() });
+    mobile.role = "accent";
+    const fixed = fixture("fixed", "wash-fixe", [
+      { address: 11, fn: "pan" },
+      { address: 12, fn: "tilt" },
+      { address: 13, fn: "dimmer" },
+    ], { placement: aimedPlacement() });
+    fixed.role = "accent";
+    const patch = patchWith(mobile, fixed);
+
+    const early = run({ patch, frame: frame({ beatIndex: 0 }) });
+    const late = run({ patch, frame: frame({ beatIndex: 1 }) });
+
+    // L'accent mobile se déplace pendant qu'il est éteint ; l'accent fixe, non.
+    expect(early[0]).not.toBe(late[0]);
+    expect(early[10]).toBe(late[10]);
+    expect(early[11]).toBe(late[11]);
   });
 
   test("le point visé reste dans la zone utile et hors de la zone morte", () => {

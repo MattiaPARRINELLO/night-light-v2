@@ -12,6 +12,7 @@
  */
 
 import type { Point3 } from "./aim";
+import { offsetAngleDeg, tiltOffsetAngleDeg } from "./aim";
 import { hash01 } from "./hash";
 import { TUNING } from "./tuning";
 import type { AimZone } from "./types";
@@ -44,6 +45,34 @@ export interface MovementInput {
   sceneIndex?: number;
   /** Échelle du parcours, 0..1 environ, pour calmer une scène douce. */
   reachScale?: number;
+  /** Réduction planifiée du parcours, 0..1. Voir `planMovement`. */
+  amplitudeScale?: number;
+  /** Multiple entier de la période musicale, pour ralentir la figure. */
+  cycleStretch?: number;
+}
+
+/** Contraintes mécaniques d'un appareil, pour planifier sa figure. */
+export interface MovementLimits {
+  /** Distance horizontale entre l'appareil et le centre de la zone, en mètres. */
+  distanceM: number;
+  /** Écart vertical entre l'appareil et la zone, en mètres. */
+  verticalM: number;
+  /** Course mécanique utilisable autour du point de repos, en degrés. */
+  panSpanDeg: number;
+  /** Idem pour le tilt. */
+  tiltSpanDeg: number;
+  panMaxSpeedDegPerSec: number;
+  tiltMaxSpeedDegPerSec: number;
+  /** Durée d'un temps fort, en secondes. */
+  beatPeriodSec: number;
+}
+
+/** Résultat d'une planification cinématique. */
+export interface MovementPlan {
+  /** Facteur d'amplitude à appliquer au parcours, 0..1. */
+  amplitudeScale: number;
+  /** Multiple entier de la période musicale, 1 = pas de ralentissement. */
+  cycleStretch: number;
 }
 
 /**
@@ -79,21 +108,158 @@ export function movementPoint(zone: AimZone, input: MovementInput): Point3 {
   const offset = pattern(figure, input, beats);
 
   // L'impact resserre la figure sous les faisceaux, la montée l'ouvre : le
-  // corps suit la musique au lieu de tourner à vide.
-  const tighten = 1 - TUNING.movementDropTighten * clamp01(input.drop);
-  const swell = 1 + TUNING.movementBuildSwell * clamp01(input.build);
+  // corps suit la musique au lieu de tourner à vide. La planification réduit
+  // ensuite le parcours à ce que la mécanique peut tenir.
   const reach =
-    TUNING.movementReach *
-    tighten *
-    swell *
-    clamp(input.reachScale ?? 1, 0.1, 1.5);
+    figureReachM(zone, input) * clamp(input.amplitudeScale ?? 1, 0, 1);
 
   const candidate = {
-    x: zone.area.center.x + offset.x * reach * zone.area.radius,
-    z: zone.area.center.z + offset.z * reach * zone.area.radius,
+    x: zone.area.center.x + offset.x * reach,
+    z: zone.area.center.z + offset.z * reach,
   };
   const safe = pushOutOfDead(clampToArea(candidate, zone.area), zone);
   return zonePoint(zone, safe.x, safe.z);
+}
+
+/**
+ * Rayon du parcours demandé par la scène, avant planification.
+ *
+ * Extrait pour que `planMovement` et `movementPoint` lisent exactement la même
+ * géométrie : une planification sur un rayon différent laisserait la figure
+ * déborder de ce qu'elle a mesuré.
+ */
+function figureReachM(zone: AimZone, input: MovementInput): number {
+  const tighten = 1 - TUNING.movementDropTighten * clamp01(input.drop);
+  const swell = 1 + TUNING.movementBuildSwell * clamp01(input.build);
+  return (
+    TUNING.movementReach *
+    tighten *
+    swell *
+    clamp(input.reachScale ?? 1, 0.1, 1.5) *
+    zone.area.radius
+  );
+}
+
+/**
+ * Plie la figure à ce que la mécanique peut tenir.
+ *
+ * Une sinusoïde d'amplitude A et de période T demande une vitesse de pointe
+ * `A * 2π / T`. Quand elle dépasse la vitesse du moteur, on réduit d'abord
+ * l'amplitude (la figure reste calée sur le temps). Si elle deviendrait
+ * illisible, on étire ensuite la période d'un multiple entier de la période
+ * musicale : la figure atterrit toujours sur un temps, simplement tous les deux
+ * ou trois temps. Une figure n'est jamais laissée en butée.
+ */
+export function planMovement(
+  zone: AimZone,
+  input: MovementInput,
+  limits: MovementLimits,
+): MovementPlan {
+  const reach = figureReachM(zone, input);
+  const periodSec = Math.max(
+    limits.beatPeriodSec * TUNING.movementCycleBeats,
+    TUNING.movementMinFigurePeriodSec,
+  );
+  const peakFactor = figurePeakFactor(
+    movementFor(input.beatIndex, input.seed ?? 0, input.sceneIndex ?? 0),
+  );
+
+  const pan = planSwing(
+    offsetAngleDeg(reach, limits.distanceM),
+    periodSec,
+    limits.panMaxSpeedDegPerSec,
+    limits.panSpanDeg,
+    peakFactor,
+  );
+  const tilt = planSwing(
+    tiltOffsetAngleDeg(reach, limits.distanceM, limits.verticalM),
+    periodSec,
+    limits.tiltMaxSpeedDegPerSec,
+    limits.tiltSpanDeg,
+    peakFactor,
+  );
+
+  return {
+    amplitudeScale: Math.min(pan.amplitudeScale, tilt.amplitudeScale),
+    cycleStretch: Math.max(pan.cycleStretch, tilt.cycleStretch),
+  };
+}
+
+/**
+ * Planification d'un axe seul, exportée pour être testable sans salle.
+ *
+ * `amplitudeDeg` est la demi-amplitude angulaire demandée, `spanDeg` la course
+ * utilisable autour du repos. Le facteur de pointe vaut 1 pour une sinusoïde
+ * simple et davantage pour une figure à harmonique.
+ */
+export function planSwing(
+  amplitudeDeg: number,
+  periodSec: number,
+  maxSpeedDegPerSec: number,
+  spanDeg = Infinity,
+  peakFactor = 1,
+): MovementPlan {
+  const requested = Math.max(0, amplitudeDeg);
+  if (requested <= 1e-6) return { amplitudeScale: 1, cycleStretch: 1 };
+  if (!(maxSpeedDegPerSec > 0) || !(periodSec > 0)) {
+    return { amplitudeScale: 0, cycleStretch: 1 };
+  }
+
+  // La course mécanique borne la demi-amplitude : au-delà, le faisceau reste
+  // collé en butée au lieu de dessiner la figure.
+  const spanScale = Number.isFinite(spanDeg)
+    ? Math.max(0, Math.min(1, spanDeg / 2 / requested))
+    : 1;
+  const floor = TUNING.movementMinAmplitudeRatio;
+
+  let stretch = 1;
+  let speedScale = swingSpeedScale(requested, periodSec, maxSpeedDegPerSec, stretch, peakFactor);
+
+  // Trop rapide au point de devenir illisible : on étire la période au multiple
+  // entier suivant. L'étirement ne peut pas dépasser la borne de sécurité.
+  if (speedScale < 1 && spanScale > floor) {
+    const target = Math.min(1, floor / spanScale);
+    if (speedScale < target) {
+      const needed =
+        (requested * target * 2 * Math.PI) / (maxSpeedDegPerSec * periodSec * peakFactor);
+      stretch = Math.min(
+        TUNING.movementMaxCycleStretch,
+        Math.max(1, Math.ceil(needed)),
+      );
+      speedScale = swingSpeedScale(
+        requested,
+        periodSec,
+        maxSpeedDegPerSec,
+        stretch,
+        peakFactor,
+      );
+    }
+  }
+
+  return {
+    amplitudeScale: clamp(spanScale * speedScale, 0, 1),
+    cycleStretch: stretch,
+  };
+}
+
+/** Part de l'amplitude que la vitesse autorise sur une période donnée. */
+function swingSpeedScale(
+  amplitudeDeg: number,
+  periodSec: number,
+  maxSpeedDegPerSec: number,
+  stretch: number,
+  peakFactor: number,
+): number {
+  const allowed =
+    (maxSpeedDegPerSec * periodSec * stretch) / (2 * Math.PI * peakFactor);
+  return amplitudeDeg <= allowed ? 1 : allowed / amplitudeDeg;
+}
+
+/** Vitesse de pointe relative d'une figure, 1 pour une sinusoïde simple. */
+function figurePeakFactor(kind: MovementKind): number {
+  // La vague trace un second harmonique en profondeur : sa pointe va presque
+  // deux fois plus vite que le balayage pour la même amplitude.
+  return kind === "vague" ? TUNING.movementPeakFactorWave : 1;
 }
 
 /** Coordonnées normalisées dans [-1, 1] : x vers la droite, z vers le public. */
@@ -102,7 +268,8 @@ function pattern(
   input: MovementInput,
   beats: number,
 ): { x: number; z: number } {
-  const cycle = beats / TUNING.movementCycleBeats;
+  const stretch = Math.max(1, input.cycleStretch ?? 1);
+  const cycle = beats / (TUNING.movementCycleBeats * stretch);
   switch (kind) {
     case "balayage":
       return sweep(input, cycle);

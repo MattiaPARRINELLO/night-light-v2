@@ -12,7 +12,13 @@
  */
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
-import { aimAngles, degreesToDmx, type Point3 } from "./aim";
+import {
+  aimAngles,
+  degreesToDmx,
+  degreesToDmx16,
+  usableSpanDeg,
+  type Point3,
+} from "./aim";
 import { ambientFloor, ambientLook, ambientPatternFor } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
@@ -20,9 +26,9 @@ import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { negativeSpaceFor, soloSourceRank } from "./duck";
 import { envelopeAt } from "./envelope";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
-import { movementPoint } from "./movements";
+import { movementPoint, planMovement, type MovementLimits } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
-import { rigProfile, type RigMode } from "./rig";
+import { isMobile, rigProfile, type RigMode } from "./rig";
 import { strobeChannelDmx, strobeFor } from "./strobe";
 import type {
   AimZone,
@@ -295,14 +301,16 @@ function targetFor(
   mode: RigMode,
   arc: LightArc,
 ): Point3 {
-  // Un appareil d'accent frappe une cible fixe : son éclat doit tomber au même
-  // endroit à chaque impact, pas balayer la salle.
-  if (fixture.role === "accent") return zoneCenterPoint(zone);
+  // Un appareil d'accent fixe frappe une cible fixe : son éclat doit tomber au
+  // même endroit à chaque impact, pas balayer la salle. Un accent mobile, lui,
+  // se replace pendant qu'il est éteint (move-in-black) : le déplacement est
+  // invisible entre deux frappes, et l'éclat suivant tombe dans la figure.
+  if (fixture.role === "accent" && !isMobile(fixture)) return zoneCenterPoint(zone);
   if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
     return zoneCenterPoint(zone);
   }
 
-  const dance = movementPoint(zone, {
+  const danceInput = {
     deviceIndex,
     deviceCount,
     beatIndex: frame.beatIndex,
@@ -313,6 +321,14 @@ function targetFor(
     seed: frame.seed,
     sceneIndex: frame.scene.index,
     reachScale: 0.55 + 0.45 * arc.motion,
+  };
+  // La figure est pliée aux limites mécaniques de cet appareil avant d'être
+  // traduite en angles : une cible inatteignable finirait en butée.
+  const plan = planMovement(zone, danceInput, movementLimits(fixture, zone, frame));
+  const dance = movementPoint(zone, {
+    ...danceInput,
+    amplitudeScale: plan.amplitudeScale,
+    cycleStretch: plan.cycleStretch,
   });
   const screenAim = screenAimPoint(screen, deviceIndex, deviceCount);
   const chorusBlend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
@@ -336,6 +352,37 @@ function targetFor(
 
   if (blend <= 0) return base;
   return lerpPoint(base, screenAim, blend);
+}
+
+/**
+ * Contraintes mécaniques de l'appareil, lues une fois par cible.
+ *
+ * La distance et l'écart vertical viennent de la géométrie de la salle : c'est
+ * eux qui traduisent un parcours en mètres en amplitude angulaire. La course
+ * utile et les vitesses viennent du patch.
+ */
+function movementLimits(fixture: Fixture, zone: AimZone, frame: FrameState): MovementLimits {
+  const center = zoneCenterPoint(zone);
+  const position = fixture.placement.position;
+  const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } = fixture.placement.orientation;
+  const centerAngles = aimAngles(position, center);
+
+  return {
+    distanceM: Math.hypot(center.x - position.x, center.z - position.z),
+    verticalM: center.y - position.y,
+    panSpanDeg: usableSpanDeg(centerAngles.panDeg, panZeroDeg, panRangeDeg),
+    tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg),
+    panMaxSpeedDegPerSec: TUNING.panMaxSpeedDegPerSec,
+    tiltMaxSpeedDegPerSec: TUNING.tiltMaxSpeedDegPerSec,
+    beatPeriodSec: beatPeriodSec(frame),
+  };
+}
+
+/** Durée d'un temps, bornée pour qu'une mesure aberrante ne fige pas la figure. */
+function beatPeriodSec(frame: FrameState): number {
+  const gap = frame.beatGapAverage ?? frame.beatGap ?? TUNING.movementDefaultBeatSec;
+  if (!Number.isFinite(gap)) return TUNING.movementDefaultBeatSec;
+  return clamp(gap, TUNING.movementMinBeatSec, TUNING.movementMaxBeatSec);
 }
 
 /**
@@ -548,16 +595,44 @@ function writeMovement(
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
   const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
 
-  writeChannel(
-    univers,
-    findChannel(fixture, "pan"),
-    degreesToDmx(panDeg, panZeroDeg, panRangeDeg, invertPan),
-  );
-  writeChannel(
-    univers,
-    findChannel(fixture, "tilt"),
-    degreesToDmx(tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt),
-  );
+  writeAxis(univers, fixture, "pan", panDeg, panZeroDeg, panRangeDeg, invertPan);
+  writeAxis(univers, fixture, "tilt", tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt);
+}
+
+/**
+ * Écrit un axe mécanique, en 16 bits quand l'appareil expose un canal fin.
+ *
+ * Le gros canal seul découpe la course en 256 pas : sur un mur, le faisceau
+ * avance par sauts visibles. Les deux octets forment une seule valeur, donc les
+ * bornes de canal ne s'appliquent qu'à l'axe 8 bits : réduire un seul des deux
+ * décalerait le couple.
+ */
+function writeAxis(
+  univers: Uint8Array,
+  fixture: Fixture,
+  axis: "pan" | "tilt",
+  deg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  invert: boolean,
+): void {
+  const coarse = findChannel(fixture, axis);
+  if (coarse === undefined) return;
+
+  const fine = findChannel(fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
+  if (fine === undefined) {
+    writeChannel(univers, coarse, degreesToDmx(deg, zeroDeg, rangeDeg, invert));
+    return;
+  }
+
+  const pair = degreesToDmx16(deg, zeroDeg, rangeDeg, invert);
+  writeRaw(univers, coarse, pair.coarse);
+  writeRaw(univers, fine, pair.fine);
+}
+
+/** Écrit un octet sans mise à l'échelle : le couple 16 bits reste cohérent. */
+function writeRaw(univers: Uint8Array, slot: ChannelSlot, value: number): void {
+  univers[slot.address - 1] = clamp(Math.round(value), 0, 255);
 }
 
 /** Écrit une valeur sur un canal, en respectant min, max et inversion. */

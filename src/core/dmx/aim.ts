@@ -70,6 +70,95 @@ export function dmxToDegrees(
   return zeroDeg + ratio * rangeDeg;
 }
 
+/** Couple gros canal / canal fin d'un axe 16 bits. */
+export interface DmxPair {
+  coarse: number;
+  fine: number;
+}
+
+/**
+ * Conversion angle vers un couple 16 bits.
+ *
+ * Le canal gros seul découpe la course en 256 pas : sur un mur, le faisceau
+ * avance par sauts visibles. Le canal fin ajoute les 8 bits bas, soit environ
+ * 0,008° sur 540°. Les deux octets forment une seule valeur : ils doivent être
+ * calculés ensemble, jamais lissés séparément.
+ */
+export function degreesToDmx16(
+  deg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  invert: boolean,
+): DmxPair {
+  if (rangeDeg <= 0) throw new Error("rangeDeg doit être strictement positif");
+
+  const relative =
+    rangeDeg >= 360
+      ? wrapPositive(deg - zeroDeg, 360)
+      : clamp(deg - zeroDeg, 0, rangeDeg);
+  const raw = Math.round(clamp((relative / rangeDeg) * 65535, 0, 65535));
+  const value = invert ? 65535 - raw : raw;
+  return { coarse: value >> 8, fine: value & 255 };
+}
+
+/** Angle d'un axe 16 bits, inverse exact de `degreesToDmx16`. */
+export function dmxToDegrees16(
+  coarse: number,
+  fine: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  invert: boolean,
+): number {
+  const raw = clamp(Math.round(coarse), 0, 255) * 256 + clamp(Math.round(fine), 0, 255);
+  const ratio = invert ? 1 - raw / 65535 : raw / 65535;
+  return zeroDeg + ratio * rangeDeg;
+}
+
+/**
+ * Course utilisable autour d'un angle de repos.
+ *
+ * Une course d'au moins un tour laisse tout le tour disponible. Sinon, le
+ * moteur ne peut s'écarter du repos que de la plus courte distance aux deux
+ * butées : c'est cette marge symétrique que la figure peut utiliser sans se
+ * coller en butée.
+ */
+export function usableSpanDeg(angleDeg: number, zeroDeg: number, rangeDeg: number): number {
+  if (!(rangeDeg > 0)) return 0;
+  if (rangeDeg >= 360) return 360;
+
+  const relative = wrapPositive(angleDeg - zeroDeg, 360);
+  if (relative > rangeDeg) return 0;
+  return 2 * Math.min(relative, rangeDeg - relative);
+}
+
+/** Demi-angle horizontal couvert par un décalage latéral, en degrés. */
+export function offsetAngleDeg(offsetM: number, distanceM: number): number {
+  return (Math.atan2(Math.abs(offsetM), Math.max(0.01, distanceM)) * 180) / Math.PI;
+}
+
+/**
+ * Demi-amplitude de tilt couverte par le même décalage.
+ *
+ * Une cible qui s'éloigne ou se rapproche change l'angle vertical, même sans
+ * monter : c'est cette variation, et non la hauteur, que la figure demande au
+ * moteur de tilt.
+ */
+export function tiltOffsetAngleDeg(
+  offsetM: number,
+  distanceM: number,
+  verticalM: number,
+): number {
+  const vertical = Math.abs(verticalM);
+  if (vertical < 1e-6) return 0;
+
+  const offset = Math.abs(offsetM);
+  const near = Math.max(0.01, distanceM - offset);
+  const far = distanceM + offset;
+  const nearDeg = (Math.atan2(vertical, near) * 180) / Math.PI;
+  const farDeg = (Math.atan2(vertical, far) * 180) / Math.PI;
+  return Math.abs(nearDeg - farDeg) / 2;
+}
+
 /** Delta angulaire le plus court, dans [-180, 180). */
 export function angularDeltaDeg(fromDeg: number, toDeg: number): number {
   return ((toDeg - fromDeg + 540) % 360) - 180;
@@ -117,6 +206,30 @@ export function limitAngleStep(
   const delta = angularDeltaDeg(previousDeg, targetDeg);
   if (Math.abs(delta) <= maxStep) return targetDeg;
   return previousDeg + Math.sign(delta) * maxStep;
+}
+
+/**
+ * Avance une cible angulaire pour compenser le retard du lissage.
+ *
+ * Un filtre exponentiel de constante `tauSec` suit une rampe avec un retard de
+ * `tauSec * vitesse`. Viser cette distance devant annule le retard en régime
+ * établi : le faisceau atterrit sur le temps au lieu de le suivre. L'avance est
+ * bornée à ce que le moteur peut parcourir pendant `tauSec`, pour qu'un saut de
+ * preset n'envoie pas la cible à l'autre bout de la salle.
+ */
+export function leadAngleDeg(
+  currentDeg: number,
+  previousDeg: number | undefined,
+  dtSec: number,
+  tauSec: number,
+  maxSpeedDegPerSec: number,
+): number {
+  if (previousDeg === undefined || dtSec <= 0 || tauSec <= 0) return currentDeg;
+
+  const velocity = angularDeltaDeg(previousDeg, currentDeg) / dtSec;
+  const limit = Math.abs(maxSpeedDegPerSec) * tauSec;
+  const lead = clamp(velocity * tauSec, -limit, limit);
+  return currentDeg + lead;
 }
 
 /**

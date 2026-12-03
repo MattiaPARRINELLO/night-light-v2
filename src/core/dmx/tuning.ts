@@ -45,6 +45,19 @@ export const TUNING = {
   movementDropTighten: 0.35,
   /** Élargissement du parcours pendant une montée. */
   movementBuildSwell: 0.25,
+  /** Part d'amplitude en dessous de laquelle une figure est étirée plutôt que réduite. */
+  movementMinAmplitudeRatio: 0.35,
+  /** Étirement maximal de la période d'une figure, en multiples entiers. */
+  movementMaxCycleStretch: 4,
+  /** Facteur de vitesse de pointe de la vague, second harmonique. */
+  movementPeakFactorWave: 1.7,
+  /** Période d'un temps utilisée quand la frame n'en fournit pas, en secondes. */
+  movementDefaultBeatSec: 0.5,
+  /** Bornes d'une période de temps plausible, en secondes. */
+  movementMinBeatSec: 0.25,
+  movementMaxBeatSec: 1.5,
+  /** Période minimale d'une figure, pour ne pas diviser par zéro. */
+  movementMinFigurePeriodSec: 0.2,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
   ambientPatternBeats: 8,
   /** Vitesse de roulement des couleurs, en degrés par seconde. */
