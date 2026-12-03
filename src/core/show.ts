@@ -1,5 +1,5 @@
-import type { Analysis, HardMode, Section } from "../types";
-import { clamp01, hash01, hashString, sampleAt } from "./series";
+import type { Analysis, HardMode, Point, Section } from "../types";
+import { clamp01, hash01, hashString, lowerBoundNumbers, sampleAt } from "./series";
 
 export type FamilyId =
   | "beams"
@@ -250,6 +250,14 @@ export interface ShowPlan {
   coverage?: [number, number];
   /** Barres de mesure détectées dans le morceau, en secondes. */
   barStarts: number[];
+  /**
+   * Attaques aiguës précalculées (charleston, cymbales), en secondes.
+   * Le rendu en tire une enveloppe `hat` sans recalculer la courbe à chaque
+   * image. Absent sur un plan construit hors analyse.
+   */
+  highAttacks?: number[];
+  /** Attaques de médium précalculées (caisse claire), en secondes. */
+  midAttacks?: number[];
   /**
    * Identité colorée du morceau, choisie une fois et tenue du premier au
    * dernier plan : c'est elle que suit toute la salle.
@@ -843,6 +851,156 @@ export function barStarts(analysis: Analysis): number[] {
     if (beat !== undefined) out.push(beat);
   }
   return out.length > 0 ? out : beats.filter((_, index) => index % cycle === 0);
+}
+
+/**
+ * Position d'un instant dans la grille musicale : mesure, temps et phrase.
+ *
+ * `barStarts` marque un repère toutes les quatre mesures, c'est donc un début
+ * de phrase. On compte les temps forts réels depuis ce repère, ce qui garde la
+ * grille juste même si la détection dérive légèrement, et on retombe sur une
+ * grille régulière quand l'analyse ne fournit pas de temps forts.
+ */
+export interface MusicalGrid {
+  /** Nombre de temps par mesure : 3 ou 4. */
+  meterBeats: number;
+  /** Numéro de la mesure depuis le début du morceau. */
+  barIndex: number;
+  /** Temps dans la mesure courante, 0..meterBeats-1. */
+  beatInBar: number;
+  /** Numéro de la phrase courante (quatre mesures). */
+  phraseIndex: number;
+  /** Temps dans la phrase courante, 0..phraseBeats-1. */
+  beatInPhrase: number;
+  /** Nombre de temps d'une phrase (meterBeats × 4). */
+  phraseBeats: number;
+}
+
+/**
+ * Nombre de temps forts écoulés depuis `start` jusqu'à `time`.
+ *
+ * Aux bornes près : `time <= start` vaut 0, et un temps pile sur `start` ne
+ * compte pas. Le comptage se fait sur les indices de la grille réelle, pas sur
+ * une division par la période, pour rester juste sur un tempo irrégulier.
+ */
+function beatsSince(analysis: Analysis, start: number, time: number): number {
+  if (time <= start) return 0;
+  if (analysis.beats.length > 0) {
+    const from = lowerBoundNumbers(analysis.beats, start);
+    const to = lowerBoundNumbers(analysis.beats, time);
+    if (to < 0) return 0;
+    return Math.max(0, to - Math.max(from, -1));
+  }
+  const period = analysis.beatPeriod > 0 ? analysis.beatPeriod : 0;
+  if (period <= 0) return 0;
+  return Math.max(0, Math.floor((time - start) / period + 1e-9));
+}
+
+/** Grille musicale à l'instant `t`, pure et sûre même sans analyse. */
+export function musicalGridAt(plan: ShowPlan, analysis: Analysis, t: number): MusicalGrid {
+  const meterBeats = meterOf(analysis);
+  const phraseBeats = meterBeats * BARS_PER_CYCLE;
+  const time = Number.isFinite(t) ? Math.max(0, t) : 0;
+  const anchorIndex = lowerBoundNumbers(plan.barStarts, time);
+  const anchor = anchorIndex >= 0 ? plan.barStarts[anchorIndex]! : 0;
+  const since = beatsSince(analysis, anchor, time);
+  const phraseOffset = Math.floor(since / phraseBeats);
+  const beatInPhrase = since - phraseOffset * phraseBeats;
+  const phraseIndex = Math.max(anchorIndex, 0) + phraseOffset;
+  const barInPhrase = Math.floor(beatInPhrase / meterBeats);
+  return {
+    meterBeats,
+    barIndex: phraseIndex * BARS_PER_CYCLE + barInPhrase,
+    beatInBar: beatInPhrase - barInPhrase * meterBeats,
+    phraseIndex,
+    beatInPhrase,
+    phraseBeats,
+  };
+}
+
+/** Seuils de détection d'une attaque sur une courbe de bande. */
+export interface BandAttackOptions {
+  /** Montée minimale entre deux échantillons, 0..1. */
+  rise: number;
+  /** Valeur minimale pour retenir une attaque, 0..1. */
+  floor: number;
+  /** Écart minimal entre deux attaques, en secondes. */
+  gap: number;
+}
+
+/** Détection des charlestons et cymbales dans la courbe d'aigus. */
+export const HAT_ATTACKS: BandAttackOptions = { rise: 0.07, floor: 0.12, gap: 0.08 };
+/** Détection des caisses claires dans la courbe de médiums. */
+export const SNARE_ATTACKS: BandAttackOptions = { rise: 0.05, floor: 0.1, gap: 0.12 };
+/** Constante de décroissance de l'enveloppe des aigus, en secondes. */
+export const HAT_DECAY_SEC = 0.09;
+/** Constante de décroissance de l'enveloppe de caisse claire, en secondes. */
+export const SNARE_DECAY_SEC = 0.14;
+
+/**
+ * Attaques d'une courbe de bande, précalculées une fois par morceau.
+ *
+ * Une attaque est le sommet d'une montée franche au-dessus du plancher, puis on
+ * attend un recul avant d'en accepter une autre et on impose un écart minimal.
+ * Le résultat ne dépend que de la courbe : même analyse, mêmes attaques.
+ */
+export function bandAttacks(
+  points: readonly Point[],
+  options: BandAttackOptions = HAT_ATTACKS,
+): number[] {
+  const out: number[] = [];
+  let last = Number.NEGATIVE_INFINITY;
+  let rising = false;
+  let peak = 0;
+  let peakTime = 0;
+  const close = (): void => {
+    if (rising && peakTime - last >= options.gap) {
+      out.push(peakTime);
+      last = peakTime;
+    }
+    rising = false;
+    peak = 0;
+  };
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1];
+    const current = points[index];
+    if (previous === undefined || current === undefined) continue;
+    const [time, value] = current;
+    if (value >= options.floor && value - previous[1] >= options.rise) {
+      if (!rising) {
+        rising = true;
+        peak = value;
+        peakTime = time;
+      } else if (value > peak) {
+        peak = value;
+        peakTime = time;
+      }
+    } else if (rising && value < peak) {
+      close();
+    }
+  }
+  close();
+  return out;
+}
+
+/** Enveloppe d'un transitoire : âge en secondes et intensité 0..1. */
+export interface TransientEnvelope {
+  age: number;
+  envelope: number;
+}
+
+/**
+ * Enveloppe du dernier transitoire à ou avant `t`.
+ *
+ * Aucun état n'est conservé : tout se recalcule depuis la liste précalculée et
+ * le temps, donc une pause ou un retour en arrière redonne la même image.
+ */
+export function transientAt(attacks: number[], t: number, decaySec: number): TransientEnvelope {
+  if (attacks.length === 0 || !Number.isFinite(t)) return { age: Infinity, envelope: 0 };
+  const index = lowerBoundNumbers(attacks, t);
+  if (index < 0) return { age: Infinity, envelope: 0 };
+  const age = Math.max(0, t - attacks[index]!);
+  return { age, envelope: Math.exp(-age / Math.max(decaySec, 0.001)) };
 }
 
 /**
@@ -1928,6 +2086,8 @@ export function buildShowPlan(
     scenes,
     profile,
     barStarts: barStarts(analysis),
+    highAttacks: bandAttacks(analysis.high, HAT_ATTACKS),
+    midAttacks: bandAttacks(analysis.mid, SNARE_ATTACKS),
     track,
     backdrop: fond,
     ...(analysis.coverage !== undefined ? { coverage: analysis.coverage } : {}),
