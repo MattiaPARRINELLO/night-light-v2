@@ -11,8 +11,12 @@ export const TUNING = {
   intensityScale: 1.6,
   /** Part fixe du dimmer, pour qu'un appareil reste allumé même à faible énergie. */
   dimmerFloor: 0.35,
+  /** Plancher du dimmer quand l'arc est calme : la salle s'éteint un peu. */
+  dimmerFloorCalm: 0.18,
   /** Part du dimmer pilotée par l'énergie. */
   dimmerGain: 0.65,
+  /** Exposant de la courbe gamma du dimmer : plus grand rend les bas plus sombres. */
+  dimmerGamma: 1.6,
   /** Gain du dimmer pendant un refrain chanté. */
   chorusBoost: 0.2,
   /** Luminosité de base de la couleur. */
@@ -41,8 +45,27 @@ export const TUNING = {
   movementDropTighten: 0.35,
   /** Élargissement du parcours pendant une montée. */
   movementBuildSwell: 0.25,
+  /** Part d'amplitude en dessous de laquelle une figure est étirée plutôt que réduite. */
+  movementMinAmplitudeRatio: 0.35,
+  /** Étirement maximal de la période d'une figure, en multiples entiers. */
+  movementMaxCycleStretch: 4,
+  /** Facteur de vitesse de pointe de la vague, second harmonique. */
+  movementPeakFactorWave: 1.7,
+  /** Période d'un temps utilisée quand la frame n'en fournit pas, en secondes. */
+  movementDefaultBeatSec: 0.5,
+  /** Bornes d'une période de temps plausible, en secondes. */
+  movementMinBeatSec: 0.25,
+  movementMaxBeatSec: 1.5,
+  /** Période minimale d'une figure, pour ne pas diviser par zéro. */
+  movementMinFigurePeriodSec: 0.2,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
   ambientPatternBeats: 8,
+  /** Durée d'une phrase quand la grille musicale n'en fournit pas, en temps forts. */
+  lookPhraseBeats: 16,
+  /** Durée du fondu entre deux looks, en temps forts depuis le début de la phrase. */
+  lookTransitionBeats: 1.5,
+  /** Biais de solo à partir duquel un look impose une source unique. */
+  soloBiasForce: 2,
   /** Vitesse de roulement des couleurs, en degrés par seconde. */
   colorRollDegPerSec: 14,
   /** Décalage de teinte entre deux appareils dans un roulement, en degrés. */
@@ -91,6 +114,28 @@ export const TUNING = {
   accentBeatStrobeHz: 18,
   /** Durée du flash de kick doublé après l'attaque, en secondes. */
   doubleKickWindowSec: 0.16,
+  /** Durée d'attaque des enveloppes d'accent, en secondes. */
+  envelopeAttackSec: 0.012,
+  /** Exposant de descente des enveloppes : 1 est linéaire. */
+  envelopeDecayCurve: 1.6,
+  /** Descente du flash de dimmer après un impact, en secondes. */
+  dropFlashDecaySec: 0.3,
+  /** Descente du flash de dimmer après un temps fort, en secondes. */
+  beatFlashDecaySec: 0.12,
+  /** Descente du blanc d'accent après un impact, en secondes. */
+  accentDropDecaySec: 0.28,
+  /** Profondeur du creux d'ambiance juste après un impact, 0..1. */
+  duckDropDepth: 0.8,
+  /** Durée du creux d'ambiance après un impact, en secondes. */
+  duckDropSec: 0.12,
+  /** Profondeur du creux d'ambiance au changement de scène, 0..1. */
+  duckSceneDepth: 0.45,
+  /** Durée du creux d'ambiance au changement de scène, en secondes. */
+  duckSceneSec: 0.35,
+  /** Excitation en dessous de laquelle une seule source éclaire, 0..1. */
+  soloSourceExcitement: 0.35,
+  /** Part du dimmer gardée par les sources éteintes d'un moment solo. */
+  soloSourceDuck: 0.12,
   /** Écart maximal entre deux kicks pour parler de doublé, en secondes. */
   doubleKickMaxGapSec: 0.52,
   /** Un doublé doit être plus court que cette part de l'écart habituel. */
@@ -120,23 +165,73 @@ export const TUNING = {
   /** Fréquence gagnée par variation de style sur un drop, en hertz. */
   dropStrobeHzSpan: 11,
   /** Part de montée à partir de laquelle le riser strobe. */
-  buildStrobeStart: 0.45,
+  buildStrobeStart: 0.4,
+  /** Fréquence gagnée quand le signal monte fort pendant la montée, en hertz. */
+  buildSurgeHzSpan: 8,
+  /** Abaissement du seuil de montée quand le signal monte fort. */
+  buildSurgeRelief: 0.12,
   /** Fréquence de base d'un strobe de montée, en hertz. */
   buildStrobeBaseHz: 6,
   /** Fréquence gagnée à la fin d'une montée, en hertz. */
   buildStrobeHzSpan: 18,
   /** Probabilité qu'un temps de refrain claque, 0..1. */
-  chorusStrobeChance: 0.55,
+  chorusStrobeChance: 0.65,
   /** Fréquence d'un strobe de refrain, en hertz. */
   chorusStrobeHz: 15,
   /** Probabilité qu'un temps explosif claque, 0..1. */
-  explosiveStrobeChance: 0.3,
+  explosiveStrobeChance: 0.38,
   /** Fréquence d'un strobe explosif, en hertz. */
   explosiveStrobeHz: 18,
+  /** Fenêtre après un temps fort où un pouls de strobe peut partir, en secondes. */
+  beatPulseWindowSec: 0.18,
+  /** Probabilité qu'un temps fort isolé claque, 0..1. */
+  beatPulseChance: 0.22,
+  /** Part de l'attaque convertie en intensité de pouls. */
+  beatPulseGain: 0.5,
+  /** Fréquence d'un pouls de strobe, en hertz. */
+  beatPulseHz: 13,
+  /** Seuil d'aigus à partir duquel les hats claquent, 0..1. */
+  hatStrobeHigh: 0.62,
+  /** Seuil de l'enveloppe de hat quand la frame fournit le transitoire, 0..1. */
+  hatStrobeEnvelope: 0.5,
+  /** Fenêtre après une attaque aiguë où le strobe de hat peut partir, en secondes. */
+  hatStrobeWindowSec: 0.14,
+  /** Probabilité qu'un hat claque, 0..1. */
+  hatStrobeChance: 0.45,
+  /** Fréquence d'un strobe de hats, en hertz. */
+  hatStrobeHz: 14,
+  /** Intensité maximale d'un strobe de hats, 0..1. */
+  hatStrobeGain: 0.5,
+  /** Descente du tick froid d'ambiance après une attaque aiguë, en secondes. */
+  hatTickDecaySec: 0.07,
+  /** Gain du tick froid sur le dimmer d'ambiance. */
+  hatTickGain: 0.28,
+  /** Poids du virage vers le blanc froid pendant un tick de hat, 0..1. */
+  hatColdGain: 0.8,
+  /** Teinte du blanc froid des ticks de hat, en degrés. */
+  hatColdHue: 205,
+  /** Saturation du blanc froid des ticks de hat, 0..1. */
+  hatColdSaturation: 0.12,
+  /** Gain de luminosité du blanc froid, 0..1. */
+  hatColdLightness: 0.12,
+  /** Descente de l'accent de corps après une caisse claire, en secondes. */
+  snareBodyDecaySec: 0.16,
+  /** Gain de l'accent de corps sur le dimmer d'ambiance. */
+  snareBodyGain: 0.3,
+  /** Gain de luminosité de l'accent de corps. */
+  snareBodyLightness: 0.08,
+  /** Gain du blanc d'accent sur une caisse claire. */
+  snareAccentPunchGain: 0.35,
+  /** Période du garde-fou de cadence, en secondes. */
+  strobeRestPeriodSec: 6,
+  /** Durée de repos imposée dans chaque période, en secondes. */
+  strobeRestSec: 1.4,
+  /** Cadence du transport DMX, en hertz. */
+  dmxRefreshHz: 40,
   /** Alternance des côtés dans un strobe latéral, en hertz. */
   strobeSideSwitchHz: 4,
   /** Part du budget de flashs toujours accordée au strobe, 0..1. */
-  strobeBudgetFloor: 0.45,
+  strobeBudgetFloor: 0.55,
   /** Valeur DMX d'un canal d'appareil absent. */
   absent: 0,
   /**

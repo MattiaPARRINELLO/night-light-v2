@@ -22,6 +22,78 @@ export const CONTROL_CHANNEL = "night-light-control";
 /** Version du protocole. Incrémentée à toute rupture de compatibilité. */
 export const CONTROL_VERSION = 1;
 
+/**
+ * Plafond de flashs accepté par le rendu (`src/core/render.ts`).
+ *
+ * Une télécommande ne peut donc pas pousser la lumière au-delà de ce que le
+ * spectacle sait déjà produire : le boost momentané est écrêté ici.
+ */
+export const FLASH_CEILING = 1.5;
+/** Niveau visé par un boost de strobe, volontairement au plafond du rendu. */
+export const STROBE_BOOST_LEVEL = FLASH_CEILING;
+/** Durée par défaut d'un boost, en secondes. */
+export const STROBE_BOOST_DEFAULT_SEC = 8;
+/** Durée maximale d'un boost, en secondes : au-delà, la sécurité prime. */
+export const STROBE_BOOST_MAX_SEC = 30;
+
+/**
+ * Boost de strobe momentané.
+ *
+ * `until` est une échéance absolue : le show libère le boost tout seul, même
+ * si le téléphone qui l'a demandé se déconnecte. L'utilisateur garde son
+ * réglage de flashs intact, le boost ne fait que le composer.
+ */
+export interface StrobeBoostState {
+  /** Fin du boost, en millisecondes epoch. */
+  until: number;
+  /** Niveau de flashs visé, 0..FLASH_CEILING. */
+  level: number;
+}
+
+/** Écrête une valeur de flashs dans la plage que le rendu comprend. */
+export function clampFlashes(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(FLASH_CEILING, Math.max(0, value));
+}
+
+/** Borne la durée demandée par une télécommande. */
+export function clampBoostDuration(durationSec?: number): number {
+  if (durationSec === undefined || !Number.isFinite(durationSec)) {
+    return STROBE_BOOST_DEFAULT_SEC;
+  }
+  return Math.min(STROBE_BOOST_MAX_SEC, Math.max(1, durationSec));
+}
+
+/** Ouvre un boost qui expirera de lui-même. */
+export function startStrobeBoost(now: number, durationSec?: number): StrobeBoostState {
+  return { until: now + clampBoostDuration(durationSec) * 1000, level: STROBE_BOOST_LEVEL };
+}
+
+/** Vrai tant que l'échéance n'est pas atteinte. */
+export function strobeBoostActive(boost: StrobeBoostState | null, now: number): boolean {
+  return boost !== null && Number.isFinite(boost.until) && now < boost.until;
+}
+
+/**
+ * Compose le réglage utilisateur et le boost momentané.
+ *
+ * Les garde-fous d'accessibilité gagnent toujours : `noflash` éteint tout et
+ * le mode réduit ignore le boost. Sans boost actif, la valeur de l'utilisateur
+ * est rendue telle quelle, ce qui garantit une restauration exacte.
+ */
+export function effectiveFlashes(
+  base: number,
+  options: { noflash: boolean; reduced: boolean },
+  boost: StrobeBoostState | null,
+  now: number,
+): number {
+  const safeBase = clampFlashes(base);
+  if (options.noflash) return 0;
+  if (options.reduced) return safeBase;
+  if (boost === null || !strobeBoostActive(boost, now)) return safeBase;
+  return Math.max(safeBase, clampFlashes(boost.level));
+}
+
 export type ShowMode = "live" | "syncing" | "show-synced" | "show-local" | "paused" | "lost";
 
 export type ScreenName = "drop" | "analysis" | "error" | "show";
@@ -43,6 +115,19 @@ export interface TrackTimings {
   analysisCache: boolean;
   /** Durées détaillées des phases de la dernière analyse. */
   phases: Record<string, number> | null;
+}
+
+/**
+ * Effet manuel DMX exposé à la télécommande.
+ *
+ * Seuls l'identité et le maintien traversent le canal : les valeurs de canaux
+ * restent locales à l'écran de show, qui relit le preset complet au
+ * déclenchement.
+ */
+export interface DmxPresetSummary {
+  id: string;
+  name: string;
+  hold: boolean;
 }
 
 /** Ce que l'écran de show sait de lui-même, publié pour le dashboard. */
@@ -136,6 +221,8 @@ export interface ShowState {
     /** Entrée dans le show : voile noir historique ou fondu enchaîné. */
     transition: "black" | "crossfade";
   };
+  /** Boost de strobe momentané en cours, `null` quand il est éteint. */
+  strobeBoost: StrobeBoostState | null;
   limits: { maxFileBytes: number; maxDurationSec: number } | null;
   debugOverlay: boolean;
   error: { title: string; message: string; detail: string } | null;
@@ -153,6 +240,8 @@ export interface ShowState {
   timings: TrackTimings | null;
   /** Effet forcé depuis le studio, s'il y en a un à l'écran. */
   effect: { family: FamilyId; label: string } | null;
+  /** Effets manuels DMX disponibles, pour que la télécommande les déclenche. */
+  dmxPresets: DmxPresetSummary[];
   /** Dernières lignes du journal de debug, pour le journal du dashboard. */
   log: string[];
 }
@@ -198,8 +287,18 @@ export type DashboardCommand =
   | { type: "debug-overlay"; on: boolean }
   /** Force un effet du studio sur l'écran de show, ou rend la main au show. */
   | { type: "set-effect"; effect: EffectOverride | null }
+  /**
+   * Boost momentané du strobe depuis la télécommande.
+   *
+   * `durationSec` est une sécurité : le show éteint le boost seul à
+   * l'échéance, même si le téléphone disparaît. Le réglage de flashs de
+   * l'utilisateur n'est jamais modifié.
+   */
+  | { type: "strobe-boost"; active: boolean; durationSec?: number }
   /** Le dashboard réclame l'analyse complète du morceau en cours. */
   | { type: "request-analysis" }
+  /** Déclenche un effet manuel DMX par son identifiant. */
+  | { type: "dmx-preset"; id: string }
   | {
       /** Analyse terminée côté dashboard : le show prend le relais et se cale. */
       type: "analysis-ready";
@@ -397,6 +496,7 @@ export function emptyShowState(): ShowState {
     },
     analysis: null,
     settings: { intensity: 1, flashes: 0.9, reduced: false, noflash: false, hard: "auto", blackout: false, transition: "crossfade" },
+    strobeBoost: null,
     limits: null,
     debugOverlay: false,
     error: null,
@@ -404,6 +504,7 @@ export function emptyShowState(): ShowState {
     resolve: null,
     timings: null,
     effect: null,
+    dmxPresets: [],
     log: [],
   };
 }

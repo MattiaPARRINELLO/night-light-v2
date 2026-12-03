@@ -12,15 +12,24 @@
  */
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
-import { aimAngles, degreesToDmx, type Point3 } from "./aim";
-import { ambientLook, ambientPatternFor } from "./ambient";
+import {
+  aimAngles,
+  degreesToDmx,
+  degreesToDmx16,
+  usableSpanDeg,
+  type Point3,
+} from "./aim";
+import { ambientFloor, ambientLook, mixAmbientLook, mixHue } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
-import { hslToRgbw, nearestWheelStop } from "./color";
+import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
+import { negativeSpaceFor, soloSourceRank } from "./duck";
+import { envelopeAt } from "./envelope";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
-import { movementPoint } from "./movements";
+import { blendContrast, lookAtFrame, type LookState } from "./looks";
+import { movementPoint, planMovement, type MovementLimits } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
-import { rigProfile, type RigMode } from "./rig";
+import { isMobile, rigProfile, type RigMode } from "./rig";
 import { strobeChannelDmx, strobeFor } from "./strobe";
 import type {
   AimZone,
@@ -67,25 +76,39 @@ export function direct(input: DirectorInput): Uint8Array {
   // que du patch trié, jamais de l'ordre d'insertion.
   const mobileRank = new Map<string, number>();
   let mobileCount = 0;
+  const ambientRank = new Map<string, number>();
+  let ambientCount = 0;
   for (const fixture of fixtures) {
     if (fixture.category === "lyre" || fixture.category === "wash-mobile") {
       mobileRank.set(fixture.id, mobileCount);
       mobileCount += 1;
     }
+    if (fixture.role !== "accent") {
+      ambientRank.set(fixture.id, ambientCount);
+      ambientCount += 1;
+    }
   }
 
-  // L'ambiance est commune à la salle : un même effet, décalé par la position
-  // de chaque appareil. Le refrain chanté rapproche les têtes du show.
-  const ambientPattern = ambientPatternFor(
-    input.frame.beatIndex,
-    input.frame.seed,
-    input.frame.scene.index,
-  );
+  // Un look tient la phrase : il décide à la fois de l'effet d'ambiance et de
+  // la figure de mouvement, pour que la salle ne dérive pas sur deux rythmes
+  // différents. Le fondu d'entrée mélange le look précédent et le courant.
+  const look = lookAtFrame(input.frame);
+  const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
   const rig = rigProfile(input.patch);
   const arc = lightArc(input.frame);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
+  const negativeSpace = negativeSpaceFor(input.frame, input.settings.reduced);
+  const negativeFactor = clamp01(
+    1 - (1 - negativeSpace.factor) * contrast.negative,
+  );
+  const soloRank = soloSourceRank(
+    input.frame,
+    soloArc(arc, contrast.solo),
+    input.settings.reduced,
+    ambientCount,
+  );
 
   fixtures.forEach((fixture, index) => {
     const ambient = fixture.role !== "accent";
@@ -134,21 +157,33 @@ export function direct(input: DirectorInput): Uint8Array {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
         const chorus = clamp01(input.frame.chorus ?? 0);
-        const look = ambientLook({
+        const floor = ambientFloor(arc.excitement);
+        const positionRatio = clamp01(
+          fixture.placement.position.x / input.patch.room.width + 0.5,
+        );
+        const ambientInput = {
           frame: input.frame,
           fixtureIndex: index,
-          positionRatio: clamp01(fixture.placement.position.x / input.patch.room.width + 0.5),
-          pattern: ambientPattern,
-        });
+          positionRatio,
+        };
+        const ambient =
+          look.mix >= 1 || look.previous.ambient === look.current.ambient
+            ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
+            : mixAmbientLook(
+                ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
+                ambientLook({ ...ambientInput, pattern: look.current.ambient }),
+                look.mix,
+              );
 
         // Même à faible énergie l'appareil reste visible, puis l'énergie prend
         // le relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
         let dimmer01 = clamp01(
-          base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
-        ) * look.dimmerScale;
+          base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+        ) * ambient.dimmerScale;
         let lightness = clamp01(
-          TUNING.baseLightness + TUNING.lightnessGain * base + look.lightnessDelta,
+          TUNING.baseLightness + TUNING.lightnessGain * base + ambient.lightnessDelta,
         );
+        let saturation = clamp01(ambient.saturation);
         // La palette se répartit par côté de la salle, pas par ordre du patch :
         // les PAR de gauche prennent la teinte principale, ceux de droite
         // l'accent. Un appareil au centre garde l'alternance de l'ambiance.
@@ -158,8 +193,17 @@ export function direct(input: DirectorInput): Uint8Array {
             ? input.frame.palette.hue
             : x > TUNING.doubleKickSideMarginM
               ? input.frame.palette.accent
-              : look.hue;
-        let hue = ambientPattern === "palette" ? sideHue : look.hue;
+              : ambient.hue;
+        const oppositionHue =
+          x <= 0
+            ? input.frame.palette.hue
+            : wrapHue(input.frame.palette.hue + 180);
+        const sideWeights = sideHueWeights(look);
+        let hue = ambient.hue;
+        if (sideWeights.palette > 0) hue = mixHue(hue, sideHue, sideWeights.palette);
+        if (sideWeights.opposition > 0) {
+          hue = mixHue(hue, oppositionHue, sideWeights.opposition);
+        }
 
         // Le directeur suit le fondu de scène : une transition de la projection
         // ne laisse pas le DMX changer de couleur d'un coup.
@@ -174,12 +218,32 @@ export function direct(input: DirectorInput): Uint8Array {
           hue = kick.side < 0 ? input.frame.palette.hue : input.frame.palette.accent;
         }
 
+        // Espace négatif : un creux court autour d'un impact ou d'une scène qui
+        // vient de changer, et une seule source pendant les moments calmes. Le
+        // dimmer passe ensuite par la courbe gamma, pour que les bas niveaux
+        // paraissent vraiment bas au lieu de laver la salle.
+        const rank = ambientRank.get(fixture.id) ?? 0;
+        if (soloRank >= 0 && rank !== soloRank) dimmer01 *= TUNING.soloSourceDuck;
+        dimmer01 = perceptualDimmer(clamp01(dimmer01 * negativeFactor));
+
+        // Accents de transitoires : un hat allume un tick court et froid, une
+        // caisse claire ajoute un corps plus chaud. Ils se posent sur la couleur
+        // et le dimmer d'ambiance, sans recréer un second strobe.
+        lightness = clamp01(lightness + accents.body * TUNING.snareBodyLightness);
+        const cold = clamp01(accents.cold);
+        if (cold > 0) {
+          hue = mixHue(hue, TUNING.hatColdHue, cold);
+          saturation += (TUNING.hatColdSaturation - saturation) * cold;
+          lightness = clamp01(lightness + TUNING.hatColdLightness * cold);
+        }
+
         if (canApply(fixture, "couleur")) {
-          writeColor(univers, fixture, hue, look.saturation, lightness, dimmer01);
+          writeColor(univers, fixture, hue, saturation, lightness, dimmer01);
         }
 
         // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
-        // délaver la palette au lieu de faire clignoter l'appareil.
+        // délaver la palette au lieu de faire clignoter l'appareil. Il s'ajoute
+        // après la courbe pour garder sa force d'accent.
         writeChannel(
           univers,
           findChannel(fixture, "dimmer"),
@@ -196,10 +260,15 @@ export function direct(input: DirectorInput): Uint8Array {
         writeChannel(
           univers,
           findChannel(fixture, "dimmer"),
-          Math.round(255 * clamp01(Math.max(accents.punch, strobeLevel))),
+          Math.round(
+            255 * clamp01(Math.max(perceptualDimmer(accents.punch), strobeLevel)),
+          ),
         );
       } else {
-        let punch = accents.punch;
+        let punch = clamp01(
+          accents.punch * contrast.accentWhite +
+            accents.body * TUNING.snareAccentPunchGain,
+        );
         if (kick.active) {
           // Le côté choisi claque en blanc, l'autre s'efface pour laisser passer
           // le flash : deux kicks rapprochés font donc gauche puis droite.
@@ -213,7 +282,11 @@ export function direct(input: DirectorInput): Uint8Array {
         if (canApply(fixture, "couleur")) {
           writeAccentColor(univers, fixture, punch > 0 ? 1 : 0);
         }
-        writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * punch));
+        writeChannel(
+          univers,
+          findChannel(fixture, "dimmer"),
+          Math.round(255 * perceptualDimmer(clamp01(punch))),
+        );
       }
     }
 
@@ -240,6 +313,7 @@ export function direct(input: DirectorInput): Uint8Array {
         input.frame,
         rig.mode,
         arc,
+        look,
       );
       writeMovement(univers, fixture, input.frame, target);
     }
@@ -268,15 +342,18 @@ function targetFor(
   frame: FrameState,
   mode: RigMode,
   arc: LightArc,
+  look: LookState,
 ): Point3 {
-  // Un appareil d'accent frappe une cible fixe : son éclat doit tomber au même
-  // endroit à chaque impact, pas balayer la salle.
-  if (fixture.role === "accent") return zoneCenterPoint(zone);
+  // Un appareil d'accent fixe frappe une cible fixe : son éclat doit tomber au
+  // même endroit à chaque impact, pas balayer la salle. Un accent mobile, lui,
+  // se replace pendant qu'il est éteint (move-in-black) : le déplacement est
+  // invisible entre deux frappes, et l'éclat suivant tombe dans la figure.
+  if (fixture.role === "accent" && !isMobile(fixture)) return zoneCenterPoint(zone);
   if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
     return zoneCenterPoint(zone);
   }
 
-  const dance = movementPoint(zone, {
+  const danceInput = {
     deviceIndex,
     deviceCount,
     beatIndex: frame.beatIndex,
@@ -287,7 +364,42 @@ function targetFor(
     seed: frame.seed,
     sceneIndex: frame.scene.index,
     reachScale: 0.55 + 0.45 * arc.motion,
+  };
+  // La figure est pliée aux limites mécaniques de cet appareil avant d'être
+  // traduite en angles : une cible inatteignable finirait en butée. Pendant le
+  // fondu d'entrée, les deux figures sont planifiées séparément puis mélangées,
+  // pour que chacune reste dans la mécanique de la tête.
+  const limits = movementLimits(fixture, zone, frame);
+  const currentPlan = planMovement(
+    zone,
+    { ...danceInput, figure: look.current.movement },
+    limits,
+  );
+  const currentPoint = movementPoint(zone, {
+    ...danceInput,
+    figure: look.current.movement,
+    amplitudeScale: currentPlan.amplitudeScale,
+    cycleStretch: currentPlan.cycleStretch,
   });
+  let dance = currentPoint;
+
+  // Hors transition, ou quand les deux looks partagent la même figure, le
+  // calcul du look précédent serait identique : on l'évite à chaque image.
+  if (look.mix < 1 && look.previous.movement !== look.current.movement) {
+    const previousPlan = planMovement(
+      zone,
+      { ...danceInput, figure: look.previous.movement },
+      limits,
+    );
+    const previousPoint = movementPoint(zone, {
+      ...danceInput,
+      figure: look.previous.movement,
+      amplitudeScale: previousPlan.amplitudeScale,
+      cycleStretch: previousPlan.cycleStretch,
+    });
+    dance = lerpPoint(previousPoint, currentPoint, look.mix);
+  }
+
   const screenAim = screenAimPoint(screen, deviceIndex, deviceCount);
   const chorusBlend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
 
@@ -310,6 +422,78 @@ function targetFor(
 
   if (blend <= 0) return base;
   return lerpPoint(base, screenAim, blend);
+}
+
+/**
+ * Arc de la frame, corrigé par le biais de solo du look.
+ *
+ * Le module d'espace négatif garde sa règle : il ne choisit une source unique
+ * que sur un arc calme. Un look peut simplement rendre ce moment plus ou moins
+ * probable, et un look franchement solo impose la source unique.
+ */
+function soloArc(arc: LightArc, bias: number): LightArc {
+  if (!Number.isFinite(bias) || bias <= 0) return { ...arc, excitement: 1 };
+  if (bias >= TUNING.soloBiasForce) {
+    return { ...arc, excitement: 0, focus: "sol" };
+  }
+  return { ...arc, excitement: clamp01(arc.excitement / bias) };
+}
+
+/**
+ * Poids des politiques de couleur par côté pendant le fondu.
+ *
+ * `palette` sépare la teinte principale et l'accent à gauche et à droite.
+ * `opposition` durcit le contraste en prenant la teinte complémentaire du côté
+ * droit. Les poids suivent le fondu, pour qu'une transition depuis un look en
+ * roue ne bascule pas la couleur d'un coup.
+ */
+function sideHueWeights(look: LookState): { palette: number; opposition: number } {
+  return {
+    palette: clamp01(
+      (look.previous.color === "palette" ? 1 - look.mix : 0) +
+        (look.current.color === "palette" ? look.mix : 0),
+    ),
+    opposition: clamp01(
+      (look.previous.color === "opposition" ? 1 - look.mix : 0) +
+        (look.current.color === "opposition" ? look.mix : 0),
+    ),
+  };
+}
+
+/** Ramène une teinte dans 0..360. */
+function wrapHue(hue: number): number {
+  return ((hue % 360) + 360) % 360;
+}
+
+/**
+ * Contraintes mécaniques de l'appareil, lues une fois par cible.
+ *
+ * La distance et l'écart vertical viennent de la géométrie de la salle : c'est
+ * eux qui traduisent un parcours en mètres en amplitude angulaire. La course
+ * utile et les vitesses viennent du patch.
+ */
+function movementLimits(fixture: Fixture, zone: AimZone, frame: FrameState): MovementLimits {
+  const center = zoneCenterPoint(zone);
+  const position = fixture.placement.position;
+  const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } = fixture.placement.orientation;
+  const centerAngles = aimAngles(position, center);
+
+  return {
+    distanceM: Math.hypot(center.x - position.x, center.z - position.z),
+    verticalM: center.y - position.y,
+    panSpanDeg: usableSpanDeg(centerAngles.panDeg, panZeroDeg, panRangeDeg),
+    tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg),
+    panMaxSpeedDegPerSec: TUNING.panMaxSpeedDegPerSec,
+    tiltMaxSpeedDegPerSec: TUNING.tiltMaxSpeedDegPerSec,
+    beatPeriodSec: beatPeriodSec(frame),
+  };
+}
+
+/** Durée d'un temps, bornée pour qu'une mesure aberrante ne fige pas la figure. */
+function beatPeriodSec(frame: FrameState): number {
+  const gap = frame.beatGapAverage ?? frame.beatGap ?? TUNING.movementDefaultBeatSec;
+  if (!Number.isFinite(gap)) return TUNING.movementDefaultBeatSec;
+  return clamp(gap, TUNING.movementMinBeatSec, TUNING.movementMaxBeatSec);
 }
 
 /**
@@ -352,6 +536,10 @@ interface Accents {
   flash: number;
   /** Blanc d'accent d'un appareil dédié, 0..1. */
   punch: number;
+  /** Poids du virage vers un blanc froid sur une attaque aiguë, 0..1. */
+  cold: number;
+  /** Enveloppe de corps d'une caisse claire, 0..1. */
+  body: number;
 }
 
 /**
@@ -367,16 +555,38 @@ interface Accents {
  * doit pas rendre l'appareil muet, seulement calmer le strobe.
  */
 function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolean): Accents {
-  if (settings.reduced) return { strobeDmx: 0, flash: 0, punch: 0 };
+  if (settings.reduced) return { strobeDmx: 0, flash: 0, punch: 0, cold: 0, body: 0 };
 
   // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
   const budget = clamp01(settings.flashes / 1.5);
-  const impact = clamp01(1 - frame.dropAge / TUNING.dropStrobeWindowSec);
-  const tempsFort = clamp01(1 - frame.beatAge / TUNING.beatStrobeWindowSec);
+  // Les transitoires fournis par la frame sont plus précis que l'ancien niveau
+  // de bande : un hat est une attaque, pas une moyenne d'aigus.
+  const hatTick = transientValue(frame.hat, frame.hatAge, TUNING.hatTickDecaySec);
+  const snareBody = transientValue(frame.snare, frame.snareAge, TUNING.snareBodyDecaySec);
+  const impact = envelopeAt(frame.dropAge, {
+    attackSec: 0,
+    decaySec: TUNING.dropStrobeWindowSec,
+  });
+  const tempsFort = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.beatStrobeWindowSec,
+  });
+  const flashImpact = envelopeAt(frame.dropAge, {
+    attackSec: 0,
+    decaySec: TUNING.dropFlashDecaySec,
+  });
+  const flashBeat = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.beatFlashDecaySec,
+  });
+  const dropPunch = envelopeAt(frame.dropAge, {
+    attackSec: TUNING.envelopeAttackSec,
+    decaySec: TUNING.accentDropDecaySec,
+  });
 
   if (!ambient) {
     const punch = clamp01(
-      clamp01(frame.drop) * TUNING.accentDropGain +
+      clamp01(frame.drop) * dropPunch * TUNING.accentDropGain +
         clamp01(frame.beat) * TUNING.accentBeatGain,
     );
     const frequence = Math.max(
@@ -387,6 +597,8 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
       strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
       flash: 0,
       punch,
+      cold: 0,
+      body: clamp01(snareBody * budget),
     };
   }
 
@@ -397,10 +609,33 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
   return {
     strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
     flash: clamp01(
-      budget * (TUNING.dropFlashGain * impact + TUNING.beatFlashGain * tempsFort),
+      budget *
+        (TUNING.dropFlashGain * flashImpact +
+          TUNING.beatFlashGain * flashBeat +
+          TUNING.hatTickGain * hatTick +
+          TUNING.snareBodyGain * snareBody),
     ),
     punch: 0,
+    cold: clamp01(hatTick * budget * TUNING.hatColdGain),
+    body: clamp01(snareBody * budget),
   };
+}
+
+/**
+ * Enveloppe d'un transitoire, bornée par son âge quand il est fourni.
+ *
+ * Une attaque absente ou non finie vaut zéro : une vieille frame sans
+ * information de hat ne doit pas allumer un tick de politesse.
+ */
+function transientValue(
+  envelope: number | undefined,
+  age: number | undefined,
+  decaySec: number,
+): number {
+  if (envelope === undefined || !Number.isFinite(envelope)) return 0;
+  const level = clamp01(envelope);
+  if (age === undefined || !Number.isFinite(age)) return level;
+  return level * envelopeAt(age, { attackSec: 0, decaySec });
 }
 
 /**
@@ -455,8 +690,9 @@ function writeColor(
   const blanc = findChannel(fixture, "blanc");
 
   // Un mélange RVB l'emporte sur la roue : c'est la manière la plus fine de
-  // suivre la palette. Le canal blanc éventuel est traité comme un quatrième
-  // canal du mélange, sauf sur une lyre où il ne sert qu'au segment dédié.
+  // suivre la palette. Le canal blanc ne reçoit que la part achromatique du
+  // mélange, jamais une couleur saturée, donc une lyre à roue et segment blanc
+  // garde sa roue tant qu'elle n'a pas de canaux RVB.
   if (rouge !== undefined || vert !== undefined || bleu !== undefined) {
     const color = hslToRgbw(hue, clamp01(saturation), lightness);
     writeChannel(univers, rouge, Math.round(color.r * dimmer01));
@@ -503,16 +739,44 @@ function writeMovement(
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
   const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
 
-  writeChannel(
-    univers,
-    findChannel(fixture, "pan"),
-    degreesToDmx(panDeg, panZeroDeg, panRangeDeg, invertPan),
-  );
-  writeChannel(
-    univers,
-    findChannel(fixture, "tilt"),
-    degreesToDmx(tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt),
-  );
+  writeAxis(univers, fixture, "pan", panDeg, panZeroDeg, panRangeDeg, invertPan);
+  writeAxis(univers, fixture, "tilt", tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt);
+}
+
+/**
+ * Écrit un axe mécanique, en 16 bits quand l'appareil expose un canal fin.
+ *
+ * Le gros canal seul découpe la course en 256 pas : sur un mur, le faisceau
+ * avance par sauts visibles. Les deux octets forment une seule valeur, donc les
+ * bornes de canal ne s'appliquent qu'à l'axe 8 bits : réduire un seul des deux
+ * décalerait le couple.
+ */
+function writeAxis(
+  univers: Uint8Array,
+  fixture: Fixture,
+  axis: "pan" | "tilt",
+  deg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  invert: boolean,
+): void {
+  const coarse = findChannel(fixture, axis);
+  if (coarse === undefined) return;
+
+  const fine = findChannel(fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
+  if (fine === undefined) {
+    writeChannel(univers, coarse, degreesToDmx(deg, zeroDeg, rangeDeg, invert));
+    return;
+  }
+
+  const pair = degreesToDmx16(deg, zeroDeg, rangeDeg, invert);
+  writeRaw(univers, coarse, pair.coarse);
+  writeRaw(univers, fine, pair.fine);
+}
+
+/** Écrit un octet sans mise à l'échelle : le couple 16 bits reste cohérent. */
+function writeRaw(univers: Uint8Array, slot: ChannelSlot, value: number): void {
+  univers[slot.address - 1] = clamp(Math.round(value), 0, 255);
 }
 
 /** Écrit une valeur sur un canal, en respectant min, max et inversion. */

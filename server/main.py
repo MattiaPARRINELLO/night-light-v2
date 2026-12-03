@@ -844,8 +844,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 # Relais du canal de contrôle : indispensable quand le téléphone pilote un
-# écran de show ouvert sur un autre appareil.
-attach_control_relay(app)
+# écran de show ouvert sur un autre appareil. `/api/remote` n'est ouvert que si
+# un jeton d'accès distant est configuré.
+attach_control_relay(app, state.settings.remote_token)
 # Transport DMX : optionnel, sans matériel ni pyserial le routeur répond une
 # erreur de configuration et le reste du serveur vit normalement.
 app.include_router(dmx_ws.router)
@@ -1431,6 +1432,13 @@ def mount_frontend() -> None:
         @app.get("/dmx", include_in_schema=False)
         async def dmx_page() -> FileResponse:
             return FileResponse(dmx)
+
+    remote = dist / "remote.html"
+    if remote.is_file():
+
+        @app.get("/remote", include_in_schema=False)
+        async def remote_page() -> FileResponse:
+            return FileResponse(remote)
 
     app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
 

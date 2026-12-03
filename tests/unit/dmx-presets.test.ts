@@ -9,6 +9,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { AppDmx } from "../../src/browser/app-dmx";
+import { angularDeltaDeg, dmxToDegrees16 } from "../../src/core/dmx/aim";
 import type { FrameState } from "../../src/core/families/types";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import {
@@ -17,12 +18,14 @@ import {
   createPreset,
   loadActivePreset,
   loadPresets,
+  overlayPreset,
   presetUniverse,
   saveActivePreset,
   savePresets,
   validatePreset,
   type ActivePreset,
   type Preset,
+  type PresetBlendMode,
 } from "../../src/core/dmx/presets";
 import type { ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
@@ -138,6 +141,152 @@ describe("presetUniverse", () => {
   });
 });
 
+describe("overlayPreset", () => {
+  test("superpose les cibles sans éteindre les canaux voisins", () => {
+    const base = Uint8Array.from([10, 20, 30]);
+    const univers = overlayPreset(
+      base,
+      preset([{ fixtureId: "a", values: { dimmer: 200 } }]),
+      patchWith(fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }])),
+    );
+
+    expect([...univers]).toEqual([200, 20, 30]);
+    expect([...base]).toEqual([10, 20, 30]);
+  });
+
+  test("le mode add ajoute et borne à 255", () => {
+    const target = fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]);
+    const patch = patchWith(target);
+
+    const ajout = overlayPreset(
+      Uint8Array.from([100, 40]),
+      { ...preset([{ fixtureId: "a", values: { dimmer: 100 } }]), mode: "add" },
+      patch,
+    );
+    expect([...ajout]).toEqual([200, 40]);
+
+    const sature = overlayPreset(
+      Uint8Array.from([200]),
+      { ...preset([{ fixtureId: "a", values: { dimmer: 100 } }]), mode: "add" },
+      patch,
+    );
+    expect(sature[0]).toBe(255);
+  });
+
+  test("le mode multiply atténue la valeur courante", () => {
+    const patch = patchWith(fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]));
+
+    const attenue = overlayPreset(
+      Uint8Array.from([200]),
+      { ...preset([{ fixtureId: "a", values: { dimmer: 128 } }]), mode: "multiply" },
+      patch,
+    );
+    expect(attenue[0]).toBe(100);
+
+    // Un facteur 0 eteint le canal visé, mais seulement lui.
+    const eteint = overlayPreset(
+      Uint8Array.from([200, 90]),
+      { ...preset([{ fixtureId: "a", values: { dimmer: 0 } }]), mode: "multiply" },
+      patch,
+    );
+    expect([...eteint]).toEqual([0, 90]);
+  });
+
+  test("le mode de la cible l'emporte sur celui du preset", () => {
+    const patch = patchWith(
+      fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]),
+      fixture("b", "wash-fixe", [{ address: 2, fn: "dimmer" }]),
+    );
+    const univers = overlayPreset(
+      Uint8Array.from([100, 100]),
+      {
+        ...preset([
+          { fixtureId: "a", values: { dimmer: 200 } },
+          { fixtureId: "b", values: { dimmer: 100 }, mode: "add" },
+        ]),
+        mode: "replace",
+      },
+      patch,
+    );
+
+    expect([...univers]).toEqual([200, 200]);
+  });
+
+  test("une option de mode impose le même traitement à toutes les cibles", () => {
+    const patch = patchWith(
+      fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]),
+      fixture("b", "wash-fixe", [{ address: 2, fn: "dimmer" }]),
+    );
+    const univers = overlayPreset(
+      Uint8Array.from([100, 100]),
+      {
+        ...preset([
+          { fixtureId: "a", values: { dimmer: 100 } },
+          { fixtureId: "b", values: { dimmer: 100 }, mode: "replace" },
+        ]),
+        mode: "replace",
+      },
+      patch,
+      { mode: "add" },
+    );
+
+    expect([...univers]).toEqual([200, 200]);
+  });
+
+  test("amount dose l'application et zéro laisse l'univers intact", () => {
+    const patch = patchWith(fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]));
+    const zero = overlayPreset(
+      Uint8Array.from([80]),
+      preset([{ fixtureId: "a", values: { dimmer: 240 } }]),
+      patch,
+      { amount: 0 },
+    );
+    expect(zero[0]).toBe(80);
+
+    const moitie = overlayPreset(
+      Uint8Array.from([80]),
+      preset([{ fixtureId: "a", values: { dimmer: 240 } }]),
+      patch,
+      { amount: 0.5 },
+    );
+    expect(moitie[0]).toBe(160);
+  });
+
+  test("respecte min, max et invert du canal en superposition", () => {
+    const univers = overlayPreset(
+      Uint8Array.from([10, 10]),
+      preset([
+        { fixtureId: "a", values: { dimmer: 255, rouge: 0 } },
+      ]),
+      patchWith(
+        fixture("a", "wash-fixe", [
+          { address: 1, fn: "dimmer", min: 100, max: 200 },
+          { address: 2, fn: "rouge", invert: true },
+        ]),
+      ),
+    );
+
+    expect([...univers]).toEqual([200, 255]);
+  });
+
+  test("une cible inconnue laisse l'univers du directeur inchangé", () => {
+    const univers = overlayPreset(
+      Uint8Array.from([10, 20]),
+      preset([{ fixtureId: "disparu", values: { dimmer: 255 } }]),
+      patchWith(fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }])),
+    );
+
+    expect([...univers]).toEqual([10, 20]);
+  });
+
+  test("presetUniverse reste la superposition d'un univers noir", () => {
+    const p = preset([{ fixtureId: "a", values: { dimmer: 200 } }]);
+    const patch = patchWith(fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]));
+
+    expect([...presetUniverse(p, patch)]).toEqual([...overlayPreset(new Uint8Array(512), p, patch)]);
+  });
+});
+
 describe("validatePreset", () => {
   test("accepte un preset complet", () => {
     expect(
@@ -178,6 +327,23 @@ describe("validatePreset", () => {
     expect(errors).toContain("cible 1, dimmer : entier entre 0 et 255 attendu");
     expect(errors).toContain("cible 1, strobe : entier entre 0 et 255 attendu");
   });
+
+  test("refuse un mode de fusion inconnu", () => {
+    const errors = validatePreset({
+      ...preset([{ fixtureId: "a", values: { dimmer: 1 } }]),
+      mode: "overlay" as PresetBlendMode,
+    });
+
+    expect(errors).toContain("mode : replace, add ou multiply attendu");
+  });
+
+  test("refuse un mode de cible inconnu", () => {
+    const errors = validatePreset(
+      preset([{ fixtureId: "a", values: { dimmer: 1 }, mode: "max" as PresetBlendMode }]),
+    );
+
+    expect(errors).toContain("cible 1 : mode replace, add ou multiply attendu");
+  });
 });
 
 describe("createPreset", () => {
@@ -196,13 +362,22 @@ describe("AppDmx et effet manuel", () => {
     const scene = manualScene(preset([{ fixtureId: "a", values: { dimmer: 255 } }], true));
 
     scene.advance(0);
+    scene.advance(250);
     expect(scene.lastFrame()[0]).toBe(255);
 
     scene.advance(10_000);
     expect(scene.lastFrame()[0]).toBe(255);
 
     scene.release();
-    scene.advance(10_100);
+    // Le premier calcul après la libération ouvre le fondu, encore plein.
+    scene.advance(10_050);
+    expect(scene.lastFrame()[0]).toBe(255);
+    scene.advance(10_250);
+    const pendant = scene.lastFrame()[0] ?? 0;
+    expect(pendant).toBeLessThan(255);
+    expect(pendant).toBeGreaterThan(0);
+
+    scene.advance(10_500);
     expect(scene.lastFrame()[0]).not.toBe(255);
   });
 
@@ -210,12 +385,21 @@ describe("AppDmx et effet manuel", () => {
     const scene = manualScene(preset([{ fixtureId: "a", values: { dimmer: 255 } }]));
 
     scene.advance(0);
+    scene.advance(250);
     expect(scene.lastFrame()[0]).toBe(255);
 
     scene.advance(3_900);
     expect(scene.lastFrame()[0]).toBe(255);
 
-    scene.advance(4_100);
+    scene.advance(4_200);
+    expect(scene.lastFrame()[0]).toBe(255);
+
+    scene.advance(4_400);
+    const pendant = scene.lastFrame()[0] ?? 0;
+    expect(pendant).toBeLessThan(255);
+    expect(pendant).toBeGreaterThan(0);
+
+    scene.advance(4_700);
     expect(scene.lastFrame()[0]).not.toBe(255);
   });
 
@@ -227,11 +411,50 @@ describe("AppDmx et effet manuel", () => {
     const scene = manualScene(first, [first, second]);
 
     scene.advance(0);
+    scene.advance(250);
     expect(scene.lastFrame()[0]).toBe(255);
 
     scene.retrigger(second);
-    scene.advance(100);
+    scene.advance(300);
+    scene.advance(550);
     expect(scene.lastFrame()[0]).toBe(10);
+  });
+
+  test("un effet manuel ne coupe pas les appareils qu'il ne vise pas", () => {
+    const patch = patchWith(
+      fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]),
+      fixture("b", "wash-fixe", [{ address: 2, fn: "dimmer" }]),
+    );
+    const effet = preset([{ fixtureId: "a", values: { dimmer: 255 } }], true);
+    const scene = manualScene(effet, [effet], {}, patch);
+
+    // Sans effet, on capture la salle telle que le directeur la veut.
+    scene.release();
+    scene.advance(0);
+    scene.advance(250);
+    const reference = scene.lastFrame();
+
+    scene.retrigger(effet);
+    scene.advance(300);
+    scene.advance(550);
+    const avecEffet = scene.lastFrame();
+
+    expect(avecEffet[0]).toBe(255);
+    expect(avecEffet[1]).toBe(reference[1] ?? 0);
+  });
+
+  test("l'effet entre en fondu au lieu de claquer", () => {
+    const scene = manualScene(preset([{ fixtureId: "a", values: { dimmer: 255 } }], true));
+
+    scene.advance(0);
+    scene.advance(125);
+    const milieu = scene.lastFrame()[0] ?? 0;
+    scene.advance(250);
+    const plein = scene.lastFrame()[0] ?? 0;
+
+    expect(milieu).toBeGreaterThan(0);
+    expect(milieu).toBeLessThan(plein);
+    expect(plein).toBe(255);
   });
 
   test("un saut de pan respecte la vitesse maximale du moteur", () => {
@@ -251,12 +474,16 @@ describe("AppDmx et effet manuel", () => {
 
     scene.release();
     scene.advance(0);
+    scene.advance(50);
     const depart = scene.lastFrame()[0] ?? 0;
 
     scene.retrigger(preset([{ fixtureId: "a", values: { pan: 255 } }], true));
-    scene.advance(25);
+    // Le déclenchement démarre à zéro d'application : le premier mouvement
+    // mesurable arrive à l'image suivante.
+    scene.advance(100);
+    scene.advance(125);
     const premier = scene.lastFrame()[0] ?? 0;
-    scene.advance(50);
+    scene.advance(150);
     const second = scene.lastFrame()[0] ?? 0;
 
     // 180°/s sur 540° de course valent environ 2 unités DMX en 25 ms. Le saut
@@ -266,6 +493,89 @@ describe("AppDmx et effet manuel", () => {
     expect(premier).not.toBe(depart);
     expect(Math.abs(premier - depart)).toBeLessThanOrEqual(pasMax);
     expect(Math.abs(second - premier)).toBeLessThanOrEqual(pasMax);
+  });
+
+  test("un saut d'axe 16 bits respecte aussi la vitesse maximale", () => {
+    const lyre = fixture("a", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+      { address: 5, fn: "dimmer" },
+    ]);
+    const target = preset([
+      { fixtureId: "a", values: { pan: 255, "pan-fin": 255 } },
+    ], true);
+    const scene = manualScene(target, undefined, {}, patchWith(lyre));
+
+    // Position de repos du directeur, puis saut vers le preset.
+    scene.release();
+    scene.advance(0);
+    const depart = dmxToDegrees16(scene.lastFrame()[0] ?? 0, scene.lastFrame()[1] ?? 0, 0, 540, false);
+
+    scene.retrigger(target);
+    scene.advance(25);
+    const premier = dmxToDegrees16(scene.lastFrame()[0] ?? 0, scene.lastFrame()[1] ?? 0, 0, 540, false);
+
+    // Le lissage 16 bits passe par les degrés : la borne de vitesse s'applique
+    // au couple entier, pas à chaque octet séparément.
+    const pasMax = TUNING.panMaxSpeedDegPerSec * 0.025;
+    expect(Math.abs(angularDeltaDeg(depart, premier))).toBeLessThanOrEqual(pasMax + 1e-3);
+  });
+
+  test("le lissage d'un axe 16 bits garde le canal fin au lieu de le ramener à zéro", () => {
+    const lyre = fixture("a", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+      { address: 5, fn: "dimmer" },
+    ]);
+    const scene = manualScene(
+      preset([
+        {
+          fixtureId: "a",
+          values: { pan: 100, "pan-fin": 128, tilt: 90, "tilt-fin": 64 },
+        },
+      ], true),
+      undefined,
+      {},
+      patchWith(lyre),
+    );
+
+    // Laisser le moteur finir sa course : la vitesse maximale l'empêche de
+    // rejoindre la cible en quelques images, mais il doit y arriver sans perdre
+    // le canal fin.
+    for (let at = 0; at <= 4000; at += 25) scene.advance(at);
+
+    // Lisser les degrés puis encoder le couple laisse les octets intacts :
+    // lisser le canal fin comme un angle le ramènerait vers 0.
+    expect(scene.lastFrame()[0]).toBe(100);
+    expect(scene.lastFrame()[1]).toBe(128);
+    expect(scene.lastFrame()[2]).toBe(90);
+    expect(scene.lastFrame()[3]).toBe(64);
+  });
+
+  test("un preset conserve la position maximale d'une course de 540°", () => {
+    const lyre = fixture("a", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+      { address: 5, fn: "dimmer" },
+    ]);
+    const scene = manualScene(
+      preset([{ fixtureId: "a", values: { pan: 255, "pan-fin": 255 } }], true),
+      undefined,
+      {},
+      patchWith(lyre),
+    );
+
+    // 540° demandés en 16 bits ne doivent pas être ramenés à 180°.
+    for (let at = 0; at <= 4000; at += 25) scene.advance(at);
+
+    expect(scene.lastFrame()[0]).toBe(255);
+    expect(scene.lastFrame()[1]).toBe(255);
   });
 
   test("un preset pendant un blackout ne produit aucune lumière", () => {
@@ -303,6 +613,81 @@ describe("persistance des presets", () => {
     withMemoryStorage((storage) => {
       storage.setItem(PRESETS_STORAGE_KEY, "{ pas du json");
       expect(loadPresets()).toEqual([]);
+    });
+  });
+
+  test("sauvegarde puis recharge les modes de fusion", () => {
+    withMemoryStorage(() => {
+      const list: Preset[] = [
+        {
+          ...preset([{ fixtureId: "a", values: { dimmer: 128 }, mode: "multiply" }], true),
+          mode: "add",
+        },
+      ];
+      savePresets(list);
+
+      expect(loadPresets()).toEqual(list);
+    });
+  });
+
+  test("migre un ancien preset sans hold ni mode", () => {
+    withMemoryStorage((storage) => {
+      storage.setItem(
+        PRESETS_STORAGE_KEY,
+        JSON.stringify([
+          { id: "ancien", name: "Ancien", targets: [{ category: "lyre", values: { dimmer: 90 } }] },
+        ]),
+      );
+
+      expect(loadPresets()).toEqual([
+        {
+          id: "ancien",
+          name: "Ancien",
+          targets: [{ category: "lyre", values: { dimmer: 90 } }],
+          hold: false,
+        },
+      ]);
+    });
+  });
+
+  test("un mode inconnu retombe sur replace sans jeter le preset", () => {
+    withMemoryStorage((storage) => {
+      storage.setItem(
+        PRESETS_STORAGE_KEY,
+        JSON.stringify([
+          {
+            id: "effet",
+            name: "Effet",
+            hold: true,
+            mode: "max",
+            targets: [{ category: "lyre", values: { dimmer: 90 }, mode: "overlay" }],
+          },
+        ]),
+      );
+
+      const [preset] = loadPresets();
+      expect(preset?.mode).toBeUndefined();
+      expect(preset?.targets[0]?.mode).toBeUndefined();
+    });
+  });
+
+  test("ignore les valeurs de canal invalides à la relecture", () => {
+    withMemoryStorage((storage) => {
+      storage.setItem(
+        PRESETS_STORAGE_KEY,
+        JSON.stringify([
+          {
+            id: "effet",
+            name: "Effet",
+            hold: true,
+            targets: [
+              { category: "lyre", values: { dimmer: 90, strobe: 300, rouge: "vif" } },
+            ],
+          },
+        ]),
+      );
+
+      expect(loadPresets()[0]?.targets[0]?.values).toEqual({ dimmer: 90 });
     });
   });
 

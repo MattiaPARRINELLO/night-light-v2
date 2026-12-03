@@ -36,6 +36,7 @@ import { aimTarget } from "../core/dmx/aim";
 import { hitFixture, screenToPlane } from "../core/dmx/scene";
 import { DmxTransport } from "../core/dmx/transport";
 import {
+  PRESET_BLEND_MODES,
   createPreset,
   loadActivePreset,
   loadPresets,
@@ -43,6 +44,7 @@ import {
   savePresets,
   validatePreset,
   type Preset,
+  type PresetBlendMode,
   type PresetTarget,
 } from "../core/dmx/presets";
 import { TUNING } from "../core/dmx/tuning";
@@ -97,6 +99,12 @@ const FUNCTION_LABELS: Record<ChannelFunction, string> = {
   prisme: "Prisme",
   zoom: "Zoom",
   macro: "Macro",
+};
+
+const PRESET_MODE_LABELS: Record<PresetBlendMode, string> = {
+  replace: "Remplacer",
+  add: "Ajouter",
+  multiply: "Multiplier",
 };
 
 /** Le moniteur se rafraîchit au plus à 20 Hz : au-delà, l'œil ne voit rien. */
@@ -1102,6 +1110,22 @@ function renderPresetEditor(): void {
     commitPresets();
   });
   identity.append(field("Nom", nameInput));
+
+  // Le mode décide comment la couche se pose sur la salle vivante : remplacer
+  // le canal visé, l'ajouter (flash), ou l'atténuer sans l'éteindre.
+  const modeSelect = document.createElement("select");
+  for (const mode of PRESET_BLEND_MODES) {
+    const option = document.createElement("option");
+    option.value = mode;
+    option.textContent = PRESET_MODE_LABELS[mode];
+    option.selected = (preset.mode ?? "replace") === mode;
+    modeSelect.append(option);
+  }
+  modeSelect.addEventListener("change", () => {
+    preset.mode = modeSelect.value as PresetBlendMode;
+    commitPresets();
+  });
+  identity.append(field("Mode de fusion", modeSelect));
 
   const holdSwitch = document.createElement("label");
   holdSwitch.className = "switch";

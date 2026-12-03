@@ -13,7 +13,10 @@ import {
   AMBIENT_PATTERNS,
   ambientLook,
   ambientPatternFor,
+  mixAmbientLook,
+  mixHue,
   type AmbientPattern,
+  type AmbientLook,
 } from "../../src/core/dmx/ambient";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
@@ -172,5 +175,40 @@ describe("ambientLook", () => {
     };
 
     expect(ambientLook(input)).toEqual(ambientLook(input));
+  });
+});
+
+describe("mixAmbientLook", () => {
+  function effect(overrides: Partial<AmbientLook> = {}): AmbientLook {
+    return {
+      hue: 20,
+      saturation: 0.6,
+      lightnessDelta: 0.1,
+      dimmerScale: 0.8,
+      ...overrides,
+    };
+  }
+
+  test("les bornes rendent exactement les deux effets", () => {
+    const from = effect({ hue: 20 });
+    const to = effect({ hue: 200, saturation: 0.9, lightnessDelta: 0, dimmerScale: 1 });
+
+    expect(mixAmbientLook(from, to, 0)).toEqual(from);
+    expect(mixAmbientLook(from, to, 1)).toEqual(to);
+  });
+
+  test("la teinte suit le plus court chemin sur le cercle", () => {
+    // 350 -> 10 traverse 0, pas tout le spectre à l'envers.
+    expect(mixHue(350, 10, 0.5)).toBeCloseTo(0, 6);
+    expect(mixHue(10, 350, 0.5)).toBeCloseTo(0, 6);
+    expect(mixHue(350, 10, 0)).toBe(350);
+    expect(mixHue(350, 10, 1)).toBe(10);
+  });
+
+  test("les autres grandeurs sont linéaires", () => {
+    const milieu = mixAmbientLook(effect(), effect({ saturation: 1, dimmerScale: 1 }), 0.5);
+
+    expect(milieu.saturation).toBeCloseTo(0.8, 9);
+    expect(milieu.dimmerScale).toBeCloseTo(0.9, 9);
   });
 });

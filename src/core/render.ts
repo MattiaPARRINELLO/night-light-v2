@@ -18,7 +18,15 @@ import {
 import type { FrameState, HazeTarget } from "./families";
 import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
-import { sceneAt, sceneWeight, type ShowPlan } from "./show";
+import {
+  HAT_DECAY_SEC,
+  SNARE_DECAY_SEC,
+  musicalGridAt,
+  sceneAt,
+  sceneWeight,
+  transientAt,
+  type ShowPlan,
+} from "./show";
 import {
   hardStrobeAllowsFull,
   hardStrobeBarsOnly,
@@ -1528,6 +1536,13 @@ export function renderFrame(input: RenderInput): void {
     ),
   };
 
+  // Grille et transitoires : ils donnent au rendu et au DMX la phrase, la
+  // mesure et les attaques aiguës, sans état accumulé. Tout se recalcule depuis
+  // le plan et le temps musical.
+  const grid = musicalGridAt(plan, view.analysis, featureTime);
+  const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
+  const snareHit = transientAt(plan.midAttacks ?? [], featureTime, SNARE_DECAY_SEC);
+
   const base: FrameState = {
     t: featureTime,
     width,
@@ -1553,6 +1568,11 @@ export function renderFrame(input: RenderInput): void {
     beatIndex: liveMusic !== undefined ? liveMusic.beatIndex : view.beatIndexAt(featureTime),
     beatGap,
     beatGapAverage,
+    ...grid,
+    hat: hatHit.envelope,
+    hatAge: hatHit.age,
+    snare: snareHit.envelope,
+    snareAge: snareHit.age,
     build,
     buildStrength:
       (liveMusic !== undefined ? liveMusic.buildStrength : (buildNow?.strength ?? 0)) * sortie,

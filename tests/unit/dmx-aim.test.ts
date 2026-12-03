@@ -13,10 +13,22 @@ import {
   aimTarget,
   angularDeltaDeg,
   degreesToDmx,
+  degreesToDmx16,
   dmxToDegrees,
+  dmxToDegrees16,
+  leadAngleDeg,
+  leadCoordinateDeg,
   limitAngleStep,
+  limitCoordinateStep,
   limitStep,
+  motorDegreesToDmx,
+  motorDegreesToDmx16,
+  offsetAngleDeg,
   smoothAngle,
+  smoothCoordinate,
+  tiltOffsetAngleDeg,
+  usableSpanDeg,
+  type DmxPair,
 } from "../../src/core/dmx/aim";
 
 describe("aimAngles", () => {
@@ -96,8 +108,117 @@ describe("dmxToDegrees", () => {
   });
 });
 
-describe("angularDeltaDeg", () => {
-  test("franchit le passage par 180 dans le sens court", () => {
+function pairValue(pair: DmxPair): number {
+  return pair.coarse * 256 + pair.fine;
+}
+
+describe("degreesToDmx16 / dmxToDegrees16", () => {
+  test("encode un couple gros/fin cohérent", () => {
+    const pair = degreesToDmx16(90, 0, 360, false);
+
+    expect(pair.coarse).toBe(64);
+    expect(pair.fine).toBe(0);
+    expect(pairValue(pair)).toBe(16384);
+  });
+
+  test("le canal fin apporte la précision que le 8 bits ne peut pas donner", () => {
+    const before = degreesToDmx16(100, 0, 540, false);
+    const after = degreesToDmx16(100.01, 0, 540, false);
+
+    expect(pairValue(after) - pairValue(before)).toBeGreaterThanOrEqual(1);
+    // Le 8 bits, lui, ne bouge pas sur un centième de degré.
+    expect(degreesToDmx(100, 0, 540, false)).toBe(degreesToDmx(100.01, 0, 540, false));
+  });
+
+  test("fait l'aller-retour à la quantification près", () => {
+    for (const deg of [-120, -30, 0, 45, 170, 250]) {
+      const pair = degreesToDmx16(deg, 10, 540, false);
+      const back = dmxToDegrees16(pair.coarse, pair.fine, 10, 540, false);
+
+      const expected = (((deg - 10) % 360) + 360) % 360;
+      const actual = (((back - 10) % 360) + 360) % 360;
+      expect(Math.abs(actual - expected)).toBeLessThan(0.01);
+    }
+  });
+
+  test("inverse la valeur entière, jamais les octets séparément", () => {
+    const normal = degreesToDmx16(30, 10, 540, false);
+    const inverse = degreesToDmx16(30, 10, 540, true);
+
+    expect(pairValue(inverse)).toBe(65535 - pairValue(normal));
+  });
+
+  test("un tour complet revient au même couple", () => {
+    expect(degreesToDmx16(360, 0, 540, false)).toEqual(degreesToDmx16(0, 0, 540, false));
+  });
+
+  test("refuse une amplitude nulle ou négative", () => {
+    expect(() => degreesToDmx16(0, 0, 0, false)).toThrow("rangeDeg");
+    expect(() => degreesToDmx16(0, 0, -10, false)).toThrow("rangeDeg");
+  });
+});
+
+describe("leadAngleDeg", () => {
+  test("avance une cible en mouvement de la constante de temps", () => {
+    // 100°/s et 0,12 s de retard : viser 12° devant annule le retard.
+    expect(leadAngleDeg(50, 40, 0.1, 0.12, 180)).toBeCloseTo(62, 6);
+  });
+
+  test("ne devine rien sur une cible immobile", () => {
+    expect(leadAngleDeg(50, 50, 0.025, 0.12, 180)).toBe(50);
+  });
+
+  test("borne l'avance à ce que le moteur parcourt pendant tau", () => {
+    // Un saut de 90° en 25 ms donne une vitesse énorme : l'avance reste la
+    // distance maximale que le moteur peut couvrir en 0,12 s.
+    expect(leadAngleDeg(90, 0, 0.025, 0.12, 180)).toBeCloseTo(90 + 21.6, 6);
+  });
+
+  test("prend le chemin court à travers le tour", () => {
+    // De 179° à -179° : le delta court vaut +2°, donc une avance positive.
+    expect(leadAngleDeg(-179, 179, 0.02, 0.1, 180)).toBeCloseTo(-169, 6);
+  });
+
+  test("sans cible précédente, ne devine rien", () => {
+    expect(leadAngleDeg(50, undefined, 0.025, 0.12, 180)).toBe(50);
+  });
+});
+
+describe("usableSpanDeg", () => {
+  test("une course d'au moins un tour laisse tout le tour", () => {
+    expect(usableSpanDeg(90, 0, 360)).toBe(360);
+    expect(usableSpanDeg(-200, 0, 540)).toBe(360);
+  });
+
+  test("au centre d'une course courte, la marge est maximale", () => {
+    expect(usableSpanDeg(0, -90, 180)).toBe(180);
+  });
+
+  test("près d'une butée, la marge se réduit", () => {
+    expect(usableSpanDeg(-80, -90, 180)).toBe(20);
+  });
+
+  test("hors course, aucune marge", () => {
+    expect(usableSpanDeg(120, -90, 180)).toBe(0);
+  });
+});
+
+describe("offsetAngleDeg et tiltOffsetAngleDeg", () => {
+  test("un décalage égal à la distance vaut 45°", () => {
+    expect(offsetAngleDeg(1, 1)).toBeCloseTo(45, 6);
+  });
+
+  test("sans écart vertical, le tilt ne bouge pas", () => {
+    expect(tiltOffsetAngleDeg(1, 4, 0)).toBe(0);
+  });
+
+  test("le tilt ne bouge que de la variation de distance", () => {
+    // atan(1,5 / 3) = 26,565° et atan(1,5 / 5) = 16,699° : demi-écart 4,933°.
+    expect(tiltOffsetAngleDeg(1, 4, 1.5)).toBeCloseTo(4.933, 2);
+  });
+});
+
+describe("angularDeltaDeg", () => {  test("franchit le passage par 180 dans le sens court", () => {
     expect(angularDeltaDeg(170, -170)).toBe(20);
   });
 
@@ -193,5 +314,33 @@ describe("limitAngleStep", () => {
 
   test("sans temps écoulé, la position ne bouge pas", () => {
     expect(limitAngleStep(50, 200, 180, 0)).toBe(50);
+  });
+});
+
+describe("coordonnées moteur bornées", () => {
+  test("encode 540° sans le ramener à 180°", () => {
+    expect(motorDegreesToDmx16(540, 0, 540, false)).toEqual({ coarse: 255, fine: 255 });
+    expect(dmxToDegrees16(255, 255, 0, 540, false)).toBeCloseTo(540, 6);
+  });
+
+  test("borne une coordonnée hors course sans repli de tour", () => {
+    expect(motorDegreesToDmx16(720, 0, 540, false)).toEqual({ coarse: 255, fine: 255 });
+    expect(motorDegreesToDmx(-10, 0, 540, false)).toBe(0);
+  });
+
+  test("lisse linéairement entre deux positions de la course", () => {
+    const next = smoothCoordinate(540, 180, 0.025, 0.12);
+    expect(next).toBeLessThan(540);
+    expect(next).toBeGreaterThan(180);
+  });
+
+  test("borne le pas sans sauter par-dessus le tour", () => {
+    const next = limitCoordinateStep(539, 180, 180, 0.025);
+    expect(next).toBeCloseTo(534.5, 6);
+  });
+
+  test("garde l'avance dans les butées", () => {
+    const lead = leadCoordinateDeg(400, 380, 0.025, 0.12, 180, 0, 540);
+    expect(lead).toBeCloseTo(421.6, 6);
   });
 });

@@ -1,0 +1,1702 @@
+{
+  "aggregate": {
+    "maxAngularSpeedDegPerSec": 220.524697,
+    "meanAngularSpeedDegPerSec": 2.056768,
+    "meanBlackShare": 0.200167,
+    "meanDimmer": 0.094575,
+    "meanDimmerStdDev": 0.097318,
+    "meanHueStdDevDeg": 56.480205,
+    "meanRestStrobeShare": 0,
+    "meanStrobeEventsPerMinute": 25.774069,
+    "meanStrobeShare": 0.07466,
+    "trackCount": 10
+  },
+  "corpus": {
+    "tracks": 10
+  },
+  "fps": 40,
+  "harness": "tools/dmx-metrics.ts",
+  "label": "pre-looks",
+  "patch": {
+    "fixtures": 6,
+    "source": "reference"
+  },
+  "tools": {
+    "bun": "1.4.5",
+    "node": "v26.3.0"
+  },
+  "tracks": {
+    "a_aigus_denses": {
+      "angularSpeedMaxDegPerSec": 203.607601,
+      "angularSpeedMeanDegPerSec": 2.557208,
+      "blackShare": 0.166667,
+      "dimmerMean": 0.074352,
+      "dimmerP95": 0.262745,
+      "dimmerStdDev": 0.083288,
+      "durationSec": 29.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.311667,
+          "dimmerMean": 0.075275,
+          "dimmerP95": 0.305882,
+          "dimmerStdDev": 0.110747,
+          "fixtureId": "par-1",
+          "frames": 1200,
+          "hueStdDevDeg": 70.985775,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 17,
+          "strobeEventsPerMinute": 34.028357,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.311667,
+          "dimmerMean": 0.075271,
+          "dimmerP95": 0.305882,
+          "dimmerStdDev": 0.110748,
+          "fixtureId": "par-2",
+          "frames": 1200,
+          "hueStdDevDeg": 117.295481,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 17,
+          "strobeEventsPerMinute": 34.028357,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.78,
+          "dimmerMean": 0.023869,
+          "dimmerP95": 0.12549,
+          "dimmerStdDev": 0.06517,
+          "fixtureId": "par-3",
+          "frames": 1200,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 17,
+          "strobeEventsPerMinute": 34.028357,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.793333,
+          "dimmerMean": 0.023222,
+          "dimmerP95": 0.12549,
+          "dimmerStdDev": 0.064869,
+          "fixtureId": "par-4",
+          "frames": 1200,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 17,
+          "strobeEventsPerMinute": 34.028357,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 7.671624,
+          "blackShare": 0.01,
+          "dimmerMean": 0.167137,
+          "dimmerP95": 0.482353,
+          "dimmerStdDev": 0.13619,
+          "fixtureId": "wash-1",
+          "frames": 1200,
+          "hueStdDevDeg": 41.19135,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 17,
+          "strobeEventsPerMinute": 34.028357,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 7.671624,
+          "blackShare": 0.29,
+          "dimmerMean": 0.08134,
+          "dimmerP95": 0.352941,
+          "dimmerStdDev": 0.115682,
+          "fixtureId": "wash-2",
+          "frames": 1200,
+          "hueStdDevDeg": 117.295481,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 17,
+          "strobeEventsPerMinute": 34.028357,
+          "strobeShare": 0.0675
+        }
+      ],
+      "hueStdDevDeg": 70.77269,
+      "rest": {
+        "blackShare": 0.167857,
+        "dimmerMean": 0.079678,
+        "durationSec": 6.875,
+        "frames": 280,
+        "strobeShare": 0
+      },
+      "sampledFrames": 1200,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.349167,
+          "dimmerMean": 0.059944,
+          "frames": 1200,
+          "strobeShare": 0.0675
+        },
+        "gauche": {
+          "blackShare": 0.0775,
+          "dimmerMean": 0.08876,
+          "frames": 1200,
+          "strobeShare": 0.0675
+        }
+      },
+      "strobeEventCount": 17,
+      "strobeEventsPerMinute": 34.028357,
+      "strobeShare": 0.0675,
+      "windows": [
+        {
+          "blackShare": 0.275,
+          "dimmerMean": 0.042074,
+          "dimmerP95": 0.090196,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0.0625
+        },
+        {
+          "blackShare": 0.1025,
+          "dimmerMean": 0.107211,
+          "dimmerP95": 0.347712,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.0675
+        },
+        {
+          "blackShare": 0.1225,
+          "dimmerMean": 0.073773,
+          "dimmerP95": 0.165359,
+          "endSec": 30,
+          "frames": 400,
+          "startSec": 20,
+          "strobeShare": 0.0725
+        }
+      ]
+    },
+    "b_basses_seules": {
+      "angularSpeedMaxDegPerSec": 220.524697,
+      "angularSpeedMeanDegPerSec": 1.626162,
+      "blackShare": 0.179167,
+      "dimmerMean": 0.142437,
+      "dimmerP95": 0.505229,
+      "dimmerStdDev": 0.149665,
+      "durationSec": 29.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.418333,
+          "dimmerMean": 0.173399,
+          "dimmerP95": 0.686275,
+          "dimmerStdDev": 0.226424,
+          "fixtureId": "par-1",
+          "frames": 1200,
+          "hueStdDevDeg": 45.437248,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.064167
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.239167,
+          "dimmerMean": 0.190346,
+          "dimmerP95": 0.752941,
+          "dimmerStdDev": 0.225445,
+          "fixtureId": "par-2",
+          "frames": 1200,
+          "hueStdDevDeg": 115.688356,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.06
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.8875,
+          "dimmerMean": 0.021846,
+          "dimmerP95": 0.14902,
+          "dimmerStdDev": 0.088093,
+          "fixtureId": "par-3",
+          "frames": 1200,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.064167
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.885833,
+          "dimmerMean": 0.021869,
+          "dimmerP95": 0.145098,
+          "dimmerStdDev": 0.088746,
+          "fixtureId": "par-4",
+          "frames": 1200,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.06
+        },
+        {
+          "angularSpeedMaxDegPerSec": 220.524697,
+          "angularSpeedMeanDegPerSec": 5.262439,
+          "blackShare": 0.3975,
+          "dimmerMean": 0.179706,
+          "dimmerP95": 0.690196,
+          "dimmerStdDev": 0.227373,
+          "fixtureId": "wash-1",
+          "frames": 1200,
+          "hueStdDevDeg": 45.437248,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.064167
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 4.494534,
+          "blackShare": 0.196667,
+          "dimmerMean": 0.267458,
+          "dimmerP95": 0.780392,
+          "dimmerStdDev": 0.23496,
+          "fixtureId": "wash-2",
+          "frames": 1200,
+          "hueStdDevDeg": 83.409086,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.06
+        }
+      ],
+      "hueStdDevDeg": 73.41221,
+      "rest": {
+        "blackShare": 0.273077,
+        "dimmerMean": 0.136214,
+        "durationSec": 6.375,
+        "frames": 260,
+        "strobeShare": 0
+      },
+      "sampledFrames": 1200,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.144167,
+          "dimmerMean": 0.159891,
+          "frames": 1200,
+          "strobeShare": 0.06
+        },
+        "gauche": {
+          "blackShare": 0.409167,
+          "dimmerMean": 0.124984,
+          "frames": 1200,
+          "strobeShare": 0.064167
+        }
+      },
+      "strobeEventCount": 14,
+      "strobeEventsPerMinute": 28.023353,
+      "strobeShare": 0.078333,
+      "windows": [
+        {
+          "blackShare": 0.1775,
+          "dimmerMean": 0.066663,
+          "dimmerP95": 0.176471,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0.0325
+        },
+        {
+          "blackShare": 0.36,
+          "dimmerMean": 0.17493,
+          "dimmerP95": 0.499346,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.19
+        },
+        {
+          "blackShare": 0,
+          "dimmerMean": 0.185719,
+          "dimmerP95": 0.585621,
+          "endSec": 30,
+          "frames": 400,
+          "startSec": 20,
+          "strobeShare": 0.0125
+        }
+      ]
+    },
+    "c_voix_mediane": {
+      "angularSpeedMaxDegPerSec": 203.607601,
+      "angularSpeedMeanDegPerSec": 2.618414,
+      "blackShare": 0.034167,
+      "dimmerMean": 0.106266,
+      "dimmerP95": 0.219608,
+      "dimmerStdDev": 0.075574,
+      "durationSec": 29.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.100833,
+          "dimmerMean": 0.221794,
+          "dimmerP95": 0.631373,
+          "dimmerStdDev": 0.205767,
+          "fixtureId": "par-1",
+          "frames": 1200,
+          "hueStdDevDeg": 45.303129,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.138333,
+          "dimmerMean": 0.087729,
+          "dimmerP95": 0.282353,
+          "dimmerStdDev": 0.093407,
+          "fixtureId": "par-2",
+          "frames": 1200,
+          "hueStdDevDeg": 39.628475,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.073333
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.719167,
+          "dimmerMean": 0.039931,
+          "dimmerP95": 0.203922,
+          "dimmerStdDev": 0.095128,
+          "fixtureId": "par-3",
+          "frames": 1200,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.723333,
+          "dimmerMean": 0.041209,
+          "dimmerP95": 0.215686,
+          "dimmerStdDev": 0.095798,
+          "fixtureId": "par-4",
+          "frames": 1200,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.073333
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 7.98285,
+          "blackShare": 0.038333,
+          "dimmerMean": 0.150817,
+          "dimmerP95": 0.411765,
+          "dimmerStdDev": 0.122164,
+          "fixtureId": "wash-1",
+          "frames": 1200,
+          "hueStdDevDeg": 16.654302,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 7.727632,
+          "blackShare": 0.113333,
+          "dimmerMean": 0.096118,
+          "dimmerP95": 0.301961,
+          "dimmerStdDev": 0.103724,
+          "fixtureId": "wash-2",
+          "frames": 1200,
+          "hueStdDevDeg": 39.628475,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 16,
+          "strobeEventsPerMinute": 32.026689,
+          "strobeShare": 0.073333
+        }
+      ],
+      "hueStdDevDeg": 36.33887,
+      "rest": {
+        "blackShare": 0.044643,
+        "dimmerMean": 0.098901,
+        "durationSec": 8.25,
+        "frames": 336,
+        "strobeShare": 0
+      },
+      "sampledFrames": 1200,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.169167,
+          "dimmerMean": 0.075019,
+          "frames": 1200,
+          "strobeShare": 0.073333
+        },
+        "gauche": {
+          "blackShare": 0.016667,
+          "dimmerMean": 0.137514,
+          "frames": 1200,
+          "strobeShare": 0.0675
+        }
+      },
+      "strobeEventCount": 14,
+      "strobeEventsPerMinute": 28.023353,
+      "strobeShare": 0.09,
+      "windows": [
+        {
+          "blackShare": 0.0175,
+          "dimmerMean": 0.115891,
+          "dimmerP95": 0.189542,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0.0525
+        },
+        {
+          "blackShare": 0,
+          "dimmerMean": 0.117825,
+          "dimmerP95": 0.222876,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.055
+        },
+        {
+          "blackShare": 0.085,
+          "dimmerMean": 0.085083,
+          "dimmerP95": 0.233987,
+          "endSec": 30,
+          "frames": 400,
+          "startSec": 20,
+          "strobeShare": 0.1625
+        }
+      ]
+    },
+    "d_trois_drops": {
+      "angularSpeedMaxDegPerSec": 220.524697,
+      "angularSpeedMeanDegPerSec": 1.923093,
+      "blackShare": 0.28,
+      "dimmerMean": 0.11903,
+      "dimmerP95": 0.364706,
+      "dimmerStdDev": 0.128747,
+      "durationSec": 44.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.296667,
+          "dimmerMean": 0.192251,
+          "dimmerP95": 0.533333,
+          "dimmerStdDev": 0.19731,
+          "fixtureId": "par-1",
+          "frames": 1800,
+          "hueStdDevDeg": 65.996542,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 12,
+          "strobeEventsPerMinute": 16.008894,
+          "strobeShare": 0.117222
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.497222,
+          "dimmerMean": 0.1381,
+          "dimmerP95": 0.466667,
+          "dimmerStdDev": 0.187444,
+          "fixtureId": "par-2",
+          "frames": 1800,
+          "hueStdDevDeg": 46.078907,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 11,
+          "strobeEventsPerMinute": 14.674819,
+          "strobeShare": 0.116667
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.892778,
+          "dimmerMean": 0.027991,
+          "dimmerP95": 0.266667,
+          "dimmerStdDev": 0.095679,
+          "fixtureId": "par-3",
+          "frames": 1800,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 12,
+          "strobeEventsPerMinute": 16.008894,
+          "strobeShare": 0.117222
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.886667,
+          "dimmerMean": 0.030662,
+          "dimmerP95": 0.282353,
+          "dimmerStdDev": 0.104134,
+          "fixtureId": "par-4",
+          "frames": 1800,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 11,
+          "strobeEventsPerMinute": 14.674819,
+          "strobeShare": 0.116667
+        },
+        {
+          "angularSpeedMaxDegPerSec": 220.524697,
+          "angularSpeedMeanDegPerSec": 5.669707,
+          "blackShare": 0.235556,
+          "dimmerMean": 0.175159,
+          "dimmerP95": 0.486275,
+          "dimmerStdDev": 0.179537,
+          "fixtureId": "wash-1",
+          "frames": 1800,
+          "hueStdDevDeg": 52.640361,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 12,
+          "strobeEventsPerMinute": 16.008894,
+          "strobeShare": 0.117222
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 5.868851,
+          "blackShare": 0.457778,
+          "dimmerMean": 0.150015,
+          "dimmerP95": 0.478431,
+          "dimmerStdDev": 0.18944,
+          "fixtureId": "wash-2",
+          "frames": 1800,
+          "hueStdDevDeg": 46.078907,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 11,
+          "strobeEventsPerMinute": 14.674819,
+          "strobeShare": 0.116667
+        }
+      ],
+      "hueStdDevDeg": 54.326666,
+      "rest": {
+        "blackShare": 0.310573,
+        "dimmerMean": 0.113095,
+        "durationSec": 11.125,
+        "frames": 454,
+        "strobeShare": 0
+      },
+      "sampledFrames": 1800,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.472222,
+          "dimmerMean": 0.106259,
+          "frames": 1800,
+          "strobeShare": 0.116667
+        },
+        "gauche": {
+          "blackShare": 0.167222,
+          "dimmerMean": 0.1318,
+          "frames": 1800,
+          "strobeShare": 0.117222
+        }
+      },
+      "strobeEventCount": 12,
+      "strobeEventsPerMinute": 16.008894,
+      "strobeShare": 0.117222,
+      "windows": [
+        {
+          "blackShare": 0.3975,
+          "dimmerMean": 0.115144,
+          "dimmerP95": 0.309804,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0.24
+        },
+        {
+          "blackShare": 0,
+          "dimmerMean": 0.248312,
+          "dimmerP95": 0.498039,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.16
+        },
+        {
+          "blackShare": 0.405,
+          "dimmerMean": 0.092204,
+          "dimmerP95": 0.318954,
+          "endSec": 30,
+          "frames": 400,
+          "startSec": 20,
+          "strobeShare": 0.05
+        },
+        {
+          "blackShare": 0.355,
+          "dimmerMean": 0.048582,
+          "dimmerP95": 0.137255,
+          "endSec": 40,
+          "frames": 400,
+          "startSec": 30,
+          "strobeShare": 0.075
+        },
+        {
+          "blackShare": 0.205,
+          "dimmerMean": 0.062784,
+          "dimmerP95": 0.164052,
+          "endSec": 50,
+          "frames": 200,
+          "startSec": 40,
+          "strobeShare": 0.005
+        }
+      ]
+    },
+    "e_sans_montee": {
+      "angularSpeedMaxDegPerSec": 203.607601,
+      "angularSpeedMeanDegPerSec": 2.557208,
+      "blackShare": 0.249167,
+      "dimmerMean": 0.086708,
+      "dimmerP95": 0.331373,
+      "dimmerStdDev": 0.104464,
+      "durationSec": 29.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.445833,
+          "dimmerMean": 0.096206,
+          "dimmerP95": 0.435294,
+          "dimmerStdDev": 0.141209,
+          "fixtureId": "par-1",
+          "frames": 1200,
+          "hueStdDevDeg": 53.916293,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 18,
+          "strobeEventsPerMinute": 36.030025,
+          "strobeShare": 0.066667
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.2825,
+          "dimmerMean": 0.112023,
+          "dimmerP95": 0.435294,
+          "dimmerStdDev": 0.137986,
+          "fixtureId": "par-2",
+          "frames": 1200,
+          "hueStdDevDeg": 69.189362,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 18,
+          "strobeEventsPerMinute": 36.030025,
+          "strobeShare": 0.066667
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.89,
+          "dimmerMean": 0.023667,
+          "dimmerP95": 0.141176,
+          "dimmerStdDev": 0.08075,
+          "fixtureId": "par-3",
+          "frames": 1200,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 18,
+          "strobeEventsPerMinute": 36.030025,
+          "strobeShare": 0.066667
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.865,
+          "dimmerMean": 0.02518,
+          "dimmerP95": 0.152941,
+          "dimmerStdDev": 0.081014,
+          "fixtureId": "par-4",
+          "frames": 1200,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 18,
+          "strobeEventsPerMinute": 36.030025,
+          "strobeShare": 0.066667
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 7.671624,
+          "blackShare": 0.1775,
+          "dimmerMean": 0.160026,
+          "dimmerP95": 0.482353,
+          "dimmerStdDev": 0.158309,
+          "fixtureId": "wash-1",
+          "frames": 1200,
+          "hueStdDevDeg": 40.658342,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 18,
+          "strobeEventsPerMinute": 36.030025,
+          "strobeShare": 0.066667
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 7.671624,
+          "blackShare": 0.424167,
+          "dimmerMean": 0.103144,
+          "dimmerP95": 0.447059,
+          "dimmerStdDev": 0.145815,
+          "fixtureId": "wash-2",
+          "frames": 1200,
+          "hueStdDevDeg": 68.440486,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 18,
+          "strobeEventsPerMinute": 36.030025,
+          "strobeShare": 0.066667
+        }
+      ],
+      "hueStdDevDeg": 56.004211,
+      "rest": {
+        "blackShare": 0.250896,
+        "dimmerMean": 0.076745,
+        "durationSec": 6.85,
+        "frames": 279,
+        "strobeShare": 0
+      },
+      "sampledFrames": 1200,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.361667,
+          "dimmerMean": 0.080115,
+          "frames": 1200,
+          "strobeShare": 0.066667
+        },
+        "gauche": {
+          "blackShare": 0.200833,
+          "dimmerMean": 0.0933,
+          "frames": 1200,
+          "strobeShare": 0.066667
+        }
+      },
+      "strobeEventCount": 18,
+      "strobeEventsPerMinute": 36.030025,
+      "strobeShare": 0.066667,
+      "windows": [
+        {
+          "blackShare": 0.29,
+          "dimmerMean": 0.057892,
+          "dimmerP95": 0.173856,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0.075
+        },
+        {
+          "blackShare": 0.02,
+          "dimmerMean": 0.150959,
+          "dimmerP95": 0.431373,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.0775
+        },
+        {
+          "blackShare": 0.4375,
+          "dimmerMean": 0.051271,
+          "dimmerP95": 0.135948,
+          "endSec": 30,
+          "frames": 400,
+          "startSec": 20,
+          "strobeShare": 0.0475
+        }
+      ]
+    },
+    "f_silence_milieu": {
+      "angularSpeedMaxDegPerSec": 220.524697,
+      "angularSpeedMeanDegPerSec": 2.059731,
+      "blackShare": 0.29625,
+      "dimmerMean": 0.153958,
+      "dimmerP95": 0.515686,
+      "dimmerStdDev": 0.172289,
+      "durationSec": 39.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.505625,
+          "dimmerMean": 0.17311,
+          "dimmerP95": 0.741176,
+          "dimmerStdDev": 0.254545,
+          "fixtureId": "par-1",
+          "frames": 1600,
+          "hueStdDevDeg": 56.473977,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 21,
+          "strobeEventsPerMinute": 31.5197,
+          "strobeShare": 0.123125
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.504375,
+          "dimmerMean": 0.178426,
+          "dimmerP95": 0.752941,
+          "dimmerStdDev": 0.261237,
+          "fixtureId": "par-2",
+          "frames": 1600,
+          "hueStdDevDeg": 108.85073,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 20,
+          "strobeEventsPerMinute": 30.018762,
+          "strobeShare": 0.12125
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.844375,
+          "dimmerMean": 0.035645,
+          "dimmerP95": 0.270588,
+          "dimmerStdDev": 0.105502,
+          "fixtureId": "par-3",
+          "frames": 1600,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 21,
+          "strobeEventsPerMinute": 31.5197,
+          "strobeShare": 0.123125
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.8425,
+          "dimmerMean": 0.037326,
+          "dimmerP95": 0.282353,
+          "dimmerStdDev": 0.109481,
+          "fixtureId": "par-4",
+          "frames": 1600,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 20,
+          "strobeEventsPerMinute": 30.018762,
+          "strobeShare": 0.12125
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 5.870879,
+          "blackShare": 0.07125,
+          "dimmerMean": 0.308569,
+          "dimmerP95": 0.792157,
+          "dimmerStdDev": 0.259112,
+          "fixtureId": "wash-1",
+          "frames": 1600,
+          "hueStdDevDeg": 50.684814,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 21,
+          "strobeEventsPerMinute": 31.5197,
+          "strobeShare": 0.123125
+        },
+        {
+          "angularSpeedMaxDegPerSec": 220.524697,
+          "angularSpeedMeanDegPerSec": 6.487508,
+          "blackShare": 0.46375,
+          "dimmerMean": 0.190669,
+          "dimmerP95": 0.752941,
+          "dimmerStdDev": 0.261506,
+          "fixtureId": "wash-2",
+          "frames": 1600,
+          "hueStdDevDeg": 108.85073,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 20,
+          "strobeEventsPerMinute": 30.018762,
+          "strobeShare": 0.12125
+        }
+      ],
+      "hueStdDevDeg": 75.355208,
+      "rest": {
+        "blackShare": 0.333333,
+        "dimmerMean": 0.15065,
+        "durationSec": 8.25,
+        "frames": 336,
+        "strobeShare": 0
+      },
+      "sampledFrames": 1600,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.4925,
+          "dimmerMean": 0.135474,
+          "frames": 1600,
+          "strobeShare": 0.12125
+        },
+        "gauche": {
+          "blackShare": 0.27125,
+          "dimmerMean": 0.172441,
+          "frames": 1600,
+          "strobeShare": 0.123125
+        }
+      },
+      "strobeEventCount": 19,
+      "strobeEventsPerMinute": 28.517824,
+      "strobeShare": 0.135625,
+      "windows": [
+        {
+          "blackShare": 0.0175,
+          "dimmerMean": 0.099877,
+          "dimmerP95": 0.224183,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0.065
+        },
+        {
+          "blackShare": 0.66,
+          "dimmerMean": 0.037771,
+          "dimmerP95": 0.150327,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.0375
+        },
+        {
+          "blackShare": 0.5075,
+          "dimmerMean": 0.134763,
+          "dimmerP95": 0.505229,
+          "endSec": 30,
+          "frames": 400,
+          "startSec": 20,
+          "strobeShare": 0.3775
+        },
+        {
+          "blackShare": 0,
+          "dimmerMean": 0.343418,
+          "dimmerP95": 0.645098,
+          "endSec": 40,
+          "frames": 400,
+          "startSec": 30,
+          "strobeShare": 0.0625
+        }
+      ]
+    },
+    "g_court": {
+      "angularSpeedMaxDegPerSec": 0,
+      "angularSpeedMeanDegPerSec": 0,
+      "blackShare": 0.31875,
+      "dimmerMean": 0.041675,
+      "dimmerP95": 0.116993,
+      "dimmerStdDev": 0.036847,
+      "durationSec": 3.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.725,
+          "dimmerMean": 0.018113,
+          "dimmerP95": 0.066667,
+          "dimmerStdDev": 0.021249,
+          "fixtureId": "par-1",
+          "frames": 160,
+          "hueStdDevDeg": null,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 0,
+          "strobeEventsPerMinute": 0,
+          "strobeShare": 0
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.725,
+          "dimmerMean": 0.018113,
+          "dimmerP95": 0.066667,
+          "dimmerStdDev": 0.021063,
+          "fixtureId": "par-2",
+          "frames": 160,
+          "hueStdDevDeg": null,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 0,
+          "strobeEventsPerMinute": 0,
+          "strobeShare": 0
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.9125,
+          "dimmerMean": 0.014951,
+          "dimmerP95": 0.066667,
+          "dimmerStdDev": 0.056174,
+          "fixtureId": "par-3",
+          "frames": 160,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 0,
+          "strobeEventsPerMinute": 0,
+          "strobeShare": 0
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.9375,
+          "dimmerMean": 0.007917,
+          "dimmerP95": 0.031373,
+          "dimmerStdDev": 0.027894,
+          "fixtureId": "par-4",
+          "frames": 160,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 0,
+          "strobeEventsPerMinute": 0,
+          "strobeShare": 0
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.0125,
+          "dimmerMean": 0.172843,
+          "dimmerP95": 0.415686,
+          "dimmerStdDev": 0.129296,
+          "fixtureId": "wash-1",
+          "frames": 160,
+          "hueStdDevDeg": 1.34131,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 0,
+          "strobeEventsPerMinute": 0,
+          "strobeShare": 0
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.725,
+          "dimmerMean": 0.018113,
+          "dimmerP95": 0.066667,
+          "dimmerStdDev": 0.021063,
+          "fixtureId": "wash-2",
+          "frames": 160,
+          "hueStdDevDeg": null,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 0,
+          "strobeEventsPerMinute": 0,
+          "strobeShare": 0
+        }
+      ],
+      "hueStdDevDeg": 1.34131,
+      "rest": {
+        "blackShare": 0.267857,
+        "dimmerMean": 0.043079,
+        "durationSec": 1.375,
+        "frames": 56,
+        "strobeShare": 0
+      },
+      "sampledFrames": 160,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.75,
+          "dimmerMean": 0.014714,
+          "frames": 160,
+          "strobeShare": 0
+        },
+        "gauche": {
+          "blackShare": 0.09375,
+          "dimmerMean": 0.068636,
+          "frames": 160,
+          "strobeShare": 0
+        }
+      },
+      "strobeEventCount": 0,
+      "strobeEventsPerMinute": 0,
+      "strobeShare": 0,
+      "windows": [
+        {
+          "blackShare": 0.31875,
+          "dimmerMean": 0.041675,
+          "dimmerP95": 0.116993,
+          "endSec": 10,
+          "frames": 160,
+          "startSec": 0,
+          "strobeShare": 0
+        }
+      ]
+    },
+    "h_tempo_douteux": {
+      "angularSpeedMaxDegPerSec": 203.607601,
+      "angularSpeedMeanDegPerSec": 2.840245,
+      "blackShare": 0.265,
+      "dimmerMean": 0.078029,
+      "dimmerP95": 0.214379,
+      "dimmerStdDev": 0.076096,
+      "durationSec": 19.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.48375,
+          "dimmerMean": 0.037868,
+          "dimmerP95": 0.094118,
+          "dimmerStdDev": 0.05585,
+          "fixtureId": "par-1",
+          "frames": 800,
+          "hueStdDevDeg": null,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 1,
+          "strobeEventsPerMinute": 3.003755,
+          "strobeShare": 0.05625
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.33125,
+          "dimmerMean": 0.058745,
+          "dimmerP95": 0.184314,
+          "dimmerStdDev": 0.07113,
+          "fixtureId": "par-2",
+          "frames": 800,
+          "hueStdDevDeg": 58.298012,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 1,
+          "strobeEventsPerMinute": 3.003755,
+          "strobeShare": 0.05625
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.75,
+          "dimmerMean": 0.041211,
+          "dimmerP95": 0.219608,
+          "dimmerStdDev": 0.10581,
+          "fixtureId": "par-3",
+          "frames": 800,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 1,
+          "strobeEventsPerMinute": 3.003755,
+          "strobeShare": 0.05625
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.74125,
+          "dimmerMean": 0.040074,
+          "dimmerP95": 0.211765,
+          "dimmerStdDev": 0.100197,
+          "fixtureId": "par-4",
+          "frames": 800,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 1,
+          "strobeEventsPerMinute": 3.003755,
+          "strobeShare": 0.05625
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 8.731587,
+          "blackShare": 0.465,
+          "dimmerMean": 0.043113,
+          "dimmerP95": 0.160784,
+          "dimmerStdDev": 0.066384,
+          "fixtureId": "wash-1",
+          "frames": 800,
+          "hueStdDevDeg": null,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 1,
+          "strobeEventsPerMinute": 3.003755,
+          "strobeShare": 0.05625
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 8.309883,
+          "blackShare": 0.2925,
+          "dimmerMean": 0.247162,
+          "dimmerP95": 0.709804,
+          "dimmerStdDev": 0.261607,
+          "fixtureId": "wash-2",
+          "frames": 800,
+          "hueStdDevDeg": 51.318547,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 1,
+          "strobeEventsPerMinute": 3.003755,
+          "strobeShare": 0.05625
+        }
+      ],
+      "hueStdDevDeg": 52.763749,
+      "rest": {
+        "blackShare": 0.239264,
+        "dimmerMean": 0.084442,
+        "durationSec": 4,
+        "frames": 163,
+        "strobeShare": 0
+      },
+      "sampledFrames": 800,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.22625,
+          "dimmerMean": 0.115327,
+          "frames": 800,
+          "strobeShare": 0.05625
+        },
+        "gauche": {
+          "blackShare": 0.4825,
+          "dimmerMean": 0.04073,
+          "frames": 800,
+          "strobeShare": 0.05625
+        }
+      },
+      "strobeEventCount": 1,
+      "strobeEventsPerMinute": 3.003755,
+      "strobeShare": 0.05625,
+      "windows": [
+        {
+          "blackShare": 0.06,
+          "dimmerMean": 0.105696,
+          "dimmerP95": 0.211765,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0
+        },
+        {
+          "blackShare": 0.47,
+          "dimmerMean": 0.050361,
+          "dimmerP95": 0.215686,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.1125
+        }
+      ]
+    },
+    "i1_tres_faible": {
+      "angularSpeedMaxDegPerSec": 203.607601,
+      "angularSpeedMeanDegPerSec": 2.192807,
+      "blackShare": 0.0925,
+      "dimmerMean": 0.073652,
+      "dimmerP95": 0.193464,
+      "dimmerStdDev": 0.071691,
+      "durationSec": 19.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.635,
+          "dimmerMean": 0.033765,
+          "dimmerP95": 0.086275,
+          "dimmerStdDev": 0.067613,
+          "fixtureId": "par-1",
+          "frames": 800,
+          "hueStdDevDeg": 14.044876,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 14,
+          "strobeEventsPerMinute": 42.052566,
+          "strobeShare": 0.06625
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.6325,
+          "dimmerMean": 0.033873,
+          "dimmerP95": 0.086275,
+          "dimmerStdDev": 0.067615,
+          "fixtureId": "par-2",
+          "frames": 800,
+          "hueStdDevDeg": 0,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 13,
+          "strobeEventsPerMinute": 39.048811,
+          "strobeShare": 0.065
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.8975,
+          "dimmerMean": 0.022093,
+          "dimmerP95": 0.152941,
+          "dimmerStdDev": 0.074753,
+          "fixtureId": "par-3",
+          "frames": 800,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 14,
+          "strobeEventsPerMinute": 42.052566,
+          "strobeShare": 0.06625
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.8675,
+          "dimmerMean": 0.02299,
+          "dimmerP95": 0.14902,
+          "dimmerStdDev": 0.0728,
+          "fixtureId": "par-4",
+          "frames": 800,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 13,
+          "strobeEventsPerMinute": 39.048811,
+          "strobeShare": 0.065
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 6.578421,
+          "blackShare": 0.61125,
+          "dimmerMean": 0.041034,
+          "dimmerP95": 0.172549,
+          "dimmerStdDev": 0.081957,
+          "fixtureId": "wash-1",
+          "frames": 800,
+          "hueStdDevDeg": 14.044876,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 14,
+          "strobeEventsPerMinute": 42.052566,
+          "strobeShare": 0.06625
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 6.578421,
+          "blackShare": 0,
+          "dimmerMean": 0.288157,
+          "dimmerP95": 0.72549,
+          "dimmerStdDev": 0.19934,
+          "fixtureId": "wash-2",
+          "frames": 800,
+          "hueStdDevDeg": 70.145919,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 13,
+          "strobeEventsPerMinute": 39.048811,
+          "strobeShare": 0.065
+        }
+      ],
+      "hueStdDevDeg": 72.233773,
+      "rest": {
+        "blackShare": 0.044643,
+        "dimmerMean": 0.074393,
+        "durationSec": 2.75,
+        "frames": 112,
+        "strobeShare": 0
+      },
+      "sampledFrames": 800,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.0075,
+          "dimmerMean": 0.115007,
+          "frames": 800,
+          "strobeShare": 0.065
+        },
+        "gauche": {
+          "blackShare": 0.69,
+          "dimmerMean": 0.032297,
+          "frames": 800,
+          "strobeShare": 0.06625
+        }
+      },
+      "strobeEventCount": 14,
+      "strobeEventsPerMinute": 42.052566,
+      "strobeShare": 0.06625,
+      "windows": [
+        {
+          "blackShare": 0.085,
+          "dimmerMean": 0.079735,
+          "dimmerP95": 0.211111,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0.0825
+        },
+        {
+          "blackShare": 0.1,
+          "dimmerMean": 0.067569,
+          "dimmerP95": 0.172549,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.05
+        }
+      ]
+    },
+    "i2_sature": {
+      "angularSpeedMaxDegPerSec": 203.607601,
+      "angularSpeedMeanDegPerSec": 2.192807,
+      "blackShare": 0.12,
+      "dimmerMean": 0.06964,
+      "dimmerP95": 0.188235,
+      "dimmerStdDev": 0.074524,
+      "durationSec": 19.975,
+      "fixtureCount": 6,
+      "fixtures": [
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.6575,
+          "dimmerMean": 0.034025,
+          "dimmerP95": 0.086275,
+          "dimmerStdDev": 0.071677,
+          "fixtureId": "par-1",
+          "frames": 800,
+          "hueStdDevDeg": 14.032001,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 14,
+          "strobeEventsPerMinute": 42.052566,
+          "strobeShare": 0.06875
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.65625,
+          "dimmerMean": 0.034137,
+          "dimmerP95": 0.086275,
+          "dimmerStdDev": 0.071676,
+          "fixtureId": "par-2",
+          "frames": 800,
+          "hueStdDevDeg": 0.065849,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 13,
+          "strobeEventsPerMinute": 39.048811,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.8975,
+          "dimmerMean": 0.022363,
+          "dimmerP95": 0.14902,
+          "dimmerStdDev": 0.077495,
+          "fixtureId": "par-3",
+          "frames": 800,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "gauche",
+          "strobeEventCount": 14,
+          "strobeEventsPerMinute": 42.052566,
+          "strobeShare": 0.06875
+        },
+        {
+          "angularSpeedMaxDegPerSec": 0,
+          "angularSpeedMeanDegPerSec": 0,
+          "blackShare": 0.86625,
+          "dimmerMean": 0.023843,
+          "dimmerP95": 0.14902,
+          "dimmerStdDev": 0.076446,
+          "fixtureId": "par-4",
+          "frames": 800,
+          "hueStdDevDeg": null,
+          "role": "accent",
+          "side": "droite",
+          "strobeEventCount": 13,
+          "strobeEventsPerMinute": 39.048811,
+          "strobeShare": 0.0675
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 6.578421,
+          "blackShare": 0.63375,
+          "dimmerMean": 0.041544,
+          "dimmerP95": 0.164706,
+          "dimmerStdDev": 0.08606,
+          "fixtureId": "wash-1",
+          "frames": 800,
+          "hueStdDevDeg": 14.032001,
+          "role": "ambiance",
+          "side": "gauche",
+          "strobeEventCount": 14,
+          "strobeEventsPerMinute": 42.052566,
+          "strobeShare": 0.06875
+        },
+        {
+          "angularSpeedMaxDegPerSec": 203.607601,
+          "angularSpeedMeanDegPerSec": 6.578421,
+          "blackShare": 0,
+          "dimmerMean": 0.261926,
+          "dimmerP95": 0.670588,
+          "dimmerStdDev": 0.186965,
+          "fixtureId": "wash-2",
+          "frames": 800,
+          "hueStdDevDeg": 70.181544,
+          "role": "ambiance",
+          "side": "droite",
+          "strobeEventCount": 13,
+          "strobeEventsPerMinute": 39.048811,
+          "strobeShare": 0.0675
+        }
+      ],
+      "hueStdDevDeg": 72.253358,
+      "rest": {
+        "blackShare": 0.07947,
+        "dimmerMean": 0.060637,
+        "durationSec": 3.7,
+        "frames": 151,
+        "strobeShare": 0
+      },
+      "sampledFrames": 800,
+      "sides": {
+        "centre": {
+          "blackShare": 0,
+          "dimmerMean": 0,
+          "frames": 0,
+          "strobeShare": 0
+        },
+        "droite": {
+          "blackShare": 0.015,
+          "dimmerMean": 0.106636,
+          "frames": 800,
+          "strobeShare": 0.0675
+        },
+        "gauche": {
+          "blackShare": 0.7025,
+          "dimmerMean": 0.032644,
+          "frames": 800,
+          "strobeShare": 0.06875
+        }
+      },
+      "strobeEventCount": 14,
+      "strobeEventsPerMinute": 42.052566,
+      "strobeShare": 0.06875,
+      "windows": [
+        {
+          "blackShare": 0.1225,
+          "dimmerMean": 0.07676,
+          "dimmerP95": 0.210458,
+          "endSec": 10,
+          "frames": 400,
+          "startSec": 0,
+          "strobeShare": 0.0875
+        },
+        {
+          "blackShare": 0.1175,
+          "dimmerMean": 0.06252,
+          "dimmerP95": 0.166013,
+          "endSec": 20,
+          "frames": 400,
+          "startSec": 10,
+          "strobeShare": 0.05
+        }
+      ]
+    }
+  }
+}

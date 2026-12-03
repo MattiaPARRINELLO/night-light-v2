@@ -9,10 +9,18 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { hslToRgbw } from "../../src/core/dmx/color";
-import { aimAngles, degreesToDmx } from "../../src/core/dmx/aim";
+import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
+import {
+  aimAngles,
+  degreesToDmx,
+  degreesToDmx16,
+  dmxToDegrees,
+  dmxToDegrees16,
+} from "../../src/core/dmx/aim";
+import { ambientFloor } from "../../src/core/dmx/ambient";
+import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
-import { strobeFor } from "../../src/core/dmx/strobe";
+import { strobeFor, quantizeSoftwareFrequency } from "../../src/core/dmx/strobe";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
@@ -156,7 +164,12 @@ function expectedDimmer01(f: FrameState): number {
   const base = Math.min(1, Math.max(0, f.intensity / TUNING.intensityScale));
   const energy = Math.min(1, Math.max(0, f.energy));
   const chorus = Math.min(1, Math.max(0, f.chorus ?? 0));
-  return Math.min(1, base * (TUNING.dimmerFloor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus);
+  const floor = ambientFloor(lightArc(f).excitement);
+  const raw = Math.min(
+    1,
+    base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
+  );
+  return perceptualDimmer(raw);
 }
 
 function expectedDimmer(f: FrameState): number {
@@ -207,7 +220,8 @@ describe("direct : sécurité et override", () => {
 
 describe("direct : couleur et dimmer", () => {
   test("l'indice 0 reçoit la teinte principale, l'indice 1 l'accent", () => {
-    const f = frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
+    // Phrase 0, graine 2 : le look nappe joue la palette par appareil.
+    const f = frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
     const univers = run({
       frame: f,
       patch: patchWith(rgbwWash("a", 1), rgbwWash("b", 11)),
@@ -246,7 +260,7 @@ describe("direct : couleur et dimmer", () => {
 
   test("la palette se répartit par côté de la salle", () => {
     const f = frame({
-      beatIndex: 24,
+      beatIndex: 3,
       seed: 2,
       palette: palette({ hue: 0, accent: 120, saturation: 1 }),
     });
@@ -288,7 +302,7 @@ describe("direct : couleur et dimmer", () => {
       { slot: 20, hue: 240 },
     ];
     const univers = run({
-      frame: frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 118, saturation: 1 }) }),
+      frame: frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 118, saturation: 1 }) }),
       patch: patchWith(
         fixture("lyre", "lyre", [
           { address: 1, fn: "couleur" },
@@ -302,7 +316,7 @@ describe("direct : couleur et dimmer", () => {
 
   test("une lyre utilise sa roue plutôt que son segment blanc", () => {
     const univers = run({
-      frame: frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 200, saturation: 1 }) }),
+      frame: frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 200, saturation: 1 }) }),
       patch: patchWith(
         fixture("lyre", "lyre", [
           { address: 1, fn: "couleur" },
@@ -390,6 +404,79 @@ describe("direct : mouvement", () => {
     // La fraction de temps finit à 1 quand le compteur passe au beat suivant :
     // la position ne doit pas reculer à cette jonction.
     expect(panAt(1, 1)).toBe(panAt(2, 0));
+  });
+
+  test("un axe 16 bits écrit un couple gros/fin cohérent", () => {
+    const sixteen = fixture("lyre16", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+    ], { placement: aimedPlacement() });
+    const eight = fixture("lyre8", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], { placement: aimedPlacement() });
+
+    const f = frame({ beatIndex: 5, beatPhase: 0.3 });
+    const high = run({ patch: patchWith(sixteen), frame: f });
+    const low = run({ patch: patchWith(eight), frame: f });
+
+    // Les deux appareils visent le même point : l'angle reconstruit en 16 bits
+    // doit tomber dans le pas du canal gros du même axe en 8 bits.
+    const pan16 = dmxToDegrees16(high[0] ?? 0, high[1] ?? 0, -180, 360, false);
+    const pan8 = dmxToDegrees(low[0] ?? 0, -180, 360, false);
+    expect(Math.abs(pan16 - pan8)).toBeLessThanOrEqual(360 / 255 / 2 + 1e-6);
+
+    const tilt16 = dmxToDegrees16(high[2] ?? 0, high[3] ?? 0, -90, 180, false);
+    const tilt8 = dmxToDegrees(low[1] ?? 0, -90, 180, false);
+    expect(Math.abs(tilt16 - tilt8)).toBeLessThanOrEqual(180 / 255 / 2 + 1e-6);
+
+    // Le couple se réencode à l'identique : les deux octets vont ensemble.
+    expect(degreesToDmx16(pan16, -180, 360, false)).toEqual({
+      coarse: high[0] ?? 0,
+      fine: high[1] ?? 0,
+    });
+  });
+
+  test("le canal fin porte une vraie précision, pas un zéro figé", () => {
+    const sixteen = fixture("lyre16", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "pan-fin" },
+      { address: 3, fn: "tilt" },
+      { address: 4, fn: "tilt-fin" },
+    ], { placement: aimedPlacement() });
+
+    const fines = [0, 0.2, 0.4, 0.7].map((beatPhase) => {
+      const univers = run({ patch: patchWith(sixteen), frame: frame({ beatIndex: 5, beatPhase }) });
+      return univers[1] ?? 0;
+    });
+
+    expect(fines.some((fine) => fine !== 0 && fine !== 255)).toBe(true);
+  });
+
+  test("un accent mobile se replace dans le noir, un accent fixe garde sa cible", () => {
+    const mobile = fixture("mobile", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "dimmer" },
+    ], { placement: aimedPlacement() });
+    mobile.role = "accent";
+    const fixed = fixture("fixed", "wash-fixe", [
+      { address: 11, fn: "pan" },
+      { address: 12, fn: "tilt" },
+      { address: 13, fn: "dimmer" },
+    ], { placement: aimedPlacement() });
+    fixed.role = "accent";
+    const patch = patchWith(mobile, fixed);
+
+    const early = run({ patch, frame: frame({ beatIndex: 0 }) });
+    const late = run({ patch, frame: frame({ beatIndex: 1 }) });
+
+    // L'accent mobile se déplace pendant qu'il est éteint ; l'accent fixe, non.
+    expect(early[0]).not.toBe(late[0]);
+    expect(early[10]).toBe(late[10]);
+    expect(early[11]).toBe(late[11]);
   });
 
   test("le point visé reste dans la zone utile et hors de la zone morte", () => {
@@ -542,7 +629,7 @@ describe("direct : effets d'ambiance", () => {
     // Période de chenillard : le motif arrive au rang 3 des effets.
     const univers = run({
       patch: patchWith(left, right),
-      frame: frame({ beatIndex: 10, beatPhase: 0.25, energy: 0.8, seed: 4 }),
+      frame: frame({ beatIndex: 10, beatPhase: 0.25, energy: 0.8, seed: 1 }),
     });
 
     expect(univers[4]).not.toBe(univers[23]);
@@ -550,10 +637,38 @@ describe("direct : effets d'ambiance", () => {
 
   test("une seule tête fixe roule quand même ses couleurs", () => {
     const patch = patchWith(staticWash("seule", 1, 0));
-    const early = run({ patch, frame: frame({ t: 10, beatIndex: 2, seed: 2 }) });
-    const later = run({ patch, frame: frame({ t: 20, beatIndex: 2, seed: 2 }) });
+    // Graine 4, phrase 0 : le look roue fait tourner la teinte avec le temps.
+    const early = run({ patch, frame: frame({ t: 10, beatIndex: 2, seed: 4 }) });
+    const later = run({ patch, frame: frame({ t: 20, beatIndex: 2, seed: 4 }) });
 
     expect([early[0], early[1], early[2]]).not.toEqual([later[0], later[1], later[2]]);
+  });
+
+  test("un moment calme ne garde qu'une source allumée", () => {
+    const patch = patchWith(
+      staticWash("a", 1, -3),
+      staticWash("b", 11, -1),
+      staticWash("c", 21, 1),
+      staticWash("d", 31, 3),
+    );
+    const calme = frame({
+      energy: 0.8,
+      intensity: 1,
+      beatIndex: 20,
+      beatPhase: 0.25,
+      scene: {
+        ...frame().scene,
+        role: "intro",
+        mood: "calme",
+        reason: "ouverture",
+      },
+    });
+    const univers = run({ patch, frame: calme });
+    const dimmers = [4, 14, 24, 34].map((index) => univers[index] ?? 0);
+    const allumes = dimmers.filter((value) => value > 20);
+
+    expect(allumes.length).toBe(1);
+    expect(Math.max(...dimmers)).toBeGreaterThan(40);
   });
 
   test("une seule tête mobile suffit à varier couleur et mouvement", () => {
@@ -564,11 +679,18 @@ describe("direct : effets d'ambiance", () => {
       { address: 4, fn: "vert" },
       { address: 5, fn: "bleu" },
       { address: 6, fn: "dimmer" },
-    ]);
+    ], {
+      placement: {
+        position: { x: -3, y: 0, z: 0 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
     const patch = patchWith(mobile);
 
-    const first = run({ patch, frame: frame({ t: 4, beatIndex: 2 }) });
-    const second = run({ patch, frame: frame({ t: 12, beatIndex: 3 }) });
+    // Graine 4, phrase 0 : le look roue fait tourner couleur et figure.
+    const first = run({ patch, frame: frame({ t: 4, beatIndex: 2, seed: 4 }) });
+    const second = run({ patch, frame: frame({ t: 12, beatIndex: 3, seed: 4 }) });
 
     expect([first[0], first[1], first[3], first[4], first[5]]).not.toEqual([
       second[0],
@@ -714,14 +836,16 @@ describe("direct : strobe de drop", () => {
     const base = dropFrame(0);
     const state = strobeFor(base, settings({ flashes: 1.5 }));
     const open = run({ patch, frame: base, settings: settings({ flashes: 1.5 }) });
-    const closed = run({
-      patch,
-      frame: { ...base, t: 0.5 / Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz) },
-      settings: settings({ flashes: 1.5 }),
-    });
-
     expect(state.blackout).toBe(false);
     expect(open[4]).toBeGreaterThan(0);
+    const softwareHz = quantizeSoftwareFrequency(
+      Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz),
+    );
+    const closed = run({
+      patch,
+      frame: { ...base, t: 0.5 / softwareHz },
+      settings: settings({ flashes: 1.5 }),
+    });
     expect(closed[4]).toBe(0);
   });
 

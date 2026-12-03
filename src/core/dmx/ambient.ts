@@ -64,6 +64,20 @@ function patternIndex(period: number, seed: number, sceneIndex: number): number 
   return ((raw % AMBIENT_PATTERNS.length) + AMBIENT_PATTERNS.length) % AMBIENT_PATTERNS.length;
 }
 
+/**
+ * Plancher du dimmer d'ambiance selon l'excitation de la scène.
+ *
+ * Un plancher fixe garde la salle allumée même sur un couplet nu : l'écart avec
+ * un drop se réduit alors à peu de chose. Le plancher suit l'arc, bas au calme,
+ * haut quand la scène pousse, pour rendre l'espace négatif lisible.
+ */
+export function ambientFloor(excitement: number): number {
+  const level = clamp01(excitement);
+  return (
+    TUNING.dimmerFloorCalm + (TUNING.dimmerFloor - TUNING.dimmerFloorCalm) * level
+  );
+}
+
 /** Couleur et dimmer d'un appareil d'ambiance pour la frame courante. */
 export function ambientLook(input: AmbientLookInput): AmbientLook {
   const { frame, fixtureIndex, positionRatio, pattern } = input;
@@ -118,6 +132,29 @@ export function ambientLook(input: AmbientLookInput): AmbientLook {
       };
     }
   }
+}
+
+/**
+ * Mélange deux effets d'ambiance pendant le fondu d'entrée d'un look.
+ *
+ * La teinte suit le plus court chemin sur le cercle : passer de 350° à 10° ne
+ * traverse pas tout le spectre à l'envers. Les autres grandeurs sont linéaires.
+ */
+export function mixAmbientLook(from: AmbientLook, to: AmbientLook, mix: number): AmbientLook {
+  const t = clamp01(mix);
+  return {
+    hue: mixHue(from.hue, to.hue, t),
+    saturation: from.saturation + (to.saturation - from.saturation) * t,
+    lightnessDelta:
+      from.lightnessDelta + (to.lightnessDelta - from.lightnessDelta) * t,
+    dimmerScale: from.dimmerScale + (to.dimmerScale - from.dimmerScale) * t,
+  };
+}
+
+/** Interpolation circulaire de deux teintes, par le plus court chemin. */
+export function mixHue(from: number, to: number, mix: number): number {
+  const delta = ((((to - from) % 360) + 540) % 360) - 180;
+  return wrapHue(from + delta * clamp01(mix));
 }
 
 function wrapHue(hue: number): number {

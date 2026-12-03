@@ -9,6 +9,7 @@
  */
 
 import type { FrameState } from "../families/types";
+import { envelopeAt } from "./envelope";
 import { TUNING } from "./tuning";
 
 /** Côté de la salle qui reçoit le flash. */
@@ -38,7 +39,15 @@ export function doubleKickFor(frame: FrameState): KickFlash {
   // nettement plus court que le tempo courant.
   if (average > 0 && gap > average * TUNING.doubleKickRatio) return NO_FLASH;
 
-  const strength = clamp01(frame.beat * 0.75 + frame.bass * 0.35);
+  const attack = clamp01(frame.beat * 0.75 + frame.bass * 0.35);
+  // Le flash ne tient pas toute la fenêtre : il descend après l'attaque, sinon
+  // le kick doublé reste un plateau au lieu d'être une frappe.
+  const strength =
+    attack *
+    envelopeAt(frame.beatAge, {
+      attackSec: TUNING.envelopeAttackSec,
+      decaySec: TUNING.doubleKickWindowSec,
+    });
   if (strength <= 0) return NO_FLASH;
 
   return {

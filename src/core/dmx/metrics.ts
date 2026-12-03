@@ -1,0 +1,544 @@
+/**
+ * Métriques de lumière DMX, réducteur pur.
+ *
+ * Le directeur produit un univers d'octets ; ce module ne connaît ni le patch
+ * ni le bus. Il reçoit des lectures déjà décodées (dimmer, strobe, teinte,
+ * angles) et les réduit en indicateurs comparables d'un morceau à l'autre.
+ *
+ * Aucun état n'est conservé entre deux appels, aucune horloge n'est lue :
+ * mêmes échantillons ⇒ mêmes métriques. Les valeurs non finies sont neutralisées
+ * pour qu'une mesure aberrante ne contamine jamais le reste du rapport.
+ */
+
+export type DmxSide = "gauche" | "centre" | "droite";
+
+/** Une lecture d'appareil à un instant donné. */
+export interface DmxFixtureReading {
+  /** Identifiant stable du patch. */
+  fixtureId: string;
+  side: DmxSide;
+  role: "ambiance" | "accent";
+  /** Intensité du dimmer, 0..1. */
+  dimmer: number;
+  /** Activité strobe, 0..1. Zéro quand l'appareil ne strobe pas. */
+  strobe: number;
+  /** Teinte effective en degrés, `null` si la lumière est blanche ou inconnue. */
+  hueDeg?: number | null;
+  /** Pan mécanique en degrés, `null` pour un appareil fixe. */
+  panDeg?: number | null;
+  /** Tilt mécanique en degrés, `null` pour un appareil fixe. */
+  tiltDeg?: number | null;
+}
+
+/** Une image de mesures, à un instant musical. */
+export interface DmxSample {
+  /** Position de lecture, en secondes. */
+  time: number;
+  fixtures: readonly DmxFixtureReading[];
+  /**
+   * Vrai quand le directeur impose une fenêtre de repos (hors drop) : le strobe
+   * doit y rester éteint. Absent vaut faux.
+   */
+  resting?: boolean;
+}
+
+export interface DmxMetricsOptions {
+  /** Seuil sous lequel la salle est considérée noire, 0..1. Défaut 0,02. */
+  blackThreshold?: number;
+  /** Seuil d'activité du strobe, 0..1. Défaut 0,01. */
+  strobeThreshold?: number;
+  /** Silence minimal qui sépare deux événements de strobe, en secondes. Défaut 0,15. */
+  eventGapSec?: number;
+  /** Taille des fenêtres temporelles du rapport, en secondes. Défaut 10. */
+  windowSec?: number;
+}
+
+export interface DmxFixtureMetrics {
+  fixtureId: string;
+  side: DmxSide;
+  role: "ambiance" | "accent";
+  frames: number;
+  dimmerMean: number;
+  dimmerP95: number;
+  dimmerStdDev: number;
+  /** Part des images où l'appareil est sous le seuil de noir. */
+  blackShare: number;
+  /** Part des images où l'appareil strobe. */
+  strobeShare: number;
+  /** Nombre d'événements de strobe par minute. */
+  strobeEventsPerMinute: number;
+  strobeEventCount: number;
+  /** Écart-type circulaire de la teinte, en degrés. `null` sans teinte mesurée. */
+  hueStdDevDeg: number | null;
+  /** Vitesse angulaire moyenne, en degrés par seconde. */
+  angularSpeedMeanDegPerSec: number;
+  /** Pointe de vitesse angulaire, en degrés par seconde. */
+  angularSpeedMaxDegPerSec: number;
+}
+
+export interface DmxSideMetrics {
+  frames: number;
+  dimmerMean: number;
+  blackShare: number;
+  strobeShare: number;
+}
+
+export interface DmxWindowMetrics {
+  startSec: number;
+  endSec: number;
+  frames: number;
+  dimmerMean: number;
+  dimmerP95: number;
+  blackShare: number;
+  strobeShare: number;
+}
+
+export interface DmxRestMetrics {
+  frames: number;
+  /** Durée cumulée du repos, en secondes. */
+  durationSec: number;
+  dimmerMean: number;
+  blackShare: number;
+  /** Part du repos où le strobe est actif : à zéro en théorie. */
+  strobeShare: number;
+}
+
+export interface DmxMetrics {
+  sampledFrames: number;
+  durationSec: number;
+  fixtureCount: number;
+  /** Moyenne temporelle du dimmer moyen de la salle. */
+  dimmerMean: number;
+  dimmerP95: number;
+  /** Écart-type temporel du dimmer moyen : le contraste de la salle. */
+  dimmerStdDev: number;
+  /** Part des images où la salle est sous le seuil de noir. */
+  blackShare: number;
+  /** Part des images où au moins un appareil strobe. */
+  strobeShare: number;
+  strobeEventsPerMinute: number;
+  strobeEventCount: number;
+  /** Écart-type circulaire de toutes les teintes mesurées, en degrés. */
+  hueStdDevDeg: number | null;
+  /** Moyenne des vitesses moyennes des appareils, en degrés par seconde. */
+  angularSpeedMeanDegPerSec: number;
+  /** Plus grande pointe observée sur un appareil, en degrés par seconde. */
+  angularSpeedMaxDegPerSec: number;
+  rest: DmxRestMetrics;
+  sides: Record<DmxSide, DmxSideMetrics>;
+  fixtures: DmxFixtureMetrics[];
+  windows: DmxWindowMetrics[];
+}
+
+interface FixtureAccumulator {
+  fixtureId: string;
+  side: DmxSide;
+  role: "ambiance" | "accent";
+  dimmers: number[];
+  strobeShareSum: number;
+  strobeEventCount: number;
+  lastStrobeTime: number | null;
+  hueCos: number;
+  hueSin: number;
+  hueCount: number;
+  speedTotalDeg: number;
+  speedTimeSec: number;
+  speedMaxDegPerSec: number;
+  previousTime: number | null;
+  previousPanDeg: number | null;
+  previousTiltDeg: number | null;
+}
+
+interface WindowAccumulator {
+  frames: number;
+  dimmers: number[];
+  blackFrames: number;
+  strobeFrames: number;
+}
+
+const DEFAULT_BLACK_THRESHOLD = 0.02;
+const DEFAULT_STROBE_THRESHOLD = 0.01;
+const DEFAULT_EVENT_GAP_SEC = 0.15;
+const DEFAULT_WINDOW_SEC = 10;
+
+/** Réduit les échantillons d'un morceau en métriques de lumière. */
+export function computeDmxMetrics(
+  samples: readonly DmxSample[],
+  options: DmxMetricsOptions = {},
+): DmxMetrics {
+  const blackThreshold = unitOption(options.blackThreshold, DEFAULT_BLACK_THRESHOLD);
+  const strobeThreshold = unitOption(options.strobeThreshold, DEFAULT_STROBE_THRESHOLD);
+  const eventGapSec = nonNegativeOption(options.eventGapSec, DEFAULT_EVENT_GAP_SEC);
+  const windowSec = positiveOption(options.windowSec, DEFAULT_WINDOW_SEC);
+
+  const ordered = orderSamples(samples);
+  const fixtures = new Map<string, FixtureAccumulator>();
+  const roomDimmers: number[] = [];
+  const roomTimes: number[] = [];
+  const roomStrobe: boolean[] = [];
+  const sideDimmers: Record<DmxSide, number[]> = { gauche: [], centre: [], droite: [] };
+  const sideStrobe: Record<DmxSide, boolean[]> = { gauche: [], centre: [], droite: [] };
+  const restDimmers: number[] = [];
+  const restStrobe: boolean[] = [];
+  const windows = new Map<number, WindowAccumulator>();
+
+  let roomCos = 0;
+  let roomSin = 0;
+  let roomHueCount = 0;
+  let lastRoomStrobeTime: number | null = null;
+  let roomStrobeEventCount = 0;
+  let firstTime = Number.POSITIVE_INFINITY;
+  let lastTime = Number.NEGATIVE_INFINITY;
+
+  for (const sample of ordered) {
+    const time = sample.time;
+    firstTime = Math.min(firstTime, time);
+    lastTime = Math.max(lastTime, time);
+    roomTimes.push(time);
+
+    const dimmers = sample.fixtures.map((reading) => unit(reading.dimmer));
+    const roomDimmer = mean(dimmers);
+    roomDimmers.push(roomDimmer);
+
+    const resting = sample.resting === true;
+    if (resting) restDimmers.push(roomDimmer);
+
+    let anyStrobe = false;
+    const sideValues: Record<DmxSide, number[]> = { gauche: [], centre: [], droite: [] };
+    const sideActive: Record<DmxSide, boolean> = { gauche: false, centre: false, droite: false };
+
+    for (const reading of sample.fixtures) {
+      const side = reading.side;
+      const dimmer = unit(reading.dimmer);
+      const strobe = unit(reading.strobe);
+      const active = strobe >= strobeThreshold;
+      const hue = normalizeHue(reading.hueDeg);
+      const pan = finiteAngle(reading.panDeg);
+      const tilt = finiteAngle(reading.tiltDeg);
+
+      sideValues[side].push(dimmer);
+      if (active) {
+        sideActive[side] = true;
+        anyStrobe = true;
+      }
+
+      if (hue !== null) {
+        const radians = (hue * Math.PI) / 180;
+        roomCos += Math.cos(radians);
+        roomSin += Math.sin(radians);
+        roomHueCount += 1;
+      }
+
+      let fixture = fixtures.get(reading.fixtureId);
+      if (fixture === undefined) {
+        fixture = {
+          fixtureId: reading.fixtureId,
+          side,
+          role: reading.role,
+          dimmers: [],
+          strobeShareSum: 0,
+          strobeEventCount: 0,
+          lastStrobeTime: null,
+          hueCos: 0,
+          hueSin: 0,
+          hueCount: 0,
+          speedTotalDeg: 0,
+          speedTimeSec: 0,
+          speedMaxDegPerSec: 0,
+          previousTime: null,
+          previousPanDeg: null,
+          previousTiltDeg: null,
+        };
+        fixtures.set(reading.fixtureId, fixture);
+      }
+
+      fixture.dimmers.push(dimmer);
+      fixture.strobeShareSum += active ? 1 : 0;
+      if (active) {
+        if (fixture.lastStrobeTime === null || time - fixture.lastStrobeTime > eventGapSec) {
+          fixture.strobeEventCount += 1;
+        }
+        fixture.lastStrobeTime = time;
+      }
+
+      if (hue !== null) {
+        const radians = (hue * Math.PI) / 180;
+        fixture.hueCos += Math.cos(radians);
+        fixture.hueSin += Math.sin(radians);
+        fixture.hueCount += 1;
+      }
+
+      accumulateSpeed(fixture, time, pan, tilt);
+    }
+
+    if (anyStrobe) {
+      if (lastRoomStrobeTime === null || time - lastRoomStrobeTime > eventGapSec) {
+        roomStrobeEventCount += 1;
+      }
+      lastRoomStrobeTime = time;
+    }
+    roomStrobe.push(anyStrobe);
+    if (resting) restStrobe.push(anyStrobe);
+
+    for (const side of SIDES) {
+      if (sideValues[side].length === 0) continue;
+      const sideDimmer = mean(sideValues[side]);
+      sideDimmers[side].push(sideDimmer);
+      sideStrobe[side].push(sideActive[side]);
+    }
+
+    const bucket = Math.floor((time - (firstTime === Number.POSITIVE_INFINITY ? time : firstTime)) / windowSec);
+    const window = windows.get(bucket) ?? { frames: 0, dimmers: [], blackFrames: 0, strobeFrames: 0 };
+    window.frames += 1;
+    window.dimmers.push(roomDimmer);
+    if (roomDimmer <= blackThreshold) window.blackFrames += 1;
+    if (anyStrobe) window.strobeFrames += 1;
+    windows.set(bucket, window);
+  }
+
+  const frames = ordered.length;
+  const durationSec = frames <= 1 ? 0 : Math.max(0, lastTime - firstTime);
+  const minutes = durationSec > 0 ? durationSec / 60 : 0;
+  const restDurationSec = restingDuration(ordered);
+
+  const fixtureMetrics = [...fixtures.values()]
+    .sort((left, right) => compareIds(left.fixtureId, right.fixtureId))
+    .map((fixture) => fixtureMetricsFor(fixture, minutes, blackThreshold));
+
+  const angularMean =
+    fixtureMetrics.length === 0
+      ? 0
+      : mean(fixtureMetrics.map((fixture) => fixture.angularSpeedMeanDegPerSec));
+  const angularMax =
+    fixtureMetrics.length === 0
+      ? 0
+      : Math.max(...fixtureMetrics.map((fixture) => fixture.angularSpeedMaxDegPerSec));
+
+  return {
+    sampledFrames: frames,
+    durationSec,
+    fixtureCount: fixtures.size,
+    dimmerMean: mean(roomDimmers),
+    dimmerP95: percentile(roomDimmers, 0.95),
+    dimmerStdDev: stdDev(roomDimmers),
+    blackShare: share(roomDimmers.filter((value) => value <= blackThreshold).length, frames),
+    strobeShare: share(roomStrobe.filter(Boolean).length, frames),
+    strobeEventsPerMinute: rate(roomStrobeEventCount, minutes),
+    strobeEventCount: roomStrobeEventCount,
+    hueStdDevDeg: circularStdDevDeg(roomCos, roomSin, roomHueCount),
+    angularSpeedMeanDegPerSec: angularMean,
+    angularSpeedMaxDegPerSec: angularMax,
+    rest: {
+      frames: restDimmers.length,
+      durationSec: restDurationSec,
+      dimmerMean: mean(restDimmers),
+      blackShare: share(restDimmers.filter((value) => value <= blackThreshold).length, restDimmers.length),
+      strobeShare: share(restStrobe.filter(Boolean).length, restDimmers.length),
+    },
+    sides: {
+      gauche: sideMetricsFor(sideDimmers.gauche, sideStrobe.gauche, blackThreshold),
+      centre: sideMetricsFor(sideDimmers.centre, sideStrobe.centre, blackThreshold),
+      droite: sideMetricsFor(sideDimmers.droite, sideStrobe.droite, blackThreshold),
+    },
+    fixtures: fixtureMetrics,
+    windows: windowMetrics(windows, firstTime, windowSec),
+  };
+}
+
+const SIDES: readonly DmxSide[] = ["gauche", "centre", "droite"];
+
+/** Trie une copie par temps, sans modifier l'entrée ; les temps non finis sont écartés. */
+function orderSamples(samples: readonly DmxSample[]): DmxSample[] {
+  return samples
+    .map((sample, index) => ({ sample, index }))
+    .filter((entry) => Number.isFinite(entry.sample.time))
+    .sort((left, right) => left.sample.time - right.sample.time || left.index - right.index)
+    .map((entry) => entry.sample);
+}
+
+function accumulateSpeed(
+  fixture: FixtureAccumulator,
+  time: number,
+  panDeg: number | null,
+  tiltDeg: number | null,
+): void {
+  const previousTime = fixture.previousTime;
+  const previousPan = fixture.previousPanDeg;
+  const previousTilt = fixture.previousTiltDeg;
+  fixture.previousTime = time;
+  fixture.previousPanDeg = panDeg;
+  fixture.previousTiltDeg = tiltDeg;
+  if (previousTime === null || panDeg === null || tiltDeg === null) return;
+  if (previousPan === null || previousTilt === null) return;
+
+  const dt = time - previousTime;
+  if (!(dt > 0)) return;
+
+  const panDelta = shortestAngleDelta(panDeg - previousPan);
+  const tiltDelta = tiltDeg - previousTilt;
+  const distance = Math.hypot(panDelta, tiltDelta);
+  const speed = distance / dt;
+  if (!Number.isFinite(speed)) return;
+
+  fixture.speedTotalDeg += distance;
+  fixture.speedTimeSec += dt;
+  fixture.speedMaxDegPerSec = Math.max(fixture.speedMaxDegPerSec, speed);
+}
+
+function fixtureMetricsFor(
+  fixture: FixtureAccumulator,
+  minutes: number,
+  blackThreshold: number,
+): DmxFixtureMetrics {
+  const frames = fixture.dimmers.length;
+  return {
+    fixtureId: fixture.fixtureId,
+    side: fixture.side,
+    role: fixture.role,
+    frames,
+    dimmerMean: mean(fixture.dimmers),
+    dimmerP95: percentile(fixture.dimmers, 0.95),
+    dimmerStdDev: stdDev(fixture.dimmers),
+    blackShare: share(fixture.dimmers.filter((value) => value <= blackThreshold).length, frames),
+    strobeShare: share(fixture.strobeShareSum, frames),
+    strobeEventsPerMinute: rate(fixture.strobeEventCount, minutes),
+    strobeEventCount: fixture.strobeEventCount,
+    hueStdDevDeg: circularStdDevDeg(fixture.hueCos, fixture.hueSin, fixture.hueCount),
+    angularSpeedMeanDegPerSec:
+      fixture.speedTimeSec > 0 ? fixture.speedTotalDeg / fixture.speedTimeSec : 0,
+    angularSpeedMaxDegPerSec: fixture.speedMaxDegPerSec,
+  };
+}
+
+function sideMetricsFor(
+  dimmers: number[],
+  strobe: boolean[],
+  blackThreshold: number,
+): DmxSideMetrics {
+  const frames = dimmers.length;
+  return {
+    frames,
+    dimmerMean: mean(dimmers),
+    blackShare: share(dimmers.filter((value) => value <= blackThreshold).length, frames),
+    strobeShare: share(strobe.filter(Boolean).length, frames),
+  };
+}
+
+function windowMetrics(
+  windows: Map<number, WindowAccumulator>,
+  firstTime: number,
+  windowSec: number,
+): DmxWindowMetrics[] {
+  if (!Number.isFinite(firstTime)) return [];
+  return [...windows.entries()]
+    .sort((left, right) => left[0] - right[0])
+    .map(([bucket, window]) => {
+      const startSec = firstTime + bucket * windowSec;
+      return {
+        startSec,
+        endSec: startSec + windowSec,
+        frames: window.frames,
+        dimmerMean: mean(window.dimmers),
+        dimmerP95: percentile(window.dimmers, 0.95),
+        blackShare: share(window.blackFrames, window.frames),
+        strobeShare: share(window.strobeFrames, window.frames),
+      };
+    });
+}
+
+/** Durée cumulée des fenêtres de repos, mesurée entre échantillons consécutifs. */
+function restingDuration(samples: readonly DmxSample[]): number {
+  let total = 0;
+  for (let index = 1; index < samples.length; index += 1) {
+    const previous = samples[index - 1]!;
+    const current = samples[index]!;
+    if (previous.resting !== true || current.resting !== true) continue;
+    const dt = current.time - previous.time;
+    if (dt > 0 && Number.isFinite(dt)) total += dt;
+  }
+  return total;
+}
+
+function unit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+function normalizeHue(value: number | null | undefined): number | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  return ((value % 360) + 360) % 360;
+}
+
+function finiteAngle(value: number | null | undefined): number | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  return value;
+}
+
+function shortestAngleDelta(delta: number): number {
+  return (((delta % 360) + 540) % 360) - 180;
+}
+
+function mean(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  let total = 0;
+  for (const value of values) total += value;
+  return total / values.length;
+}
+
+function percentile(values: readonly number[], ratio: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((left, right) => left - right);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(ratio * sorted.length) - 1));
+  return sorted[index] ?? 0;
+}
+
+function stdDev(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const average = mean(values);
+  const variance = mean(values.map((value) => (value - average) ** 2));
+  return Math.sqrt(Math.max(0, variance));
+}
+
+/**
+ * Écart-type circulaire d'un ensemble de teintes.
+ *
+ * `R` est la longueur du vecteur moyen : 1 pour une teinte constante, 0 pour
+ * des teintes uniformément réparties. La formule renvoie l'écart-type en degrés,
+ * plafonné à 180 pour qu'un tour complet reste une valeur finie et lisible.
+ */
+function circularStdDevDeg(cosSum: number, sinSum: number, count: number): number | null {
+  if (count <= 0) return null;
+  const resultant = Math.hypot(cosSum, sinSum) / count;
+  if (resultant >= 1) return 0;
+  if (resultant <= 1e-12) return 180;
+  return Math.min(180, Math.sqrt(-2 * Math.log(resultant)) * (180 / Math.PI));
+}
+
+function share(count: number, total: number): number {
+  return total <= 0 ? 0 : count / total;
+}
+
+function rate(count: number, minutes: number): number {
+  return minutes > 0 ? count / minutes : 0;
+}
+
+function unitOption(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, value));
+}
+
+function nonNegativeOption(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return fallback;
+  return value;
+}
+
+function positiveOption(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return fallback;
+  return value;
+}
+
+function compareIds(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
