@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -907,9 +907,8 @@ def _health_check(
     return check
 
 
-@app.get("/api/health")
-async def health() -> dict[str, Any]:
-    """Diagnostic complet : forme stable `{ ok, checks }` plus champs historiques."""
+def _collect_diagnostics() -> dict[str, Any]:
+    """Collecte le diagnostic complet (réutilisé par /api/health et /api/diagnostic)."""
     current = state.settings
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
@@ -1013,6 +1012,68 @@ async def health() -> dict[str, Any]:
             f"(session expirée après ≈ {current.session_ttl_sec / 60:.0f} min d'inactivité)"
         ),
     }
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    """Diagnostic complet : forme stable `{ ok, checks }` plus champs historiques."""
+    return _collect_diagnostics()
+
+
+def _diagnostic_text(report: dict[str, Any]) -> str:
+    """Rapport texte copiable, sans secret ni nom d'utilisateur complet."""
+    lines: list[str] = []
+    lines.append("Night Light · diagnostic")
+    lines.append(f"Version : {report.get('version', '?')}")
+    platform_info = report.get("platform", {})
+    system = platform_info.get("system", "?")
+    release = platform_info.get("release", "")
+    lines.append(f"Plateforme : {system} {release}".strip())
+    lines.append(f"État : {'OK' if report.get('ok') else 'dégradé'}")
+    lines.append("")
+    lines.append("Vérifications :")
+    for check in report.get("checks", []):
+        status = "OK" if check.get("ok") else "ECHEC"
+        detail = check.get("detail", "")
+        line = f"- {check.get('id', '?')} : {status} ({detail})"
+        if not check.get("ok") and check.get("remediation"):
+            line += f" -> {check['remediation']}"
+        lines.append(line)
+    lines.append("")
+    backends = report.get("backends", {})
+    media = backends.get("media", {})
+    capture = backends.get("capture", {})
+    media_status = "disponible" if media.get("available") else "indisponible"
+    lines.append(f"Médias : {media.get('name', '?')} ({media_status}) - {media.get('detail', '')}")
+    capture_status = "disponible" if capture.get("available") else "indisponible"
+    capture_name = capture.get("name", "?")
+    capture_detail = capture.get("detail", "")
+    lines.append(f"Capture : {capture_name} ({capture_status}) - {capture_detail}")
+    if capture.get("error"):
+        lines.append(f"  erreur capture : {capture['error']}")
+    lines.append("")
+    tools = report.get("tools", {}) if isinstance(report.get("tools"), dict) else {}
+    if tools:
+        lines.append("Outils :")
+        for name, value in tools.items():
+            lines.append(f"- {name} : {value}")
+    lines.append("")
+    limits = report.get("limits", {})
+    if limits:
+        max_file = limits.get("maxFileBytes", "?")
+        max_dur = limits.get("maxDurationSec", "?")
+        lines.append(f"Limites : {max_file} octets par fichier, {max_dur} s par morceau.")
+    workers = report.get("workers")
+    if workers is not None:
+        lines.append(f"Workers d'analyse : {workers}")
+    return "\n".join(lines) + "\n"
+
+
+@app.get("/api/diagnostic")
+async def diagnostic() -> PlainTextResponse:
+    """Rapport texte copiable pour le support, sans secret."""
+    report = _collect_diagnostics()
+    return PlainTextResponse(_diagnostic_text(report), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/api/settings")
