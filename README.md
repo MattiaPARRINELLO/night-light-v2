@@ -889,6 +889,11 @@ couper la lumière de la salle : ne jamais la publier sur Internet ni la laisser
 un réseau non maîtrisé. Pour un build servi directement par l'API, `HOST` reste local et
 `ALLOW_NETWORK=1` n'est pas nécessaire.
 
+Pour un accès hors du réseau local, ce n'est pas `/remote` qu'il faut publier, mais le
+WebSocket `/api/remote`, protégé par `NIGHTLIGHT_REMOTE_TOKEN` et exposé par le tunnel du VPS
+Oracle. L'APK Android et la procédure complète sont décrits dans
+[`docs/remote-deck.md`](docs/remote-deck.md).
+
 ### L'écran de show sait vivre seul
 
 Tant qu'aucun dashboard ne lui parle, `/` reste une application normale (dépôt, analyse,
