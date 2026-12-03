@@ -189,24 +189,21 @@ describe("direct : strobes et impacts", () => {
 });
 
 describe("direct : flash et mode réduit", () => {
-  test("un impact remonte le dimmer sans toucher à la couleur", () => {
-    const wash = fixture("wash", "wash-fixe", [
-      { address: 1, fn: "rouge" },
-      { address: 2, fn: "vert" },
-      { address: 3, fn: "bleu" },
-      { address: 4, fn: "dimmer" },
-    ]);
-    const sansFlash = run({ patch: patchWith(wash), settings: settings({ flashes: 0 }) });
-    const avecFlash = run({ patch: patchWith(wash), frame: frame({ dropAge: 0 }) });
+  test("un impact déclenche un strobe sur une tête d'ambiance", () => {
+    const f = frame({ drop: 1, dropAge: 0, intensity: 1.2, energy: 0.8 });
+    const patch = patchWith(lyreWithStrobe());
 
-    expect(avecFlash[3]).toBeGreaterThan(sansFlash[3] ?? 0);
-    expect(Array.from(avecFlash.slice(0, 3))).toEqual(Array.from(sansFlash.slice(0, 3)));
+    const sansFlash = run({ patch, frame: f, settings: settings({ flashes: 0 }) });
+    const avecFlash = run({ patch, frame: f, settings: settings({ flashes: 1.5 }) });
+
+    expect(sansFlash[1]).toBe(0);
+    expect(avecFlash[1]).toBeGreaterThan(0);
   });
 
   test("le dimmer ne dépasse jamais 255 malgré le flash", () => {
     const univers = run({
       patch: patchWith(lyreWithStrobe()),
-      frame: frame({ intensity: 1.5, energy: 1, chorus: 1, dropAge: 0, beatAge: 0 }),
+      frame: frame({ intensity: 1.5, energy: 1, chorus: 1, drop: 1, dropAge: 0, beatAge: 0 }),
       settings: settings({ flashes: 1.5 }),
     });
 
@@ -214,7 +211,7 @@ describe("direct : flash et mode réduit", () => {
   });
 
   test("le mode réduit éteint le strobe et n'ajoute aucun flash", () => {
-    const f = frame({ dropAge: 0, beatAge: 0 });
+    const f = frame({ drop: 1, dropAge: 0, beatAge: 0, beatIndex: 24, seed: 2 });
     const patch = patchWith(lyreWithStrobe());
     const univers = run({
       frame: f,

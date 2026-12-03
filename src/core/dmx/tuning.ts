@@ -103,6 +103,40 @@ export const TUNING = {
   doubleKickWhiteGain: 0.4,
   /** Demi-largeur du centre considérée comme neutre, en mètres. */
   doubleKickSideMarginM: 0.35,
+  /** Part du cycle où le shutter est ouvert dans un strobe logiciel. */
+  strobeDutyCycle: 0.5,
+  /** Fréquence minimale d'un strobe matériel, en hertz. */
+  strobeMinHz: 4,
+  /** Fréquence maximale d'un strobe matériel, en hertz. */
+  strobeMaxDmxHz: 25,
+  /** Fréquence maximale d'un strobe logiciel, limitée par la cadence DMX. */
+  strobeSoftwareMaxHz: 14,
+  /** Durée minimale d'un strobe de drop, en secondes. */
+  dropStrobeMinSec: 0.55,
+  /** Durée supplémentaire possible d'un strobe de drop, en secondes. */
+  dropStrobeSecSpan: 0.85,
+  /** Fréquence de base d'un strobe de drop, en hertz. */
+  dropStrobeBaseHz: 11,
+  /** Fréquence gagnée par variation de style sur un drop, en hertz. */
+  dropStrobeHzSpan: 11,
+  /** Part de montée à partir de laquelle le riser strobe. */
+  buildStrobeStart: 0.45,
+  /** Fréquence de base d'un strobe de montée, en hertz. */
+  buildStrobeBaseHz: 6,
+  /** Fréquence gagnée à la fin d'une montée, en hertz. */
+  buildStrobeHzSpan: 18,
+  /** Probabilité qu'un temps de refrain claque, 0..1. */
+  chorusStrobeChance: 0.55,
+  /** Fréquence d'un strobe de refrain, en hertz. */
+  chorusStrobeHz: 15,
+  /** Probabilité qu'un temps explosif claque, 0..1. */
+  explosiveStrobeChance: 0.3,
+  /** Fréquence d'un strobe explosif, en hertz. */
+  explosiveStrobeHz: 18,
+  /** Alternance des côtés dans un strobe latéral, en hertz. */
+  strobeSideSwitchHz: 4,
+  /** Part du budget de flashs toujours accordée au strobe, 0..1. */
+  strobeBudgetFloor: 0.45,
   /** Valeur DMX d'un canal d'appareil absent. */
   absent: 0,
   /**

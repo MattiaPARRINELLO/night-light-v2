@@ -12,6 +12,7 @@
  */
 
 import type { FrameState } from "../families/types";
+import { hash01 } from "./hash";
 import { TUNING } from "./tuning";
 
 /** Effet d'ambiance joué pendant quelques temps. */
@@ -44,10 +45,23 @@ export interface AmbientLook {
   dimmerScale: number;
 }
 
-/** Effet d'ambiance de la période courante, déterministe. */
-export function ambientPatternFor(beatIndex: number): AmbientPattern {
-  const step = Math.floor((beatIndex + TUNING.ambientPatternBeats) / TUNING.ambientPatternBeats);
-  return AMBIENT_PATTERNS[((step % AMBIENT_PATTERNS.length) + AMBIENT_PATTERNS.length) % AMBIENT_PATTERNS.length]!;
+/**
+ * Effet d'ambiance de la période courante, déterministe.
+ *
+ * L'ordre vient de la graine et de la scène : deux morceaux ne défilent pas les
+ * mêmes effets dans le même ordre, et deux périodes voisines ne se répètent pas.
+ */
+export function ambientPatternFor(beatIndex: number, seed = 0, sceneIndex = 0): AmbientPattern {
+  const period = Math.floor((beatIndex + TUNING.ambientPatternBeats) / TUNING.ambientPatternBeats);
+  const previous = patternIndex(period - 1, seed, sceneIndex);
+  let index = patternIndex(period, seed, sceneIndex);
+  if (index === previous) index = (index + 1) % AMBIENT_PATTERNS.length;
+  return AMBIENT_PATTERNS[index]!;
+}
+
+function patternIndex(period: number, seed: number, sceneIndex: number): number {
+  const raw = Math.floor(hash01(seed, sceneIndex, period + 101) * AMBIENT_PATTERNS.length);
+  return ((raw % AMBIENT_PATTERNS.length) + AMBIENT_PATTERNS.length) % AMBIENT_PATTERNS.length;
 }
 
 /** Couleur et dimmer d'un appareil d'ambiance pour la frame courante. */

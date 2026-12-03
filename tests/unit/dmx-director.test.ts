@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { hslToRgbw } from "../../src/core/dmx/color";
 import { aimAngles, degreesToDmx } from "../../src/core/dmx/aim";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
+import { strobeFor } from "../../src/core/dmx/strobe";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
@@ -206,7 +207,7 @@ describe("direct : sécurité et override", () => {
 
 describe("direct : couleur et dimmer", () => {
   test("l'indice 0 reçoit la teinte principale, l'indice 1 l'accent", () => {
-    const f = frame({ beatIndex: 24, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
+    const f = frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
     const univers = run({
       frame: f,
       patch: patchWith(rgbwWash("a", 1), rgbwWash("b", 11)),
@@ -243,8 +244,31 @@ describe("direct : couleur et dimmer", () => {
     expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
   });
 
+  test("la palette se répartit par côté de la salle", () => {
+    const f = frame({
+      beatIndex: 24,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const left = rgbwWash("gauche", 1);
+    const right = rgbwWash("droite", 11);
+    left.placement = { ...left.placement, position: { x: -3, y: 3, z: -4 } };
+    right.placement = { ...right.placement, position: { x: 3, y: 3, z: -4 } };
+
+    const univers = run({ frame: f, patch: patchWith(left, right) });
+    const dimmer01 = expectedDimmer01(f);
+    const lightness = TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale);
+    const primary = hslToRgbw(0, 1, lightness);
+    const accent = hslToRgbw(120, 1, lightness);
+
+    expect(univers[0]).toBe(Math.round(primary.r * dimmer01));
+    expect(univers[10]).toBe(Math.round(accent.r * dimmer01));
+  });
+
   test("un appareil sans canal de couleur écrit quand même son dimmer", () => {
+    const stable = frame({ beatIndex: 24, seed: 2 });
     const univers = run({
+      frame: stable,
       patch: patchWith(
         fixture("strobe", "strobe", [
           { address: 1, fn: "dimmer" },
@@ -253,7 +277,7 @@ describe("direct : couleur et dimmer", () => {
       ),
     });
 
-    expect(univers[0]).toBe(expectedDimmer(frame()));
+    expect(univers[0]).toBe(expectedDimmer(stable));
     expect(univers[1]).toBe(0);
   });
 
@@ -264,7 +288,7 @@ describe("direct : couleur et dimmer", () => {
       { slot: 20, hue: 240 },
     ];
     const univers = run({
-      frame: frame({ beatIndex: 24, palette: palette({ hue: 118, saturation: 1 }) }),
+      frame: frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 118, saturation: 1 }) }),
       patch: patchWith(
         fixture("lyre", "lyre", [
           { address: 1, fn: "couleur" },
@@ -278,7 +302,7 @@ describe("direct : couleur et dimmer", () => {
 
   test("une lyre utilise sa roue plutôt que son segment blanc", () => {
     const univers = run({
-      frame: frame({ beatIndex: 24, palette: palette({ hue: 200, saturation: 1 }) }),
+      frame: frame({ beatIndex: 24, seed: 2, palette: palette({ hue: 200, saturation: 1 }) }),
       patch: patchWith(
         fixture("lyre", "lyre", [
           { address: 1, fn: "couleur" },
@@ -474,6 +498,32 @@ describe("direct : refrain et écran du show", () => {
     });
     expect(univers[1]).not.toBe(univers[3]);
   });
+  test("une seule tête mobile reçoit aussi le kick du côté opposé", () => {
+    const solo = fixture("solo", "wash-mobile", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "rouge" },
+      { address: 4, fn: "vert" },
+      { address: 5, fn: "bleu" },
+      { address: 6, fn: "dimmer" },
+    ], { placement: { ...placement({ x: -3, y: 3, z: -3 }) } });
+    const patch = patchWith(solo);
+
+    const normal = run({ patch, frame: frame({ beatIndex: 21, beatGap: 0.8, beatAge: 0 }) });
+    const double = run({
+      patch,
+      frame: frame({
+        beatIndex: 21,
+        beatGap: 0.2,
+        beatGapAverage: 0.5,
+        beatAge: 0,
+        beat: 1,
+        bass: 0.8,
+      }),
+    });
+
+    expect(double[5]).toBeGreaterThan(normal[5] ?? 0);
+  });
 });
 
 describe("direct : effets d'ambiance", () => {
@@ -492,7 +542,7 @@ describe("direct : effets d'ambiance", () => {
     // Période de chenillard : le motif arrive au rang 3 des effets.
     const univers = run({
       patch: patchWith(left, right),
-      frame: frame({ beatIndex: 10, beatPhase: 0.25, energy: 0.8 }),
+      frame: frame({ beatIndex: 10, beatPhase: 0.25, energy: 0.8, seed: 4 }),
     });
 
     expect(univers[4]).not.toBe(univers[23]);
@@ -500,8 +550,8 @@ describe("direct : effets d'ambiance", () => {
 
   test("une seule tête fixe roule quand même ses couleurs", () => {
     const patch = patchWith(staticWash("seule", 1, 0));
-    const early = run({ patch, frame: frame({ t: 10, beatIndex: 2 }) });
-    const later = run({ patch, frame: frame({ t: 20, beatIndex: 2 }) });
+    const early = run({ patch, frame: frame({ t: 10, beatIndex: 2, seed: 2 }) });
+    const later = run({ patch, frame: frame({ t: 20, beatIndex: 2, seed: 2 }) });
 
     expect([early[0], early[1], early[2]]).not.toEqual([later[0], later[1], later[2]]);
   });
@@ -527,6 +577,47 @@ describe("direct : effets d'ambiance", () => {
       second[4],
       second[5],
     ]);
+  });
+});
+
+describe("direct : duo de têtes mobiles", () => {
+  function sideWash(id: string, address: number, x: number): Fixture {
+    return fixture(id, "wash-mobile", [
+      { address, fn: "pan" },
+      { address: address + 1, fn: "tilt" },
+      { address: address + 2, fn: "dimmer" },
+    ], {
+      placement: {
+        position: { x, y: 0, z: 0 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+  }
+
+  test("une tête mène, l'autre tient l'écran, puis elles échangent", () => {
+    const first = sideWash("a", 1, -5);
+    const second = sideWash("b", 4, 5);
+    const patch = patchWith(first, second);
+    // beatIndex 3 : la première mène. La seconde vise un point entre le centre
+    // de la zone et l'écran.
+    const univers = run({ patch, frame: frame({ beatIndex: 3 }) });
+
+    const screen = patch.screen;
+    const laneOffset = (screen.width * TUNING.showSpreadRatio) / 2;
+    const screenAim = { x: laneOffset, y: screen.center.y, z: screen.center.z };
+    const answer = {
+      x: 0 + (screenAim.x - 0) * 0.6,
+      y: patch.zone.height + (screenAim.y - patch.zone.height) * 0.6,
+      z: 0 + (screenAim.z - 0) * 0.6,
+    };
+    const angles = aimAngles(second.placement.position, answer);
+    const expectedPan = degreesToDmx(angles.panDeg, -180, 360, false);
+    const expectedTilt = degreesToDmx(angles.tiltDeg, 0, 180, false);
+
+    expect(Math.abs((univers[3] ?? 0) - expectedPan)).toBeLessThanOrEqual(1);
+    expect(Math.abs((univers[4] ?? 0) - expectedTilt)).toBeLessThanOrEqual(1);
+    expect(univers[3]).not.toBe(univers[0]);
   });
 });
 
@@ -582,6 +673,89 @@ describe("direct : kicks doublés", () => {
     expect(univers[1]).toBe(0);
     expect(univers[2]).toBe(0);
     expect(univers[3]).toBe(255);
+  });
+
+  test("les accents de l'écran se répondent en ping-pong sur les temps", () => {
+    const left = washAt("gauche", 1, -3, "accent");
+    const right = washAt("droite", 20, 3, "accent");
+    const patch = patchWith(left, right);
+    const beat = (beatIndex: number) =>
+      frame({ beatIndex, beat: 1, bass: 0, beatAge: Infinity, drop: 0, beatGap: 0 });
+
+    const pair = run({ patch, frame: beat(20) });
+    const impair = run({ patch, frame: beat(21) });
+
+    expect(pair[4]).toBeGreaterThan(pair[23] ?? 0);
+    expect(impair[23]).toBeGreaterThan(impair[4] ?? 0);
+  });
+});
+
+describe("direct : strobe de drop", () => {
+  function strobeWash(): Fixture {
+    return fixture("a", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+      { address: 5, fn: "dimmer" },
+    ]);
+  }
+
+  function dropFrame(t: number): FrameState {
+    const base = frame({ t, seed: 1, drop: 1, dropAge: 0, intensity: 1.2, energy: 0.8 });
+    return {
+      ...base,
+      scene: { ...base.scene, role: "drop", reason: "drop", mood: "explosif" },
+    };
+  }
+
+  test("un appareil sans canal strobe est haché au dimmer", () => {
+    const patch = patchWith(strobeWash());
+    const base = dropFrame(0);
+    const state = strobeFor(base, settings({ flashes: 1.5 }));
+    const open = run({ patch, frame: base, settings: settings({ flashes: 1.5 }) });
+    const closed = run({
+      patch,
+      frame: { ...base, t: 0.5 / Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz) },
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(state.blackout).toBe(false);
+    expect(open[4]).toBeGreaterThan(0);
+    expect(closed[4]).toBe(0);
+  });
+
+  test("le blanc de drop allume les trois composantes sans canal blanc", () => {
+    const rgb = fixture("rgb", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "dimmer" },
+    ]);
+    const univers = run({
+      patch: patchWith(rgb),
+      frame: dropFrame(0),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[0]).toBeGreaterThan(0);
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers[2]).toBeGreaterThan(0);
+  });
+
+  test("un appareil à canal strobe garde son dimmer et reçoit la fréquence", () => {
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "dimmer" },
+      { address: 2, fn: "strobe" },
+    ]);
+    const univers = run({
+      patch: patchWith(lyre),
+      frame: dropFrame(0),
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(univers[0]).toBeGreaterThan(0);
+    expect(univers[1]).toBeGreaterThan(0);
   });
 });
 

@@ -95,7 +95,23 @@ describe("movementFor", () => {
 
     expect(figures.has(first)).toBe(true);
     expect(movementFor(16)).not.toBe(first);
-    expect(movementFor(64)).toBe(first);
+    expect(movementFor(32)).not.toBe(movementFor(16));
+  });
+
+  test("parcourt les figures sans ordre cyclique", () => {
+    const seen = new Set<string>();
+    for (let beatIndex = 0; beatIndex < 256; beatIndex += 16) {
+      seen.add(movementFor(beatIndex, 7, 2));
+    }
+
+    expect(seen.size).toBeGreaterThanOrEqual(3);
+  });
+
+  test("deux graines ne défilent pas les mêmes figures", () => {
+    const sequence = (seed: number): string =>
+      [0, 16, 32, 48, 64].map((beat) => movementFor(beat, seed, 0)).join("·");
+
+    expect(sequence(1)).not.toBe(sequence(2));
   });
 
   test("reste dans les figures déclarées, même pour un index négatif", () => {
