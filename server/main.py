@@ -1237,9 +1237,8 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
     except (OSError, ValueError) as error:
         raise HTTPException(status_code=404, detail="Morceau introuvable.") from error
 
-    title, artist, album, duration = await asyncio.to_thread(probe_file, target)
-    # Le sondage a rendu la main : une autre requête a pu prendre la dernière
-    # place. On revérifie juste avant `create`, sans await intermédiaire.
+    # Réserve la place avant le sondage : sans ça, des requêtes concurrentes
+    # empileraient des ffprobe sur l'exécuteur partagé avant de créer un job.
     if state.store.count_active() >= MAX_ACTIVE_JOBS:
         state.store.purge_expired()
         if state.store.count_active() >= MAX_ACTIVE_JOBS:
@@ -1247,26 +1246,34 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
                 status_code=503,
                 detail="Trop d'analyses en cours. Réessaie dans un instant.",
             )
-    filename = " - ".join(part for part in (artist, title) if part) or target.name
-    job = state.store.create(filename, stat.st_size)
+    job = state.store.create(target.name, stat.st_size)
     job.audio_path = target
     job.owns_audio = False
-    analysis_key = analysis_key_for(root, relative, mtime_ns=stat.st_mtime_ns, size=stat.st_size)
-    track = TrackQuery(title=title, artist=artist, duration_sec=duration)
-
     try:
-        state.history.record(
-            key=relative,
-            path=relative,
-            title=title,
-            artist=artist,
-            album=album,
-            duration_sec=duration,
-            job_id=job.id,
-        )
+        title, artist, album, duration = await asyncio.to_thread(probe_file, target)
     except Exception:  # noqa: BLE001 - un job orphelin mangerait une place
         state.store.drop(job.id)
         raise
+    filename = " - ".join(part for part in (artist, title) if part) or target.name
+    job.filename = filename
+    analysis_key = analysis_key_for(root, relative, mtime_ns=stat.st_mtime_ns, size=stat.st_size)
+    track = TrackQuery(title=title, artist=artist, duration_sec=duration)
+
+    def record_history() -> None:
+        try:
+            state.history.record(
+                key=relative,
+                path=relative,
+                title=title,
+                artist=artist,
+                album=album,
+                duration_sec=duration,
+                job_id=job.id,
+            )
+        except Exception:  # noqa: BLE001 - un job orphelin mangerait une place
+            state.store.drop(job.id)
+            raise
+
     cached = state.analysis_cache.get(analysis_key)
     if cached is not None:
         # L'analyse en cache a été écrite avant les paroles : on les rattache
@@ -1277,6 +1284,7 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
             cached,
             timings={"analysisCache": True, "localLibrary": True},
         )
+        await asyncio.to_thread(record_history)
         return JSONResponse(
             status_code=202,
             content={
@@ -1289,12 +1297,17 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
                 "artist": artist,
             },
         )
-    state.executor.submit(
-        state.run_analysis,
-        job.id,
-        analysis_key=analysis_key,
-        track=track,
-    )
+    try:
+        state.executor.submit(
+            state.run_analysis,
+            job.id,
+            analysis_key=analysis_key,
+            track=track,
+        )
+    except Exception:  # noqa: BLE001 - le job ne doit pas rester sans worker
+        state.store.drop(job.id)
+        raise
+    await asyncio.to_thread(record_history)
     return JSONResponse(
         status_code=202,
         content={

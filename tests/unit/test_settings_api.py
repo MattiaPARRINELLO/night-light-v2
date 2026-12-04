@@ -304,6 +304,28 @@ def test_lecture_bibliotheque_refuse_une_sortie_de_dossier(configured, tmp_path:
     assert response.status_code == 404, response.text
 
 
+def test_lecture_bibliotheque_libere_le_job_si_la_soumission_echoue(
+    configured, tmp_path: Path, monkeypatch
+) -> None:
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    (musique / "Artiste - Titre.wav").write_bytes(b"")
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+
+    class FailingExecutor:
+        def submit(self, function, *args, **kwargs):
+            raise RuntimeError("exécuteur indisponible")
+
+        def shutdown(self, **kwargs) -> None:
+            return None
+
+    monkeypatch.setattr(main.state, "executor", FailingExecutor())
+    with pytest.raises(RuntimeError):
+        client.post("/api/library/play", json={"path": "Artiste - Titre.wav"})
+    assert main.state.store.count_active() == 0
+
+
 def test_inventaire_et_purge_du_cache(configured, tmp_path: Path) -> None:
     client, _ = configured
     cache_dir = Path(main.state.settings.cache_dir)
