@@ -44,6 +44,7 @@ from .analysis import (
     warmup,
 )
 from .analysis_cache import AnalysisCache
+from .cache_admin import CACHE_TARGETS, cache_report, purge_cache
 from .config import (
     Settings,
     apply_settings,
@@ -53,7 +54,16 @@ from .config import (
     settings_view,
 )
 from .dmx import ws as dmx_ws
-from .library import AUDIO_EXTENSIONS, resolve_music_dir, scan_folder, status_for
+from .library import (
+    AUDIO_EXTENSIONS,
+    is_audio_file,
+    probe_file,
+    resolve_library_path,
+    resolve_music_dir,
+    scan_folder,
+    status_for,
+)
+from .library_history import LibraryHistory
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -109,6 +119,17 @@ class ResolveRequest(BaseModel):
     isrc: str | None = None
 
 
+class LibraryPlayRequest(BaseModel):
+    """Chemin relatif d'un morceau de la bibliothèque locale."""
+
+    path: str
+
+
+class PurgeCacheRequest(BaseModel):
+    target: str
+    confirm: bool = False
+
+
 @dataclass(frozen=True)
 class PendingResolve:
     """Une résolution en attente, prête à être exécutée plus tard."""
@@ -137,6 +158,7 @@ class AppState:
             max_bytes=settings.local_cache_max_bytes,
         )
         self.lyrics = LyricsService(Path(settings.cache_dir) / "lyrics")
+        self.history = LibraryHistory(Path(settings.data_dir) / "library-history.json")
         self.aligner = LyricsAlignment(
             Path(settings.cache_dir) / "lyrics-align",
             model_size=settings.whisper_model,
@@ -1178,6 +1200,120 @@ async def library(
             detail="Choisis un dossier de musique valide dans les réglages.",
         )
     return result
+
+
+@app.post("/api/library/play")
+async def library_play(request: LibraryPlayRequest) -> JSONResponse:
+    """Analyse un morceau de la bibliothèque sans copier son audio."""
+    if state.store.count_active() >= MAX_ACTIVE_JOBS:
+        state.store.purge_expired()
+        if state.store.count_active() >= MAX_ACTIVE_JOBS:
+            raise HTTPException(
+                status_code=503,
+                detail="Trop d'analyses en cours. Réessaie dans un instant.",
+            )
+    root = resolve_music_dir(state.settings.music_dir)
+    if root is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Choisis un dossier de musique valide dans les réglages.",
+        )
+    target = resolve_library_path(root, request.path)
+    if target is None or not target.is_file():
+        raise HTTPException(status_code=404, detail="Morceau introuvable dans la bibliothèque.")
+    if not is_audio_file(target):
+        raise HTTPException(status_code=415, detail="Format audio non pris en charge.")
+    try:
+        stat = target.stat()
+        relative = target.relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=404, detail="Morceau introuvable.") from error
+
+    title, artist, album, duration = await asyncio.to_thread(probe_file, target)
+    filename = " - ".join(part for part in (artist, title) if part) or target.name
+    job = state.store.create(filename, stat.st_size)
+    job.audio_path = target
+    job.owns_audio = False
+    analysis_key = f"library:{relative}:{stat.st_mtime_ns}:{stat.st_size}"
+
+    state.history.record(
+        key=relative,
+        path=relative,
+        title=title,
+        artist=artist,
+        album=album,
+        duration_sec=duration,
+        job_id=job.id,
+    )
+    cached = state.analysis_cache.get(analysis_key)
+    if cached is not None:
+        state.store.set_result(
+            job.id,
+            cached,
+            timings={"analysisCache": True, "localLibrary": True},
+        )
+        return JSONResponse(
+            status_code=202,
+            content={
+                **job.to_dict(),
+                "status": "done",
+                "progress": 1,
+                "phase": "Terminé",
+                "message": "Morceau déjà analysé.",
+                "title": title,
+                "artist": artist,
+            },
+        )
+    state.executor.submit(
+        state.run_analysis,
+        job.id,
+        analysis_key=analysis_key,
+        track=TrackQuery(title=title, artist=artist, duration_sec=duration),
+    )
+    return JSONResponse(
+        status_code=202,
+        content={
+            **job.to_dict(),
+            "status": "queued",
+            "message": "Morceau de la bibliothèque en cours d'analyse.",
+            "title": title,
+            "artist": artist,
+        },
+    )
+
+
+@app.get("/api/history")
+async def library_history(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
+    """Morceaux joués depuis la bibliothèque, les plus récents d'abord."""
+    return {"items": await asyncio.to_thread(state.history.list, limit)}
+
+
+@app.delete("/api/history")
+async def clear_library_history() -> dict[str, Any]:
+    await asyncio.to_thread(state.history.clear)
+    return {"ok": True}
+
+
+@app.get("/api/cache")
+async def cache_inventory() -> dict[str, Any]:
+    """Taille du cache par catégorie, sans exposer de chemin personnel."""
+    return await asyncio.to_thread(cache_report, Path(state.settings.cache_dir))
+
+
+@app.post("/api/cache/purge")
+async def cache_purge(request: PurgeCacheRequest) -> dict[str, Any]:
+    """Purge une catégorie du cache, après confirmation explicite du client."""
+    if request.confirm is not True:
+        raise HTTPException(
+            status_code=400,
+            detail="La purge doit être confirmée explicitement.",
+        )
+    if request.target not in CACHE_TARGETS:
+        raise HTTPException(status_code=400, detail="Catégorie de cache inconnue.")
+    try:
+        return await asyncio.to_thread(purge_cache, Path(state.settings.cache_dir), request.target)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @app.get("/api/demo")

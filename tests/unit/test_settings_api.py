@@ -254,3 +254,73 @@ def test_diagnostic_reflete_letat_degrade(configured, monkeypatch) -> None:
     assert "État : dégradé" in response.text
     assert "ffmpeg : ECHEC" in response.text
     assert "Installe ffmpeg" in response.text
+
+
+def test_lecture_bibliotheque_met_en_file_et_historique(
+    configured, tmp_path: Path, monkeypatch
+) -> None:
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    (musique / "Artiste - Titre.wav").write_bytes(b"")
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+
+    class FakeExecutor:
+        def __init__(self) -> None:
+            self.calls: list[tuple] = []
+
+        def submit(self, function, *args, **kwargs):
+            self.calls.append((function, args, kwargs))
+            return None
+
+        def shutdown(self, **kwargs) -> None:
+            return None
+
+    executor = FakeExecutor()
+    monkeypatch.setattr(main.state, "executor", executor)
+
+    response = client.post("/api/library/play", json={"path": "Artiste - Titre.wav"})
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["status"] == "queued"
+    assert body["title"] == "Titre"
+    assert body["artist"] == "Artiste"
+    assert len(executor.calls) == 1
+
+    history = client.get("/api/history").json()["items"]
+    assert history[0]["title"] == "Titre"
+    assert history[0]["path"] == "Artiste - Titre.wav"
+
+    assert client.delete("/api/history").json() == {"ok": True}
+    assert client.get("/api/history").json()["items"] == []
+
+
+def test_lecture_bibliotheque_refuse_une_sortie_de_dossier(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+    response = client.post("/api/library/play", json={"path": "../secret.mp3"})
+    assert response.status_code == 404, response.text
+
+
+def test_inventaire_et_purge_du_cache(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    cache_dir = Path(main.state.settings.cache_dir)
+    entry = cache_dir / "cle-audio"
+    entry.mkdir(parents=True)
+    (entry / "metadata.json").write_text("{}", encoding="utf-8")
+    (entry / "audio.mp3").write_bytes(b"x" * 128)
+
+    report = client.get("/api/cache").json()
+    audio = next(item for item in report["categories"] if item["id"] == "audio")
+    assert audio["entries"] == 1
+    assert audio["bytes"] >= 128
+
+    refuse = client.post("/api/cache/purge", json={"target": "audio"})
+    assert refuse.status_code == 400, refuse.text
+
+    purge = client.post("/api/cache/purge", json={"target": "audio", "confirm": True})
+    assert purge.status_code == 200, purge.text
+    assert not entry.exists()
+    assert purge.json()["totalBytes"] < report["totalBytes"]
