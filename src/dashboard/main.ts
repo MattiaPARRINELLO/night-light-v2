@@ -8,6 +8,7 @@
 import {
   ApiError,
   fetchHealth,
+  playLibraryTrack,
   resolveAndAnalyze,
   uploadAndAnalyze,
   type Limits,
@@ -22,6 +23,7 @@ import {
 } from "../shared/control";
 import type { Analysis, HardMode } from "../types";
 import { fmtTime, sampleCurve } from "./format";
+import { installLibrary } from "./library";
 import { TrackChart } from "./trackChart";
 
 const HISTORY_MS = 60_000;
@@ -1465,6 +1467,9 @@ class Dashboard {
     });
 
     this.bindSource();
+    installLibrary({
+      play: (track) => this.startLibraryTrack(track),
+    });
   }
 
   /** Rouvre l'assistant sans modifier les réglages déjà enregistrés. */
@@ -1548,6 +1553,45 @@ class Dashboard {
         return;
       }
       this.fail(error);
+    }
+  }
+
+  private async startLibraryTrack(track: {
+    path: string;
+    title: string;
+    artist: string;
+  }): Promise<void> {
+    this.controller?.abort();
+    const controller = new AbortController();
+    this.controller = controller;
+    this.setProgress("Analyse", 0, track.title);
+    try {
+      const { jobId, analysis, timings } = await playLibraryTrack(track.path, {
+        signal: controller.signal,
+        onPhase: ({ progress, phase, detail }) => this.setProgress(phase, progress, detail),
+      });
+      this.analysis = analysis;
+      this.analysisTitle = track.title;
+      this.analysisArtist = track.artist;
+      this.analysisLoadedAt = Date.now();
+      this.send({
+        type: "analysis-ready",
+        jobId,
+        title: track.title,
+        artist: track.artist,
+        analysis,
+        timings,
+        local: true,
+      });
+      this.setProgress("Terminé", 1, "Spectacle prêt — calage en cours");
+      window.setTimeout(() => this.hideProgress(), 2500);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "aborted") {
+        this.hideProgress();
+        return;
+      }
+      this.fail(error);
+      throw error;
     }
   }
 
