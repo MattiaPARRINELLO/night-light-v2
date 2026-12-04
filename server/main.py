@@ -1141,6 +1141,16 @@ async def read_settings() -> dict[str, Any]:
     return settings_view(state.settings)
 
 
+def _library_view(
+    music_dir: str, path: str, q: str, limit: int, refresh: bool
+) -> dict[str, Any] | None:
+    """Résout puis scanne dans le même thread : aucun accès disque sur la boucle."""
+    root = resolve_music_dir(path or music_dir)
+    if root is None:
+        return None
+    return scan_folder(root, query=q, limit=limit, refresh=refresh)
+
+
 @app.get("/api/library/status")
 async def library_status(path: str = Query("")) -> dict[str, Any]:
     """État du dossier de musique : validité, nombre de morceaux, formats.
@@ -1159,17 +1169,15 @@ async def library(
     refresh: bool = Query(False),
 ) -> dict[str, Any]:
     """Morceaux du dossier de musique, avec recherche par titre, artiste ou album."""
-    root = resolve_music_dir(path or state.settings.music_dir)
-    if root is None:
+    result = await asyncio.to_thread(
+        _library_view, state.settings.music_dir, path, q, limit, refresh
+    )
+    if result is None:
         raise HTTPException(
             status_code=400,
             detail="Choisis un dossier de musique valide dans les réglages.",
         )
-    if refresh:
-        # `refresh` relit les métadonnées de ce scan sans vider le cache des
-        # autres appelants.
-        return await asyncio.to_thread(scan_folder, root, query=q, limit=limit, refresh=True)
-    return await asyncio.to_thread(scan_folder, root, query=q, limit=limit)
+    return result
 
 
 @app.get("/api/demo")
