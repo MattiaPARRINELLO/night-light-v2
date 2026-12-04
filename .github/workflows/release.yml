@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag_name || github.ref }}
+          ref: ${{ github.event.inputs.tag_name && format('refs/tags/{0}', github.event.inputs.tag_name) || github.ref }}
 
       - uses: oven-sh/setup-bun@v2
         with:
