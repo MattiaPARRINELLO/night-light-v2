@@ -118,6 +118,43 @@ def test_patch_accepte_un_dossier_musique_vide(configured) -> None:
     assert response.json()["values"]["musicDir"] == ""
 
 
+def test_bibliotheque_status_et_liste(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    (musique / "Artiste - Titre.mp3").write_bytes(b"")
+    (musique / "Autre - Chanson.wav").write_bytes(b"")
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+
+    status = client.get("/api/library/status")
+    assert status.status_code == 200, status.text
+    assert status.json()["ok"] is True
+    assert status.json()["count"] == 2
+
+    liste = client.get("/api/library", params={"q": "titre"})
+    assert liste.status_code == 200, liste.text
+    body = liste.json()
+    assert body["count"] == 1
+    assert body["items"][0]["title"] == "Titre"
+
+
+def test_bibliotheque_refuse_un_dossier_absent(configured) -> None:
+    client, _ = configured
+    main.state.settings = replace(main.state.settings, music_dir="")
+    response = client.get("/api/library")
+    assert response.status_code == 400, response.text
+    assert "dossier de musique" in response.text
+
+
+def test_diagnostic_contient_la_bibliotheque(configured) -> None:
+    client, _ = configured
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert "library" in response.json()
+    ids = [check["id"] for check in response.json()["checks"]]
+    assert "music-dir" in ids
+
+
 def test_patch_refuse_session_dir_sans_le_nom_attendu(configured, tmp_path: Path) -> None:
     client, _ = configured
     response = client.patch("/api/settings", json={"sessionDir": str(tmp_path / "ailleurs")})

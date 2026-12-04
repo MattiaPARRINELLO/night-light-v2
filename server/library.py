@@ -1,0 +1,267 @@
+"""Bibliothèque locale : parcours d'un dossier de musique choisi par l'utilisateur.
+
+Le scan reste volontairement simple : il parcourt le dossier, reconnaît les
+formats supportés et lit les métadonnées avec `ffprobe`. Le résultat ne contient
+que des chemins relatifs, pour que l'interface n'ait pas besoin de connaître
+l'arborescence complète de la machine.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+AUDIO_EXTENSIONS = frozenset({"mp3", "wav", "flac", "ogg", "m4a", "aac", "aiff", "webm"})
+DEFAULT_SCAN_LIMIT = 2000
+MAX_SCAN_LIMIT = 5000
+PROBE_WORKERS = 8
+
+_PROBE_CACHE: dict[str, tuple[int, int, tuple[str, str, str, float]]] = {}
+_PROBE_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class LibraryTrack:
+    """Un fichier audio reconnu dans le dossier de musique."""
+
+    key: str
+    relative_path: str
+    title: str
+    artist: str
+    album: str
+    duration_sec: float
+    format: str
+    size_bytes: int
+    modified_at: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "path": self.relative_path,
+            "title": self.title,
+            "artist": self.artist,
+            "album": self.album,
+            "durationSec": self.duration_sec,
+            "format": self.format,
+            "sizeBytes": self.size_bytes,
+            "modifiedAt": self.modified_at,
+        }
+
+
+def is_audio_file(path: Path) -> bool:
+    return path.suffix.lower().lstrip(".") in AUDIO_EXTENSIONS
+
+
+def default_music_dir() -> Path:
+    """Dossier de musique proposé par défaut, sans exiger qu'il existe."""
+    return Path.home() / "Music"
+
+
+def resolve_music_dir(value: str) -> Path | None:
+    """Chemin de dossier valide, ou `None` si la valeur est vide ou invalide."""
+    text = (value or "").strip()
+    if text == "":
+        return None
+    path = Path(text).expanduser()
+    return path if path.is_dir() else None
+
+
+def _track_key(relative_path: str) -> str:
+    return hashlib.sha1(relative_path.encode("utf-8")).hexdigest()[:16]
+
+
+def _fallback_metadata(path: Path) -> tuple[str, str, str, float]:
+    """Titre, artiste, album et durée déduits du nom de fichier."""
+    stem = path.stem.strip()
+    artist = ""
+    album = ""
+    title = stem or "morceau"
+    parts = [part.strip() for part in stem.split(" - ", 1)]
+    if len(parts) == 2 and parts[0] and parts[1]:
+        artist = parts[0]
+        title = parts[1]
+    return title, artist, album, 0.0
+
+
+def _probe_metadata(path: Path) -> tuple[str, str, str, float]:
+    """Lit les tags avec `ffprobe`, puis retombe sur le nom de fichier."""
+    try:
+        completed = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration:format_tags=title,artist,album",
+                "-of",
+                "json",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if completed.returncode == 0 and completed.stdout.strip():
+            payload = json.loads(completed.stdout)
+            fmt = payload.get("format") or {}
+            tags = {str(key).lower(): value for key, value in (fmt.get("tags") or {}).items()}
+            title = str(tags.get("title") or "").strip()
+            artist = str(tags.get("artist") or "").strip()
+            album = str(tags.get("album") or "").strip()
+            duration = 0.0
+            raw_duration = fmt.get("duration")
+            if raw_duration is not None:
+                value = float(raw_duration)
+                if value > 0:
+                    duration = value
+            if title:
+                return title, artist, album, duration
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError, json.JSONDecodeError):
+        pass
+    return _fallback_metadata(path)
+
+
+def _cached_probe(path: Path) -> tuple[str, str, str, float]:
+    """Métadonnées avec cache par chemin, date et taille : un rescan est rapide."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return _fallback_metadata(path)
+    key = str(path)
+    with _PROBE_LOCK:
+        cached = _PROBE_CACHE.get(key)
+        if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+            return cached[2]
+    meta = _probe_metadata(path)
+    with _PROBE_LOCK:
+        _PROBE_CACHE[key] = (stat.st_mtime_ns, stat.st_size, meta)
+    return meta
+
+
+def iter_audio_files(root: Path, limit: int = DEFAULT_SCAN_LIMIT) -> tuple[list[Path], bool]:
+    """Fichiers audio sous `root`, triés, avec indicateur de troncature."""
+    found: list[Path] = []
+    truncated = False
+    for directory, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            path = Path(directory) / name
+            if not is_audio_file(path):
+                continue
+            if len(found) >= limit:
+                truncated = True
+                break
+            found.append(path)
+        if truncated:
+            break
+    return found, truncated
+
+
+def _make_track(root: Path, path: Path) -> LibraryTrack | None:
+    try:
+        stat = path.stat()
+        relative = path.relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return None
+    title, artist, album, duration = _cached_probe(path)
+    return LibraryTrack(
+        key=_track_key(relative),
+        relative_path=relative,
+        title=title,
+        artist=artist,
+        album=album,
+        duration_sec=duration,
+        format=path.suffix.lower().lstrip("."),
+        size_bytes=stat.st_size,
+        modified_at=stat.st_mtime,
+    )
+
+
+def count_tracks(root: Path, limit: int = MAX_SCAN_LIMIT) -> tuple[int, bool]:
+    """Compte rapide, sans `ffprobe` : utilisé par l'assistant de premier lancement."""
+    files, truncated = iter_audio_files(root, limit)
+    return len(files), truncated
+
+
+def scan_folder(
+    root: Path,
+    *,
+    query: str = "",
+    limit: int = DEFAULT_SCAN_LIMIT,
+) -> dict[str, Any]:
+    """Scanne un dossier et renvoie les morceaux, filtrés par une recherche simple."""
+    files, truncated = iter_audio_files(root, MAX_SCAN_LIMIT)
+    tracks: list[LibraryTrack] = []
+    if files:
+        with ThreadPoolExecutor(max_workers=min(PROBE_WORKERS, len(files))) as executor:
+            for track in executor.map(lambda path: _make_track(root, path), files):
+                if track is not None:
+                    tracks.append(track)
+    tracks.sort(key=lambda track: (track.artist.lower(), track.title.lower()))
+
+    needle = query.strip().lower()
+    if needle:
+        tracks = [
+            track
+            for track in tracks
+            if needle in track.title.lower()
+            or needle in track.artist.lower()
+            or needle in track.album.lower()
+        ]
+
+    clipped = tracks[: max(1, min(limit, MAX_SCAN_LIMIT))]
+    return {
+        "root": str(root),
+        "count": len(tracks),
+        "total": len(files),
+        "truncated": truncated or len(tracks) > len(clipped),
+        "formats": sorted(AUDIO_EXTENSIONS),
+        "items": [track.to_dict() for track in clipped],
+    }
+
+
+def status_for(
+    configured: str,
+    *,
+    override: str = "",
+) -> dict[str, Any]:
+    """État du dossier de musique, sans scan complet quand on veut juste compter."""
+    raw = (override or configured or "").strip()
+    default = default_music_dir()
+    if raw == "":
+        return {
+            "configured": False,
+            "ok": False,
+            "path": "",
+            "defaultPath": str(default),
+            "exists": default.is_dir(),
+            "count": 0,
+            "truncated": False,
+            "formats": sorted(AUDIO_EXTENSIONS),
+        }
+    root = Path(raw).expanduser()
+    exists = root.is_dir()
+    count = 0
+    truncated = False
+    if exists:
+        count, truncated = count_tracks(root)
+    return {
+        "configured": bool(configured.strip()),
+        "ok": exists,
+        "path": str(root),
+        "defaultPath": str(default),
+        "exists": exists,
+        "count": count,
+        "truncated": truncated,
+        "formats": sorted(AUDIO_EXTENSIONS),
+    }

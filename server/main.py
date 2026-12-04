@@ -32,6 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import library as library_module
 from . import sniff
 from .analysis import (
     ANALYZER_VERSION,
@@ -53,6 +54,7 @@ from .config import (
     settings_view,
 )
 from .dmx import ws as dmx_ws
+from .library import resolve_music_dir, scan_folder, status_for
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -917,6 +919,8 @@ def _collect_diagnostics() -> dict[str, Any]:
     cache_dir = Path(current.cache_dir)
     session_ok = _dir_writable(session_dir)
     cache_ok = _dir_writable(cache_dir)
+    music_status = status_for(current.music_dir)
+    music_ok = not music_status["configured"] or bool(music_status["exists"])
     free_bytes = _free_disk_bytes(cache_dir)
     media_available = state.media.available()
     media_detail = state.media.detail()
@@ -961,6 +965,14 @@ def _collect_diagnostics() -> dict[str, Any]:
             "Choisis un dossier de cache inscriptible dans les réglages.",
         ),
         _health_check(
+            "music-dir",
+            music_ok,
+            _display_path(Path(current.music_dir))
+            if current.music_dir
+            else "dossier de musique non configuré",
+            "Choisis un dossier de musique existant dans l'assistant ou les réglages.",
+        ),
+        _health_check(
             "disk-space",
             free_bytes >= 200 * 1024 * 1024,
             f"{free_bytes / (1024**3):.1f} Go libres",
@@ -993,6 +1005,7 @@ def _collect_diagnostics() -> dict[str, Any]:
             },
         },
         "workers": current.workers,
+        "library": music_status,
         "limits": {
             "maxFileBytes": current.max_file_bytes,
             "maxDurationSec": current.max_duration_sec,
@@ -1101,6 +1114,38 @@ async def diagnostic() -> PlainTextResponse:
 async def read_settings() -> dict[str, Any]:
     """Réglages effectifs : chemins, valeurs modifiables et secrets configurés."""
     return settings_view(state.settings)
+
+
+@app.get("/api/library/status")
+async def library_status(path: str = Query("")) -> dict[str, Any]:
+    """État du dossier de musique : validité, nombre de morceaux, formats.
+
+    Sans `path`, le dossier configuré est utilisé. Ce point d'entrée ne lit pas
+    les métadonnées : il reste assez rapide pour l'assistant de premier lancement.
+    """
+    return await asyncio.to_thread(status_for, state.settings.music_dir, override=path)
+
+
+@app.get("/api/library")
+async def library(
+    q: str = Query(""),
+    limit: int = Query(500, ge=1, le=5000),
+    path: str = Query(""),
+    refresh: bool = Query(False),
+) -> dict[str, Any]:
+    """Morceaux du dossier de musique, avec recherche par titre, artiste ou album."""
+    root = resolve_music_dir(path or state.settings.music_dir)
+    if root is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Choisis un dossier de musique valide dans les réglages.",
+        )
+    if refresh:
+        # `refresh` force la relecture des métadonnées : le cache par date et
+        # taille suffit pour le reste des rescans.
+        with library_module._PROBE_LOCK:
+            library_module._PROBE_CACHE.clear()
+    return await asyncio.to_thread(scan_folder, root, query=q, limit=limit)
 
 
 @app.patch("/api/settings")
