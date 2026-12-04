@@ -8,6 +8,7 @@
 import {
   ApiError,
   fetchHealth,
+  patchSettings,
   resolveAndAnalyze,
   uploadAndAnalyze,
   type Limits,
@@ -1460,8 +1461,21 @@ class Dashboard {
       this.send({ type: "cancel-analysis" });
     });
     el<HTMLButtonElement>("track-zoom").addEventListener("click", () => this.chart.resetZoom());
+    el<HTMLButtonElement>("btn-restart-onboarding").addEventListener("click", () => {
+      void this.restartOnboarding();
+    });
 
     this.bindSource();
+  }
+
+  /** Rouvre l'assistant : le réglage est remis à zéro avant la navigation. */
+  private async restartOnboarding(): Promise<void> {
+    try {
+      await patchSettings({ onboardingCompleted: false });
+      window.location.href = "/bienvenue";
+    } catch (error) {
+      console.error("Impossible de relancer l'assistant", error);
+    }
   }
 
   private bindSource(): void {
