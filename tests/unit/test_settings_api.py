@@ -324,3 +324,22 @@ def test_inventaire_et_purge_du_cache(configured, tmp_path: Path) -> None:
     assert purge.status_code == 200, purge.text
     assert not entry.exists()
     assert purge.json()["totalBytes"] < report["totalBytes"]
+
+
+def test_cache_ignore_un_changement_de_dossier_non_applique(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    original = main.state.cache_dir
+    ancienne = original / "cle-ancienne"
+    ancienne.mkdir(parents=True)
+    (ancienne / "metadata.json").write_text("{}", encoding="utf-8")
+    nouveau = tmp_path / "nouveau-cache"
+    nouvelle = nouveau / "cle-nouvelle"
+    nouvelle.mkdir(parents=True)
+    (nouvelle / "metadata.json").write_text("{}", encoding="utf-8")
+    main.state.settings = replace(main.state.settings, cache_dir=str(nouveau))
+
+    report = client.get("/api/cache").json()
+    audio = next(item for item in report["categories"] if item["id"] == "audio")
+    assert audio["entries"] == 1
+    assert ancienne.exists()
+    assert nouvelle.exists()

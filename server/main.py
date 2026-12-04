@@ -146,6 +146,11 @@ class PendingResolve:
 class AppState:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        # Le dossier de cache réellement utilisé, figé au démarrage : un
+        # changement de `cacheDir` ne s'applique qu'après redémarrage, donc
+        # l'inventaire et la purge doivent viser cet emplacement, pas la valeur
+        # déjà modifiée dans `settings`.
+        self.cache_dir = Path(settings.cache_dir)
         self.store = SessionStore(Path(settings.session_dir), settings.session_ttl_sec)
         self.analysis_cache = AnalysisCache(
             Path(settings.cache_dir) / "analysis",
@@ -1314,7 +1319,7 @@ async def clear_library_history() -> dict[str, Any]:
 @app.get("/api/cache")
 async def cache_inventory() -> dict[str, Any]:
     """Taille du cache par catégorie, sans exposer de chemin personnel."""
-    return await asyncio.to_thread(cache_report, Path(state.settings.cache_dir))
+    return await asyncio.to_thread(cache_report, state.cache_dir)
 
 
 @app.post("/api/cache/purge")
@@ -1328,7 +1333,7 @@ async def cache_purge(request: PurgeCacheRequest) -> dict[str, Any]:
     if request.target not in CACHE_TARGETS:
         raise HTTPException(status_code=400, detail="Catégorie de cache inconnue.")
     try:
-        return await asyncio.to_thread(purge_cache, Path(state.settings.cache_dir), request.target)
+        return await asyncio.to_thread(purge_cache, state.cache_dir, request.target)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except OSError as error:
