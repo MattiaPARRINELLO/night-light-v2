@@ -163,6 +163,8 @@ export class App {
   /** Vrai quand la résolution en cours suit le lecteur (et non une action manuelle). */
   autoResolving = false;
   pendingAnalysis: Analysis | null = null;
+  /** Écouteur de `loadedmetadata` qui replace la lecture à la position du lecteur. */
+  pendingSeekHandler: (() => void) | null = null;
   pendingTitle = "";
   lastAutoTrackKey = "";
   /**
