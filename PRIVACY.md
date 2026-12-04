@@ -11,7 +11,8 @@ Night Light fonctionne sur ta machine. Aucun fichier audio n'est envoyé ailleur
 ## Ce qui sort de la machine (optionnel)
 
 - Recherche de titre : Deezer (si tu utilises la récupération).
-- Paroles : LRCLIB (si activé).
+- Paroles : LRCLIB (si activé). Pour un fichier de la bibliothèque locale, seuls
+  le titre, l'artiste et la durée partent, jamais l'audio.
 - Transcription : si tu fournis une clé Groq, l'audio du morceau est envoyé à l'API Groq pour transcription (Whisper hébergé). Sinon, transcription locale avec Whisper.
 - Télémétrie : aucune par défaut. Si tu actives l'opt-in anonyme, aucune donnée personnelle, chemin ni titre de morceau n'est envoyé.
 
