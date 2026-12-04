@@ -335,6 +335,9 @@ export function installLibrary(context: LibraryContext): void {
       say("Cache purgé.", "good");
     } catch (error) {
       say(errorText(error), "bad");
+      // Une purge partielle laisse des fichiers supprimés : l'inventaire affiché
+      // doit refléter l'état réel avant une nouvelle tentative.
+      void loadCache();
     }
   };
 
