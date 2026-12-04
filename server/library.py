@@ -84,6 +84,27 @@ def resolve_music_dir(value: str) -> Path | None:
     return path if path.is_dir() else None
 
 
+def resolve_library_path(root: Path, relative: str) -> Path | None:
+    """Chemin d'un morceau sous `root`, refusé s'il sort du dossier de musique."""
+    text = (relative or "").strip()
+    if text == "":
+        return None
+    candidate = Path(text)
+    if candidate.is_absolute():
+        return None
+    try:
+        resolved = (root / candidate).resolve()
+        resolved.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+    return resolved
+
+
+def probe_file(path: Path) -> tuple[str, str, str, float]:
+    """Titre, artiste, album et durée d'un fichier de la bibliothèque."""
+    return _cached_probe(path)
+
+
 def _track_key(relative_path: str) -> str:
     return hashlib.sha1(relative_path.encode("utf-8")).hexdigest()[:16]
 

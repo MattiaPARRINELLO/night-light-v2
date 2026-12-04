@@ -97,6 +97,16 @@ def test_resolve_music_dir() -> None:
     assert library.resolve_music_dir("/dossier/qui/n/existe/pas") is None
 
 
+def test_resolve_library_path_reste_sous_la_racine(tmp_path: Path) -> None:
+    morceau = tmp_path / "album" / "titre.mp3"
+    morceau.parent.mkdir()
+    morceau.write_bytes(b"")
+    assert library.resolve_library_path(tmp_path, "album/titre.mp3") == morceau.resolve()
+    assert library.resolve_library_path(tmp_path, "../secret.mp3") is None
+    assert library.resolve_library_path(tmp_path, "/etc/passwd") is None
+    assert library.resolve_library_path(tmp_path, "") is None
+
+
 def test_garde_les_tags_quand_le_titre_manque(tmp_path: Path, monkeypatch) -> None:
     """Un artiste ou une durée lus par ffprobe ne doivent pas être perdus."""
     path = tmp_path / "track01.wav"
