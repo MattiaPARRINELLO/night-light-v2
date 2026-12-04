@@ -244,9 +244,11 @@ Prérequis :
 
 > ⚠️ **Avertissement.** Cette récupération télécharge des morceaux depuis Deezer en
 > s'appuyant sur une session personnelle, ce qui est contraire aux conditions
-> d'utilisation de Deezer et peut poser un problème de droits. La fonctionnalité est
-> **désactivée tant que `DEEZER_ARL` est vide** et n'a de sens que dans un cadre
-> strictement privé. Pour un usage partagé, préfère le dépôt de fichiers locaux.
+> d'utilisation de Deezer et peut poser un problème de droits. Dans la distribution
+> publique, la récupération Deezer est activée par défaut et guidée dans l'assistant,
+> mais l'utilisateur colle son propre cookie ARL et reste responsable de son usage.
+> La récupération peut cesser à tout moment côté Deezer ; le mode fichier local reste
+> complet et prioritaire. Pour un usage partagé, préfère le dépôt de fichiers locaux.
 
 Le provider (`server/retrieve/deezer.py`) n'appelle que le CLI : il écrit pour streamrip une
 copie privée (`0600`) de sa configuration dans le répertoire de cache, y pose le cookie et
@@ -275,6 +277,9 @@ force le niveau de qualité le plus bas. Aucun secret n'est écrit dans le dép�
 **N'expose pas ce serveur à Internet** : il n'a pas d'authentification. Il
 **refuse de démarrer** sur une adresse non locale (`HOST=0.0.0.0` par exemple) ;
 il faut lever explicitement ce garde-fou avec `ALLOW_NETWORK=1`.
+
+Pour le périmètre public, les décisions de distribution et les limites assumées,
+voir `docs/distribution.md`.
 
 ## Ce que l'analyse produit
 
