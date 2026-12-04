@@ -157,6 +157,16 @@ def test_diagnostic_contient_la_bibliotheque(configured) -> None:
     assert "music-dir" in ids
 
 
+def test_diagnostic_ne_divulgue_pas_le_dossier_musique_externe(configured) -> None:
+    client, _ = configured
+    main.state.settings = replace(main.state.settings, music_dir="/media/alice/private-music")
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert "private-music" not in response.text
+    check = next(item for item in response.json()["checks"] if item["id"] == "music-dir")
+    assert check["detail"] == "dossier configuré"
+
+
 def test_demo_absente_puis_servie(configured, tmp_path: Path, monkeypatch) -> None:
     client, _ = configured
     monkeypatch.delenv("NIGHTLIGHT_DEMO", raising=False)

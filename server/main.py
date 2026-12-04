@@ -984,9 +984,7 @@ def _collect_diagnostics() -> dict[str, Any]:
         _health_check(
             "music-dir",
             music_ok,
-            _display_path(Path(current.music_dir))
-            if current.music_dir
-            else "dossier de musique non configuré",
+            "dossier configuré" if current.music_dir else "non configuré",
             "Choisis un dossier de musique existant dans l'assistant ou les réglages.",
         ),
         _health_check(
@@ -1056,7 +1054,9 @@ def _collect_diagnostics() -> dict[str, Any]:
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     """Diagnostic complet : forme stable `{ ok, checks }` plus champs historiques."""
-    return _collect_diagnostics()
+    # Le diagnostic parcourt le dossier de musique : hors de la boucle asyncio,
+    # pour qu'un dossier réseau lent ne bloque pas les autres requêtes.
+    return await asyncio.to_thread(_collect_diagnostics)
 
 
 def _redact_paths(text: object) -> str:
@@ -1131,7 +1131,7 @@ def _diagnostic_text(report: dict[str, Any]) -> str:
 @app.get("/api/diagnostic")
 async def diagnostic() -> PlainTextResponse:
     """Rapport texte copiable pour le support, sans secret."""
-    report = _collect_diagnostics()
+    report = await asyncio.to_thread(_collect_diagnostics)
     return PlainTextResponse(_diagnostic_text(report), media_type="text/plain; charset=utf-8")
 
 
