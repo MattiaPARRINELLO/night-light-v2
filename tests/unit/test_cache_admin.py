@@ -95,3 +95,9 @@ def test_dossier_partage_non_adopte(tmp_path: Path) -> None:
 def test_dossier_vide_adopte(tmp_path: Path) -> None:
     assert cache_admin.ensure_cache_owned(tmp_path) is True
     assert cache_admin.cache_is_owned(tmp_path) is True
+
+
+def test_dossier_avec_alignement_de_paroles_adopte(tmp_path: Path) -> None:
+    """Un cache existant contient `lyrics-align` : il reste reconnu."""
+    (tmp_path / "lyrics-align").mkdir()
+    assert cache_admin.ensure_cache_owned(tmp_path) is True

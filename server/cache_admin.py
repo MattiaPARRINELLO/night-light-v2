@@ -13,13 +13,14 @@ from typing import Any
 
 CACHE_TARGETS = ("audio", "analysis", "local", "lyrics", "streamrip", "all")
 CACHE_MARKER = ".night-light-cache"
-KNOWN_CATEGORY_DIRS = {"analysis", "local-uploads", "lyrics", "streamrip"}
+KNOWN_CATEGORY_DIRS = {"analysis", "local-uploads", "lyrics", "lyrics-align", "streamrip"}
 
 LABELS = {
     "audio": "Audio récupéré",
     "analysis": "Analyses",
     "local": "Dépôts locaux",
     "lyrics": "Paroles",
+    "lyrics-align": "Alignements de paroles",
     "streamrip": "Téléchargements temporaires",
 }
 
@@ -89,6 +90,7 @@ def _category_dirs(cache_dir: Path) -> dict[str, Path]:
         "analysis": cache_dir / "analysis",
         "local": cache_dir / "local-uploads",
         "lyrics": cache_dir / "lyrics",
+        "lyrics-align": cache_dir / "lyrics-align",
         "streamrip": cache_dir / "streamrip",
     }
 
