@@ -152,7 +152,7 @@ def test_diagnostic_contient_la_bibliotheque(configured) -> None:
     assert response.status_code == 200
     library = response.json()["library"]
     # Aucun chemin personnel ne doit sortir du diagnostic.
-    assert set(library) == {"configured", "ok", "count", "truncated"}
+    assert set(library) == {"configured", "ok"}
     ids = [check["id"] for check in response.json()["checks"]]
     assert "music-dir" in ids
 

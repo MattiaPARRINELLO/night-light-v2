@@ -935,8 +935,11 @@ def _collect_diagnostics() -> dict[str, Any]:
     cache_dir = Path(current.cache_dir)
     session_ok = _dir_writable(session_dir)
     cache_ok = _dir_writable(cache_dir)
-    music_status = status_for(current.music_dir)
-    music_ok = not music_status["configured"] or bool(music_status["exists"])
+    music_dir = Path(current.music_dir).expanduser() if current.music_dir else None
+    music_configured = music_dir is not None
+    # Pas de parcours récursif ici : /api/health reste bon marché. Le nombre de
+    # morceaux vit dans /api/library/status, appelé à la demande.
+    music_ok = music_dir is None or music_dir.is_dir()
     demo_available = demo_track_path() is not None
     free_bytes = _free_disk_bytes(cache_dir)
     media_available = state.media.available()
@@ -1023,10 +1026,8 @@ def _collect_diagnostics() -> dict[str, Any]:
         # Vue sans chemin : /api/health ne doit jamais exposer le dossier
         # personnel de l'utilisateur.
         "library": {
-            "configured": bool(music_status["configured"]),
-            "ok": bool(music_status["ok"]),
-            "count": int(music_status["count"]),
-            "truncated": bool(music_status["truncated"]),
+            "configured": music_configured,
+            "ok": music_ok,
         },
         "demo": {"available": demo_available},
         "limits": {
@@ -1054,8 +1055,8 @@ def _collect_diagnostics() -> dict[str, Any]:
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     """Diagnostic complet : forme stable `{ ok, checks }` plus champs historiques."""
-    # Le diagnostic parcourt le dossier de musique : hors de la boucle asyncio,
-    # pour qu'un dossier réseau lent ne bloque pas les autres requêtes.
+    # Le diagnostic touche le disque (écriture témoin, espace libre, outils) :
+    # hors de la boucle asyncio pour ne pas bloquer les autres requêtes.
     return await asyncio.to_thread(_collect_diagnostics)
 
 
