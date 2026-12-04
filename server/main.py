@@ -1610,6 +1610,13 @@ def mount_frontend() -> None:
         async def remote_page() -> FileResponse:
             return FileResponse(remote)
 
+    bienvenue = dist / "bienvenue.html"
+    if bienvenue.is_file():
+
+        @app.get("/bienvenue", include_in_schema=False)
+        async def bienvenue_page() -> FileResponse:
+            return FileResponse(bienvenue)
+
     app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
 
 

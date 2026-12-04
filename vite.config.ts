@@ -42,6 +42,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: "index.html",
+        bienvenue: "bienvenue.html",
         dashboard: "dashboard.html",
         effets: "effets.html",
         dmx: "dmx.html",

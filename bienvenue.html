@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <meta
+      name="description"
+      content="Assistant de premier lancement de Night Light : sécurité, projecteur, audio, musique et mode de lecture."
+    />
+    <title>Night Light · Bienvenue</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%92%A1%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/onboarding/onboarding.css" />
+  </head>
+  <body class="onboarding">
+    <header class="onb-head">
+      <a class="brand" href="/" aria-label="Night Light, accueil">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Night Light</span>
+      </a>
+      <p class="step-counter" aria-live="polite">
+        Étape <b id="step-index">1</b> sur <b id="step-total">7</b>
+      </p>
+    </header>
+
+    <main class="onb-main">
+      <ol class="step-rail" id="step-rail" aria-label="Étapes de l'assistant"></ol>
+
+      <section class="panel" id="panel" aria-live="polite"></section>
+
+      <footer class="onb-actions">
+        <button id="btn-back" class="btn btn-ghost" type="button">Retour</button>
+        <p class="hint" id="hint" role="status"></p>
+        <button id="btn-next" class="btn btn-primary" type="button">Continuer</button>
+      </footer>
+    </main>
+
+    <div id="projector" class="projector" hidden>
+      <div class="projector-field"></div>
+      <div class="projector-target" aria-hidden="true"></div>
+      <div class="projector-toolbar">
+        <p>Mire de projection : vérifie que toute la surface est éclairée.</p>
+        <label class="projector-brightness">
+          <span>Luminosité</span>
+          <input id="projector-brightness" type="range" min="20" max="100" value="100" />
+        </label>
+        <button id="projector-close" class="btn btn-dark" type="button">Fermer la mire (Échap)</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/onboarding/main.ts"></script>
+  </body>
+</html>
