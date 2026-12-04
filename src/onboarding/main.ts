@@ -591,14 +591,30 @@ async function loadPreferences(): Promise<void> {
   if (healthResult.status === "fulfilled") {
     state.demoAvailable = healthResult.value.demo?.available === true;
   }
+  // Rendu immédiat : l'écran ne doit jamais attendre le scan du dossier.
+  render();
   if (preferencesLoaded && state.musicDir !== "") {
+    // Le rendu a déjà eu lieu : un scan lent ne doit pas laisser l'écran vide.
+    const request = ++musicRequest;
     try {
-      state.musicStatus = await fetchLibraryStatus(state.musicDir);
+      const status = await fetchLibraryStatus(state.musicDir);
+      if (request !== musicRequest) return;
+      state.musicStatus = status;
+      if (index === 3) {
+        const hint = document.getElementById("music-result");
+        const dot = document.getElementById("music-dot");
+        if (hint !== null) {
+          hint.textContent = status.ok
+            ? `${status.count} morceau${status.count === 1 ? "" : "x"} reconnu${status.count === 1 ? "" : "s"}.`
+            : "Dossier introuvable. Vérifie le chemin.";
+        }
+        if (dot !== null) dot.className = status.ok ? "status-dot is-good" : "status-dot is-bad";
+        refreshActions();
+      }
     } catch {
-      state.musicStatus = null;
+      if (request === musicRequest) state.musicStatus = null;
     }
   }
-  render();
 }
 
 el<HTMLButtonElement>("btn-next").addEventListener("click", goNext);
