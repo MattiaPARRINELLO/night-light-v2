@@ -1022,7 +1022,14 @@ def _collect_diagnostics() -> dict[str, Any]:
             },
         },
         "workers": current.workers,
-        "library": music_status,
+        # Vue sans chemin : /api/health ne doit jamais exposer le dossier
+        # personnel de l'utilisateur.
+        "library": {
+            "configured": bool(music_status["configured"]),
+            "ok": bool(music_status["ok"]),
+            "count": int(music_status["count"]),
+            "truncated": bool(music_status["truncated"]),
+        },
         "demo": {"available": demo_available},
         "limits": {
             "maxFileBytes": current.max_file_bytes,
