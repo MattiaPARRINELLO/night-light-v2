@@ -15,6 +15,8 @@
     "api": "uv run uvicorn server.main:app --host 127.0.0.1 --port 8787",
     "web": "portless nightlight vite",
     "build": "vite build",
+    "build:server": "uv run pyinstaller packaging/nightlight.spec --distpath packaging/dist --noconfirm",
+    "build:all": "bun scripts/build.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint && uv run ruff check .",
