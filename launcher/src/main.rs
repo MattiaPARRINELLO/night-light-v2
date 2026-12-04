@@ -9,6 +9,17 @@ use std::time::{Duration, Instant};
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 const HEALTH_INTERVAL: Duration = Duration::from_millis(300);
 
+struct SidecarGuard {
+    child: std::process::Child,
+}
+
+impl Drop for SidecarGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 fn find_free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("impossible de trouver un port libre");
     let port = listener.local_addr().unwrap().port();
@@ -39,7 +50,10 @@ fn check_health(port: u16) -> bool {
         if stream.write_all(request.as_bytes()).is_ok() {
             let mut buf = String::new();
             let _ = stream.read_to_string(&mut buf);
-            return buf.contains("\"ok\":true") || buf.contains("\"ok\": true");
+            // Vérifier le status code et le body
+            if buf.starts_with("HTTP/1.1 200") || buf.starts_with("HTTP/1.0 200") {
+                return buf.contains("\"ok\"") && buf.contains("true");
+            }
         }
     }
     false
@@ -59,6 +73,25 @@ fn wait_for_health(port: u16) -> bool {
 fn open_browser(url: &str) {
     #[cfg(target_os = "windows")]
     {
+        // Chercher Chrome/Edge dans les emplacements standards
+        let paths = [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        ];
+        for p in &paths {
+            if std::path::Path::new(p).exists() {
+                if Command::new(p)
+                    .args(["--kiosk", &format!("--app={}", url)])
+                    .spawn()
+                    .is_ok()
+                {
+                    return;
+                }
+            }
+        }
+        // Fallback PATH
         for browser in &["chrome", "msedge"] {
             if Command::new(browser)
                 .args(["--kiosk", &format!("--app={}", url)])
@@ -98,7 +131,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    let mut child = match Command::new(&sidecar)
+    let child = match Command::new(&sidecar)
         .args([
             "--no-open",
             "--host",
@@ -106,6 +139,17 @@ fn main() {
             "--port",
             &port.to_string(),
         ])
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                sidecar
+                    .parent()
+                    .unwrap_or(std::path::Path::new("."))
+                    .display(),
+                env::var("PATH").unwrap_or_default()
+            ),
+        )
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
@@ -117,17 +161,17 @@ fn main() {
         }
     };
 
+    let mut guard = SidecarGuard { child };
+
     if !wait_for_health(port) {
         eprintln!("Le serveur n'a pas répondu dans le délai imparti.");
-        let _ = child.kill();
         std::process::exit(1);
     }
 
     let url = format!("http://127.0.0.1:{}", port);
     open_browser(&url);
 
-    let status = child.wait();
-    if let Err(e) = status {
-        eprintln!("Erreur serveur : {}", e);
-    }
+    // Attendre la fin du serveur (ou Ctrl+C via le signal handler par défaut)
+    let _ = guard.child.wait();
+    // guard dropped here → kills sidecar
 }

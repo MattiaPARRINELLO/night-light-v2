@@ -5,6 +5,10 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag de release (ex: v2.0.0)"
+        required: false
 
 permissions:
   contents: write
@@ -19,16 +23,13 @@ jobs:
         include:
           - os: windows-latest
             artifact: nightlight-windows
-            sidecar: nightlight-server.exe
-            launcher: nightlight-launcher.exe
+            archive: zip
           - os: ubuntu-24.04
             artifact: nightlight-linux
-            sidecar: nightlight-server
-            launcher: nightlight-launcher
+            archive: tar.gz
           - os: macos-latest
             artifact: nightlight-macos
-            sidecar: nightlight-server
-            launcher: nightlight-launcher
+            archive: tar.gz
 
     steps:
       - uses: actions/checkout@v4
@@ -80,31 +81,30 @@ jobs:
       - name: Assembler le paquet
         shell: bash
         run: |
-          mkdir -p package
+          rm -rf package && mkdir -p package
           cp -r packaging/dist/nightlight/* package/
           cp launcher/target/release/nightlight-launcher* package/ 2>/dev/null || true
-          # ffmpeg et ffprobe
-          which ffmpeg && cp "$(which ffmpeg)" package/ 2>/dev/null || true
-          which ffprobe && cp "$(which ffprobe)" package/ 2>/dev/null || true
+          # ffmpeg et ffprobe à côté du lanceur
+          if command -v ffmpeg >/dev/null 2>&1; then cp "$(command -v ffmpeg)" package/; fi
+          if command -v ffprobe >/dev/null 2>&1; then cp "$(command -v ffprobe)" package/; fi
 
       - name: Créer l'archive
         shell: bash
         run: |
           cd package
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a ../${{ matrix.artifact }}.zip .
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd .. && 7z a ${{ matrix.artifact }}.zip -r package/*)
           else
             tar czf ../${{ matrix.artifact }}.tar.gz .
           fi
+          cd ..
+          ls -la ${{ matrix.artifact }}.*
 
       - name: Upload artefact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: |
-            package/${{ matrix.artifact }}.zip
-            package/${{ matrix.artifact }}.tar.gz
-          if-no-files-found: ignore
+          path: ${{ matrix.artifact }}.*
 
   release:
     name: Publication GitHub Release
@@ -115,9 +115,11 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          merge-multiple: true
 
       - name: Publier la release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
           files: artifacts/**/*
           generate_release_notes: true

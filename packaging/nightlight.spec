@@ -11,6 +11,12 @@ datas = collect_data_files("librosa")
 ROOT = SPECPATH
 PROJECT = os.path.abspath(os.path.join(SPECPATH, ".."))
 
+dist_dir = os.path.join(PROJECT, "dist")
+if not os.path.isdir(dist_dir):
+    raise SystemExit(
+        "Le répertoire dist/ est absent. Lancez 'bun run build' avant PyInstaller."
+    )
+
 # Front compilé (dist/)
 datas += [(os.path.join(PROJECT, "dist"), "dist")]
 # Notices
@@ -53,7 +59,6 @@ excludes = [
     "notebook",
     "jupyter",
     "pytest",
-    "scipy.spatial.transform",
 ]
 
 a = Analysis(
@@ -83,7 +88,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=True,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -98,7 +103,7 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name="nightlight",
 )

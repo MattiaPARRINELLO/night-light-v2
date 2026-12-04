@@ -1,4 +1,5 @@
-import { execSync } from "node:child_process";
+import { execSync, execFileSync } from "node:child_process";
+import { join } from "node:path";
 
 const root = process.cwd();
 
@@ -6,9 +7,10 @@ console.log("== Build front ==");
 execSync("bun run build", { stdio: "inherit", cwd: root });
 
 console.log("== Build serveur (PyInstaller) ==");
-const distPath = `${root}/packaging/dist`;
-execSync(
-  `uv run pyinstaller packaging/nightlight.spec --distpath ${distPath} --noconfirm`,
+const distPath = join(root, "packaging", "dist");
+execFileSync(
+  "uv",
+  ["run", "pyinstaller", "packaging/nightlight.spec", "--distpath", distPath, "--noconfirm"],
   { stdio: "inherit", cwd: root }
 );
 
