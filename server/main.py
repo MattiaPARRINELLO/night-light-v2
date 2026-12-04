@@ -44,7 +44,7 @@ from .analysis import (
     warmup,
 )
 from .analysis_cache import AnalysisCache
-from .cache_admin import CACHE_TARGETS, cache_report, purge_cache
+from .cache_admin import CACHE_TARGETS, cache_report, ensure_cache_owned, purge_cache
 from .config import (
     Settings,
     apply_settings,
@@ -151,6 +151,8 @@ class AppState:
         # l'inventaire et la purge doivent viser cet emplacement, pas la valeur
         # déjà modifiée dans `settings`.
         self.cache_dir = Path(settings.cache_dir)
+        if not ensure_cache_owned(self.cache_dir):
+            _LOGGER.warning("Dossier de cache non reconnu, purge désactivée · %s", self.cache_dir)
         self.store = SessionStore(Path(settings.session_dir), settings.session_ttl_sec)
         self.analysis_cache = AnalysisCache(
             Path(settings.cache_dir) / "analysis",
@@ -588,7 +590,7 @@ class AppState:
             return
         provider = DeezerProvider(
             arl=self.settings.deezer_arl,
-            work_dir=Path(self.settings.cache_dir) / "streamrip",
+            work_dir=self.cache_dir / "streamrip",
         )
 
         def report(phase: str, progress: float, message: str) -> None:

@@ -13,6 +13,7 @@ from server import cache_admin
 
 
 def _peuple(cache_dir: Path) -> None:
+    cache_admin.ensure_cache_owned(cache_dir)
     entry = cache_dir / "cle-audio"
     entry.mkdir()
     (entry / "metadata.json").write_text("{}", encoding="utf-8")
@@ -80,3 +81,17 @@ def test_enumeration_impossible_remonte(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(Path, "iterdir", refuse)
     with pytest.raises(PermissionError):
         cache_admin.cache_report(tmp_path)
+
+
+def test_dossier_partage_non_adopte(tmp_path: Path) -> None:
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "photos").mkdir()
+    assert cache_admin.ensure_cache_owned(tmp_path) is False
+    assert cache_admin.cache_is_owned(tmp_path) is False
+    with pytest.raises(ValueError):
+        cache_admin.purge_cache(tmp_path, "all")
+
+
+def test_dossier_vide_adopte(tmp_path: Path) -> None:
+    assert cache_admin.ensure_cache_owned(tmp_path) is True
+    assert cache_admin.cache_is_owned(tmp_path) is True

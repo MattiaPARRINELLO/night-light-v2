@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 CACHE_TARGETS = ("audio", "analysis", "local", "lyrics", "streamrip", "all")
+CACHE_MARKER = ".night-light-cache"
+KNOWN_CATEGORY_DIRS = {"analysis", "local-uploads", "lyrics", "streamrip"}
 
 LABELS = {
     "audio": "Audio récupéré",
@@ -20,6 +22,38 @@ LABELS = {
     "lyrics": "Paroles",
     "streamrip": "Téléchargements temporaires",
 }
+
+
+def cache_is_owned(cache_dir: Path) -> bool:
+    """Vrai si ce dossier a été créé ou reconnu par Night Light."""
+    return (cache_dir / CACHE_MARKER).is_file()
+
+
+def ensure_cache_owned(cache_dir: Path) -> bool:
+    """Marque le dossier comme cache Night Light s'il ne contient que nos formes.
+
+    Un dossier partagé qui contient autre chose n'est pas adopté : la purge
+    refusera ensuite d'y toucher.
+    """
+    if cache_is_owned(cache_dir):
+        return True
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        entries = list(cache_dir.iterdir())
+    except OSError:
+        return False
+    if not all(
+        entry.name == CACHE_MARKER
+        or entry.name in KNOWN_CATEGORY_DIRS
+        or (entry.is_dir() and (entry / "metadata.json").is_file())
+        for entry in entries
+    ):
+        return False
+    try:
+        (cache_dir / CACHE_MARKER).write_text("night-light\n", encoding="utf-8")
+    except OSError:
+        return False
+    return True
 
 
 def _dir_size(path: Path) -> tuple[int, int]:
@@ -105,6 +139,8 @@ def purge_cache(cache_dir: Path, target: str) -> dict[str, Any]:
     """Supprime une catégorie (ou tout) puis renvoie l'inventaire à jour."""
     if target not in CACHE_TARGETS:
         raise ValueError(f"Catégorie de cache inconnue : {target!r}.")
+    if not cache_is_owned(cache_dir):
+        raise ValueError("Ce dossier de cache n'appartient pas à Night Light : purge refusée.")
     if target in {"audio", "all"}:
         for entry in _audio_entries(cache_dir):
             if entry.exists():
