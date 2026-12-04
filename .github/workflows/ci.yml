@@ -126,3 +126,23 @@ jobs:
 
       - name: Vérification navigateur
         run: bun tests/e2e/browser_check.mjs
+
+  sbom:
+    name: SBOM et licences (syft)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Générer le SBOM
+        uses: anchore/sbom-action@cbc38865ddc58538a945a03d89c790e960422bf2
+        with:
+          format: spdx-json
+          output-file: sbom.spdx.json
+
+      - name: Publier le SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.spdx.json
