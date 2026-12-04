@@ -184,7 +184,7 @@ try {
   await page.check("#chk-noflash");
   await page.waitForTimeout(1200);
   const reducedTime = (await audioState(page)).time;
-  if (reducedTime < resumed) failures.push("la lecture s'est arrêtée en mode réduit");
+  if (reducedTime < resumed.time) failures.push("la lecture s'est arrêtée en mode réduit");
   console.log(`mode réduit : ${(await litPixels(page)).lit} pixels allumés, lecture à ${reducedTime.toFixed(2)}s`);
 
   // ---- retour au début
