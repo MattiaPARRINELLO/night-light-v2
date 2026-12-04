@@ -75,6 +75,10 @@ export function installLibrary(context: LibraryContext): void {
 
   let queue = readQueue();
   let tracks: LibraryTrack[] = [];
+  let searchGeneration = 0;
+
+  const isAborted = (error: unknown): boolean =>
+    error instanceof ApiError && error.code === "aborted";
 
   const say = (text: string, tone: "neutral" | "bad" | "good" = "neutral"): void => {
     if (message === null) return;
@@ -140,12 +144,18 @@ export function installLibrary(context: LibraryContext): void {
     say(`Lecture de ${item.title}…`);
     try {
       await context.play(item);
-      queue.splice(index, 1);
-      saveQueue();
-      renderQueue();
+      // La file a pu être réordonnée ou vidée pendant l'analyse : on retire
+      // l'élément par identité, pas par son ancien index.
+      const currentIndex = queue.indexOf(item);
+      if (currentIndex !== -1) {
+        queue.splice(currentIndex, 1);
+        saveQueue();
+        renderQueue();
+      }
       say(`En cours : ${item.artist || "Artiste inconnu"} · ${item.title}`, "good");
       void loadHistory();
     } catch (error) {
+      if (isAborted(error)) return;
       say(errorText(error), "bad");
     }
   };
@@ -173,6 +183,7 @@ export function installLibrary(context: LibraryContext): void {
       say(`En cours : ${track.artist || "Artiste inconnu"} · ${track.title}`, "good");
       void loadHistory();
     } catch (error) {
+      if (isAborted(error)) return;
       say(errorText(error), "bad");
     }
   };
@@ -208,9 +219,11 @@ export function installLibrary(context: LibraryContext): void {
 
   const loadLibrary = async (): Promise<void> => {
     const query = search?.value.trim() ?? "";
+    const generation = ++searchGeneration;
     if (status !== null) status.textContent = "Recherche…";
     try {
       const library = await fetchLibrary(query);
+      if (generation !== searchGeneration) return;
       tracks = library.items;
       if (status !== null) {
         status.textContent = library.truncated
@@ -219,6 +232,7 @@ export function installLibrary(context: LibraryContext): void {
       }
       renderResults();
     } catch (error) {
+      if (generation !== searchGeneration) return;
       tracks = [];
       renderResults();
       const text = errorText(error);
@@ -269,6 +283,7 @@ export function installLibrary(context: LibraryContext): void {
           say(`En cours : ${entry.artist || "Artiste inconnu"} · ${entry.title}`, "good");
           void loadHistory();
         } catch (error) {
+          if (isAborted(error)) return;
           say(errorText(error), "bad");
         }
       }),

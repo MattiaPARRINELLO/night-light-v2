@@ -1588,7 +1588,9 @@ class Dashboard {
     } catch (error) {
       if (error instanceof ApiError && error.code === "aborted") {
         this.hideProgress();
-        return;
+        // Une lecture remplacée par une autre n'est pas un succès : l'appelant
+        // doit laisser le morceau dans la file et ne rien annoncer.
+        throw error;
       }
       this.fail(error);
       throw error;
