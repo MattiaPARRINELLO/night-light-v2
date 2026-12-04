@@ -1560,7 +1560,8 @@ input[type="range"]::-moz-range-thumb {
 .library-search input {
   flex: 1;
   min-width: 0;
-  padding: 10px 12px;
+  height: 36px;
+  padding: 0 12px;
   background: var(--surface-2);
   border: 1px solid var(--control);
   border-radius: var(--radius-inner);
@@ -1573,7 +1574,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .library-list {
-  max-height: 260px;
+  max-height: 320px;
   margin: 0;
   padding: 0;
   overflow: auto;
@@ -1585,7 +1586,7 @@ input[type="range"]::-moz-range-thumb {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 0;
+  padding: 10px 0;
   border-top: 1px solid var(--rule);
 }
 
@@ -1625,6 +1626,10 @@ input[type="range"]::-moz-range-thumb {
   min-height: 1.2em;
 }
 
+.library-message:empty {
+  display: none;
+}
+
 .library-message.is-bad {
   color: var(--negative);
 }
@@ -1634,8 +1639,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .btn-mini {
-  min-height: 30px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 12px;
   font-size: 13px;
 }
 
