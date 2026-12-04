@@ -127,6 +127,9 @@ jobs:
       - name: Vérification navigateur
         run: bun tests/e2e/browser_check.mjs
 
+      - name: Parcours de premier lancement
+        run: bun tests/e2e/onboarding_check.mjs
+
   sbom:
     name: SBOM et licences (syft)
     runs-on: ubuntu-24.04

@@ -89,6 +89,18 @@ Un second lancement ne casse pas le premier : il affiche « Night Light tourne d
 et sort avec le code 3. Sans `dist/`, le serveur explique qu'il faut lancer
 `bun run build` et sort avec le code 2.
 
+### Premier lancement
+
+Au premier démarrage, l'écran de show redirige vers `/bienvenue`. L'assistant
+rejoue la sécurité photosensibilité, la mire du projecteur, un son de test, le
+dossier de musique, le mode de lecture et la langue. Les choix sont écrits dans
+`settings.json` (`musicDir`, `playbackMode`, `language`, `onboardingCompleted`,
+`reduceFlashes`), pas seulement dans le navigateur.
+
+L'assistant se relance depuis les réglages du tableau de bord. Le morceau de
+démonstration est le premier audio déposé dans `assets/demo/` (ou pointé par
+`NIGHTLIGHT_DEMO`) ; les fichiers audio de ce dossier ne sont pas versionnés.
+
 ### Windows
 
 Dans PowerShell, à la racine du dépôt :
@@ -791,6 +803,11 @@ en créer un.
 | `ANALYZE_TIMEOUT_SEC` | `240` | limite dure d'une analyse (le process est interrompu et l'erreur `timeout` renvoyée) |
 | `SESSION_TTL_SEC` | `1800` | durée de vie d'une session inactive |
 | `ANALYZE_WORKERS` | `1` | nombre de workers d'analyse (redémarrage requis) |
+| `MUSIC_DIR` | *(vide)* | dossier de musique locale scanné par la bibliothèque |
+| `PLAYBACK_MODE` | `both` | `local`, `player` ou `both` |
+| `ONBOARDING_COMPLETED` | `0` | `1` n'affiche plus l'assistant de premier lancement |
+| `REDUCE_FLASHES` | `0` | `1` active la réduction des flashs dès le chargement du show |
+| `NIGHTLIGHT_DEMO` | *(vide)* | chemin du morceau de démonstration, prioritaire sur `assets/demo/` |
 | `AUDIO_BACKEND` | `auto` | backend audio : `auto`, `system` ou `manual` |
 | `LANGUAGE` | `fr` | langue de l'interface |
 | `NIGHTLIGHT_OPEN_BROWSER` | `1` | `python -m server` ouvre le navigateur sauf si `0` |

@@ -54,6 +54,8 @@ export interface HealthResponse {
   formats: string[];
   tools: { librosa: string; soundfile: string; ffmpeg: boolean };
   audioRetention?: string;
+  demo?: { available: boolean };
+  library?: LibraryStatus;
 }
 
 export class ApiError extends Error {
@@ -92,6 +94,59 @@ export async function fetchHealth(signal?: AbortSignal): Promise<HealthResponse>
     throw new ApiError("Serveur d'analyse indisponible.", "server_unavailable", undefined, response.status);
   }
   return (await parseJson(response)) as HealthResponse;
+}
+
+export type PlaybackMode = "local" | "player" | "both";
+
+export interface ServerPreferences {
+  musicDir: string;
+  playbackMode: PlaybackMode;
+  onboardingCompleted: boolean;
+  reduceFlashes: boolean;
+  language: string;
+}
+
+export interface SettingsResponse {
+  values: ServerPreferences & Record<string, unknown>;
+  restartRequired?: string[];
+}
+
+export async function fetchSettings(signal?: AbortSignal): Promise<SettingsResponse> {
+  const response = await fetch("/api/settings", { signal });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as SettingsResponse;
+}
+
+export async function patchSettings(
+  patch: Partial<ServerPreferences> & Record<string, unknown>,
+): Promise<SettingsResponse> {
+  const response = await fetch("/api/settings", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as SettingsResponse;
+}
+
+export interface LibraryStatus {
+  configured: boolean;
+  ok: boolean;
+  path: string;
+  defaultPath: string;
+  exists: boolean;
+  count: number;
+  truncated: boolean;
+  formats: string[];
+}
+
+export async function fetchLibraryStatus(path: string, signal?: AbortSignal): Promise<LibraryStatus> {
+  const params = new URLSearchParams();
+  if (path !== "") params.set("path", path);
+  const query = params.toString();
+  const response = await fetch(`/api/library/status${query ? `?${query}` : ""}`, { signal });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as LibraryStatus;
 }
 
 /** Envoie le fichier avec la progression réelle de l'upload (0..1). */

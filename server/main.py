@@ -53,6 +53,7 @@ from .config import (
     settings_view,
 )
 from .dmx import ws as dmx_ws
+from .library import AUDIO_EXTENSIONS, resolve_music_dir, scan_folder, status_for
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -75,6 +76,7 @@ from .system import get_capture_provider, get_media_provider, match_playback
 APP_VERSION = "2.0.0"
 APP_TITLE = "Night Light · analyse audio"
 MAX_ACTIVE_JOBS = 24
+DEMO_DIR = Path(__file__).resolve().parent.parent / "assets" / "demo"
 _LOGGER = logging.getLogger("night-light.resolve")
 configure_logging()
 PURGE_INTERVAL_SEC = 20
@@ -872,6 +874,21 @@ async def unhandled_error(_: Request, error: Exception) -> JSONResponse:
     )
 
 
+def demo_track_path() -> Path | None:
+    """Morceau de démonstration : variable d'environnement puis `assets/demo/`."""
+    override = (os.environ.get("NIGHTLIGHT_DEMO") or "").strip()
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_file():
+            return candidate
+    if not DEMO_DIR.is_dir():
+        return None
+    for path in sorted(DEMO_DIR.iterdir()):
+        if path.is_file() and path.suffix.lower().lstrip(".") in AUDIO_EXTENSIONS:
+            return path
+    return None
+
+
 def _display_path(path: Path) -> str:
     """Chemin lisible sans exposer le nom complet de l'utilisateur."""
     try:
@@ -917,6 +934,12 @@ def _collect_diagnostics() -> dict[str, Any]:
     cache_dir = Path(current.cache_dir)
     session_ok = _dir_writable(session_dir)
     cache_ok = _dir_writable(cache_dir)
+    music_dir = Path(current.music_dir).expanduser() if current.music_dir else None
+    music_configured = music_dir is not None
+    # Pas de parcours récursif ici : /api/health reste bon marché. Le nombre de
+    # morceaux vit dans /api/library/status, appelé à la demande.
+    music_ok = music_dir is None or music_dir.is_dir()
+    demo_available = demo_track_path() is not None
     free_bytes = _free_disk_bytes(cache_dir)
     media_available = state.media.available()
     media_detail = state.media.detail()
@@ -961,6 +984,12 @@ def _collect_diagnostics() -> dict[str, Any]:
             "Choisis un dossier de cache inscriptible dans les réglages.",
         ),
         _health_check(
+            "music-dir",
+            music_ok,
+            "dossier configuré" if current.music_dir else "non configuré",
+            "Choisis un dossier de musique existant dans l'assistant ou les réglages.",
+        ),
+        _health_check(
             "disk-space",
             free_bytes >= 200 * 1024 * 1024,
             f"{free_bytes / (1024**3):.1f} Go libres",
@@ -993,6 +1022,13 @@ def _collect_diagnostics() -> dict[str, Any]:
             },
         },
         "workers": current.workers,
+        # Vue sans chemin : /api/health ne doit jamais exposer le dossier
+        # personnel de l'utilisateur.
+        "library": {
+            "configured": music_configured,
+            "ok": music_ok,
+        },
+        "demo": {"available": demo_available},
         "limits": {
             "maxFileBytes": current.max_file_bytes,
             "maxDurationSec": current.max_duration_sec,
@@ -1018,7 +1054,9 @@ def _collect_diagnostics() -> dict[str, Any]:
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     """Diagnostic complet : forme stable `{ ok, checks }` plus champs historiques."""
-    return _collect_diagnostics()
+    # Le diagnostic touche le disque (écriture témoin, espace libre, outils) :
+    # hors de la boucle asyncio pour ne pas bloquer les autres requêtes.
+    return await asyncio.to_thread(_collect_diagnostics)
 
 
 def _redact_paths(text: object) -> str:
@@ -1093,7 +1131,7 @@ def _diagnostic_text(report: dict[str, Any]) -> str:
 @app.get("/api/diagnostic")
 async def diagnostic() -> PlainTextResponse:
     """Rapport texte copiable pour le support, sans secret."""
-    report = _collect_diagnostics()
+    report = await asyncio.to_thread(_collect_diagnostics)
     return PlainTextResponse(_diagnostic_text(report), media_type="text/plain; charset=utf-8")
 
 
@@ -1101,6 +1139,58 @@ async def diagnostic() -> PlainTextResponse:
 async def read_settings() -> dict[str, Any]:
     """Réglages effectifs : chemins, valeurs modifiables et secrets configurés."""
     return settings_view(state.settings)
+
+
+def _library_view(
+    music_dir: str, path: str, q: str, limit: int, refresh: bool
+) -> dict[str, Any] | None:
+    """Résout puis scanne dans le même thread : aucun accès disque sur la boucle."""
+    root = resolve_music_dir(path or music_dir)
+    if root is None:
+        return None
+    return scan_folder(root, query=q, limit=limit, refresh=refresh)
+
+
+@app.get("/api/library/status")
+async def library_status(path: str = Query("")) -> dict[str, Any]:
+    """État du dossier de musique : validité, nombre de morceaux, formats.
+
+    Sans `path`, le dossier configuré est utilisé. Ce point d'entrée ne lit pas
+    les métadonnées : il reste assez rapide pour l'assistant de premier lancement.
+    """
+    return await asyncio.to_thread(status_for, state.settings.music_dir, override=path)
+
+
+@app.get("/api/library")
+async def library(
+    q: str = Query(""),
+    limit: int = Query(500, ge=1, le=5000),
+    path: str = Query(""),
+    refresh: bool = Query(False),
+) -> dict[str, Any]:
+    """Morceaux du dossier de musique, avec recherche par titre, artiste ou album."""
+    result = await asyncio.to_thread(
+        _library_view, state.settings.music_dir, path, q, limit, refresh
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Choisis un dossier de musique valide dans les réglages.",
+        )
+    return result
+
+
+@app.get("/api/demo")
+async def demo_track() -> FileResponse:
+    """Morceau de démonstration fourni avec l'installation, s'il existe."""
+    path = demo_track_path()
+    if path is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Aucun morceau de démonstration n'est installé.",
+        )
+    media_type = AUDIO_MEDIA_TYPES.get(path.suffix.lower().lstrip("."), "audio/mpeg")
+    return FileResponse(path, media_type=media_type, filename=path.name)
 
 
 @app.patch("/api/settings")
@@ -1526,6 +1616,13 @@ def mount_frontend() -> None:
         @app.get("/remote", include_in_schema=False)
         async def remote_page() -> FileResponse:
             return FileResponse(remote)
+
+    bienvenue = dist / "bienvenue.html"
+    if bienvenue.is_file():
+
+        @app.get("/bienvenue", include_in_schema=False)
+        async def bienvenue_page() -> FileResponse:
+            return FileResponse(bienvenue)
 
     app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
 

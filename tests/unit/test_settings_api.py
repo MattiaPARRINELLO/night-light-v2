@@ -45,6 +45,9 @@ def test_lecture_des_reglages_sans_secret(configured) -> None:
     body = response.json()
     assert body["precedence"] == ["env", "settings.json", "defaults"]
     assert body["values"]["maxFileMb"] == 40
+    assert body["values"]["playbackMode"] == "both"
+    assert body["values"]["onboardingCompleted"] is False
+    assert body["values"]["reduceFlashes"] is False
     assert body["secrets"]["deezerArl"] == {"configured": True}
     assert body["secrets"]["groqApiKey"] == {"configured": True}
     # Aucune valeur de secret ne doit apparaître, même sous forme de clé.
@@ -79,6 +82,107 @@ def test_patch_repertoire_demande_un_redemarrage(configured, tmp_path: Path) -> 
     assert body["restartRequired"] == ["dataDir"]
 
 
+def test_patch_enregistre_l_assistant(configured, tmp_path: Path) -> None:
+    client, settings_file = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    response = client.patch(
+        "/api/settings",
+        json={
+            "musicDir": str(musique),
+            "playbackMode": "local",
+            "onboardingCompleted": True,
+            "reduceFlashes": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["values"]["musicDir"] == str(musique)
+    assert body["values"]["playbackMode"] == "local"
+    assert body["values"]["onboardingCompleted"] is True
+    assert body["values"]["reduceFlashes"] is True
+    assert body["restartRequired"] == []
+
+    stored = json.loads(settings_file.read_text(encoding="utf-8"))
+    assert stored["musicDir"] == str(musique)
+    assert stored["playbackMode"] == "local"
+    assert stored["onboardingCompleted"] is True
+    assert stored["reduceFlashes"] is True
+    assert main.settings.onboarding_completed is True
+
+
+def test_patch_accepte_un_dossier_musique_vide(configured) -> None:
+    client, _ = configured
+    response = client.patch("/api/settings", json={"musicDir": ""})
+    assert response.status_code == 200, response.text
+    assert response.json()["values"]["musicDir"] == ""
+
+
+def test_bibliotheque_status_et_liste(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    (musique / "Artiste - Titre.mp3").write_bytes(b"")
+    (musique / "Autre - Chanson.wav").write_bytes(b"")
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+
+    status = client.get("/api/library/status")
+    assert status.status_code == 200, status.text
+    assert status.json()["ok"] is True
+    assert status.json()["count"] == 2
+
+    liste = client.get("/api/library", params={"q": "titre"})
+    assert liste.status_code == 200, liste.text
+    body = liste.json()
+    assert body["count"] == 1
+    assert body["items"][0]["title"] == "Titre"
+
+
+def test_bibliotheque_refuse_un_dossier_absent(configured) -> None:
+    client, _ = configured
+    main.state.settings = replace(main.state.settings, music_dir="")
+    response = client.get("/api/library")
+    assert response.status_code == 400, response.text
+    assert "dossier de musique" in response.text
+
+
+def test_diagnostic_contient_la_bibliotheque(configured) -> None:
+    client, _ = configured
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    library = response.json()["library"]
+    # Aucun chemin personnel ne doit sortir du diagnostic.
+    assert set(library) == {"configured", "ok"}
+    ids = [check["id"] for check in response.json()["checks"]]
+    assert "music-dir" in ids
+
+
+def test_diagnostic_ne_divulgue_pas_le_dossier_musique_externe(configured) -> None:
+    client, _ = configured
+    main.state.settings = replace(main.state.settings, music_dir="/media/alice/private-music")
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert "private-music" not in response.text
+    check = next(item for item in response.json()["checks"] if item["id"] == "music-dir")
+    assert check["detail"] == "dossier configuré"
+
+
+def test_demo_absente_puis_servie(configured, tmp_path: Path, monkeypatch) -> None:
+    client, _ = configured
+    monkeypatch.delenv("NIGHTLIGHT_DEMO", raising=False)
+    monkeypatch.setattr(main, "DEMO_DIR", tmp_path / "demo")
+    absent = client.get("/api/demo")
+    assert absent.status_code == 404, absent.text
+    assert client.get("/api/health").json()["demo"] == {"available": False}
+
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo" / "morceau.mp3").write_bytes(b"audio-demo")
+    servi = client.get("/api/demo")
+    assert servi.status_code == 200, servi.text
+    assert servi.content == b"audio-demo"
+    assert client.get("/api/health").json()["demo"] == {"available": True}
+
+
 def test_patch_refuse_session_dir_sans_le_nom_attendu(configured, tmp_path: Path) -> None:
     client, _ = configured
     response = client.patch("/api/settings", json={"sessionDir": str(tmp_path / "ailleurs")})
@@ -107,6 +211,9 @@ def test_patch_signale_les_reglages_qui_exigent_un_redemarrage(configured) -> No
         {"audioBackend": "magique"},
         {"openBrowser": "peut-être"},
         {"dataDir": "   "},
+        {"playbackMode": "magique"},
+        {"reduceFlashes": "peut-être"},
+        {"musicDir": "/dossier/qui/n/existe/pas"},
     ],
 )
 def test_patch_refuse_les_valeurs_invalides(configured, payload) -> None:

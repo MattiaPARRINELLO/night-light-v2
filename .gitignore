@@ -27,3 +27,8 @@ package-lock.json
 
 # Dossier de travail du skill design (captures, rapports), jamais committé.
 .taste-skill/
+
+# Morceau de démonstration : fichier audio local, jamais committé (droits).
+# Voir assets/demo/README.md.
+assets/demo/*
+!assets/demo/README.md

@@ -124,6 +124,8 @@ interface SyncDebug {
 export interface AppOptions {
   /** Page intégrée dans une autre : le son est coupé pour ne pas se superposer. */
   embed?: boolean;
+  /** Préférence durable de réduction des flashs, lue avant le premier rendu. */
+  reduceFlashes?: boolean;
 }
 
 export class App {
@@ -369,6 +371,12 @@ export class App {
     void this.startLiveMode();
     this.bindNowPlayingStream();
     this.bindAnalysis();
+    // Avant `bindShow`, qui lit la case « sans flashs » : une préférence
+    // enregistrée doit être active avant le premier rendu et le démarrage DMX.
+    if (options.reduceFlashes === true) {
+      const noflash = document.getElementById("chk-noflash");
+      if (noflash instanceof HTMLInputElement) noflash.checked = true;
+    }
     this.bindShow();
     // Après `bindShow`, qui règle le volume par défaut : le mode intégré doit
     // rester muet même si l'interface rappelle `setVolume` plus tard.

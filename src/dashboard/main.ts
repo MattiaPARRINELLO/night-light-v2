@@ -1460,8 +1460,18 @@ class Dashboard {
       this.send({ type: "cancel-analysis" });
     });
     el<HTMLButtonElement>("track-zoom").addEventListener("click", () => this.chart.resetZoom());
+    el<HTMLButtonElement>("btn-restart-onboarding").addEventListener("click", () => {
+      this.restartOnboarding();
+    });
 
     this.bindSource();
+  }
+
+  /** Rouvre l'assistant sans modifier les réglages déjà enregistrés. */
+  private restartOnboarding(): void {
+    // Aucun PATCH ici : si l'utilisateur abandonne l'assistant, l'installation
+    // reste configurée. Le réglage n'est réécrit qu'à la fin du parcours.
+    window.location.href = "/bienvenue";
   }
 
   private bindSource(): void {
