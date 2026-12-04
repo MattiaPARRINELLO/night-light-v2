@@ -8,7 +8,6 @@
 import {
   ApiError,
   fetchHealth,
-  patchSettings,
   resolveAndAnalyze,
   uploadAndAnalyze,
   type Limits,
@@ -1462,20 +1461,17 @@ class Dashboard {
     });
     el<HTMLButtonElement>("track-zoom").addEventListener("click", () => this.chart.resetZoom());
     el<HTMLButtonElement>("btn-restart-onboarding").addEventListener("click", () => {
-      void this.restartOnboarding();
+      this.restartOnboarding();
     });
 
     this.bindSource();
   }
 
-  /** Rouvre l'assistant : le réglage est remis à zéro avant la navigation. */
-  private async restartOnboarding(): Promise<void> {
-    try {
-      await patchSettings({ onboardingCompleted: false });
-      window.location.href = "/bienvenue";
-    } catch (error) {
-      console.error("Impossible de relancer l'assistant", error);
-    }
+  /** Rouvre l'assistant sans modifier les réglages déjà enregistrés. */
+  private restartOnboarding(): void {
+    // Aucun PATCH ici : si l'utilisateur abandonne l'assistant, l'installation
+    // reste configurée. Le réglage n'est réécrit qu'à la fin du parcours.
+    window.location.href = "/bienvenue";
   }
 
   private bindSource(): void {

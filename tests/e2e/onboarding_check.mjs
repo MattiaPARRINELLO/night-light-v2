@@ -131,6 +131,11 @@ try {
   await page.waitForSelector("#btn-restart-onboarding", { timeout: 10000 });
   await page.click("#btn-restart-onboarding");
   await page.waitForURL("**/bienvenue", { timeout: 15000 });
+  // La relance ne doit pas effacer l'état déjà configuré.
+  const afterRestart = await (await fetch(`${API}/api/settings`)).json();
+  if (afterRestart.values.onboardingCompleted !== true) {
+    failures.push("la relance a effacé onboardingCompleted");
+  }
   console.log("relance depuis les réglages : OK");
 
   if (pageErrors.length > 0) {
