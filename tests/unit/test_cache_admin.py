@@ -60,3 +60,14 @@ def test_purge_tout_vide_les_categories(tmp_path: Path) -> None:
 def test_categorie_inconnue_refusee(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         cache_admin.purge_cache(tmp_path, "magique")
+
+
+def test_purge_propage_une_erreur_de_suppression(tmp_path: Path, monkeypatch) -> None:
+    _peuple(tmp_path)
+
+    def refuse(path, *args, **kwargs):
+        raise PermissionError("fichier protégé")
+
+    monkeypatch.setattr(cache_admin.shutil, "rmtree", refuse)
+    with pytest.raises(PermissionError):
+        cache_admin.purge_cache(tmp_path, "analysis")

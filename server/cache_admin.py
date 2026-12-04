@@ -92,7 +92,10 @@ def cache_report(cache_dir: Path) -> dict[str, Any]:
 
 
 def _clear_dir(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
+    # Une suppression partielle doit remonter : sans ça, l'endpoint répondrait
+    # « purgé » alors que des fichiers restent sur disque.
+    if path.exists():
+        shutil.rmtree(path)
     path.mkdir(parents=True, exist_ok=True)
 
 
@@ -102,7 +105,8 @@ def purge_cache(cache_dir: Path, target: str) -> dict[str, Any]:
         raise ValueError(f"Catégorie de cache inconnue : {target!r}.")
     if target in {"audio", "all"}:
         for entry in _audio_entries(cache_dir):
-            shutil.rmtree(entry, ignore_errors=True)
+            if entry.exists():
+                shutil.rmtree(entry)
     if target == "all":
         for path in _category_dirs(cache_dir).values():
             _clear_dir(path)

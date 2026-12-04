@@ -1230,23 +1230,40 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
         raise HTTPException(status_code=404, detail="Morceau introuvable.") from error
 
     title, artist, album, duration = await asyncio.to_thread(probe_file, target)
+    # Le sondage a rendu la main : une autre requête a pu prendre la dernière
+    # place. On revérifie juste avant `create`, sans await intermédiaire.
+    if state.store.count_active() >= MAX_ACTIVE_JOBS:
+        state.store.purge_expired()
+        if state.store.count_active() >= MAX_ACTIVE_JOBS:
+            raise HTTPException(
+                status_code=503,
+                detail="Trop d'analyses en cours. Réessaie dans un instant.",
+            )
     filename = " - ".join(part for part in (artist, title) if part) or target.name
     job = state.store.create(filename, stat.st_size)
     job.audio_path = target
     job.owns_audio = False
     analysis_key = f"library:{relative}:{stat.st_mtime_ns}:{stat.st_size}"
+    track = TrackQuery(title=title, artist=artist, duration_sec=duration)
 
-    state.history.record(
-        key=relative,
-        path=relative,
-        title=title,
-        artist=artist,
-        album=album,
-        duration_sec=duration,
-        job_id=job.id,
-    )
+    try:
+        state.history.record(
+            key=relative,
+            path=relative,
+            title=title,
+            artist=artist,
+            album=album,
+            duration_sec=duration,
+            job_id=job.id,
+        )
+    except Exception:  # noqa: BLE001 - un job orphelin mangerait une place
+        state.store.drop(job.id)
+        raise
     cached = state.analysis_cache.get(analysis_key)
     if cached is not None:
+        # L'analyse en cache a été écrite avant les paroles : on les rattache
+        # pour qu'une réécoute ne perde pas l'alignement.
+        await asyncio.to_thread(state._attach_lyrics, cached, track, audio_path=target)
         state.store.set_result(
             job.id,
             cached,
@@ -1268,7 +1285,7 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
         state.run_analysis,
         job.id,
         analysis_key=analysis_key,
-        track=TrackQuery(title=title, artist=artist, duration_sec=duration),
+        track=track,
     )
     return JSONResponse(
         status_code=202,
@@ -1314,6 +1331,11 @@ async def cache_purge(request: PurgeCacheRequest) -> dict[str, Any]:
         return await asyncio.to_thread(purge_cache, Path(state.settings.cache_dir), request.target)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    except OSError as error:
+        raise HTTPException(
+            status_code=500,
+            detail="La purge du cache est incomplète : certains fichiers sont protégés.",
+        ) from error
 
 
 @app.get("/api/demo")
