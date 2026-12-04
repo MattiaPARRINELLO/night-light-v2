@@ -180,6 +180,12 @@ select {
   font-weight: 680;
 }
 
+/* Le titre reçoit le focus par programme pour les lecteurs d'écran : il ne
+   doit pas afficher de cadre, il n'est pas interactif. */
+.panel h1:focus {
+  outline: none;
+}
+
 .panel .lede {
   max-width: 60ch;
   color: var(--muted);
