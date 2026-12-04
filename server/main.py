@@ -44,6 +44,7 @@ from .analysis import (
     warmup,
 )
 from .analysis_cache import AnalysisCache
+from .cache_admin import CACHE_TARGETS, cache_report, ensure_cache_owned, purge_cache
 from .config import (
     Settings,
     apply_settings,
@@ -53,7 +54,17 @@ from .config import (
     settings_view,
 )
 from .dmx import ws as dmx_ws
-from .library import AUDIO_EXTENSIONS, resolve_music_dir, scan_folder, status_for
+from .library import (
+    AUDIO_EXTENSIONS,
+    analysis_key_for,
+    is_audio_file,
+    probe_file,
+    resolve_library_path,
+    resolve_music_dir,
+    scan_folder,
+    status_for,
+)
+from .library_history import LibraryHistory
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -109,6 +120,17 @@ class ResolveRequest(BaseModel):
     isrc: str | None = None
 
 
+class LibraryPlayRequest(BaseModel):
+    """Chemin relatif d'un morceau de la bibliothèque locale."""
+
+    path: str
+
+
+class PurgeCacheRequest(BaseModel):
+    target: str
+    confirm: bool = False
+
+
 @dataclass(frozen=True)
 class PendingResolve:
     """Une résolution en attente, prête à être exécutée plus tard."""
@@ -125,6 +147,13 @@ class PendingResolve:
 class AppState:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        # Le dossier de cache réellement utilisé, figé au démarrage : un
+        # changement de `cacheDir` ne s'applique qu'après redémarrage, donc
+        # l'inventaire et la purge doivent viser cet emplacement, pas la valeur
+        # déjà modifiée dans `settings`.
+        self.cache_dir = Path(settings.cache_dir)
+        if not ensure_cache_owned(self.cache_dir):
+            _LOGGER.warning("Dossier de cache non reconnu, purge désactivée · %s", self.cache_dir)
         self.store = SessionStore(Path(settings.session_dir), settings.session_ttl_sec)
         self.analysis_cache = AnalysisCache(
             Path(settings.cache_dir) / "analysis",
@@ -137,6 +166,7 @@ class AppState:
             max_bytes=settings.local_cache_max_bytes,
         )
         self.lyrics = LyricsService(Path(settings.cache_dir) / "lyrics")
+        self.history = LibraryHistory(Path(settings.data_dir) / "library-history.json")
         self.aligner = LyricsAlignment(
             Path(settings.cache_dir) / "lyrics-align",
             model_size=settings.whisper_model,
@@ -561,7 +591,7 @@ class AppState:
             return
         provider = DeezerProvider(
             arl=self.settings.deezer_arl,
-            work_dir=Path(self.settings.cache_dir) / "streamrip",
+            work_dir=self.cache_dir / "streamrip",
         )
 
         def report(phase: str, progress: float, message: str) -> None:
@@ -1178,6 +1208,155 @@ async def library(
             detail="Choisis un dossier de musique valide dans les réglages.",
         )
     return result
+
+
+@app.post("/api/library/play")
+async def library_play(request: LibraryPlayRequest) -> JSONResponse:
+    """Analyse un morceau de la bibliothèque sans copier son audio."""
+    if state.store.count_active() >= MAX_ACTIVE_JOBS:
+        state.store.purge_expired()
+        if state.store.count_active() >= MAX_ACTIVE_JOBS:
+            raise HTTPException(
+                status_code=503,
+                detail="Trop d'analyses en cours. Réessaie dans un instant.",
+            )
+    root = resolve_music_dir(state.settings.music_dir)
+    if root is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Choisis un dossier de musique valide dans les réglages.",
+        )
+    target = resolve_library_path(root, request.path)
+    if target is None or not target.is_file():
+        raise HTTPException(status_code=404, detail="Morceau introuvable dans la bibliothèque.")
+    if not is_audio_file(target):
+        raise HTTPException(status_code=415, detail="Format audio non pris en charge.")
+    try:
+        stat = target.stat()
+        relative = target.relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=404, detail="Morceau introuvable.") from error
+
+    # Réserve la place avant le sondage : sans ça, des requêtes concurrentes
+    # empileraient des ffprobe sur l'exécuteur partagé avant de créer un job.
+    if state.store.count_active() >= MAX_ACTIVE_JOBS:
+        state.store.purge_expired()
+        if state.store.count_active() >= MAX_ACTIVE_JOBS:
+            raise HTTPException(
+                status_code=503,
+                detail="Trop d'analyses en cours. Réessaie dans un instant.",
+            )
+    job = state.store.create(target.name, stat.st_size)
+    job.audio_path = target
+    job.owns_audio = False
+    try:
+        title, artist, album, duration = await asyncio.to_thread(probe_file, target)
+    except Exception:  # noqa: BLE001 - un job orphelin mangerait une place
+        state.store.drop(job.id)
+        raise
+    filename = " - ".join(part for part in (artist, title) if part) or target.name
+    job.filename = filename
+    analysis_key = analysis_key_for(root, relative, mtime_ns=stat.st_mtime_ns, size=stat.st_size)
+    track = TrackQuery(title=title, artist=artist, duration_sec=duration)
+
+    def record_history() -> None:
+        try:
+            state.history.record(
+                key=relative,
+                path=relative,
+                title=title,
+                artist=artist,
+                album=album,
+                duration_sec=duration,
+                job_id=job.id,
+            )
+        except Exception:  # noqa: BLE001 - un job orphelin mangerait une place
+            state.store.drop(job.id)
+            raise
+
+    cached = state.analysis_cache.get(analysis_key)
+    if cached is not None:
+        # L'analyse en cache a été écrite avant les paroles : on les rattache
+        # pour qu'une réécoute ne perde pas l'alignement.
+        await asyncio.to_thread(state._attach_lyrics, cached, track, audio_path=target)
+        state.store.set_result(
+            job.id,
+            cached,
+            timings={"analysisCache": True, "localLibrary": True},
+        )
+        await asyncio.to_thread(record_history)
+        return JSONResponse(
+            status_code=202,
+            content={
+                **job.to_dict(),
+                "status": "done",
+                "progress": 1,
+                "phase": "Terminé",
+                "message": "Morceau déjà analysé.",
+                "title": title,
+                "artist": artist,
+            },
+        )
+    try:
+        state.executor.submit(
+            state.run_analysis,
+            job.id,
+            analysis_key=analysis_key,
+            track=track,
+        )
+    except Exception:  # noqa: BLE001 - le job ne doit pas rester sans worker
+        state.store.drop(job.id)
+        raise
+    await asyncio.to_thread(record_history)
+    return JSONResponse(
+        status_code=202,
+        content={
+            **job.to_dict(),
+            "status": "queued",
+            "message": "Morceau de la bibliothèque en cours d'analyse.",
+            "title": title,
+            "artist": artist,
+        },
+    )
+
+
+@app.get("/api/history")
+async def library_history(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
+    """Morceaux joués depuis la bibliothèque, les plus récents d'abord."""
+    return {"items": await asyncio.to_thread(state.history.list, limit)}
+
+
+@app.delete("/api/history")
+async def clear_library_history() -> dict[str, Any]:
+    await asyncio.to_thread(state.history.clear)
+    return {"ok": True}
+
+
+@app.get("/api/cache")
+async def cache_inventory() -> dict[str, Any]:
+    """Taille du cache par catégorie, sans exposer de chemin personnel."""
+    return await asyncio.to_thread(cache_report, state.cache_dir)
+
+
+@app.post("/api/cache/purge")
+async def cache_purge(request: PurgeCacheRequest) -> dict[str, Any]:
+    """Purge une catégorie du cache, après confirmation explicite du client."""
+    if request.confirm is not True:
+        raise HTTPException(
+            status_code=400,
+            detail="La purge doit être confirmée explicitement.",
+        )
+    if request.target not in CACHE_TARGETS:
+        raise HTTPException(status_code=400, detail="Catégorie de cache inconnue.")
+    try:
+        return await asyncio.to_thread(purge_cache, state.cache_dir, request.target)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except OSError as error:
+        raise HTTPException(
+            status_code=500,
+            detail="La purge du cache est incomplète : certains fichiers sont protégés.",
+        ) from error
 
 
 @app.get("/api/demo")

@@ -84,6 +84,37 @@ def resolve_music_dir(value: str) -> Path | None:
     return path if path.is_dir() else None
 
 
+def resolve_library_path(root: Path, relative: str) -> Path | None:
+    """Chemin d'un morceau sous `root`, refusé s'il sort du dossier de musique."""
+    text = (relative or "").strip()
+    if text == "":
+        return None
+    candidate = Path(text)
+    if candidate.is_absolute():
+        return None
+    try:
+        resolved = (root / candidate).resolve()
+        resolved.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+    return resolved
+
+
+def probe_file(path: Path) -> tuple[str, str, str, float]:
+    """Titre, artiste, album et durée d'un fichier de la bibliothèque."""
+    return _cached_probe(path)
+
+
+def analysis_key_for(root: Path, relative: str, *, mtime_ns: int, size: int) -> str:
+    """Clé d'analyse d'un fichier de bibliothèque, propre à sa racine musicale.
+
+    Deux dossiers de musique différents peuvent contenir le même chemin relatif,
+    la même date et la même taille : sans la racine dans la clé, la seconde
+    analyse servirait celle du premier dossier.
+    """
+    return f"library:{root.resolve().as_posix()}:{relative}:{mtime_ns}:{size}"
+
+
 def _track_key(relative_path: str) -> str:
     return hashlib.sha1(relative_path.encode("utf-8")).hexdigest()[:16]
 

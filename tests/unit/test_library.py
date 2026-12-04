@@ -97,6 +97,16 @@ def test_resolve_music_dir() -> None:
     assert library.resolve_music_dir("/dossier/qui/n/existe/pas") is None
 
 
+def test_resolve_library_path_reste_sous_la_racine(tmp_path: Path) -> None:
+    morceau = tmp_path / "album" / "titre.mp3"
+    morceau.parent.mkdir()
+    morceau.write_bytes(b"")
+    assert library.resolve_library_path(tmp_path, "album/titre.mp3") == morceau.resolve()
+    assert library.resolve_library_path(tmp_path, "../secret.mp3") is None
+    assert library.resolve_library_path(tmp_path, "/etc/passwd") is None
+    assert library.resolve_library_path(tmp_path, "") is None
+
+
 def test_garde_les_tags_quand_le_titre_manque(tmp_path: Path, monkeypatch) -> None:
     """Un artiste ou une durée lus par ffprobe ne doivent pas être perdus."""
     path = tmp_path / "track01.wav"
@@ -146,3 +156,10 @@ def test_cache_metadonnees_borne(tmp_path: Path, monkeypatch) -> None:
         path.write_bytes(b"")
         library._cached_probe(path)
     assert len(library._PROBE_CACHE) <= 3
+
+
+def test_cle_analyse_distingue_les_racines(tmp_path: Path) -> None:
+    """Deux dossiers de musique ne partagent pas la même clé d'analyse."""
+    gauche = library.analysis_key_for(tmp_path / "gauche", "album/titre.mp3", mtime_ns=1, size=2)
+    droite = library.analysis_key_for(tmp_path / "droite", "album/titre.mp3", mtime_ns=1, size=2)
+    assert gauche != droite

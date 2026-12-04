@@ -291,6 +291,63 @@
         </div>
       </section>
 
+      <!-- ================= Bibliothèque locale ================= -->
+      <section class="band" id="zone-library" aria-labelledby="library-heading">
+        <div class="band-head">
+          <h2 id="library-heading">Bibliothèque</h2>
+          <p>tes morceaux locaux</p>
+        </div>
+        <div class="row-2">
+          <section class="card" id="panel-library" aria-labelledby="library-list-heading">
+            <header class="card-head">
+              <h2 id="library-list-heading">Morceaux</h2>
+              <span class="tag" id="library-status">—</span>
+            </header>
+            <div class="library-search">
+              <input id="library-search" type="search" placeholder="Titre, artiste, album" aria-label="Rechercher un morceau" />
+              <button id="library-refresh" class="btn" type="button">Rechercher</button>
+            </div>
+            <p class="note library-message" id="library-message" role="status"></p>
+            <ul class="library-list" id="library-results">
+              <li class="library-empty">Chargement…</li>
+            </ul>
+          </section>
+
+          <section class="card" id="panel-queue-local" aria-labelledby="queue-local-heading">
+            <header class="card-head">
+              <h2 id="queue-local-heading">File d'attente</h2>
+              <span class="tag" id="queue-local-count">0</span>
+            </header>
+            <ul class="library-list" id="library-queue"></ul>
+            <div class="actions-row">
+              <button id="queue-local-clear" class="btn" type="button">Vider la file</button>
+            </div>
+          </section>
+        </div>
+        <div class="row-2">
+          <section class="card" id="panel-history" aria-labelledby="history-heading">
+            <header class="card-head">
+              <h2 id="history-heading">Déjà joués</h2>
+            </header>
+            <ul class="library-list" id="library-history"></ul>
+            <div class="actions-row">
+              <button id="history-clear" class="btn" type="button">Effacer l'historique</button>
+            </div>
+          </section>
+
+          <section class="card" id="panel-cache" aria-labelledby="cache-heading">
+            <header class="card-head">
+              <h2 id="cache-heading">Cache</h2>
+              <span class="tag" id="cache-total">—</span>
+            </header>
+            <ul class="library-list" id="cache-list"></ul>
+            <div class="actions-row">
+              <button id="cache-purge-all" class="btn" type="button">Tout purger</button>
+            </div>
+          </section>
+        </div>
+      </section>
+
       <!-- ================= Outils ================= -->
       <section class="band" id="zone-tools" aria-labelledby="tools-heading">
         <div class="band-head">

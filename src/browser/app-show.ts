@@ -33,7 +33,7 @@ declare module "./app" {
     setStrobeBoost(active: boolean, durationSec?: number): void;
     syncFlashes(now?: number): void;
     currentStrobeBoost(now?: number): StrobeBoostState | null;
-    startShow(analysis: Analysis): Promise<void>;
+    startShow(analysis: Analysis, startAtZero?: boolean): Promise<void>;
     startShowCrossfade(): void;
     buildPlan(analysis: Analysis, seed?: number): ShowPlan;
     effectiveReduced(): boolean;
@@ -179,7 +179,11 @@ export function installShow(Target: { prototype: App }): void {
     });
   };
 
-  Target.prototype.startShow = async function (this: App, analysis: Analysis): Promise<void> {
+  Target.prototype.startShow = async function (
+    this: App,
+    analysis: Analysis,
+    startAtZero = false,
+  ): Promise<void> {
     // Les deux modes de show sont exclusifs : sans ça, le minuteur de
     // resynchronisation continue de tourner et finit par voir un « changement
     // de morceau » face au lecteur, ce qui coupait le show local net.
@@ -216,24 +220,29 @@ export function installShow(Target: { prototype: App }): void {
     this.plan = this.buildPlan(analysis);
     if (useCrossfade) this.startShowCrossfade();
     else this.beginTransition();
+    // Un seek en attente appartient au morceau précédent : il ne doit pas
+    // déplacer le fichier local qui commence à zéro.
+    if (this.pendingSeekHandler !== null) {
+      this.audio.element.removeEventListener("loadedmetadata", this.pendingSeekHandler);
+      this.pendingSeekHandler = null;
+    }
     this.audio.load(audioUrl(this.jobId));
-    const detectedPosition = this.nowPlaying?.positionSec;
-    if (this.nowPlaying?.status === "playing" && Number.isFinite(detectedPosition)) {
+    const detectedPosition = startAtZero ? undefined : this.nowPlaying?.positionSec;
+    if (!startAtZero && this.nowPlaying?.status === "playing" && Number.isFinite(detectedPosition)) {
       const offset = detectedPosition as number;
-      this.audio.element.addEventListener(
-        "loadedmetadata",
-        () => {
-          try {
-            (this.audio.element as HTMLAudioElement).currentTime = Math.max(
-              0,
-              Math.min(this.audio.duration || offset, offset),
-            );
-          } catch {
-            /* ignore */
-          }
-        },
-        { once: true },
-      );
+      const handler = (): void => {
+        this.pendingSeekHandler = null;
+        try {
+          (this.audio.element as HTMLAudioElement).currentTime = Math.max(
+            0,
+            Math.min(this.audio.duration || offset, offset),
+          );
+        } catch {
+          /* ignore */
+        }
+      };
+      this.pendingSeekHandler = handler;
+      this.audio.element.addEventListener("loadedmetadata", handler, { once: true });
     }
     this.audio.setVolume(Number(el<HTMLInputElement>("volume").value) / 100);
 

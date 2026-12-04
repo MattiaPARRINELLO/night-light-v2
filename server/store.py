@@ -27,6 +27,7 @@ class Job:
     created_at: float = field(default_factory=time.time)
     audio_path: Path | None = None
     owns_audio: bool = True
+    session_dir: Path | None = None
     upload_meta: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -82,6 +83,7 @@ class SessionStore:
             filename=filename,
             size_bytes=size_bytes,
             audio_path=session_dir / "audio",
+            session_dir=session_dir,
         )
         with self._lock:
             self._jobs[job_id] = job
@@ -190,7 +192,7 @@ class SessionStore:
             return sum(1 for job in self._jobs.values() if job.status in {"queued", "running"})
 
     def drop(self, job_id: str) -> None:
-        """Supprime le travail et le fichier audio associé."""
+        """Supprime le travail, son dossier de session et son audio éventuel."""
         with self._lock:
             job = self._jobs.pop(job_id, None)
         if job is None:
@@ -202,6 +204,10 @@ class SessionStore:
                 shutil.rmtree(job.audio_path.parent, ignore_errors=True)
             else:
                 job.audio_path.unlink(missing_ok=True)
+        # Un job de bibliothèque ne possède pas son audio mais garde le dossier
+        # de session vide créé par `create` : on le retire quand même.
+        if job.session_dir is not None and job.session_dir.exists():
+            shutil.rmtree(job.session_dir, ignore_errors=True)
 
     def purge_expired(self) -> int:
         now = time.time()
