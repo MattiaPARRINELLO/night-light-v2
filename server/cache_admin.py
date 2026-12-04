@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-CACHE_TARGETS = ("audio", "analysis", "local", "lyrics", "streamrip", "all")
+CACHE_TARGETS = ("audio", "analysis", "local", "lyrics", "lyrics-align", "streamrip", "all")
 CACHE_MARKER = ".night-light-cache"
 KNOWN_CATEGORY_DIRS = {"analysis", "local-uploads", "lyrics", "lyrics-align", "streamrip"}
 

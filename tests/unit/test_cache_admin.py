@@ -58,6 +58,16 @@ def test_purge_tout_vide_les_categories(tmp_path: Path) -> None:
     assert list((tmp_path / "lyrics").iterdir()) == []
 
 
+def test_purge_une_seule_categorie_lyrics_align(tmp_path: Path) -> None:
+    _peuple(tmp_path)
+    align = tmp_path / "lyrics-align"
+    align.mkdir()
+    (align / "morceau.json").write_text("{}", encoding="utf-8")
+    cache_admin.purge_cache(tmp_path, "lyrics-align")
+    assert list(align.iterdir()) == []
+    assert (tmp_path / "analysis" / "morceau.json").is_file()
+
+
 def test_categorie_inconnue_refusee(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         cache_admin.purge_cache(tmp_path, "magique")
