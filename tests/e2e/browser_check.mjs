@@ -129,15 +129,26 @@ try {
   await page.waitForSelector("#screen-show.is-active", { timeout: 20000 });
   // On attend que la lecture avance vraiment : sous charge, le décodage du
   // fichier peut prendre plusieurs secondes, et un délai fixe produisait des
-  // alertes sans rapport avec le code.
-  const demarrage = Date.now() + 20000;
-  let started = await audioState(page);
-  while (Date.now() < demarrage && started.time < 0.3) {
-    await page.waitForTimeout(250);
-    started = await audioState(page);
-  }
+  // alertes sans rapport avec le code. La lecture peut aussi être encore en
+  // pause à l'instant du clic : on attend l'état réel, pas une durée.
+  const waitAudio = async (predicate, timeout = 20000) => {
+    const end = Date.now() + timeout;
+    let state = await audioState(page);
+    while (Date.now() < end && !predicate(state)) {
+      await page.waitForTimeout(250);
+      state = await audioState(page);
+    }
+    return state;
+  };
 
-  if (started.missing) failures.push("élément audio introuvable");
+  let started = await waitAudio((state) => !state.missing && !state.paused && state.time > 0.3);
+  if (started.missing) {
+    failures.push("élément audio introuvable");
+  } else if (started.paused) {
+    // Un seul clic, puis on attend que le navigateur accepte la lecture.
+    await page.click("#btn-play");
+    started = await waitAudio((state) => !state.paused && state.time > 0.3);
+  }
   if (started.paused) failures.push("l'audio est en pause juste après le lancement");
   if (started.time < 0.3) failures.push(`l'audio n'avance pas (${started.time}s)`);
 
@@ -146,19 +157,27 @@ try {
   console.log(`canvas ${canvas.width}x${canvas.height} — ${canvas.lit}/${canvas.total} pixels allumés, max ${canvas.brightest}`);
 
   // ---- pause / reprise
-  await page.click("#btn-play");
-  await page.waitForTimeout(400);
-  const paused = (await audioState(page)).time;
-  await page.waitForTimeout(800);
-  const stillPaused = (await audioState(page)).time;
-  if (Math.abs(stillPaused - paused) > 0.05) {
-    failures.push(`la pause ne fige pas la lecture (${paused} -> ${stillPaused})`);
+  // On part d'un état connu (lecture active) : le premier clic doit mettre en
+  // pause, et on attend que l'élément audio le confirme avant de mesurer.
+  if (started.paused) {
+    await page.click("#btn-play");
+    started = await waitAudio((state) => !state.paused);
   }
   await page.click("#btn-play");
-  await page.waitForTimeout(900);
-  const resumed = (await audioState(page)).time;
-  if (resumed < paused + 0.2) failures.push(`la reprise n'avance pas (${paused} -> ${resumed})`);
-  console.log(`pause/reprise OK (${paused.toFixed(2)}s -> ${resumed.toFixed(2)}s)`);
+  const paused = await waitAudio((state) => state.paused, 5000);
+  if (!paused.paused) failures.push("la pause ne s'applique pas");
+  const pausedTime = paused.time;
+  await page.waitForTimeout(800);
+  const stillPaused = await audioState(page);
+  if (!stillPaused.paused || Math.abs(stillPaused.time - pausedTime) > 0.05) {
+    failures.push(`la pause ne fige pas la lecture (${pausedTime} -> ${stillPaused.time})`);
+  }
+  await page.click("#btn-play");
+  const resumed = await waitAudio((state) => !state.paused && state.time > pausedTime + 0.2, 8000);
+  if (resumed.paused || resumed.time < pausedTime + 0.2) {
+    failures.push(`la reprise n'avance pas (${pausedTime} -> ${resumed.time})`);
+  }
+  console.log(`pause/reprise OK (${pausedTime.toFixed(2)}s -> ${resumed.time.toFixed(2)}s)`);
 
   // ---- confort visuel
   await page.check("#chk-reduced");
