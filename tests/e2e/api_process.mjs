@@ -29,7 +29,15 @@ export function spawnApi(root, port, env = {}) {
     {
       cwd: root,
       stdio: debug ? "inherit" : ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PORT: String(port), PYTHONUNBUFFERED: "1", ...env },
+      // Les vérifications existantes démarrent directement sur le show : sans
+      // ce réglage, le premier lancement les redirigerait vers /bienvenue.
+      env: {
+        ...process.env,
+        PORT: String(port),
+        PYTHONUNBUFFERED: "1",
+        ONBOARDING_COMPLETED: "1",
+        ...env,
+      },
       detached: true,
     },
   );
