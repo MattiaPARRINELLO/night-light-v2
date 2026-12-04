@@ -114,3 +114,12 @@ def test_garde_les_tags_quand_le_titre_manque(tmp_path: Path, monkeypatch) -> No
     assert artist == "Alice"
     assert album == "Live"
     assert duration == 42.5
+
+
+def test_parcours_borne_les_entrees_visitees(tmp_path: Path) -> None:
+    """Le plafond compte les entrées visitées, pas seulement les audios trouvés."""
+    for index in range(6):
+        (tmp_path / f"{index}.mp3").write_bytes(b"")
+    files, truncated = library.iter_audio_files(tmp_path, max_visited=3)
+    assert len(files) == 3
+    assert truncated is True

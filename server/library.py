@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,9 +23,17 @@ AUDIO_EXTENSIONS = frozenset({"mp3", "wav", "flac", "ogg", "m4a", "aac", "aiff",
 DEFAULT_SCAN_LIMIT = 2000
 MAX_SCAN_LIMIT = 5000
 PROBE_WORKERS = 8
+# Bornes de parcours : un dossier réseau ou une arborescence immense ne doit
+# pas occuper indéfiniment l'exécuteur partagé.
+MAX_VISITED_ENTRIES = 20_000
+SCAN_DEADLINE_SEC = 10.0
 
 _PROBE_CACHE: dict[str, tuple[int, int, tuple[str, str, str, float]]] = {}
 _PROBE_LOCK = threading.Lock()
+# Un seul scan à la fois : deux requêtes de bibliothèque ne se disputent pas
+# l'exécuteur utilisé aussi par les flux now-playing et le diagnostic.
+_SCAN_LOCK = threading.Lock()
+_PROBE_POOL = ThreadPoolExecutor(max_workers=PROBE_WORKERS, thread_name_prefix="library-probe")
 
 
 @dataclass(frozen=True)
@@ -141,30 +150,47 @@ def _probe_metadata(path: Path) -> tuple[str, str, str, float]:
     )
 
 
-def _cached_probe(path: Path) -> tuple[str, str, str, float]:
+def _cached_probe(path: Path, *, use_cache: bool = True) -> tuple[str, str, str, float]:
     """Métadonnées avec cache par chemin, date et taille : un rescan est rapide."""
     try:
         stat = path.stat()
     except OSError:
         return _fallback_metadata(path)
     key = str(path)
-    with _PROBE_LOCK:
-        cached = _PROBE_CACHE.get(key)
-        if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
-            return cached[2]
+    if use_cache:
+        with _PROBE_LOCK:
+            cached = _PROBE_CACHE.get(key)
+            if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+                return cached[2]
     meta = _probe_metadata(path)
     with _PROBE_LOCK:
         _PROBE_CACHE[key] = (stat.st_mtime_ns, stat.st_size, meta)
     return meta
 
 
-def iter_audio_files(root: Path, limit: int = DEFAULT_SCAN_LIMIT) -> tuple[list[Path], bool]:
-    """Fichiers audio sous `root`, triés, avec indicateur de troncature."""
+def iter_audio_files(
+    root: Path,
+    limit: int = DEFAULT_SCAN_LIMIT,
+    *,
+    max_visited: int = MAX_VISITED_ENTRIES,
+    deadline: float | None = None,
+) -> tuple[list[Path], bool]:
+    """Fichiers audio sous `root`, triés, avec indicateur de troncature.
+
+    La borne porte sur les entrées visitées, pas seulement sur les fichiers
+    reconnus : un dossier rempli de fichiers ignorés ne peut pas faire durer le
+    parcours indéfiniment.
+    """
     found: list[Path] = []
     truncated = False
+    visited = 0
     for directory, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
         for name in sorted(filenames):
+            visited += 1
+            if visited > max_visited or (deadline is not None and time.monotonic() > deadline):
+                truncated = True
+                break
             if name.startswith("."):
                 continue
             path = Path(directory) / name
@@ -179,13 +205,13 @@ def iter_audio_files(root: Path, limit: int = DEFAULT_SCAN_LIMIT) -> tuple[list[
     return found, truncated
 
 
-def _make_track(root: Path, path: Path) -> LibraryTrack | None:
+def _make_track(root: Path, path: Path, *, use_cache: bool = True) -> LibraryTrack | None:
     try:
         stat = path.stat()
         relative = path.relative_to(root).as_posix()
     except (OSError, ValueError):
         return None
-    title, artist, album, duration = _cached_probe(path)
+    title, artist, album, duration = _cached_probe(path, use_cache=use_cache)
     return LibraryTrack(
         key=_track_key(relative),
         relative_path=relative,
@@ -201,7 +227,7 @@ def _make_track(root: Path, path: Path) -> LibraryTrack | None:
 
 def count_tracks(root: Path, limit: int = MAX_SCAN_LIMIT) -> tuple[int, bool]:
     """Compte rapide, sans `ffprobe` : utilisé par l'assistant de premier lancement."""
-    files, truncated = iter_audio_files(root, limit)
+    files, truncated = iter_audio_files(root, limit, deadline=time.monotonic() + SCAN_DEADLINE_SEC)
     return len(files), truncated
 
 
@@ -210,15 +236,22 @@ def scan_folder(
     *,
     query: str = "",
     limit: int = DEFAULT_SCAN_LIMIT,
+    refresh: bool = False,
 ) -> dict[str, Any]:
     """Scanne un dossier et renvoie les morceaux, filtrés par une recherche simple."""
-    files, truncated = iter_audio_files(root, MAX_SCAN_LIMIT)
+    deadline = time.monotonic() + SCAN_DEADLINE_SEC
     tracks: list[LibraryTrack] = []
-    if files:
-        with ThreadPoolExecutor(max_workers=min(PROBE_WORKERS, len(files))) as executor:
-            for track in executor.map(lambda path: _make_track(root, path), files):
+    with _SCAN_LOCK:
+        files, truncated = iter_audio_files(root, MAX_SCAN_LIMIT, deadline=deadline)
+        if files:
+            for track in _PROBE_POOL.map(
+                lambda path: _make_track(root, path, use_cache=not refresh), files
+            ):
                 if track is not None:
                     tracks.append(track)
+                if time.monotonic() > deadline:
+                    truncated = True
+                    break
     tracks.sort(key=lambda track: (track.artist.lower(), track.title.lower()))
 
     needle = query.strip().lower()

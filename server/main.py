@@ -32,7 +32,6 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import library as library_module
 from . import sniff
 from .analysis import (
     ANALYZER_VERSION,
@@ -1167,10 +1166,9 @@ async def library(
             detail="Choisis un dossier de musique valide dans les réglages.",
         )
     if refresh:
-        # `refresh` force la relecture des métadonnées : le cache par date et
-        # taille suffit pour le reste des rescans.
-        with library_module._PROBE_LOCK:
-            library_module._PROBE_CACHE.clear()
+        # `refresh` relit les métadonnées de ce scan sans vider le cache des
+        # autres appelants.
+        return await asyncio.to_thread(scan_folder, root, query=q, limit=limit, refresh=True)
     return await asyncio.to_thread(scan_folder, root, query=q, limit=limit)
 
 
