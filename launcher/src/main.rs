@@ -142,11 +142,16 @@ fn main() {
         .env(
             "PATH",
             format!(
-                "{}:{}",
+                "{}{}{}",
                 sidecar
                     .parent()
                     .unwrap_or(std::path::Path::new("."))
                     .display(),
+                if cfg!(target_os = "windows") {
+                    ";"
+                } else {
+                    ":"
+                },
                 env::var("PATH").unwrap_or_default()
             ),
         )
