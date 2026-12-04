@@ -45,6 +45,9 @@ def test_lecture_des_reglages_sans_secret(configured) -> None:
     body = response.json()
     assert body["precedence"] == ["env", "settings.json", "defaults"]
     assert body["values"]["maxFileMb"] == 40
+    assert body["values"]["playbackMode"] == "both"
+    assert body["values"]["onboardingCompleted"] is False
+    assert body["values"]["reduceFlashes"] is False
     assert body["secrets"]["deezerArl"] == {"configured": True}
     assert body["secrets"]["groqApiKey"] == {"configured": True}
     # Aucune valeur de secret ne doit apparaître, même sous forme de clé.
@@ -79,6 +82,42 @@ def test_patch_repertoire_demande_un_redemarrage(configured, tmp_path: Path) -> 
     assert body["restartRequired"] == ["dataDir"]
 
 
+def test_patch_enregistre_l_assistant(configured, tmp_path: Path) -> None:
+    client, settings_file = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    response = client.patch(
+        "/api/settings",
+        json={
+            "musicDir": str(musique),
+            "playbackMode": "local",
+            "onboardingCompleted": True,
+            "reduceFlashes": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["values"]["musicDir"] == str(musique)
+    assert body["values"]["playbackMode"] == "local"
+    assert body["values"]["onboardingCompleted"] is True
+    assert body["values"]["reduceFlashes"] is True
+    assert body["restartRequired"] == []
+
+    stored = json.loads(settings_file.read_text(encoding="utf-8"))
+    assert stored["musicDir"] == str(musique)
+    assert stored["playbackMode"] == "local"
+    assert stored["onboardingCompleted"] is True
+    assert stored["reduceFlashes"] is True
+    assert main.settings.onboarding_completed is True
+
+
+def test_patch_accepte_un_dossier_musique_vide(configured) -> None:
+    client, _ = configured
+    response = client.patch("/api/settings", json={"musicDir": ""})
+    assert response.status_code == 200, response.text
+    assert response.json()["values"]["musicDir"] == ""
+
+
 def test_patch_refuse_session_dir_sans_le_nom_attendu(configured, tmp_path: Path) -> None:
     client, _ = configured
     response = client.patch("/api/settings", json={"sessionDir": str(tmp_path / "ailleurs")})
@@ -107,6 +146,9 @@ def test_patch_signale_les_reglages_qui_exigent_un_redemarrage(configured) -> No
         {"audioBackend": "magique"},
         {"openBrowser": "peut-être"},
         {"dataDir": "   "},
+        {"playbackMode": "magique"},
+        {"reduceFlashes": "peut-être"},
+        {"musicDir": "/dossier/qui/n/existe/pas"},
     ],
 )
 def test_patch_refuse_les_valeurs_invalides(configured, payload) -> None:

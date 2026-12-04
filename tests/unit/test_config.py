@@ -30,6 +30,10 @@ def isolated(monkeypatch, tmp_path: Path):
         "ANALYZE_WORKERS",
         "AUDIO_BACKEND",
         "LANGUAGE",
+        "MUSIC_DIR",
+        "PLAYBACK_MODE",
+        "ONBOARDING_COMPLETED",
+        "REDUCE_FLASHES",
         "NIGHTLIGHT_OPEN_BROWSER",
         "LOG_LEVEL",
         "ALLOW_NETWORK",
@@ -158,3 +162,53 @@ def test_cache_ancien_repris_si_nouveau_vide(isolated: Path, monkeypatch) -> Non
     monkeypatch.setenv("XDG_DATA_HOME", str(isolated / "xdg-data"))
     settings = load_settings(config_path=isolated / "settings.json")
     assert Path(settings.cache_dir) == legacy.resolve()
+
+
+def test_reglages_assistant_lus_depuis_le_fichier(isolated: Path) -> None:
+    music = isolated / "musique"
+    music.mkdir()
+    path = isolated / "settings.json"
+    path.write_text(
+        json.dumps(
+            {
+                "musicDir": str(music),
+                "playbackMode": "local",
+                "onboardingCompleted": True,
+                "reduceFlashes": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = load_settings(config_path=path)
+    assert settings.music_dir == str(music)
+    assert settings.playback_mode == "local"
+    assert settings.onboarding_completed is True
+    assert settings.reduce_flashes is True
+
+
+def test_assistant_absent_par_defaut(isolated: Path) -> None:
+    settings = load_settings(config_path=isolated / "settings.json")
+    assert settings.music_dir == ""
+    assert settings.playback_mode == "both"
+    assert settings.onboarding_completed is False
+    assert settings.reduce_flashes is False
+
+
+def test_mode_de_lecture_inconnu_retombe_sur_les_deux(isolated: Path) -> None:
+    path = isolated / "settings.json"
+    path.write_text(json.dumps({"playbackMode": "magique"}), encoding="utf-8")
+    assert load_settings(config_path=path).playback_mode == "both"
+
+
+def test_variables_d_environnement_de_l_assistant(isolated: Path, monkeypatch) -> None:
+    musique = isolated / "musique"
+    musique.mkdir()
+    monkeypatch.setenv("MUSIC_DIR", str(musique))
+    monkeypatch.setenv("PLAYBACK_MODE", "player")
+    monkeypatch.setenv("ONBOARDING_COMPLETED", "1")
+    monkeypatch.setenv("REDUCE_FLASHES", "oui")
+    settings = load_settings(config_path=isolated / "settings.json")
+    assert settings.music_dir == str(musique)
+    assert settings.playback_mode == "player"
+    assert settings.onboarding_completed is True
+    assert settings.reduce_flashes is True

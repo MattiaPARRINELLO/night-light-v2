@@ -168,6 +168,15 @@ def is_loopback_host(host: str) -> bool:
     return host.strip().lower() in {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
+PLAYBACK_MODES = ("local", "player", "both")
+
+
+def _playback_mode(value: Any) -> str:
+    """Mode de lecture : fichier local, lecteur automatique, ou les deux."""
+    text = _text(value, "both").lower()
+    return text if text in PLAYBACK_MODES else "both"
+
+
 def frontend_dist_dir() -> Path:
     """Build statique servi par l'API ; `NIGHTLIGHT_DIST` le remplace pour les tests."""
     override = (os.environ.get("NIGHTLIGHT_DIST") or "").strip()
@@ -250,6 +259,11 @@ class Settings:
     language: str = "fr"
     open_browser: bool = True
     log_level: str = "info"
+    # Assistant de premier lancement et bibliothèque locale.
+    music_dir: str = ""
+    playback_mode: str = "both"
+    onboarding_completed: bool = False
+    reduce_flashes: bool = False
     # Secret d'accès distant : uniquement dans l'environnement, jamais écrit.
     remote_token: str = ""
 
@@ -361,6 +375,16 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
             _raw_value("NIGHTLIGHT_OPEN_BROWSER", file_values, "openBrowser", True), True
         ),
         log_level=_text(_raw_value("LOG_LEVEL", file_values, "logLevel", "info"), "info"),
+        music_dir=_text(_raw_value("MUSIC_DIR", file_values, "musicDir", ""), ""),
+        playback_mode=_playback_mode(
+            _raw_value("PLAYBACK_MODE", file_values, "playbackMode", "both")
+        ),
+        onboarding_completed=_bool_value(
+            _raw_value("ONBOARDING_COMPLETED", file_values, "onboardingCompleted", False)
+        ),
+        reduce_flashes=_bool_value(
+            _raw_value("REDUCE_FLASHES", file_values, "reduceFlashes", False)
+        ),
     )
 
 
@@ -380,6 +404,10 @@ EDITABLE_KEYS = (
     "language",
     "openBrowser",
     "logLevel",
+    "musicDir",
+    "playbackMode",
+    "onboardingCompleted",
+    "reduceFlashes",
 )
 RESTART_KEYS = frozenset(
     {
@@ -479,6 +507,24 @@ def _validated_value(key: str, value: Any) -> Any:
         if text not in LOG_LEVELS:
             raise ValueError(f"Niveau de journal inconnu : {text!r}.")
         return text
+    if key == "musicDir":
+        text = _text(value)
+        if text == "":
+            # Dossier non configuré : l'assistant peut être passé sans choisir.
+            return ""
+        path = Path(text).expanduser()
+        if not path.is_dir():
+            raise ValueError(f"Dossier de musique introuvable : {text!r}.")
+        return str(path)
+    if key == "playbackMode":
+        text = _text(value).lower()
+        if text not in PLAYBACK_MODES:
+            raise ValueError("Mode de lecture inconnu : attendu « local », « player » ou « both ».")
+        return text
+    if key == "onboardingCompleted":
+        return _require_bool(value, "L'état de l'assistant")
+    if key == "reduceFlashes":
+        return _require_bool(value, "La réduction des flashs")
     raise ValueError(f"Réglage inconnu : {key!r}.")
 
 
@@ -535,6 +581,10 @@ def settings_view(settings: Settings) -> dict[str, Any]:
             "language": settings.language,
             "openBrowser": settings.open_browser,
             "logLevel": settings.log_level,
+            "musicDir": settings.music_dir,
+            "playbackMode": settings.playback_mode,
+            "onboardingCompleted": settings.onboarding_completed,
+            "reduceFlashes": settings.reduce_flashes,
             "allowNetwork": settings.allow_network,
             "whisper": {
                 "enabled": settings.whisper_enabled,
