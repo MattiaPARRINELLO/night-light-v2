@@ -5,6 +5,9 @@
 *.log
 dist/
 dist-shot/
+build/
+packaging/dist/
+launcher/target/
 .venv/
 __pycache__/
 .pytest_cache/

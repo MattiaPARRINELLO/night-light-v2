@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag de release (ex: v2.0.0)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: nightlight-windows
+            archive: zip
+          - os: ubuntu-24.04
+            artifact: nightlight-linux
+            archive: tar.gz
+          - os: macos-latest
+            artifact: nightlight-macos
+            archive: tar.gz
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name && format('refs/tags/{0}', github.event.inputs.tag_name) || github.ref }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache des paquets bun
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+      - name: Dépendances front
+        run: bun install --frozen-lockfile
+
+      - name: Build front
+        run: bun run build
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Environnement Python
+        run: uv sync --group dev
+
+      - name: Outils système (ffmpeg, Linux et Windows)
+        if: runner.os != 'macOS'
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Outils système (ffmpeg, macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Build serveur (PyInstaller)
+        run: uv run pyinstaller packaging/nightlight.spec --distpath packaging/dist --noconfirm
+
+      - name: Build lanceur (Rust)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compiler le lanceur
+        working-directory: launcher
+        run: cargo build --release
+
+      - name: Assembler le paquet
+        shell: bash
+        run: |
+          rm -rf package && mkdir -p package
+          cp -r packaging/dist/nightlight/* package/
+          cp launcher/target/release/nightlight-launcher* package/ 2>/dev/null || true
+          # ffmpeg et ffprobe à côté du lanceur
+          if command -v ffmpeg >/dev/null 2>&1; then cp "$(command -v ffmpeg)" package/; fi
+          if command -v ffprobe >/dev/null 2>&1; then cp "$(command -v ffprobe)" package/; fi
+
+      - name: Créer l'archive
+        shell: bash
+        run: |
+          cd package
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd .. && 7z a ${{ matrix.artifact }}.zip -r package/*)
+          else
+            tar czf ../${{ matrix.artifact }}.tar.gz .
+          fi
+          cd ..
+          ls -la ${{ matrix.artifact }}.*
+
+      - name: Upload artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.*
+
+  release:
+    name: Publication GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Télécharger les artefacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          files: artifacts/**/*
+          generate_release_notes: true

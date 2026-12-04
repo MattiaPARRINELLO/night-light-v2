@@ -35,12 +35,13 @@ dev = [
     "pytest>=8.0",
     "httpx>=0.27",
     "ruff>=0.6",
+    "pyinstaller>=6.22.3",
 ]
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-exclude = ["dist", ".venv"]
+exclude = ["dist", ".venv", "launcher/target", "packaging/dist", "build"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
