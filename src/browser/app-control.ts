@@ -141,6 +141,12 @@ export function installControl(Target: { prototype: App }): void {
       temps: command.analysis.beats.length,
       montees: command.analysis.builds.length,
     });
+    if (command.local === true) {
+      // Fichier de la bibliothèque : le navigateur porte l'audio, aucun lecteur
+      // externe à chercher. On démarre le show local tout de suite.
+      void this.startShow(command.analysis);
+      return;
+    }
     void this.tryAutoSynced(command.title, command.artist, command.analysis.duration, command.analysis);
   };
 

@@ -309,6 +309,8 @@ export type DashboardCommand =
       artist: string;
       /** Analyse complète, telle que renvoyée par l'API. */
       analysis: Analysis;
+      /** Morceau local : le show le joue lui-même, sans chercher un lecteur. */
+      local?: boolean;
       /** Chronologie serveur, pour l'affichage du dashboard. */
       timings?: JobTimings;
     };
