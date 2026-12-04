@@ -55,6 +55,13 @@ Décision : la récupération Deezer est **activée par défaut et guidée dans 
 - Non garanti : qualité de l'analyse sur tous les morceaux, compatibilité avec tous les lecteurs, disponibilité de Deezer.
 - Canal de signalement de sécurité prévu (voir `SECURITY.md`).
 
+## Packaging (décisions complémentaires)
+
+- Plateforme prioritaire : Windows d'abord, puis Linux, puis macOS.
+- Forme de l'application : lanceur natif plus navigateur kiosque. Le navigateur reste le moteur de rendu.
+- Signature de code : aucune en v1 (coût trop élevé). Bêta non signée avec avertissement antivirus documenté.
+- SBOM et liste des licences générés en CI avec syft.
+
 ## Livrables associés
 
 - `docs/distribution.md` (ce fichier).
