@@ -130,6 +130,9 @@ jobs:
       - name: Parcours de premier lancement
         run: bun tests/e2e/onboarding_check.mjs
 
+      - name: Parcours de la bibliothèque locale
+        run: bun tests/e2e/library_check.mjs
+
   sbom:
     name: SBOM et licences (syft)
     runs-on: ubuntu-24.04
