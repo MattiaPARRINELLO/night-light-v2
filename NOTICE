@@ -6,7 +6,8 @@ Ce projet est distribué sous licence MIT (voir LICENSE).
 
 Composants tiers embarqués ou utilisés :
 
-- FastAPI, Starlette, uvicorn : BSD-3-Clause
+- FastAPI : MIT
+- Starlette, uvicorn : BSD-3-Clause
 - librosa, numba, numpy, scipy : ISC / BSD
 - ffmpeg, ffprobe : LGPL (build LGPL, notice et offre de source fournies)
 - Modèles Whisper (si téléchargés à la demande) : licence OpenAI / MIT selon le modèle

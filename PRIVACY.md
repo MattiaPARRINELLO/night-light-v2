@@ -12,7 +12,7 @@ Night Light fonctionne sur ta machine. Aucun fichier audio n'est envoyé ailleur
 
 - Recherche de titre : Deezer (si tu utilises la récupération).
 - Paroles : LRCLIB (si activé).
-- Transcription : Groq (si tu fournis une clé) ou Whisper local.
+- Transcription : si tu fournis une clé Groq, l'audio du morceau est envoyé à l'API Groq pour transcription (Whisper hébergé). Sinon, transcription locale avec Whisper.
 - Télémétrie : aucune par défaut. Si tu actives l'opt-in anonyme, aucune donnée personnelle, chemin ni titre de morceau n'est envoyé.
 
 ## Télémétrie
