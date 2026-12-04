@@ -577,11 +577,15 @@ function goBack(): void {
 
 async function loadPreferences(): Promise<void> {
   // Les réglages et la démo sont indépendants : un échec de `/api/health` ne
-  // doit pas effacer des préférences pourtant relues correctement.
+  // doit pas effacer des préférences pourtant relues correctement. Le délai
+  // borne l'attente : un serveur muet ne laisse pas l'assistant vide.
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 5000);
   const [settingsResult, healthResult] = await Promise.allSettled([
-    fetchSettings(),
-    fetchHealth(),
+    fetchSettings(controller.signal),
+    fetchHealth(controller.signal),
   ]);
+  window.clearTimeout(timeout);
   if (settingsResult.status === "fulfilled") {
     state.musicDir = settingsResult.value.values.musicDir ?? "";
     state.playbackMode = settingsResult.value.values.playbackMode ?? "both";
