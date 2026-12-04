@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -94,3 +95,22 @@ def test_statut_sans_dossier_configure(tmp_path: Path, monkeypatch) -> None:
 def test_resolve_music_dir() -> None:
     assert library.resolve_music_dir("") is None
     assert library.resolve_music_dir("/dossier/qui/n/existe/pas") is None
+
+
+def test_garde_les_tags_quand_le_titre_manque(tmp_path: Path, monkeypatch) -> None:
+    """Un artiste ou une durée lus par ffprobe ne doivent pas être perdus."""
+    path = tmp_path / "track01.wav"
+    path.write_bytes(b"")
+
+    class Completed:
+        returncode = 0
+        stdout = json.dumps(
+            {"format": {"duration": "42.5", "tags": {"artist": "Alice", "album": "Live"}}}
+        )
+
+    monkeypatch.setattr(library.subprocess, "run", lambda *args, **kwargs: Completed())
+    title, artist, album, duration = library._probe_metadata(path)
+    assert title == "track01"
+    assert artist == "Alice"
+    assert album == "Live"
+    assert duration == 42.5

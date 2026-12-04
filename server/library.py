@@ -91,7 +91,16 @@ def _fallback_metadata(path: Path) -> tuple[str, str, str, float]:
 
 
 def _probe_metadata(path: Path) -> tuple[str, str, str, float]:
-    """Lit les tags avec `ffprobe`, puis retombe sur le nom de fichier."""
+    """Lit les tags avec `ffprobe`, puis complète les champs manquants.
+
+    Un fichier peut porter un artiste, un album et une durée sans tag de titre :
+    le repli sur le nom de fichier ne doit remplacer que les champs absents, pas
+    effacer ceux que `ffprobe` a lus.
+    """
+    title = ""
+    artist = ""
+    album = ""
+    duration = 0.0
     try:
         completed = subprocess.run(
             [
@@ -116,17 +125,20 @@ def _probe_metadata(path: Path) -> tuple[str, str, str, float]:
             title = str(tags.get("title") or "").strip()
             artist = str(tags.get("artist") or "").strip()
             album = str(tags.get("album") or "").strip()
-            duration = 0.0
             raw_duration = fmt.get("duration")
             if raw_duration is not None:
                 value = float(raw_duration)
                 if value > 0:
                     duration = value
-            if title:
-                return title, artist, album, duration
     except (OSError, ValueError, TypeError, subprocess.SubprocessError, json.JSONDecodeError):
         pass
-    return _fallback_metadata(path)
+    fallback_title, fallback_artist, fallback_album, _ = _fallback_metadata(path)
+    return (
+        title or fallback_title,
+        artist or fallback_artist,
+        album or fallback_album,
+        duration,
+    )
 
 
 def _cached_probe(path: Path) -> tuple[str, str, str, float]:
