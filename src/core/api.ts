@@ -149,6 +149,121 @@ export async function fetchLibraryStatus(path: string, signal?: AbortSignal): Pr
   return (await parseJson(response)) as LibraryStatus;
 }
 
+export interface LibraryTrack {
+  key: string;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSec: number;
+  format: string;
+  sizeBytes: number;
+  modifiedAt: number;
+}
+
+export interface LibraryResponse {
+  root: string;
+  count: number;
+  total: number;
+  truncated: boolean;
+  formats: string[];
+  items: LibraryTrack[];
+}
+
+export async function fetchLibrary(
+  query = "",
+  limit = 200,
+  signal?: AbortSignal,
+): Promise<LibraryResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (query !== "") params.set("q", query);
+  const response = await fetch(`/api/library?${params.toString()}`, { signal });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as LibraryResponse;
+}
+
+/** Analyse un fichier de la bibliothèque, sans le renvoyer au serveur. */
+export function playLibraryTrack(
+  path: string,
+  handlers: {
+    onPhase?: (state: { progress: number; phase: string; detail: string }) => void;
+    onPartial?: (analysis: Analysis, timings?: JobTimings) => void;
+    signal?: AbortSignal;
+  } = {},
+): Promise<{ jobId: string; analysis: Analysis; timings?: JobTimings }> {
+  const { onPhase, onPartial, signal } = handlers;
+  return fetch("/api/library/play", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+    signal,
+  })
+    .then(async (response) => {
+      if (!response.ok) throw toApiError(await parseJson(response), response.status);
+      const job = (await parseJson(response)) as JobResponse;
+      const { analysis, timings } = await pollJob(job.jobId, onPhase, signal, onPartial);
+      return { jobId: job.jobId, analysis, timings };
+    })
+    .catch((error) => {
+      if (signal?.aborted === true || (error instanceof DOMException && error.name === "AbortError")) {
+        throw new ApiError("Lecture annulée.", "aborted");
+      }
+      throw error;
+    });
+}
+
+export interface HistoryEntry {
+  key: string;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSec: number;
+  jobId: string;
+  playedAt: number;
+}
+
+export async function fetchHistory(limit = 50, signal?: AbortSignal): Promise<HistoryEntry[]> {
+  const response = await fetch(`/api/history?limit=${limit}`, { signal });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  const payload = (await parseJson(response)) as { items?: HistoryEntry[] };
+  return Array.isArray(payload.items) ? payload.items : [];
+}
+
+export async function clearHistory(): Promise<void> {
+  const response = await fetch("/api/history", { method: "DELETE" });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+}
+
+export interface CacheCategory {
+  id: string;
+  label: string;
+  bytes: number;
+  entries: number;
+  files: number;
+}
+
+export interface CacheReport {
+  totalBytes: number;
+  categories: CacheCategory[];
+}
+
+export async function fetchCache(signal?: AbortSignal): Promise<CacheReport> {
+  const response = await fetch("/api/cache", { signal });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as CacheReport;
+}
+
+export async function purgeCache(target: string): Promise<CacheReport> {
+  const response = await fetch("/api/cache/purge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target, confirm: true }),
+  });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as CacheReport;
+}
+
 /** Envoie le fichier avec la progression réelle de l'upload (0..1). */
 function uploadFile(file: File, onUploadProgress: (ratio: number) => void, signal?: AbortSignal): Promise<JobResponse> {
   return new Promise((resolve, reject) => {
