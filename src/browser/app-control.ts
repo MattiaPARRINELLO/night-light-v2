@@ -143,8 +143,9 @@ export function installControl(Target: { prototype: App }): void {
     });
     if (command.local === true) {
       // Fichier de la bibliothèque : le navigateur porte l'audio, aucun lecteur
-      // externe à chercher. On démarre le show local tout de suite.
-      void this.startShow(command.analysis);
+      // externe à chercher. On démarre le show local au début, sans reprendre la
+      // position d'un lecteur qui joue un autre morceau.
+      void this.startShow(command.analysis, true);
       return;
     }
     void this.tryAutoSynced(command.title, command.artist, command.analysis.duration, command.analysis);
