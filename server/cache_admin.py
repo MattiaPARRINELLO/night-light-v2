@@ -38,13 +38,15 @@ def _dir_size(path: Path) -> tuple[int, int]:
 
 
 def _audio_entries(cache_dir: Path) -> list[Path]:
-    """Entrées audio : dossiers directs de `cache_dir` avec `metadata.json`."""
-    try:
-        children = list(cache_dir.iterdir())
-    except OSError:
-        return []
+    """Entrées audio : dossiers directs de `cache_dir` avec `metadata.json`.
+
+    Une erreur de lecture remonte : l'inventaire et la purge ne doivent pas
+    affirmer que le dossier est vide alors qu'il est inaccessible.
+    """
     return sorted(
-        child for child in children if child.is_dir() and (child / "metadata.json").is_file()
+        child
+        for child in cache_dir.iterdir()
+        if child.is_dir() and (child / "metadata.json").is_file()
     )
 
 

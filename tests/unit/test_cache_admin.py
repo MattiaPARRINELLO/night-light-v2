@@ -71,3 +71,12 @@ def test_purge_propage_une_erreur_de_suppression(tmp_path: Path, monkeypatch) ->
     monkeypatch.setattr(cache_admin.shutil, "rmtree", refuse)
     with pytest.raises(PermissionError):
         cache_admin.purge_cache(tmp_path, "analysis")
+
+
+def test_enumeration_impossible_remonte(tmp_path: Path, monkeypatch) -> None:
+    def refuse(self):
+        raise PermissionError("dossier illisible")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    with pytest.raises(PermissionError):
+        cache_admin.cache_report(tmp_path)
