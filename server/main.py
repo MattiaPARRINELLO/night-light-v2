@@ -54,7 +54,7 @@ from .config import (
     settings_view,
 )
 from .dmx import ws as dmx_ws
-from .library import resolve_music_dir, scan_folder, status_for
+from .library import AUDIO_EXTENSIONS, resolve_music_dir, scan_folder, status_for
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -77,6 +77,7 @@ from .system import get_capture_provider, get_media_provider, match_playback
 APP_VERSION = "2.0.0"
 APP_TITLE = "Night Light · analyse audio"
 MAX_ACTIVE_JOBS = 24
+DEMO_DIR = Path(__file__).resolve().parent.parent / "assets" / "demo"
 _LOGGER = logging.getLogger("night-light.resolve")
 configure_logging()
 PURGE_INTERVAL_SEC = 20
@@ -874,6 +875,21 @@ async def unhandled_error(_: Request, error: Exception) -> JSONResponse:
     )
 
 
+def demo_track_path() -> Path | None:
+    """Morceau de démonstration : variable d'environnement puis `assets/demo/`."""
+    override = (os.environ.get("NIGHTLIGHT_DEMO") or "").strip()
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_file():
+            return candidate
+    if not DEMO_DIR.is_dir():
+        return None
+    for path in sorted(DEMO_DIR.iterdir()):
+        if path.is_file() and path.suffix.lower().lstrip(".") in AUDIO_EXTENSIONS:
+            return path
+    return None
+
+
 def _display_path(path: Path) -> str:
     """Chemin lisible sans exposer le nom complet de l'utilisateur."""
     try:
@@ -921,6 +937,7 @@ def _collect_diagnostics() -> dict[str, Any]:
     cache_ok = _dir_writable(cache_dir)
     music_status = status_for(current.music_dir)
     music_ok = not music_status["configured"] or bool(music_status["exists"])
+    demo_available = demo_track_path() is not None
     free_bytes = _free_disk_bytes(cache_dir)
     media_available = state.media.available()
     media_detail = state.media.detail()
@@ -1006,6 +1023,7 @@ def _collect_diagnostics() -> dict[str, Any]:
         },
         "workers": current.workers,
         "library": music_status,
+        "demo": {"available": demo_available},
         "limits": {
             "maxFileBytes": current.max_file_bytes,
             "maxDurationSec": current.max_duration_sec,
@@ -1146,6 +1164,19 @@ async def library(
         with library_module._PROBE_LOCK:
             library_module._PROBE_CACHE.clear()
     return await asyncio.to_thread(scan_folder, root, query=q, limit=limit)
+
+
+@app.get("/api/demo")
+async def demo_track() -> FileResponse:
+    """Morceau de démonstration fourni avec l'installation, s'il existe."""
+    path = demo_track_path()
+    if path is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Aucun morceau de démonstration n'est installé.",
+        )
+    media_type = AUDIO_MEDIA_TYPES.get(path.suffix.lower().lstrip("."), "audio/mpeg")
+    return FileResponse(path, media_type=media_type, filename=path.name)
 
 
 @app.patch("/api/settings")

@@ -155,6 +155,22 @@ def test_diagnostic_contient_la_bibliotheque(configured) -> None:
     assert "music-dir" in ids
 
 
+def test_demo_absente_puis_servie(configured, tmp_path: Path, monkeypatch) -> None:
+    client, _ = configured
+    monkeypatch.delenv("NIGHTLIGHT_DEMO", raising=False)
+    monkeypatch.setattr(main, "DEMO_DIR", tmp_path / "demo")
+    absent = client.get("/api/demo")
+    assert absent.status_code == 404, absent.text
+    assert client.get("/api/health").json()["demo"] == {"available": False}
+
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo" / "morceau.mp3").write_bytes(b"audio-demo")
+    servi = client.get("/api/demo")
+    assert servi.status_code == 200, servi.text
+    assert servi.content == b"audio-demo"
+    assert client.get("/api/health").json()["demo"] == {"available": True}
+
+
 def test_patch_refuse_session_dir_sans_le_nom_attendu(configured, tmp_path: Path) -> None:
     client, _ = configured
     response = client.patch("/api/settings", json={"sessionDir": str(tmp_path / "ailleurs")})
