@@ -120,6 +120,29 @@ def test_parcours_borne_les_entrees_visitees(tmp_path: Path) -> None:
     """Le plafond compte les entrées visitées, pas seulement les audios trouvés."""
     for index in range(6):
         (tmp_path / f"{index}.mp3").write_bytes(b"")
-    files, truncated = library.iter_audio_files(tmp_path, max_visited=3)
+    # Le dossier racine compte pour une visite, puis trois fichiers.
+    files, truncated = library.iter_audio_files(tmp_path, max_visited=4)
     assert len(files) == 3
     assert truncated is True
+
+
+def test_parcours_borne_les_dossiers_vides(tmp_path: Path) -> None:
+    """Un arbre de dossiers sans fichier ne contourne pas le plafond."""
+    current = tmp_path
+    for index in range(6):
+        current = current / f"d{index}"
+        current.mkdir()
+    files, truncated = library.iter_audio_files(tmp_path, max_visited=3)
+    assert files == []
+    assert truncated is True
+
+
+def test_cache_metadonnees_borne(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(library, "_PROBE_CACHE_MAX", 3)
+    monkeypatch.setattr(library, "_probe_metadata", lambda path: ("t", "a", "b", 0.0))
+    library._PROBE_CACHE.clear()
+    for index in range(6):
+        path = tmp_path / f"{index}.mp3"
+        path.write_bytes(b"")
+        library._cached_probe(path)
+    assert len(library._PROBE_CACHE) <= 3

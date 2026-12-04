@@ -14,7 +14,7 @@ import os
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,6 +27,8 @@ PROBE_WORKERS = 8
 # pas occuper indéfiniment l'exécuteur partagé.
 MAX_VISITED_ENTRIES = 20_000
 SCAN_DEADLINE_SEC = 10.0
+# Le cache de sondage est un confort, pas une base : il reste borné en mémoire.
+_PROBE_CACHE_MAX = 10_000
 
 _PROBE_CACHE: dict[str, tuple[int, int, tuple[str, str, str, float]]] = {}
 _PROBE_LOCK = threading.Lock()
@@ -164,6 +166,11 @@ def _cached_probe(path: Path, *, use_cache: bool = True) -> tuple[str, str, str,
                 return cached[2]
     meta = _probe_metadata(path)
     with _PROBE_LOCK:
+        if len(_PROBE_CACHE) >= _PROBE_CACHE_MAX:
+            # Éviction FIFO simple : assez pour borner la mémoire d'un processus
+            # qui change souvent de dossier de musique.
+            for old in list(_PROBE_CACHE)[: max(1, _PROBE_CACHE_MAX // 4)]:
+                _PROBE_CACHE.pop(old, None)
         _PROBE_CACHE[key] = (stat.st_mtime_ns, stat.st_size, meta)
     return meta
 
@@ -185,6 +192,12 @@ def iter_audio_files(
     truncated = False
     visited = 0
     for directory, dirnames, filenames in os.walk(root):
+        # Un arbre de dossiers vides doit lui aussi être borné : on compte la
+        # visite du dossier avant de traiter ses fichiers.
+        visited += 1
+        if visited > max_visited or (deadline is not None and time.monotonic() > deadline):
+            truncated = True
+            break
         dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
         for name in sorted(filenames):
             visited += 1
@@ -243,15 +256,31 @@ def scan_folder(
     tracks: list[LibraryTrack] = []
     with _SCAN_LOCK:
         files, truncated = iter_audio_files(root, MAX_SCAN_LIMIT, deadline=deadline)
-        if files:
-            for track in _PROBE_POOL.map(
-                lambda path: _make_track(root, path, use_cache=not refresh), files
-            ):
+        pending = {
+            _PROBE_POOL.submit(_make_track, root, path, use_cache=not refresh) for path in files
+        }
+        while pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                truncated = True
+                break
+            # `wait` borne l'attente : le prochain lot de sondages ne peut pas
+            # dépasser le budget total du scan.
+            done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+            if not done:
+                truncated = True
+                break
+            for future in done:
+                try:
+                    track = future.result()
+                except (OSError, ValueError, TypeError):
+                    continue
                 if track is not None:
                     tracks.append(track)
-                if time.monotonic() > deadline:
-                    truncated = True
-                    break
+        if pending:
+            truncated = True
+            for future in pending:
+                future.cancel()
     tracks.sort(key=lambda track: (track.artist.lower(), track.title.lower()))
 
     needle = query.strip().lower()
