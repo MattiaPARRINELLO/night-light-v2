@@ -156,3 +156,10 @@ def test_cache_metadonnees_borne(tmp_path: Path, monkeypatch) -> None:
         path.write_bytes(b"")
         library._cached_probe(path)
     assert len(library._PROBE_CACHE) <= 3
+
+
+def test_cle_analyse_distingue_les_racines(tmp_path: Path) -> None:
+    """Deux dossiers de musique ne partagent pas la même clé d'analyse."""
+    gauche = library.analysis_key_for(tmp_path / "gauche", "album/titre.mp3", mtime_ns=1, size=2)
+    droite = library.analysis_key_for(tmp_path / "droite", "album/titre.mp3", mtime_ns=1, size=2)
+    assert gauche != droite

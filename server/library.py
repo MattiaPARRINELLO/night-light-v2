@@ -105,6 +105,16 @@ def probe_file(path: Path) -> tuple[str, str, str, float]:
     return _cached_probe(path)
 
 
+def analysis_key_for(root: Path, relative: str, *, mtime_ns: int, size: int) -> str:
+    """Clé d'analyse d'un fichier de bibliothèque, propre à sa racine musicale.
+
+    Deux dossiers de musique différents peuvent contenir le même chemin relatif,
+    la même date et la même taille : sans la racine dans la clé, la seconde
+    analyse servirait celle du premier dossier.
+    """
+    return f"library:{root.resolve().as_posix()}:{relative}:{mtime_ns}:{size}"
+
+
 def _track_key(relative_path: str) -> str:
     return hashlib.sha1(relative_path.encode("utf-8")).hexdigest()[:16]
 

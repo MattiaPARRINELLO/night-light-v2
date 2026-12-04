@@ -56,6 +56,7 @@ from .config import (
 from .dmx import ws as dmx_ws
 from .library import (
     AUDIO_EXTENSIONS,
+    analysis_key_for,
     is_audio_file,
     probe_file,
     resolve_library_path,
@@ -1250,7 +1251,7 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
     job = state.store.create(filename, stat.st_size)
     job.audio_path = target
     job.owns_audio = False
-    analysis_key = f"library:{relative}:{stat.st_mtime_ns}:{stat.st_size}"
+    analysis_key = analysis_key_for(root, relative, mtime_ns=stat.st_mtime_ns, size=stat.st_size)
     track = TrackQuery(title=title, artist=artist, duration_sec=duration)
 
     try:
