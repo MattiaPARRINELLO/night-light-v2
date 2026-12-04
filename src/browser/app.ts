@@ -21,7 +21,7 @@
 
 import { AudioEngine } from "./audio";
 import { DmxTransport } from "../core/dmx/transport";
-import { fetchHealth, type Limits, type NowPlayingResponse } from "../core/api";
+import { fetchHealth, fetchSettings, type Limits, type NowPlayingResponse } from "../core/api";
 import { dbgLog, type DebugCategory } from "../core/debug";
 import type { HazeTarget } from "../core/families";
 import { EMPTY_LIVE_AUDIO, type LiveAudioFeatures } from "../core/liveAudio";
@@ -425,6 +425,26 @@ export class App {
     } catch (error) {
       this.limits = null;
       dbgLog("erreur", "health injoignable", error instanceof Error ? error.message : String(error));
+    }
+    await this.applyAccessibilityPreferences();
+  }
+
+  /**
+   * Applique la réduction des flashs choisie à l'assistant.
+   *
+   * Le réglage de l'assistant est une préférence durable ; la case « sans
+   * flashs » du show reste un garde-fou local que l'utilisateur peut modifier.
+   */
+  private async applyAccessibilityPreferences(): Promise<void> {
+    try {
+      const settings = await fetchSettings();
+      if (settings.values.reduceFlashes !== true) return;
+      this.noflash = true;
+      const checkbox = document.getElementById("chk-noflash");
+      if (checkbox instanceof HTMLInputElement) checkbox.checked = true;
+      this.setStrobeBoost(false);
+    } catch {
+      // Une préférence inaccessible ne doit pas empêcher le show de démarrer.
     }
   }
 
