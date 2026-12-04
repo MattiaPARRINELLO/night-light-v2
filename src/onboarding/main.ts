@@ -49,6 +49,9 @@ const state: WizardState = {
 
 let index = 0;
 let audioContext: AudioContext | null = null;
+let preferencesLoaded = false;
+let musicRequest = 0;
+let projectorOpener: HTMLElement | null = null;
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -213,34 +216,43 @@ function renderAudio(): void {
 }
 
 async function checkMusicDir(value: string): Promise<void> {
-  const hint = el<HTMLElement>("music-result");
-  const dot = el<HTMLElement>("music-dot");
-  state.musicDir = value.trim();
-  if (state.musicDir === "") {
-    state.musicStatus = null;
-    hint.textContent = "Aucun dossier choisi. Tu pourras déposer des fichiers à la main.";
-    dot.className = "status-dot";
+  const requested = value.trim();
+  const request = ++musicRequest;
+  state.musicDir = requested;
+  state.musicStatus = null;
+  const hint = document.getElementById("music-result");
+  const dot = document.getElementById("music-dot");
+  if (dot !== null) dot.className = "status-dot";
+  if (requested === "") {
+    if (hint !== null) {
+      hint.textContent = "Aucun dossier choisi. Tu pourras déposer des fichiers à la main.";
+    }
     refreshActions();
     return;
   }
-  hint.textContent = "Lecture du dossier…";
-  dot.className = "status-dot";
+  if (hint !== null) hint.textContent = "Lecture du dossier…";
+  refreshActions();
   try {
-    const status = await fetchLibraryStatus(state.musicDir);
+    const status = await fetchLibraryStatus(requested);
+    if (request !== musicRequest || state.musicDir !== requested) return;
     state.musicStatus = status;
-    if (!status.ok) {
-      hint.textContent = "Dossier introuvable. Vérifie le chemin.";
-      dot.className = "status-dot is-bad";
-    } else {
-      const suffix = status.truncated ? " (scan partiel)" : "";
-      hint.textContent = `${status.count} morceau${status.count === 1 ? "" : "x"} reconnu${status.count === 1 ? "" : "s"}${suffix}.`;
-      dot.className = "status-dot is-good";
+    if (hint !== null) {
+      if (!status.ok) {
+        hint.textContent = "Dossier introuvable. Vérifie le chemin.";
+      } else {
+        const suffix = status.truncated ? " (scan partiel)" : "";
+        hint.textContent = `${status.count} morceau${status.count === 1 ? "" : "x"} reconnu${status.count === 1 ? "" : "s"}${suffix}.`;
+      }
     }
+    if (dot !== null) dot.className = status.ok ? "status-dot is-good" : "status-dot is-bad";
   } catch (error) {
+    if (request !== musicRequest || state.musicDir !== requested) return;
     state.musicStatus = null;
-    hint.textContent =
-      error instanceof ApiError ? error.message : "Impossible de lire ce dossier.";
-    dot.className = "status-dot is-bad";
+    if (hint !== null) {
+      hint.textContent =
+        error instanceof ApiError ? error.message : "Impossible de lire ce dossier.";
+    }
+    if (dot !== null) dot.className = "status-dot is-bad";
   }
   refreshActions();
 }
@@ -282,6 +294,23 @@ function renderMusic(): void {
       event.preventDefault();
       void checkMusicDir((event.currentTarget as HTMLInputElement).value);
     }
+  });
+  el<HTMLInputElement>("music-path").addEventListener("input", (event) => {
+    // Une modification invalide la vérification précédente : le chemin affiché
+    // doit être celui qui a été contrôlé avant de pouvoir continuer.
+    state.musicDir = (event.currentTarget as HTMLInputElement).value.trim();
+    state.musicStatus = null;
+    ++musicRequest;
+    const hint = document.getElementById("music-result");
+    if (hint !== null) {
+      hint.textContent =
+        state.musicDir === ""
+          ? "Aucun dossier choisi. Tu pourras déposer des fichiers à la main."
+          : "Dossier modifié, vérifie-le avant de continuer.";
+    }
+    const dot = document.getElementById("music-dot");
+    if (dot !== null) dot.className = "status-dot";
+    refreshActions();
   });
   document.getElementById("music-default")?.addEventListener("click", () => {
     const input = el<HTMLInputElement>("music-path");
@@ -423,6 +452,13 @@ function refreshActions(): void {
 }
 
 async function finish(): Promise<void> {
+  if (!preferencesLoaded) {
+    setHint(
+      "Impossible de lire les réglages existants. Recharge la page avant de terminer.",
+      "bad",
+    );
+    return;
+  }
   const next = el<HTMLButtonElement>("btn-next");
   next.disabled = true;
   setHint("Enregistrement des réglages…");
@@ -445,9 +481,18 @@ async function finish(): Promise<void> {
   }
 }
 
+function setBackgroundInert(inert: boolean): void {
+  for (const node of document.querySelectorAll<HTMLElement>(".onb-head, .onb-main")) {
+    node.inert = inert;
+  }
+}
+
 function openProjector(): void {
   const overlay = el<HTMLElement>("projector");
+  projectorOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   overlay.hidden = false;
+  setBackgroundInert(true);
+  el<HTMLButtonElement>("projector-close").focus();
   if (document.documentElement.requestFullscreen !== undefined) {
     void document.documentElement.requestFullscreen().catch(() => undefined);
   }
@@ -461,12 +506,37 @@ function openProjector(): void {
 
 function closeProjector(): void {
   el<HTMLElement>("projector").hidden = true;
+  setBackgroundInert(false);
   state.projectorTested = true;
   if (document.fullscreenElement !== null) {
     void document.exitFullscreen().catch(() => undefined);
   }
   const check = document.getElementById("projector-ok");
   if (check instanceof HTMLInputElement) check.checked = true;
+  projectorOpener?.focus();
+  projectorOpener = null;
+}
+
+function trapProjectorFocus(event: KeyboardEvent): void {
+  if (event.key !== "Tab") return;
+  const overlay = el<HTMLElement>("projector");
+  const focusables = Array.from(
+    overlay.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  );
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (first === undefined || last === undefined) return;
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+    return;
+  }
+  if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 function bindProjector(): void {
@@ -479,7 +549,13 @@ function bindProjector(): void {
   });
   el<HTMLButtonElement>("projector-close").addEventListener("click", closeProjector);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !el<HTMLElement>("projector").hidden) closeProjector();
+    if (el<HTMLElement>("projector").hidden) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeProjector();
+      return;
+    }
+    trapProjectorFocus(event);
   });
 }
 
@@ -500,17 +576,27 @@ function goBack(): void {
 }
 
 async function loadPreferences(): Promise<void> {
-  try {
-    const [settings, health] = await Promise.all([fetchSettings(), fetchHealth()]);
-    state.musicDir = settings.values.musicDir ?? "";
-    state.playbackMode = settings.values.playbackMode ?? "both";
-    state.reduceFlashes = settings.values.reduceFlashes ?? false;
-    state.demoAvailable = health.demo?.available === true;
-    if (state.musicDir !== "") {
+  // Les réglages et la démo sont indépendants : un échec de `/api/health` ne
+  // doit pas effacer des préférences pourtant relues correctement.
+  const [settingsResult, healthResult] = await Promise.allSettled([
+    fetchSettings(),
+    fetchHealth(),
+  ]);
+  if (settingsResult.status === "fulfilled") {
+    state.musicDir = settingsResult.value.values.musicDir ?? "";
+    state.playbackMode = settingsResult.value.values.playbackMode ?? "both";
+    state.reduceFlashes = settingsResult.value.values.reduceFlashes ?? false;
+    preferencesLoaded = true;
+  }
+  if (healthResult.status === "fulfilled") {
+    state.demoAvailable = healthResult.value.demo?.available === true;
+  }
+  if (preferencesLoaded && state.musicDir !== "") {
+    try {
       state.musicStatus = await fetchLibraryStatus(state.musicDir);
+    } catch {
+      state.musicStatus = null;
     }
-  } catch {
-    // L'assistant reste utilisable : les valeurs par défaut suffisent.
   }
   render();
 }
