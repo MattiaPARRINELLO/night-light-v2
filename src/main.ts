@@ -3,20 +3,28 @@ import { isEmbedded } from "./browser/embed";
 import { fetchSettings } from "./core/api";
 
 /**
- * Au tout premier lancement, l'écran de show laisse place à l'assistant.
+ * Préférences nécessaires avant le premier rendu.
  *
  * La vérification est bornée dans le temps : un serveur lent ne doit pas
  * empêcher le show de démarrer. En mode intégré (iframe du dashboard), on ne
- * redirige jamais.
+ * redirige jamais, mais la réduction des flashs s'applique quand même.
  */
-async function shouldOpenOnboarding(): Promise<boolean> {
+interface StartupPreferences {
+  onboardingCompleted: boolean;
+  reduceFlashes: boolean;
+}
+
+async function loadStartupPreferences(): Promise<StartupPreferences | null> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 1500);
   try {
     const settings = await fetchSettings(controller.signal);
-    return settings.values.onboardingCompleted === false;
+    return {
+      onboardingCompleted: settings.values.onboardingCompleted === true,
+      reduceFlashes: settings.values.reduceFlashes === true,
+    };
   } catch {
-    return false;
+    return null;
   } finally {
     window.clearTimeout(timeout);
   }
@@ -25,12 +33,13 @@ async function shouldOpenOnboarding(): Promise<boolean> {
 async function boot(): Promise<void> {
   try {
     const embed = isEmbedded(window.location.search);
-    if (!embed && (await shouldOpenOnboarding())) {
+    const preferences = await loadStartupPreferences();
+    if (!embed && preferences?.onboardingCompleted === false) {
       window.location.replace("/bienvenue");
       return;
     }
     if (embed) document.documentElement.dataset.embed = "1";
-    const app = new App({ embed });
+    const app = new App({ embed, reduceFlashes: preferences?.reduceFlashes === true });
     (window as unknown as { nightLight: App }).nightLight = app;
   } catch (error) {
     console.error("Impossible de démarrer Night Light", error);

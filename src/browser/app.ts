@@ -21,7 +21,7 @@
 
 import { AudioEngine } from "./audio";
 import { DmxTransport } from "../core/dmx/transport";
-import { fetchHealth, fetchSettings, type Limits, type NowPlayingResponse } from "../core/api";
+import { fetchHealth, type Limits, type NowPlayingResponse } from "../core/api";
 import { dbgLog, type DebugCategory } from "../core/debug";
 import type { HazeTarget } from "../core/families";
 import { EMPTY_LIVE_AUDIO, type LiveAudioFeatures } from "../core/liveAudio";
@@ -124,6 +124,8 @@ interface SyncDebug {
 export interface AppOptions {
   /** Page intégrée dans une autre : le son est coupé pour ne pas se superposer. */
   embed?: boolean;
+  /** Préférence durable de réduction des flashs, lue avant le premier rendu. */
+  reduceFlashes?: boolean;
 }
 
 export class App {
@@ -369,6 +371,12 @@ export class App {
     void this.startLiveMode();
     this.bindNowPlayingStream();
     this.bindAnalysis();
+    // Avant `bindShow`, qui lit la case « sans flashs » : une préférence
+    // enregistrée doit être active avant le premier rendu et le démarrage DMX.
+    if (options.reduceFlashes === true) {
+      const noflash = document.getElementById("chk-noflash");
+      if (noflash instanceof HTMLInputElement) noflash.checked = true;
+    }
     this.bindShow();
     // Après `bindShow`, qui règle le volume par défaut : le mode intégré doit
     // rester muet même si l'interface rappelle `setVolume` plus tard.
@@ -425,26 +433,6 @@ export class App {
     } catch (error) {
       this.limits = null;
       dbgLog("erreur", "health injoignable", error instanceof Error ? error.message : String(error));
-    }
-    await this.applyAccessibilityPreferences();
-  }
-
-  /**
-   * Applique la réduction des flashs choisie à l'assistant.
-   *
-   * Le réglage de l'assistant est une préférence durable ; la case « sans
-   * flashs » du show reste un garde-fou local que l'utilisateur peut modifier.
-   */
-  private async applyAccessibilityPreferences(): Promise<void> {
-    try {
-      const settings = await fetchSettings();
-      if (settings.values.reduceFlashes !== true) return;
-      this.noflash = true;
-      const checkbox = document.getElementById("chk-noflash");
-      if (checkbox instanceof HTMLInputElement) checkbox.checked = true;
-      this.setStrobeBoost(false);
-    } catch {
-      // Une préférence inaccessible ne doit pas empêcher le show de démarrer.
     }
   }
 
