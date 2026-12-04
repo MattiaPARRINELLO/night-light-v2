@@ -38,6 +38,7 @@ writeFileSync(morceau, "");
 
 const api = spawnApi(root, API_PORT, {
   CONFIG_FILE: configFile,
+  DATA_DIR: join(workspace, "data"),
   SESSION_DIR: join(workspace, "night-light-sessions"),
   CACHE_DIR: join(workspace, "cache"),
   ONBOARDING_COMPLETED: "",
