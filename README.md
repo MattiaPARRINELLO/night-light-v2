@@ -222,6 +222,24 @@ Un MP3 déposé à la main n'est pas jetable. Le serveur lit ses métadonnées (
 Le cache survit au redémarrage du serveur et est purgé en LRU au-delà de
 `LOCAL_CACHE_MAX_MB`.
 
+### Bibliothèque locale
+
+Le panneau **Bibliothèque** du dashboard lit le dossier `musicDir` (choisi dans
+l'assistant ou `MUSIC_DIR`) :
+
+- recherche par titre, artiste ou album ;
+- file d'attente locale, conservée dans le navigateur, avec ajout, retrait,
+  réordonnancement et lecture ;
+- historique des morceaux joués (`dataDir/library-history.json`), avec
+  « Rejouer » ;
+- cache par catégorie (audio récupéré, analyses, dépôts locaux, paroles,
+  téléchargements temporaires) avec taille et purge confirmée.
+
+Un morceau de la bibliothèque est analysé sans être copié : le job pointe le
+fichier source et `/api/track/{jobId}` le sert au show. L'analyse est mise en
+cache par chemin, date et taille. Le glisser-déposer reste disponible pour un
+morceau hors dossier.
+
 ## Identification et récupération (Deezer)
 
 C'est le chemin principal : à partir du titre et de l'artiste annoncés par MPRIS, l'API
