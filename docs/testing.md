@@ -19,6 +19,35 @@ bun run lint                # oxlint + ruff
 La mesure de référence (nombre de tests, durée, versions) est dans
 [`baseline.md`](baseline.md).
 
+## CI et plateformes
+
+- Job `core` : lint, types, tests front et serveur, build sur **Linux, Windows et
+  macOS** à chaque push `main` (Ubuntu seul sur les PR, pour garder la revue
+  courte).
+- Job `browser` : parcours Playwright critiques (accueil et assistant, dépôt,
+  analyse, show, dashboard, bibliothèque, diagnostic) sur la même matrice.
+- Job `packaging` : build PyInstaller puis `bun run smoke:binary` (lancement,
+  health, page, arrêt) sur les trois OS, uniquement sur `main` et en lancement
+  manuel.
+- `bun run check:artifacts` vérifie l'absence de secret connu, de clé et de
+  chemin personnel dans `dist/` et `packaging/dist/`.
+- Chaque job publie sa durée dans le résumé du run (`scripts/ci-timing.mjs`) et
+  a un `timeout-minutes`.
+
+Les tests qui dépendent d'une plateforme portent un marqueur `linux`,
+`windows` ou `macos` **et** un `skipif` explicite près du test. En plus,
+`tests/conftest.py` saute automatiquement tout test marqué sur une autre
+plateforme : un oubli de `skipif` produit un saut visible, jamais un faux
+négatif. Comme la CI exécute les trois OS, ces sauts ne masquent pas un test
+qui ne tournerait nulle part.
+
+Vérifier un seul système en local reste possible :
+
+```bash
+uv run pytest tests -q -m linux      # seulement les tests Linux
+uv run pytest tests -q -m "not windows and not macos"
+```
+
 ## Tests front et serveur
 
 - Front : `tests/unit/*.test.ts` (cœur pur, rendu, plan, contrats).
@@ -96,7 +125,9 @@ si une toile devient disponible :
    ne doivent pas bloquer la CI).
 
 Aucun fichier `tests/golden/` n'est créé tant que ces conditions ne sont pas
-réunies.
+réunies. Les parcours `check:*` vérifient des comportements (éléments présents,
+lecture qui avance, absence d'erreur console), pas des pixels : ils ne
+remplacent donc pas des goldens visuels.
 
 ## Bench rap de référence
 
