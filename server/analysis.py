@@ -133,21 +133,27 @@ def decode_with_ffmpeg(path: Path, sample_rate: int) -> np.ndarray | None:
         except Exception:
             return None
     finally:
-        # Sous Windows, un antivirus ou un autre processus peut tenir le
-        # fichier quelques instants : quelques essais valent mieux qu'une fuite
-        # silencieuse dans le dossier temporaire.
-        for essai in range(5):
-            try:
-                os.unlink(temporary)
-                break
-            except FileNotFoundError:
-                break
-            except OSError:
-                if essai == 4:
-                    _LOGGER.warning("fichier temporaire non supprimé : %s", temporary)
-                else:
-                    time.sleep(0.05)
+        _remove_temporary(temporary)
     return np.asarray(audio, dtype=np.float32)
+
+
+def _remove_temporary(path: str) -> None:
+    """Supprime un fichier temporaire, avec quelques essais sous Windows.
+
+    Un antivirus ou un autre processus peut tenir le fichier quelques
+    instants : quelques essais valent mieux qu'une fuite silencieuse.
+    """
+    for essai in range(5):
+        try:
+            os.unlink(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if essai == 4:
+                _LOGGER.warning("fichier temporaire non supprimé : %s", path)
+            else:
+                time.sleep(0.05)
 
 
 def load_audio(
