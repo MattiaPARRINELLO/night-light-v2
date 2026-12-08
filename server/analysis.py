@@ -122,13 +122,19 @@ def decode_with_ffmpeg(path: Path, sample_rate: int) -> np.ndarray | None:
         return None
     if completed.returncode != 0 or len(completed.stdout) < 4096:
         return None
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as handle:
-        handle.write(completed.stdout)
-        handle.flush()
+    # Le fichier est fermé avant la lecture : sous Windows, un handle encore
+    # ouvert verrouille le fichier et librosa ne peut pas le rouvrir.
+    descriptor, temporary = tempfile.mkstemp(suffix=".wav")
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(completed.stdout)
         try:
-            audio, _ = librosa.load(Path(handle.name), sr=sample_rate, mono=True)
+            audio, _ = librosa.load(Path(temporary), sr=sample_rate, mono=True)
         except Exception:
             return None
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
     return np.asarray(audio, dtype=np.float32)
 
 
