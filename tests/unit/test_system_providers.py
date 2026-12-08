@@ -215,6 +215,13 @@ def test_macos_demarre_en_mode_degrade_explicite() -> None:
     assert level.available is False
 
 
+def test_playerctl_explicite_remplace_le_backend_natif(monkeypatch) -> None:
+    monkeypatch.setenv("NIGHTLIGHT_PLAYERCTL", '["python", "fake_playerctl.py"]')
+    for systeme in ("Darwin", "Windows", "FreeBSD"):
+        media = get_media_provider(settings_for("system"), platform_name=systeme)
+        assert media.name == "mpris"
+
+
 def test_macos_en_mode_system_explique_aussi_l_indisponibilite() -> None:
     media = get_media_provider(settings_for("system"), platform_name="Darwin")
     assert media.name == "macos"
