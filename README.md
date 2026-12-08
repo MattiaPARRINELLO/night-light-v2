@@ -693,6 +693,7 @@ bun run build           # build de production dans dist/
 bun run check:browser   # parcours complet dans un vrai navigateur (Playwright)
 bun run check:sync      # synchronisation Show ↔ lecteur, sans lecteur réel
 bun run check:dashboard # écran de show + dashboard, de bout en bout
+bun run check:remote    # QR de la télécommande, jeton et ticket loopback
 ```
 
 Les vérifications navigateur (`check:*`) exigent un environnement préparé :
@@ -840,6 +841,8 @@ en créer un.
 | `WEB_PORT` | `5173` | port de l'interface en développement |
 | `NIGHTLIGHT_LAN` | *(vide)* | `1` publie l'interface sur le réseau local (mode `dev:lan`, téléphone) |
 | `NIGHTLIGHT_NO_PORTLESS` | *(vide)* | `1` force Vite direct, sans Portless |
+| `NIGHTLIGHT_REMOTE_TOKEN` | *(vide)* | jeton fixe de la télécommande ; vide : jeton de session généré au démarrage |
+| `NIGHTLIGHT_LAN_ADDRESS` | *(vide)* | adresse LAN forcée pour le QR (détection automatique sinon) |
 | `NIGHTLIGHT_PLAYERCTL` | `playerctl` | commande de lecture remplacée (utilisée par les tests) |
 | `NIGHTLIGHT_SMTC` | *(vide)* | flux JSON SMTC remplacé, liste d'arguments JSON (utilisé par les tests) |
 | `ALLOW_NETWORK` | *(vide)* | lève le refus de démarrer sur une adresse non locale (voir Sécurité) |
