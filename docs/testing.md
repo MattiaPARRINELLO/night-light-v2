@@ -54,6 +54,10 @@ uv run pytest tests -q -m "not windows and not macos"
 - Serveur : `tests/unit/test_*.py` (analyse, API, robustesse).
 - Navigateur : `tests/e2e/*.mjs`, à lancer séparément (`bun run check:browser`,
   `check:sync`, etc.) — ils exigent Playwright et un build.
+- Accessibilité : `bun run check:a11y` mesure le contraste WCAG du dashboard,
+  vérifie les rôles, l'ordre de focus, le blackout clavier et la réduction des
+  flashs. Le périmètre et les limites sont dans
+  [`accessibility.md`](accessibility.md).
 
 Les tests marqués `test.failing` documentent un bug de production **connu** :
 ils réussissent tant que le bug est là et échouent dès qu'il est corrigé (il

@@ -29,12 +29,6 @@ export function installDrop(Target: { prototype: App }): void {
     let depth = 0;
 
     zone.addEventListener("click", () => input.click());
-    zone.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        input.click();
-      }
-    });
     input.addEventListener("change", () => {
       const file = input.files?.[0];
       if (file !== undefined) void this.handleFile(file);

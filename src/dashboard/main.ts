@@ -1262,6 +1262,7 @@ class Dashboard {
       setText(el<HTMLElement>("now-build"), "—");
       el<HTMLElement>("now-build").classList.remove("is-good", "is-idle");
       el<HTMLElement>("track-progress-fill").style.width = "0%";
+      el<HTMLElement>("track-progress-fill").parentElement?.setAttribute("aria-valuenow", "0");
       const beat = el<HTMLElement>("beat-pulse");
       beat.style.opacity = "0.3";
       beat.style.transform = "scale(0.8)";
@@ -1295,6 +1296,7 @@ class Dashboard {
     build.classList.toggle("is-good", nextBuild !== null);
     build.classList.toggle("is-idle", nextBuild === null);
     el<HTMLElement>("track-progress-fill").style.width = `${percent}%`;
+    el<HTMLElement>("track-progress-fill").parentElement?.setAttribute("aria-valuenow", percent.toFixed(0));
 
     const beatPeriod = this.analysis.beatPeriod > 0.05 ? this.analysis.beatPeriod : 0.5;
     const pulse = 1 - ((position % beatPeriod) / beatPeriod);
@@ -1467,7 +1469,7 @@ class Dashboard {
         return;
       }
       el<HTMLElement>("panel-source").scrollIntoView({ behavior: "smooth", block: "center" });
-      window.setTimeout(() => el<HTMLElement>("dropzone").focus({ preventScroll: true }), 320);
+      window.setTimeout(() => el<HTMLElement>("btn-pick").focus({ preventScroll: true }), 320);
     });
 
     // Plein écran : la commande part vers l'écran de show. Sans écran connecté,
@@ -1595,12 +1597,6 @@ class Dashboard {
     const zone = el<HTMLElement>("dropzone");
     const input = el<HTMLInputElement>("file-input");
     zone.addEventListener("click", () => input.click());
-    zone.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        input.click();
-      }
-    });
     zone.addEventListener("dragover", (event) => {
       event.preventDefault();
       zone.classList.add("is-dragover");
