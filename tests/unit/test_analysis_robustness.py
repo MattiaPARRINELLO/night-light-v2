@@ -152,3 +152,27 @@ def test_des_montees_avec_des_points_non_finis_sont_ignorees() -> None:
     builds = detect_builds(points, 1.0, [])
     for build in builds:
         assert all(math.isfinite(build[key]) for key in ("start", "end", "strength"))
+
+
+def test_le_fichier_temporaire_est_supprime_meme_apres_un_verrou(tmp_path) -> None:
+    from server import analysis
+
+    chemin = tmp_path / "extrait.wav"
+    chemin.write_bytes(b"donnees")
+    vrai = analysis.os.unlink
+    appels = {"n": 0}
+
+    def unlink_fragile(cible):
+        appels["n"] += 1
+        if appels["n"] <= 2:
+            raise OSError("fichier verrouillé")
+        return vrai(cible)
+
+    analysis.os.unlink = unlink_fragile
+    try:
+        analysis._remove_temporary(str(chemin))
+    finally:
+        analysis.os.unlink = vrai
+
+    assert appels["n"] == 3
+    assert not chemin.exists()
