@@ -43,8 +43,12 @@ motifs.push(
 // bibliothèques compilées y laissent le chemin de build, et le signaler
 // rendrait la CI rouge sur macOS et Windows pour rien.
 const CHEMIN_RUNNER = /^(?:\/(?:home|Users)\/runner|\/root|[A-Za-z]:\\Users\\runneradmin)$/i;
+// L'exception ne vaut que sur un runner GitHub : un développeur dont le home
+// s'appelle /home/runner doit quand même voir son chemin personnel signalé.
+const surRunner = process.env.GITHUB_ACTIONS === "true";
 const dossierPersonnel = homedir();
-if (dossierPersonnel.length > 3 && !CHEMIN_RUNNER.test(dossierPersonnel)) {
+const homeEstRunner = surRunner && CHEMIN_RUNNER.test(dossierPersonnel);
+if (dossierPersonnel.length > 3 && !homeEstRunner) {
   motifs.push({ nom: "chemin personnel", texte: dossierPersonnel });
 }
 
