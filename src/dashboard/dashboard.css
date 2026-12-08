@@ -1644,6 +1644,53 @@ input[type="range"]::-moz-range-thumb {
   font-size: 13px;
 }
 
+/* Correction des métadonnées : un dialogue natif, lisible au clavier. */
+
+.library-edit {
+  width: min(440px, calc(100vw - 32px));
+  padding: var(--card-pad);
+  border: 1px solid var(--control);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.library-edit::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.library-edit h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.library-edit label {
+  display: block;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.library-edit input {
+  width: 100%;
+  height: 36px;
+  margin-top: 4px;
+  padding: 0 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--control);
+  border-radius: var(--radius-inner);
+  color: var(--text);
+}
+
+.library-edit .actions-row {
+  margin-top: 18px;
+  justify-content: flex-end;
+}
+
+.library-edit .actions-row .btn {
+  color: var(--text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
