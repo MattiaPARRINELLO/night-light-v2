@@ -1889,6 +1889,10 @@ input[type="range"]::-moz-range-thumb {
   min-width: 0;
 }
 
+.remote-panel[hidden] {
+  display: none;
+}
+
 .remote-panel-title {
   margin: 0 0 4px;
   color: var(--text);
