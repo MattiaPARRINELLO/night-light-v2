@@ -122,14 +122,38 @@ def decode_with_ffmpeg(path: Path, sample_rate: int) -> np.ndarray | None:
         return None
     if completed.returncode != 0 or len(completed.stdout) < 4096:
         return None
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as handle:
-        handle.write(completed.stdout)
-        handle.flush()
+    # Le fichier est fermé avant la lecture : sous Windows, un handle encore
+    # ouvert verrouille le fichier et librosa ne peut pas le rouvrir.
+    descriptor, temporary = tempfile.mkstemp(suffix=".wav")
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(completed.stdout)
         try:
-            audio, _ = librosa.load(Path(handle.name), sr=sample_rate, mono=True)
+            audio, _ = librosa.load(Path(temporary), sr=sample_rate, mono=True)
         except Exception:
             return None
+    finally:
+        _remove_temporary(temporary)
     return np.asarray(audio, dtype=np.float32)
+
+
+def _remove_temporary(path: str) -> None:
+    """Supprime un fichier temporaire, avec quelques essais sous Windows.
+
+    Un antivirus ou un autre processus peut tenir le fichier quelques
+    instants : quelques essais valent mieux qu'une fuite silencieuse.
+    """
+    for essai in range(5):
+        try:
+            os.unlink(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if essai == 4:
+                _LOGGER.warning("fichier temporaire non supprimé : %s", path)
+            else:
+                time.sleep(0.05)
 
 
 def load_audio(

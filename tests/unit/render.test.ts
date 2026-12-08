@@ -1709,7 +1709,9 @@ describe("flashs", () => {
     for (let i = 1; i < events.length; i += 1) {
       expect(events[i]! - events[i - 1]!).toBeGreaterThanOrEqual(3.9);
     }
-  });
+    // 1 200 images qui reconstruisent chacune le plan : lent sur un runner
+    // macOS partagé, sans lien avec une régression de rendu.
+  }, 15_000);
 });
 
 describe("pulse en accord avec la musique", () => {

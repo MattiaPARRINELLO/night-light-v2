@@ -61,18 +61,23 @@ jobs:
       - name: Environnement Python
         run: uv sync
 
-      - name: Outils système (ffmpeg, Linux et Windows)
-        # Binaire statique téléchargé directement : ni apt-get ni choco. Le run
-        # 46913654036 avait passé 19 min 36 s bloqué sur le miroir apt d'Ubuntu.
-        if: runner.os != 'macOS'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Outils système (ffmpeg, Linux)
+        # Le paquet ffmpeg fournit aussi ffprobe. Les relances couvrent les
+        # micro-coupures du miroir apt des runners partagés.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version > /dev/null
+          ffprobe -version > /dev/null
+
+      - name: Outils système (ffmpeg, Windows)
+        # Le paquet Chocolatey fournit les encodeurs AAC, Opus et Vorbis, ce
+        # qu'un build minimal ne garantit pas.
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: Outils système (ffmpeg, macOS)
-        # setup-ffmpeg ne fournit que du x64 sur macOS, or macos-latest est
-        # arm64 : l'action échoue avec « Unsupported architecture ». Homebrew
-        # reste la voie fiable, et coûte une trentaine de secondes.
         if: runner.os == 'macOS'
         run: brew install ffmpeg
 
@@ -141,11 +146,21 @@ jobs:
       - name: Préparer l'environnement Python
         run: uv sync
 
-      - name: Outils système (ffmpeg, Linux et Windows)
-        if: runner.os != 'macOS'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Outils système (ffmpeg, Linux)
+        # Le paquet ffmpeg fournit aussi ffprobe. Les relances couvrent les
+        # micro-coupures du miroir apt des runners partagés.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version > /dev/null
+          ffprobe -version > /dev/null
+
+      - name: Outils système (ffmpeg, Windows)
+        # Le paquet Chocolatey fournit les encodeurs AAC, Opus et Vorbis, ce
+        # qu'un build minimal ne garantit pas.
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: Outils système (ffmpeg, macOS)
         if: runner.os == 'macOS'
@@ -224,11 +239,21 @@ jobs:
       - name: Environnement Python
         run: uv sync
 
-      - name: Outils système (ffmpeg, Linux et Windows)
-        if: runner.os != 'macOS'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Outils système (ffmpeg, Linux)
+        # Le paquet ffmpeg fournit aussi ffprobe. Les relances couvrent les
+        # micro-coupures du miroir apt des runners partagés.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version > /dev/null
+          ffprobe -version > /dev/null
+
+      - name: Outils système (ffmpeg, Windows)
+        # Le paquet Chocolatey fournit les encodeurs AAC, Opus et Vorbis, ce
+        # qu'un build minimal ne garantit pas.
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: Outils système (ffmpeg, macOS)
         if: runner.os == 'macOS'

@@ -38,6 +38,10 @@ const enfant = spawn(binaire, ["--no-open", "--port", "0"], {
   env: {
     ...process.env,
     ONBOARDING_COMPLETED: "1",
+    // Sortie UTF-8 y compris sur Windows : la ligne d'écoute contient un
+    // accent, et une console cp1252 empêcherait de la reconnaître.
+    PYTHONIOENCODING: "utf-8",
+    PYTHONUTF8: "1",
     NIGHTLIGHT_OPEN_BROWSER: "0",
     CONFIG_DIR: join(donnees, "config"),
     DATA_DIR: join(donnees, "data"),
@@ -113,7 +117,9 @@ async function attendreUrl() {
     if (enfant.exitCode !== null) {
       throw new Error(`le binaire s'est arrêté avec le code ${enfant.exitCode}`);
     }
-    const ligne = lignes.find((texte) => texte.includes("Night Light écoute sur"));
+    // On ne dépend pas de l'accent : une console Windows peut encore livrer
+    // le texte dans un autre encodage malgré PYTHONIOENCODING.
+    const ligne = lignes.find((texte) => /Night Light .*https?:\/\//.test(texte));
     if (ligne !== undefined) {
       const trouve = ligne.match(/https?:\/\/\S+/);
       if (trouve !== null) return trouve[0].replace(/\/+$/, "");

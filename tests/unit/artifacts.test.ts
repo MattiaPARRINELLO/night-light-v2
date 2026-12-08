@@ -13,9 +13,16 @@ function artefact(contenu: string): string {
   return dossier;
 }
 
-function inspecter(dossier: string) {
+function inspecter(dossier: string, env: Record<string, string> = {}) {
   const resultat = Bun.spawnSync(["bun", script, dossier], {
-    env: { ...process.env, DEEZER_ARL: "", GROQ_API_KEY: "", NIGHTLIGHT_REMOTE_TOKEN: "" },
+    env: {
+      ...process.env,
+      DEEZER_ARL: "",
+      GROQ_API_KEY: "",
+      NIGHTLIGHT_REMOTE_TOKEN: "",
+      GITHUB_ACTIONS: "",
+      ...env,
+    },
   });
   return {
     code: resultat.exitCode,
@@ -45,5 +52,20 @@ describe("check-artifacts", () => {
     const resultat = inspecter(artefact("-----BEGIN PRIVATE KEY-----\nsecret\n"));
     expect(resultat.code).toBe(1);
     expect(resultat.sortie).toContain("clé privée");
+  });
+
+  test("ignore le home d'un runner seulement en CI", () => {
+    const runner = process.platform === "win32" ? "C:\\Users\\runneradmin" : "/home/runner";
+    const dossier = artefact(`${join(runner, "work", "bundle.js")}\n`);
+    const env = { HOME: runner, USERPROFILE: runner };
+
+    const ci = inspecter(dossier, { ...env, GITHUB_ACTIONS: "true" });
+    expect(ci.code).toBe(0);
+
+    // Hors CI, le même chemin doit rester signalé même si le home s'appelle
+    // /home/runner ou C:\Users\runneradmin.
+    const horsCi = inspecter(dossier, { ...env, GITHUB_ACTIONS: "" });
+    expect(horsCi.code).toBe(1);
+    expect(horsCi.sortie).toContain("chemin personnel");
   });
 });

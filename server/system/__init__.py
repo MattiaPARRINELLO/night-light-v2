@@ -7,6 +7,7 @@ dans les fournisseurs : le reste du serveur ne connaît que le contrat.
 
 from __future__ import annotations
 
+import os
 import platform
 from collections.abc import Sequence
 from typing import Any
@@ -62,6 +63,12 @@ def _mode_from(settings: Any) -> str:
 
 
 def _platform_media_candidates(system_name: str) -> list[MediaProvider]:
+    # Un playerctl explicite est un point d'entrée de test multiplateforme :
+    # il doit remplacer le backend natif, qui n'existe pas sur macOS et qui
+    # n'écoute pas le même protocole sur Windows. Sans lui, les parcours
+    # navigateur ne peuvent pas simuler un lecteur hors Linux.
+    if (os.environ.get("NIGHTLIGHT_PLAYERCTL") or "").strip() != "":
+        return [MprisMediaProvider()]
     # Point d'extension : chaque plateforme ajoute son fournisseur ici, sans
     # toucher au reste du serveur.
     if system_name == "Linux":
