@@ -19,10 +19,12 @@ import {
   type EffectTimelineParams,
 } from "../core/effects";
 import { renderFrame } from "../core/render";
+import { renderIntervalMs, shouldRenderFrame } from "../core/frameGate";
 import type { HazeLayer, HazeTarget } from "../core/families";
 import type { FamilyId, Mood, SceneRole } from "../core/show";
 import type { RenderSettings } from "../types";
 import { ControlLink, type EffectOverride } from "../shared/control";
+import { watchWindowFocus, windowFocused } from "../browser/windowFocus";
 
 const STORAGE_KEY = "night-light-effects";
 
@@ -196,6 +198,9 @@ class Studio {
   private readonly previewTimeline: EffectTimeline;
   private readonly previewQueue: Array<{ canvas: HTMLCanvasElement; family: FamilyId; index: number }> = [];
   private previewPumping = false;
+  /** Horodatage de la dernière image peinte, pour le bridage hors focus. */
+  private lastRenderAt = 0;
+  private previewLastDraw = 0;
 
   constructor() {
     const ctx = this.canvas.getContext("2d", { alpha: false });
@@ -215,6 +220,7 @@ class Studio {
 
     this.buildVariantOptions();
     this.buildGallery();
+    watchWindowFocus();
     this.bindControls();
     this.bindActions();
     this.bindProjection();
@@ -295,11 +301,18 @@ class Studio {
   }
 
   private pumpPreviews = (): void => {
+    // Une fenêtre inactive n'a pas besoin d'enchaîner les vignettes à 60 img/s :
+    // la file attend son tour, elle n'est ni perdue ni accélérée.
+    if (!shouldRenderFrame(performance.now(), this.previewLastDraw, renderIntervalMs(windowFocused()))) {
+      requestAnimationFrame(this.pumpPreviews);
+      return;
+    }
     const job = this.previewQueue.shift();
     if (job === undefined) {
       this.previewPumping = false;
       return;
     }
+    this.previewLastDraw = performance.now();
     this.renderPreview(job);
     requestAnimationFrame(this.pumpPreviews);
   };
@@ -779,6 +792,11 @@ class Studio {
     if (!this.paused) {
       this.clock = (this.clock + delta * this.state.speed) % timeline.duration;
     }
+    // L'horloge avance à chaque rafraîchissement, mais l'image n'est peinte
+    // qu'à la cadence retenue : au retour du focus, l'effet reprend là où il
+    // en serait, sans rattrapage ni saut.
+    if (!shouldRenderFrame(timestamp, this.lastRenderAt, renderIntervalMs(windowFocused()))) return;
+    this.lastRenderAt = timestamp;
 
     const quality = this.state.quality / 100;
     const width = Math.max(1, this.stageWrap.clientWidth);

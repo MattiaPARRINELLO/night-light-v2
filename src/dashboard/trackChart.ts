@@ -17,6 +17,8 @@
  */
 
 import type { Analysis, Point, Section, SectionLabel } from "../types";
+import { renderIntervalMs, shouldRenderFrame } from "../core/frameGate";
+import { watchWindowFocus, windowFocused } from "../browser/windowFocus";
 import { fmtTime, sampleCurve } from "./format";
 
 const PAD_LEFT = 58;
@@ -374,6 +376,8 @@ export class TrackChart {
   private started = false;
 
   private dirty = true;
+  /** Horodatage de la dernière image peinte, pour le bridage hors focus. */
+  private lastRenderAt = 0;
 
   private readonly onPointerMove = (event: PointerEvent): void => this.pointerMove(event);
   private readonly onPointerDown = (event: PointerEvent): void => this.pointerDown(event);
@@ -412,6 +416,7 @@ export class TrackChart {
     canvas.addEventListener("dblclick", this.onDoubleClick);
     canvas.addEventListener("keydown", this.onKeyDown);
 
+    watchWindowFocus();
     requestAnimationFrame(this.loop);
   }
 
@@ -547,6 +552,11 @@ export class TrackChart {
     const animating =
       this.frame.playing || this.hover !== null || this.drag !== null || this.correctionMs !== 0 || this.dirty;
     if (!animating) return;
+    // Le tracé extrapole la position du show depuis des horodatages absolus :
+    // sauter une image ne décale rien, le curseur reprend simplement à sa place
+    // au retour du focus.
+    if (!shouldRenderFrame(now, this.lastRenderAt, renderIntervalMs(windowFocused()))) return;
+    this.lastRenderAt = now;
     this.dirty = false;
     this.draw(now);
   };

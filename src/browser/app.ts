@@ -38,6 +38,7 @@ import { ControlLink, type EffectOverride, type TrackTimings } from "../shared/c
 import { DEFAULT_SETTINGS, type Analysis, type RenderSettings } from "../types";
 import { el, setStatus, setUploadState, showScreen } from "./ui";
 import { detectRenderBackend, type RenderBackend } from "./renderBackend";
+import { watchWindowFocus } from "./windowFocus";
 import { AppDmx } from "./app-dmx";
 import { setFrameObserver } from "../core/render";
 
@@ -329,6 +330,8 @@ export class App {
   rafId = 0;
   frame = 0;
   lastTs = 0;
+  /** Horodatage de la dernière image réellement peinte par la boucle locale. */
+  lastRenderAt = 0;
   fps = 60;
   quality = 1;
   /** Backend de rendu détecté une fois au démarrage. */
@@ -370,6 +373,9 @@ export class App {
     this.bindLiveCapture();
     this.bindLatencyControls();
     showScreen("drop");
+    // Avant le démarrage des boucles : une fenêtre chargée en arrière-plan doit
+    // être bridée dès la première image, pas seulement après un premier blur.
+    watchWindowFocus();
     void this.startLiveMode();
     this.bindNowPlayingStream();
     this.bindAnalysis();
