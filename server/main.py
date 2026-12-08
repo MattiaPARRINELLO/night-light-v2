@@ -62,6 +62,7 @@ from .library import (
     resolve_library_path,
     resolve_music_dir,
     scan_folder,
+    scan_progress,
     status_for,
 )
 from .library_history import LibraryHistory
@@ -1189,6 +1190,12 @@ async def library_status(path: str = Query("")) -> dict[str, Any]:
     les métadonnées : il reste assez rapide pour l'assistant de premier lancement.
     """
     return await asyncio.to_thread(status_for, state.settings.music_dir, override=path)
+
+
+@app.get("/api/library/progress")
+async def library_scan_progress() -> dict[str, Any]:
+    """Avancement du scan en cours, pour que l'interface ne reste pas muette."""
+    return scan_progress()
 
 
 @app.get("/api/library")

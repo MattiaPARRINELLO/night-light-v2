@@ -146,6 +146,15 @@ def test_bibliotheque_refuse_un_dossier_absent(configured) -> None:
     assert "dossier de musique" in response.text
 
 
+def test_progression_du_scan_exposee(configured) -> None:
+    client, _ = configured
+    response = client.get("/api/library/progress")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["running"] is False
+    assert set(body) == {"running", "scanned", "total", "root"}
+
+
 def test_diagnostic_contient_la_bibliotheque(configured) -> None:
     client, _ = configured
     response = client.get("/api/health")

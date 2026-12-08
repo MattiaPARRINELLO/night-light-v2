@@ -163,3 +163,25 @@ def test_cle_analyse_distingue_les_racines(tmp_path: Path) -> None:
     gauche = library.analysis_key_for(tmp_path / "gauche", "album/titre.mp3", mtime_ns=1, size=2)
     droite = library.analysis_key_for(tmp_path / "droite", "album/titre.mp3", mtime_ns=1, size=2)
     assert gauche != droite
+
+
+def test_progression_du_scan_visible_pendant_le_parcours(tmp_path: Path, monkeypatch) -> None:
+    """L'interface peut lire l'avancement pendant que le scan lit les tags."""
+    for index in range(4):
+        (tmp_path / f"{index}.mp3").write_bytes(b"")
+    snapshots = []
+    real_make = library._make_track
+
+    def capture(root: Path, path: Path, *, use_cache: bool = True):
+        snapshots.append(library.scan_progress())
+        return real_make(root, path, use_cache=False)
+
+    monkeypatch.setattr(library, "_make_track", capture)
+    result = library.scan_folder(tmp_path)
+    assert result["count"] == 4
+    assert any(snapshot["running"] for snapshot in snapshots)
+    assert any(snapshot["total"] == 4 for snapshot in snapshots)
+    final = library.scan_progress()
+    assert final["running"] is False
+    assert final["scanned"] == 4
+    assert final["total"] == 4
