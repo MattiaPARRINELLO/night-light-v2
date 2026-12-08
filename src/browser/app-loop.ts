@@ -138,9 +138,12 @@ export function installLoop(Target: { prototype: App }): void {
       }
       // Le fps se mesure sur les rafraîchissements, pas sur les images peintes :
       // le bridage hors focus ne doit pas faire croire à une machine à la peine
-      // et coûter un palier de qualité. Un show calé sur un lecteur externe
-      // garde toute sa cadence ; les autres cas passent à une image sur deux.
-      const interval = this.syncedMode ? 0 : renderIntervalMs(windowFocused());
+      // et coûter un palier de qualité. Tout show en cours de lecture garde
+      // toute sa cadence, qu'il soit calé sur un lecteur externe ou sur l'audio
+      // locale : la projection reste sur le mur même sans focus. Les autres cas
+      // passent à une image sur deux.
+      const showEnCours = this.syncedMode || (this.view !== null && !this.audio.paused);
+      const interval = showEnCours ? 0 : renderIntervalMs(windowFocused());
       if (!shouldRenderFrame(timestamp, this.lastRenderAt, interval)) return;
       this.lastRenderAt = timestamp;
       this.tick();
