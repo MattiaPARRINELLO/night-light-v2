@@ -57,14 +57,17 @@ from .dmx import ws as dmx_ws
 from .library import (
     AUDIO_EXTENSIONS,
     analysis_key_for,
+    apply_override_values,
     is_audio_file,
     probe_file,
     resolve_library_path,
     resolve_music_dir,
     scan_folder,
+    scan_progress,
     status_for,
 )
 from .library_history import LibraryHistory
+from .library_overrides import LibraryOverrides
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
@@ -126,6 +129,15 @@ class LibraryPlayRequest(BaseModel):
     path: str
 
 
+class LibraryMetadataRequest(BaseModel):
+    """Correction manuelle des métadonnées d'un morceau de la bibliothèque."""
+
+    path: str
+    title: str
+    artist: str = ""
+    album: str = ""
+
+
 class PurgeCacheRequest(BaseModel):
     target: str
     confirm: bool = False
@@ -167,6 +179,7 @@ class AppState:
         )
         self.lyrics = LyricsService(Path(settings.cache_dir) / "lyrics")
         self.history = LibraryHistory(Path(settings.data_dir) / "library-history.json")
+        self.overrides = LibraryOverrides(Path(settings.data_dir) / "library-overrides.json")
         self.aligner = LyricsAlignment(
             Path(settings.cache_dir) / "lyrics-align",
             model_size=settings.whisper_model,
@@ -1178,7 +1191,13 @@ def _library_view(
     root = resolve_music_dir(path or music_dir)
     if root is None:
         return None
-    return scan_folder(root, query=q, limit=limit, refresh=refresh)
+    return scan_folder(
+        root,
+        query=q,
+        limit=limit,
+        refresh=refresh,
+        overrides=state.overrides.for_root(root),
+    )
 
 
 @app.get("/api/library/status")
@@ -1189,6 +1208,12 @@ async def library_status(path: str = Query("")) -> dict[str, Any]:
     les métadonnées : il reste assez rapide pour l'assistant de premier lancement.
     """
     return await asyncio.to_thread(status_for, state.settings.music_dir, override=path)
+
+
+@app.get("/api/library/progress")
+async def library_scan_progress() -> dict[str, Any]:
+    """Avancement du scan en cours, pour que l'interface ne reste pas muette."""
+    return scan_progress()
 
 
 @app.get("/api/library")
@@ -1254,6 +1279,10 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
     except Exception:  # noqa: BLE001 - un job orphelin mangerait une place
         state.store.drop(job.id)
         raise
+    override = await asyncio.to_thread(state.overrides.get, root, relative)
+    title, artist, album, duration = apply_override_values(
+        (title, artist, album, duration), override
+    )
     filename = " - ".join(part for part in (artist, title) if part) or target.name
     job.filename = filename
     analysis_key = analysis_key_for(root, relative, mtime_ns=stat.st_mtime_ns, size=stat.st_size)
@@ -1318,6 +1347,35 @@ async def library_play(request: LibraryPlayRequest) -> JSONResponse:
             "artist": artist,
         },
     )
+
+
+@app.patch("/api/library/metadata")
+async def library_metadata(request: LibraryMetadataRequest) -> dict[str, Any]:
+    """Corrige titre, artiste et album d'un morceau, sans toucher au fichier."""
+    title = request.title.strip()
+    if title == "":
+        raise HTTPException(status_code=400, detail="Le titre ne peut pas être vide.")
+    root = resolve_music_dir(state.settings.music_dir)
+    if root is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Choisis un dossier de musique valide dans les réglages.",
+        )
+    target = resolve_library_path(root, request.path)
+    if target is None or not target.is_file():
+        raise HTTPException(status_code=404, detail="Morceau introuvable dans la bibliothèque.")
+    if not is_audio_file(target):
+        raise HTTPException(status_code=415, detail="Format audio non pris en charge.")
+    relative = target.relative_to(root.resolve()).as_posix()
+    metadata = await asyncio.to_thread(
+        state.overrides.set,
+        root,
+        relative,
+        title=title,
+        artist=request.artist,
+        album=request.album,
+    )
+    return {"path": relative, **metadata}
 
 
 @app.get("/api/history")

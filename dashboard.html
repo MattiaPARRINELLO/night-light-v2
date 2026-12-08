@@ -346,6 +346,24 @@
             </div>
           </section>
         </div>
+
+        <dialog class="library-edit" id="library-edit" aria-labelledby="library-edit-heading">
+          <form id="library-edit-form">
+            <h2 id="library-edit-heading">Corriger les métadonnées</h2>
+            <p class="note" id="library-edit-path"></p>
+            <label for="library-edit-title">Titre</label>
+            <input id="library-edit-title" name="title" type="text" maxlength="200" required />
+            <label for="library-edit-artist">Artiste</label>
+            <input id="library-edit-artist" name="artist" type="text" maxlength="200" />
+            <label for="library-edit-album">Album</label>
+            <input id="library-edit-album" name="album" type="text" maxlength="200" />
+            <p class="note is-bad" id="library-edit-error" role="alert" hidden></p>
+            <div class="actions-row">
+              <button id="library-edit-cancel" class="btn" type="button">Annuler</button>
+              <button id="library-edit-save" class="btn btn-primary" type="button">Enregistrer</button>
+            </div>
+          </form>
+        </dialog>
       </section>
 
       <!-- ================= Outils ================= -->

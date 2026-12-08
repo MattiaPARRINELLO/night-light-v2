@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,21 @@ _PROBE_LOCK = threading.Lock()
 # l'exécuteur utilisé aussi par les flux now-playing et le diagnostic.
 _SCAN_LOCK = threading.Lock()
 _PROBE_POOL = ThreadPoolExecutor(max_workers=PROBE_WORKERS, thread_name_prefix="library-probe")
+# Avancement du scan en cours, lu par l'interface pendant que la requête de
+# bibliothèque attend. `scanned` compte les fichiers dont les tags sont lus.
+_PROGRESS_LOCK = threading.Lock()
+_PROGRESS: dict[str, Any] = {"running": False, "scanned": 0, "total": 0, "root": ""}
+
+
+def scan_progress() -> dict[str, Any]:
+    """Photo de l'avancement du scan, sans attendre la fin de la requête."""
+    with _PROGRESS_LOCK:
+        return dict(_PROGRESS)
+
+
+def _set_progress(**values: Any) -> None:
+    with _PROGRESS_LOCK:
+        _PROGRESS.update(values)
 
 
 @dataclass(frozen=True)
@@ -117,6 +132,41 @@ def analysis_key_for(root: Path, relative: str, *, mtime_ns: int, size: int) -> 
 
 def _track_key(relative_path: str) -> str:
     return hashlib.sha1(relative_path.encode("utf-8")).hexdigest()[:16]
+
+
+def with_override(
+    track: LibraryTrack,
+    override: dict[str, str] | None,
+) -> LibraryTrack:
+    """Applique une correction manuelle aux champs qu'elle remplace.
+
+    Un artiste ou un album vide dans la correction est une valeur voulue : le
+    repli sur les tags ne doit pas réapparaître.
+    """
+    if override is None:
+        return track
+    return replace(
+        track,
+        title=override.get("title") or track.title,
+        artist=override.get("artist", track.artist),
+        album=override.get("album", track.album),
+    )
+
+
+def apply_override_values(
+    metadata: tuple[str, str, str, float],
+    override: dict[str, str] | None,
+) -> tuple[str, str, str, float]:
+    """Version tuple de `with_override`, pour la lecture d'un morceau seul."""
+    if override is None:
+        return metadata
+    title, artist, album, duration = metadata
+    return (
+        override.get("title") or title,
+        override.get("artist", artist),
+        override.get("album", album),
+        duration,
+    )
 
 
 def _fallback_metadata(path: Path) -> tuple[str, str, str, float]:
@@ -281,37 +331,48 @@ def scan_folder(
     query: str = "",
     limit: int = DEFAULT_SCAN_LIMIT,
     refresh: bool = False,
+    overrides: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Scanne un dossier et renvoie les morceaux, filtrés par une recherche simple."""
     deadline = time.monotonic() + SCAN_DEADLINE_SEC
     tracks: list[LibraryTrack] = []
     with _SCAN_LOCK:
-        files, truncated = iter_audio_files(root, MAX_SCAN_LIMIT, deadline=deadline)
-        pending = {
-            _PROBE_POOL.submit(_make_track, root, path, use_cache=not refresh) for path in files
-        }
-        while pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+        _set_progress(running=True, scanned=0, total=0, root=str(root))
+        try:
+            files, truncated = iter_audio_files(root, MAX_SCAN_LIMIT, deadline=deadline)
+            _set_progress(total=len(files))
+            pending = {
+                _PROBE_POOL.submit(_make_track, root, path, use_cache=not refresh) for path in files
+            }
+            scanned = 0
+            while pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    truncated = True
+                    break
+                # `wait` borne l'attente : le prochain lot de sondages ne peut pas
+                # dépasser le budget total du scan.
+                done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+                if not done:
+                    truncated = True
+                    break
+                for future in done:
+                    try:
+                        track = future.result()
+                    except (OSError, ValueError, TypeError):
+                        continue
+                    scanned += 1
+                    _set_progress(scanned=scanned)
+                    if track is not None:
+                        tracks.append(
+                            with_override(track, (overrides or {}).get(track.relative_path))
+                        )
+            if pending:
                 truncated = True
-                break
-            # `wait` borne l'attente : le prochain lot de sondages ne peut pas
-            # dépasser le budget total du scan.
-            done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
-            if not done:
-                truncated = True
-                break
-            for future in done:
-                try:
-                    track = future.result()
-                except (OSError, ValueError, TypeError):
-                    continue
-                if track is not None:
-                    tracks.append(track)
-        if pending:
-            truncated = True
-            for future in pending:
-                future.cancel()
+                for future in pending:
+                    future.cancel()
+        finally:
+            _set_progress(running=False)
     tracks.sort(key=lambda track: (track.artist.lower(), track.title.lower()))
 
     needle = query.strip().lower()

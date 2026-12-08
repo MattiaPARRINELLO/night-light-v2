@@ -12,7 +12,9 @@ import {
   fetchCache,
   fetchHistory,
   fetchLibrary,
+  fetchLibraryProgress,
   purgeCache,
+  updateLibraryMetadata,
   type CacheReport,
   type HistoryEntry,
   type LibraryTrack,
@@ -72,10 +74,19 @@ export function installLibrary(context: LibraryContext): void {
   const message = element("library-message");
   const search = element("library-search") as HTMLInputElement | null;
   const refresh = element("library-refresh") as HTMLButtonElement | null;
+  const editDialog = element("library-edit") as HTMLDialogElement | null;
+  const editForm = element("library-edit-form") as HTMLFormElement | null;
+  const editTitle = element("library-edit-title") as HTMLInputElement | null;
+  const editArtist = element("library-edit-artist") as HTMLInputElement | null;
+  const editAlbum = element("library-edit-album") as HTMLInputElement | null;
+  const editPath = element("library-edit-path");
+  const editError = element("library-edit-error");
 
   let queue = readQueue();
   let tracks: LibraryTrack[] = [];
   let searchGeneration = 0;
+  let progressTimer: number | null = null;
+  let editing: LibraryTrack | null = null;
 
   const isAborted = (error: unknown): boolean =>
     error instanceof ApiError && error.code === "aborted";
@@ -88,6 +99,52 @@ export function installLibrary(context: LibraryContext): void {
 
   const errorText = (error: unknown): string =>
     error instanceof ApiError ? error.message : "Action impossible, réessaie.";
+
+  const openEditor = (track: LibraryTrack): void => {
+    if (editDialog === null || editTitle === null) return;
+    editing = track;
+    editTitle.value = track.title;
+    if (editArtist !== null) editArtist.value = track.artist;
+    if (editAlbum !== null) editAlbum.value = track.album;
+    if (editPath !== null) editPath.textContent = track.path;
+    if (editError !== null) {
+      editError.textContent = "";
+      editError.hidden = true;
+    }
+    editDialog.showModal();
+  };
+
+  const closeEditor = (): void => {
+    editing = null;
+    editDialog?.close();
+  };
+
+  const saveEditor = async (): Promise<void> => {
+    const track = editing;
+    if (track === null || editTitle === null) return;
+    const title = editTitle.value.trim();
+    if (title === "") {
+      if (editError !== null) {
+        editError.textContent = "Le titre ne peut pas être vide.";
+        editError.hidden = false;
+      }
+      return;
+    }
+    try {
+      await updateLibraryMetadata(track.path, {
+        title,
+        artist: editArtist?.value.trim() ?? "",
+        album: editAlbum?.value.trim() ?? "",
+      });
+      closeEditor();
+      say("Métadonnées corrigées.", "good");
+      void loadLibrary();
+    } catch (error) {
+      if (editError === null) return;
+      editError.textContent = errorText(error);
+      editError.hidden = false;
+    }
+  };
 
   const saveQueue = (): void => {
     try {
@@ -209,6 +266,7 @@ export function installLibrary(context: LibraryContext): void {
       duration.textContent = track.durationSec > 0 ? fmtTime(track.durationSec) : track.format;
       actions.append(
         duration,
+        button("Corriger", "Corriger les métadonnées", () => openEditor(track)),
         button("Ajouter", "Ajouter à la file", () => addToQueue(track)),
         button("Lire", "Lire ce morceau", () => void playTrack(track)),
       );
@@ -217,10 +275,41 @@ export function installLibrary(context: LibraryContext): void {
     }
   };
 
+  const stopProgress = (): void => {
+    if (progressTimer === null) return;
+    window.clearInterval(progressTimer);
+    progressTimer = null;
+  };
+
+  /**
+   * Suit l'avancement du scan le temps que la requête de bibliothèque réponde.
+   * Une requête lancée pendant un autre scan affiche l'avancement de celui-ci,
+   * ce qui reste préférable à un libellé figé.
+   */
+  const followProgress = (generation: number): void => {
+    if (status === null) return;
+    const tick = async (): Promise<void> => {
+      if (generation !== searchGeneration) return;
+      try {
+        const progress = await fetchLibraryProgress();
+        if (generation !== searchGeneration) return;
+        if (progress.running && progress.total > 0 && status !== null) {
+          status.textContent = `Analyse ${progress.scanned} / ${progress.total}`;
+        }
+      } catch {
+        // L'échec du scan principal porte déjà le message utile.
+      }
+    };
+    void tick();
+    progressTimer = window.setInterval(() => void tick(), 400);
+  };
+
   const loadLibrary = async (): Promise<void> => {
     const query = search?.value.trim() ?? "";
     const generation = ++searchGeneration;
+    stopProgress();
     if (status !== null) status.textContent = "Recherche…";
+    followProgress(generation);
     try {
       const library = await fetchLibrary(query);
       if (generation !== searchGeneration) return;
@@ -243,6 +332,8 @@ export function installLibrary(context: LibraryContext): void {
           : text,
         "bad",
       );
+    } finally {
+      if (generation === searchGeneration) stopProgress();
     }
   };
 
@@ -346,6 +437,15 @@ export function installLibrary(context: LibraryContext): void {
       event.preventDefault();
       void loadLibrary();
     }
+  });
+  editForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void saveEditor();
+  });
+  element("library-edit-cancel")?.addEventListener("click", () => closeEditor());
+  element("library-edit-save")?.addEventListener("click", () => void saveEditor());
+  editDialog?.addEventListener("cancel", () => {
+    editing = null;
   });
   refresh?.addEventListener("click", () => void loadLibrary());
   element("queue-local-clear")?.addEventListener("click", () => {

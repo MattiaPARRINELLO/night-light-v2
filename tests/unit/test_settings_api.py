@@ -138,12 +138,73 @@ def test_bibliotheque_status_et_liste(configured, tmp_path: Path) -> None:
     assert body["items"][0]["title"] == "Titre"
 
 
+def test_bibliotheque_corrige_les_metadonnees(configured, tmp_path: Path) -> None:
+    """La correction est persistée, relue par le scan et prioritaire sur les tags."""
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    (musique / "Artiste - Titre.mp3").write_bytes(b"")
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+
+    response = client.patch(
+        "/api/library/metadata",
+        json={"path": "Artiste - Titre.mp3", "title": "Titre corrigé", "artist": "Vraie artiste"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["title"] == "Titre corrigé"
+
+    liste = client.get("/api/library", params={"q": "vraie artiste"})
+    assert liste.status_code == 200, liste.text
+    assert [item["title"] for item in liste.json()["items"]] == ["Titre corrigé"]
+
+    # Le fichier audio n'a pas été réécrit : seul le journal de corrections existe.
+    assert (musique / "Artiste - Titre.mp3").read_bytes() == b""
+    assert (tmp_path / "data" / "library-overrides.json").is_file()
+
+
+def test_bibliotheque_refuse_une_correction_sans_titre(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    (musique / "Artiste - Titre.mp3").write_bytes(b"")
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+
+    response = client.patch(
+        "/api/library/metadata",
+        json={"path": "Artiste - Titre.mp3", "title": "   "},
+    )
+    assert response.status_code == 400, response.text
+    assert "titre" in response.text
+
+
+def test_bibliotheque_refuse_une_correction_hors_dossier(configured, tmp_path: Path) -> None:
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+
+    response = client.patch(
+        "/api/library/metadata",
+        json={"path": "../secret.mp3", "title": "Titre"},
+    )
+    assert response.status_code == 404, response.text
+
+
 def test_bibliotheque_refuse_un_dossier_absent(configured) -> None:
     client, _ = configured
     main.state.settings = replace(main.state.settings, music_dir="")
     response = client.get("/api/library")
     assert response.status_code == 400, response.text
     assert "dossier de musique" in response.text
+
+
+def test_progression_du_scan_exposee(configured) -> None:
+    client, _ = configured
+    response = client.get("/api/library/progress")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["running"] is False
+    assert set(body) == {"running", "scanned", "total", "root"}
 
 
 def test_diagnostic_contient_la_bibliotheque(configured) -> None:
@@ -293,6 +354,37 @@ def test_lecture_bibliotheque_met_en_file_et_historique(
 
     assert client.delete("/api/history").json() == {"ok": True}
     assert client.get("/api/history").json()["items"] == []
+
+
+def test_lecture_bibliotheque_utilise_les_metadonnees_corrigees(
+    configured, tmp_path: Path, monkeypatch
+) -> None:
+    """Le show et l'historique portent le titre corrigé, pas le tag d'origine."""
+    client, _ = configured
+    musique = tmp_path / "musique"
+    musique.mkdir()
+    (musique / "Artiste - Titre.wav").write_bytes(b"")
+    main.state.settings = replace(main.state.settings, music_dir=str(musique))
+    client.patch(
+        "/api/library/metadata",
+        json={"path": "Artiste - Titre.wav", "title": "Titre corrigé", "artist": "Vraie artiste"},
+    )
+
+    class FakeExecutor:
+        def submit(self, function, *args, **kwargs):
+            return None
+
+        def shutdown(self, **kwargs) -> None:
+            return None
+
+    monkeypatch.setattr(main.state, "executor", FakeExecutor())
+
+    response = client.post("/api/library/play", json={"path": "Artiste - Titre.wav"})
+    assert response.status_code == 202, response.text
+    assert response.json()["title"] == "Titre corrigé"
+    assert response.json()["artist"] == "Vraie artiste"
+    history = client.get("/api/history").json()["items"]
+    assert history[0]["title"] == "Titre corrigé"
 
 
 def test_lecture_bibliotheque_refuse_une_sortie_de_dossier(configured, tmp_path: Path) -> None:

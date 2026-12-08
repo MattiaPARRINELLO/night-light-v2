@@ -182,6 +182,33 @@ export async function fetchLibrary(
   return (await parseJson(response)) as LibraryResponse;
 }
 
+export interface LibraryProgress {
+  running: boolean;
+  scanned: number;
+  total: number;
+  root: string;
+}
+
+/** Avancement du scan en cours, lisible pendant que la liste se charge. */
+export async function fetchLibraryProgress(signal?: AbortSignal): Promise<LibraryProgress> {
+  const response = await fetch("/api/library/progress", { signal });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as LibraryProgress;
+}
+
+/** Corrige les métadonnées affichées d'un morceau, sans réécrire son fichier. */
+export async function updateLibraryMetadata(
+  path: string,
+  metadata: { title: string; artist: string; album: string },
+): Promise<void> {
+  const response = await fetch("/api/library/metadata", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, ...metadata }),
+  });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+}
+
 /** Analyse un fichier de la bibliothèque, sans le renvoyer au serveur. */
 export function playLibraryTrack(
   path: string,
