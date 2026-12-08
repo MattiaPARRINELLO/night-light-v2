@@ -133,6 +133,62 @@ jobs:
       - name: Parcours de la bibliothèque locale
         run: bun tests/e2e/library_check.mjs
 
+  performance:
+    name: performance (informatif)
+    # Les runners sont partagés et souvent sans GPU : les fps et les temps ne
+    # sont pas comparables à la machine de référence. Le job mesure, publie le
+    # JSON et le résumé, mais ne bloque pas la CI sur un seuil.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache des paquets bun
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Dépendances front
+        run: bun install --frozen-lockfile
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Environnement Python
+        run: uv sync
+
+      - name: Navigateur Chromium
+        run: bunx playwright install --with-deps chromium
+
+      - name: Build servi par l'API
+        run: bun run build
+
+      - name: Mesurer les budgets
+        shell: bash
+        run: |
+          set -o pipefail
+          bun run perf:budget -- --report-only --out performance.json | tee perf-report.txt
+          cat perf-report.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publier le résultat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-budget
+          path: |
+            performance.json
+            perf-report.txt
+          if-no-files-found: warn
+
   sbom:
     name: SBOM et licences (syft)
     runs-on: ubuntu-24.04
