@@ -9,8 +9,10 @@ import { EMPTY_LIVE_MUSIC } from "../core/liveDirector";
 import { buildLivePlan } from "../core/livePlan";
 import { renderFrame } from "../core/render";
 import { quantizeQuality } from "../core/series";
+import { renderIntervalMs, shouldRenderFrame } from "../core/frameGate";
 import { TrackView } from "../core/view";
 import { el } from "./ui";
+import { windowFocused } from "./windowFocus";
 import type { Analysis } from "../types";
 
 declare module "./app" {
@@ -225,7 +227,12 @@ export function installLive(Target: { prototype: App }): void {
       }
       if (document.hidden) return;
       const ambient = dropScreen?.classList.contains("is-active") ?? false;
-      if (ambient && timestamp - lastDraw < AMBIENT_FRAME_MS) return;
+      const base = ambient ? AMBIENT_FRAME_MS : 0;
+      // Une fenêtre inactive se contente d'une image sur deux ; l'ambiance de
+      // l'écran de dépôt garde son bridage à 30 img/s. Un show calé sur un
+      // lecteur externe n'est pas bridé, il doit rester collé à l'audio.
+      const interval = this.syncedMode ? base : renderIntervalMs(windowFocused(), base);
+      if (!shouldRenderFrame(timestamp, lastDraw, interval)) return;
       lastDraw = timestamp;
       this.tickLive();
     };
