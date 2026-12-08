@@ -196,6 +196,19 @@ export async function fetchLibraryProgress(signal?: AbortSignal): Promise<Librar
   return (await parseJson(response)) as LibraryProgress;
 }
 
+/** Corrige les métadonnées affichées d'un morceau, sans réécrire son fichier. */
+export async function updateLibraryMetadata(
+  path: string,
+  metadata: { title: string; artist: string; album: string },
+): Promise<void> {
+  const response = await fetch("/api/library/metadata", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, ...metadata }),
+  });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+}
+
 /** Analyse un fichier de la bibliothèque, sans le renvoyer au serveur. */
 export function playLibraryTrack(
   path: string,
