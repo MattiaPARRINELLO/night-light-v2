@@ -43,7 +43,13 @@ Liste des points à vérifier avant chaque diffusion publique. Issue #124.
 ## Documentation
 
 - [ ] README mis à jour avec le périmètre public.
-- [ ] Guide de démarrage rapide.
-- [ ] FAQ (pas de son, pas de lumière, lecteur non détecté, format refusé).
-- [ ] Guide projecteur.
-- [ ] Notes de version lisibles.
+- [ ] Guide de démarrage rapide (`docs/guide-utilisateur.md`) à jour.
+- [ ] FAQ (`docs/faq.md`) couvre pas de son, pas de lumière, lecteur non
+      détecté, format refusé, projecteur trop sombre.
+- [ ] Guide projecteur, télécommande et mode LAN à jour.
+- [ ] Guide des formats, limites et désinstallation à jour.
+- [ ] Notes de version lisibles, pas seulement une liste de commits.
+- [ ] Avertissement photosensibilité et réduction des flashs visible.
+- [ ] Blackout et arrêt d'urgence accessibles au clavier documentés.
+- [ ] Modèle de rapport de bug demande version, OS, étapes et diagnostic.
+- [ ] Politique de version et canal de signalement de sécurité à jour.
