@@ -117,6 +117,24 @@ try {
   );
   console.log("recherche : OK");
 
+  const aCorriger = page.locator("#library-results .library-row", { hasText: "Court" }).first();
+  await aCorriger.getByRole("button", { name: "Corriger" }).click();
+  const edit = page.locator("#library-edit");
+  await edit.locator("#library-edit-artist").fill("Artiste corrigé");
+  await edit.locator("#library-edit-save").click();
+  await page.waitForFunction(
+    () => (document.querySelector("#library-results")?.textContent ?? "").includes("Artiste corrigé"),
+    null,
+    { timeout: 10000 },
+  );
+  const corrige = await (
+    await fetch(`${API}/api/library?q=${encodeURIComponent("artiste corrigé")}`)
+  ).json();
+  if (corrige.items?.[0]?.artist !== "Artiste corrigé") {
+    failures.push(`métadonnées non corrigées : ${JSON.stringify(corrige.items?.[0])}`);
+  }
+  console.log("correction des métadonnées : OK");
+
   const purge = await fetch(`${API}/api/cache/purge`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
