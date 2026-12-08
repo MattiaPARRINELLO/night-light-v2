@@ -165,6 +165,24 @@ def test_cle_analyse_distingue_les_racines(tmp_path: Path) -> None:
     assert gauche != droite
 
 
+def test_scan_applique_les_corrections(tmp_path: Path) -> None:
+    """Une correction manuelle remplace les tags et sert aussi à la recherche."""
+    _make_tree(tmp_path)
+    overrides = {
+        "Artiste - Titre.mp3": {
+            "title": "Vrai titre",
+            "artist": "Vraie artiste",
+            "album": "Vrai album",
+        }
+    }
+    result = library.scan_folder(tmp_path, overrides=overrides)
+    par_titre = {item["title"]: item for item in result["items"]}
+    assert par_titre["Vrai titre"]["artist"] == "Vraie artiste"
+    assert par_titre["Vrai titre"]["album"] == "Vrai album"
+    trouve = library.scan_folder(tmp_path, query="vrai album", overrides=overrides)
+    assert [item["title"] for item in trouve["items"]] == ["Vrai titre"]
+
+
 def test_progression_du_scan_visible_pendant_le_parcours(tmp_path: Path, monkeypatch) -> None:
     """L'interface peut lire l'avancement pendant que le scan lit les tags."""
     for index in range(4):

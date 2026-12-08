@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -132,6 +132,41 @@ def analysis_key_for(root: Path, relative: str, *, mtime_ns: int, size: int) -> 
 
 def _track_key(relative_path: str) -> str:
     return hashlib.sha1(relative_path.encode("utf-8")).hexdigest()[:16]
+
+
+def with_override(
+    track: LibraryTrack,
+    override: dict[str, str] | None,
+) -> LibraryTrack:
+    """Applique une correction manuelle aux champs qu'elle remplace.
+
+    Un artiste ou un album vide dans la correction est une valeur voulue : le
+    repli sur les tags ne doit pas réapparaître.
+    """
+    if override is None:
+        return track
+    return replace(
+        track,
+        title=override.get("title") or track.title,
+        artist=override.get("artist", track.artist),
+        album=override.get("album", track.album),
+    )
+
+
+def apply_override_values(
+    metadata: tuple[str, str, str, float],
+    override: dict[str, str] | None,
+) -> tuple[str, str, str, float]:
+    """Version tuple de `with_override`, pour la lecture d'un morceau seul."""
+    if override is None:
+        return metadata
+    title, artist, album, duration = metadata
+    return (
+        override.get("title") or title,
+        override.get("artist", artist),
+        override.get("album", album),
+        duration,
+    )
 
 
 def _fallback_metadata(path: Path) -> tuple[str, str, str, float]:
@@ -296,6 +331,7 @@ def scan_folder(
     query: str = "",
     limit: int = DEFAULT_SCAN_LIMIT,
     refresh: bool = False,
+    overrides: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Scanne un dossier et renvoie les morceaux, filtrés par une recherche simple."""
     deadline = time.monotonic() + SCAN_DEADLINE_SEC
@@ -328,7 +364,9 @@ def scan_folder(
                     scanned += 1
                     _set_progress(scanned=scanned)
                     if track is not None:
-                        tracks.append(track)
+                        tracks.append(
+                            with_override(track, (overrides or {}).get(track.relative_path))
+                        )
             if pending:
                 truncated = True
                 for future in pending:
