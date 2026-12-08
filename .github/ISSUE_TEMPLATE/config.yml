@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: FAQ
+    url: https://github.com/MattiaPARRINELLO/night-light-v2/blob/main/docs/faq.md
+    about: Pas de son, pas de lumière, lecteur non détecté, format refusé : la réponse y est souvent.
+  - name: Procédure de support
+    url: https://github.com/MattiaPARRINELLO/night-light-v2/blob/main/docs/support.md
+    about: Quoi joindre (version, OS, diagnostic) pour un rapport reproductible.
+  - name: Guide utilisateur
+    url: https://github.com/MattiaPARRINELLO/night-light-v2/blob/main/docs/guide-utilisateur.md
+    about: Installation, premier lancement, projecteur, télécommande, désinstallation.
+  - name: Signaler une faille de sécurité
+    url: https://github.com/MattiaPARRINELLO/night-light-v2/blob/main/SECURITY.md
+    about: Ne pas publier de détail exploitable dans une issue publique.
