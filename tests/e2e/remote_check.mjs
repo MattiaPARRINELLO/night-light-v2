@@ -48,9 +48,15 @@ async function pageErrors(page) {
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error).slice(0, 200)));
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("Failed to load resource")) {
-      errors.push(`console : ${message.text().slice(0, 240)}`);
-    }
+    if (message.type() !== "error") return;
+    const text = message.text();
+    // Le bac à sable n'a pas de capture audio, et le navigateur signale chaque
+    // reconnexion WebSocket comme une erreur : ces bruits ne disent rien de la
+    // télécommande. La connexion réelle est vérifiée plus bas.
+    if (text.includes("flux SSE de capture interrompu")) return;
+    if (text.includes("Failed to load resource")) return;
+    if (text.includes("WebSocket connection to") && text.includes("failed")) return;
+    errors.push(`console : ${text.slice(0, 240)}`);
   });
   page.on("response", (response) => {
     // La bibliothèque locale n'est pas configurée dans ce bac à sable : ce 400
@@ -150,6 +156,12 @@ try {
   await remote.waitForFunction(
     () => sessionStorage.getItem("night-light-remote-token") !== null,
     { timeout: 15000 },
+  );
+  // Preuve fonctionnelle : le show ouvert en parallèle publie son état, la
+  // télécommande authentifiée le reçoit et passe « connecté ».
+  await remote.waitForFunction(
+    () => document.getElementById("rm-status")?.textContent === "connecté",
+    { timeout: 20000 },
   );
   const remoteState = await remote.evaluate(() => ({
     hash: location.hash,
