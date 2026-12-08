@@ -21,7 +21,8 @@ TOKEN = "jeton-distant-de-test"
 def make_client(token: str | None = TOKEN) -> TestClient:
     app = FastAPI()
     attach_control_relay(app, token)
-    return TestClient(app)
+    # Le démon tourne sur la machine du show : c'est un client local.
+    return TestClient(app, client=("127.0.0.1", 50000))
 
 
 def bearer(token: str = TOKEN) -> dict[str, str]:

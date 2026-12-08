@@ -20,6 +20,28 @@ const BOOST_PULSE_SEC = 3;
 const BOOST_PULSE_MS = 1200;
 /** Au-delà, l'écran de show est considéré comme absent. */
 const SHOW_STALE_MS = 3500;
+/** Jeton conservé le temps de l'onglet, après retrait du fragment d'URL. */
+const TOKEN_STORAGE = "night-light-remote-token";
+
+/**
+ * Récupère le jeton du lien scanné, puis l'efface de la barre d'adresse.
+ *
+ * Le QR encode `...#t=<jeton>` : le fragment n'est jamais envoyé au serveur et
+ * ne figure donc pas dans les journaux d'accès. On le retire quand même de
+ * l'écran pour qu'un voisin ne le lise pas par-dessus l'épaule.
+ */
+function takeToken(): string | undefined {
+  const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+  const params = new URLSearchParams(hash);
+  const fromHash = params.get("t")?.trim() || undefined;
+  const stored = sessionStorage.getItem(TOKEN_STORAGE)?.trim() || undefined;
+  const token = fromHash ?? stored;
+  if (token !== undefined) sessionStorage.setItem(TOKEN_STORAGE, token);
+  if (fromHash !== undefined) {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  }
+  return token;
+}
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -40,7 +62,7 @@ const noflash = el<HTMLButtonElement>("rm-noflash");
 const blackout = el<HTMLButtonElement>("rm-blackout");
 const blackoutLabel = el<HTMLElement>("rm-blackout-label");
 
-const link = new ControlLink();
+const link = new ControlLink({ token: takeToken() });
 
 let lastState: ShowState | null = null;
 let lastStateAt = 0;

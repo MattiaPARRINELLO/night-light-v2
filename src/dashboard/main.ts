@@ -13,6 +13,7 @@ import {
   uploadAndAnalyze,
   type Limits,
 } from "../core/api";
+import { displayRemoteUrl, fetchRemoteTicket, remoteQrSrc } from "../shared/remote-ticket";
 import {
   ControlLink,
   MODE_LABELS,
@@ -437,6 +438,27 @@ class Dashboard {
     this.bindControls();
     this.checkLink();
     void this.refreshQueue();
+    void this.bindRemoteTicket();
+  }
+
+  /**
+   * Affiche le QR de la télécommande si le serveur trouve une adresse LAN.
+   *
+   * Le ticket est réservé au loopback : cette page tourne sur la machine du
+   * show. Sans réseau local, le panneau reste masqué plutôt que d'afficher un
+   * QR inutilisable.
+   */
+  private async bindRemoteTicket(): Promise<void> {
+    const panel = document.getElementById("remote-panel");
+    const image = document.getElementById("remote-qr");
+    const url = document.getElementById("remote-url");
+    if (!(image instanceof HTMLImageElement) || panel === null || url === null) return;
+    const ticket = await fetchRemoteTicket();
+    if (ticket === null || !ticket.available || ticket.url === null) return;
+    image.src = remoteQrSrc();
+    // Le fragment porte le jeton : on ne l'affiche jamais en clair.
+    url.textContent = displayRemoteUrl(ticket.url);
+    panel.hidden = false;
   }
 
   /** Repère les graphes hors écran pour ne pas les repeindre pour rien. */

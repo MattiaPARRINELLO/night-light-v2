@@ -5,16 +5,25 @@ ce relais WebSocket est le seul pont. Ces tests vérifient la diffusion croisée
 et le rejet des messages démesurés.
 """
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
-from server.relay import MAX_MESSAGE_CHARS, attach_control_relay
+from server.relay import MAX_MESSAGE_CHARS, REMOTE_CLOSE_CODE, attach_control_relay
 
 
 def make_client() -> TestClient:
     app = FastAPI()
     attach_control_relay(app)
-    return TestClient(app)
+    # Le client vient de la boucle locale : c'est le dashboard ou le show.
+    return TestClient(app, client=("127.0.0.1", 50000))
+
+
+def make_remote_client(token: str = "jeton-de-session", host: str = "192.168.1.20") -> TestClient:
+    app = FastAPI()
+    attach_control_relay(app, token)
+    return TestClient(app, client=(host, 50000))
 
 
 def test_relay_broadcasts_between_two_clients() -> None:
@@ -50,3 +59,53 @@ def test_relay_survives_a_departure() -> None:
         with client.websocket_connect("/api/control") as nouveau:
             phone.send_text('{"second":2}')
             assert nouveau.receive_text() == '{"second":2}'
+
+
+def test_client_reseau_sans_jeton_refuse() -> None:
+    client = make_remote_client()
+    with (
+        client.websocket_connect("/api/control") as phone,
+        pytest.raises(WebSocketDisconnect) as closed,
+    ):
+        # Une trame ordinaire ne vaut pas authentification : la première trame
+        # doit porter le jeton, jamais un message de contrôle.
+        phone.send_text('{"command":{"type":"hello"}}')
+        phone.receive_text()
+    assert closed.value.code == REMOTE_CLOSE_CODE
+
+
+def test_client_reseau_avec_jeton_accepte() -> None:
+    app = FastAPI()
+    attach_control_relay(app, "jeton-de-session")
+    with (
+        TestClient(app, client=("127.0.0.1", 50000)) as local,
+        TestClient(app, client=("192.168.1.20", 50000)) as reseau,
+        local.websocket_connect("/api/control") as ecran,
+        reseau.websocket_connect("/api/control") as phone,
+    ):
+        phone.send_text('{"type":"auth","token":"jeton-de-session"}')
+        phone.send_text('{"state":{"mode":"live"}}')
+        assert ecran.receive_text() == '{"state":{"mode":"live"}}'
+
+
+def test_client_public_refuse_meme_avec_le_jeton() -> None:
+    client = make_remote_client(host="8.8.8.8")
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/control"):
+        pass
+
+
+def test_client_derriere_proxy_local_sans_jeton_refuse() -> None:
+    # Vite se connecte depuis 127.0.0.1 : c'est X-Forwarded-For qui porte
+    # l'adresse du téléphone, et elle exige le jeton.
+    app = FastAPI()
+    attach_control_relay(app, "jeton-de-session")
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    with (
+        client.websocket_connect(
+            "/api/control", headers={"x-forwarded-for": "192.168.1.20"}
+        ) as phone,
+        pytest.raises(WebSocketDisconnect) as closed,
+    ):
+        phone.send_text('{"command":{"type":"hello"}}')
+        phone.receive_text()
+    assert closed.value.code == REMOTE_CLOSE_CODE

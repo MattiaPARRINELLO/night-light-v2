@@ -346,6 +346,17 @@ function supported(message: ControlMessage): boolean {
 /** État de la liaison avec le relais serveur. */
 export type ControlStatus = "connecting" | "open" | "offline";
 
+/**
+ * Options du lien de contrôle.
+ *
+ * `token` n'est utile que depuis le réseau local : la boucle locale garde
+ * l'accès direct. Le jeton voyage dans la première trame WebSocket, jamais dans
+ * l'URL du relais.
+ */
+export interface ControlLinkOptions {
+  token?: string;
+}
+
 /** Adresse du relais : même origine que la page, donc téléphone comme PC. */
 function controlSocketUrl(): string {
   const configured = import.meta.env.VITE_CONTROL_WS as string | undefined;
@@ -370,6 +381,7 @@ function controlSocketUrl(): string {
  */
 export class ControlLink {
   private readonly channel: BroadcastChannel;
+  private readonly token: string | undefined;
   private socket: WebSocket | null = null;
   private handler: ((message: ControlMessage) => void) | null = null;
   private statusHandler: ((status: ControlStatus) => void) | null = null;
@@ -377,7 +389,9 @@ export class ControlLink {
   private retry = 0;
   private retryTimer: number | null = null;
 
-  constructor() {
+  constructor(options: ControlLinkOptions = {}) {
+    const token = options.token?.trim();
+    this.token = token === undefined || token === "" ? undefined : token;
     this.channel = new BroadcastChannel(CONTROL_CHANNEL);
     this.channel.onmessage = (event: MessageEvent<ControlMessage>) => this.receive(event.data);
     this.connect();
@@ -409,6 +423,12 @@ export class ControlLink {
       this.socket = socket;
       socket.addEventListener("open", () => {
         if (this.socket !== socket) return;
+        // Le relais attend cette trame avant tout message de contrôle. Un
+        // client loopback n'a pas de jeton et n'envoie rien : le serveur
+        // l'accepte déjà.
+        if (this.token !== undefined) {
+          socket.send(JSON.stringify({ type: "auth", token: this.token }));
+        }
         this.retry = 0;
         this.statusHandler?.("open");
       });
