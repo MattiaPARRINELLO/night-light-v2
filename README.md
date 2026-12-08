@@ -304,9 +304,13 @@ force le niveau de qualité le plus bas. Aucun secret n'est écrit dans le dép�
   ni versionné ni journalisé : il n'est recopié que dans la configuration privée (`0600`)
   que streamrip utilise, dans le répertoire de cache.
 
-**N'expose pas ce serveur à Internet** : il n'a pas d'authentification. Il
+**N'expose pas ce serveur à Internet** : il n'a pas d'authentification générale. Il
 **refuse de démarrer** sur une adresse non locale (`HOST=0.0.0.0` par exemple) ;
 il faut lever explicitement ce garde-fou avec `ALLOW_NETWORK=1`.
+
+La seule exception est la télécommande : elle exige un jeton de session, n'accepte
+que des adresses du réseau local, et le serveur refuse un client public même avec le
+bon jeton. Voir [la télécommande mobile](#la-télécommande-mobile-remote).
 
 Pour le périmètre public, les décisions de distribution et les limites assumées,
 voir `docs/distribution.md`.
@@ -923,11 +927,30 @@ Pour l'ouvrir depuis un téléphone sur le même réseau :
 bun run dev:lan     # puis http://<ip-du-pc>:<port>/remote
 ```
 
-Comme pour le studio d'effets, seul le proxy Vite est exposé au LAN : l'API et son garde-fou
-`enforce_network_guard` restent inchangés. **Cette page n'a aucune authentification** et peut
-couper la lumière de la salle : ne jamais la publier sur Internet ni la laisser accessible sur
-un réseau non maîtrisé. Pour un build servi directement par l'API, `HOST` reste local et
-`ALLOW_NETWORK=1` n'est pas nécessaire.
+Le QR code s'affiche sur l'écran de dépôt et dans les réglages avancés du
+dashboard. Il n'apparaît que si le serveur trouve une adresse LAN réellement
+joignable : hors ligne, ou sur la boucle locale seule, aucune URL n'est proposée.
+Le jeton voyage dans le fragment de l'URL (`#t=…`) : il n'est jamais envoyé au
+serveur, n'apparaît pas dans les journaux d'accès, et la page le retire de la
+barre d'adresse après lecture.
+
+Modèle d'accès :
+
+- un client de la boucle locale (dashboard et show sur la même machine) ouvre le
+  canal de contrôle sans jeton ;
+- un téléphone du réseau local envoie le jeton dans sa première trame WebSocket ;
+- une adresse publique est refusée même avec le bon jeton ;
+- le jeton est généré au démarrage s'il n'est pas fourni par
+  `NIGHTLIGHT_REMOTE_TOKEN`, vit uniquement en mémoire et n'apparaît ni dans
+  `/api/health`, ni dans `/api/diagnostic`, ni dans le rapport copiable.
+
+Comme pour le studio d'effets, en développement seul le proxy Vite est exposé au
+LAN : l'API et son garde-fou `enforce_network_guard` restent inchangés. Pour un
+build servi directement par l'API sur le réseau local, il faut accepter
+explicitement l'écoute non locale avec `HOST=0.0.0.0` **et** `ALLOW_NETWORK=1` :
+sans cette variable, le serveur refuse de démarrer. La télécommande peut couper
+la lumière de la salle : ne jamais publier `/remote` sur Internet ni la laisser
+accessible sur un réseau non maîtrisé.
 
 Pour un accès hors du réseau local, ce n'est pas `/remote` qu'il faut publier, mais le
 WebSocket `/api/remote`, protégé par `NIGHTLIGHT_REMOTE_TOKEN` et exposé par le tunnel du VPS
