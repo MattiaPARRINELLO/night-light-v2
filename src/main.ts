@@ -1,5 +1,6 @@
 import { App } from "./browser/app";
 import { isEmbedded } from "./browser/embed";
+import { mountRemoteTicket } from "./browser/remote-ticket";
 import { fetchSettings } from "./core/api";
 
 /**
@@ -41,6 +42,8 @@ async function boot(): Promise<void> {
     if (embed) document.documentElement.dataset.embed = "1";
     const app = new App({ embed, reduceFlashes: preferences?.reduceFlashes === true });
     (window as unknown as { nightLight: App }).nightLight = app;
+    mountRemoteTicket();
+    mountRemoteTicket();
   } catch (error) {
     console.error("Impossible de démarrer Night Light", error);
     const live = document.getElementById("live");
