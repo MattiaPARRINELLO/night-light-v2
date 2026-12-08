@@ -147,7 +147,14 @@ try {
   show.on("pageerror", (error) => erreurs.push(`show : ${String(error).slice(0, 200)}`));
   dash.on("pageerror", (error) => erreurs.push(`dash : ${String(error).slice(0, 200)}`));
   show.on("console", (message) => {
-    if (message.type() === "error") erreurs.push(`show[console] ${message.text().slice(0, 240)}`);
+    if (message.type() !== "error") return;
+    const texte = message.text();
+    // La capture du son système dépend de l'OS et du serveur audio : absente
+    // sur un runner Linux sans PulseAudio, explicitement non supportée sur
+    // macOS, dépendante de WASAPI sur Windows. Le show la désactive et
+    // l'annonce, ce n'est pas une régression du parcours testé ici.
+    if (/capture en erreur/i.test(texte)) return;
+    erreurs.push(`show[console] ${texte.slice(0, 240)}`);
   });
 
   await show.goto(`${API}/`, { waitUntil: "domcontentloaded" });
@@ -264,6 +271,17 @@ try {
   });
   await show.waitForTimeout(500);
   if (boutonSupprime > 0) failures.push(`le bouton « Afficher panneau » existe encore (${boutonSupprime})`);
+
+  // Un runner sans GPU affiche le bandeau de rendu logiciel au-dessus du
+  // canvas. On le referme avant de relever l'interface : sa croix doit
+  // fonctionner, mais il ne doit pas masquer une vraie régression du show.
+  const bandeau = show.locator("#render-warning");
+  if (await bandeau.isVisible()) {
+    await show.locator("#render-warning-close").click();
+    await show.waitForTimeout(100);
+    if (await bandeau.isVisible()) failures.push("le bandeau de rendu logiciel ne se referme pas");
+  }
+
   const residuel = await show.evaluate(() => {
     const visibles = [];
     for (const node of document.querySelectorAll("button, input, select, aside, main, .panel, .hud")) {

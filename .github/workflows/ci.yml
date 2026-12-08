@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   # Une PR peut annuler son run précédent : on veut une boucle de revue courte.
   # Sur main, on ne doit jamais annuler la validation d'un merge. Deux PR
@@ -18,6 +21,7 @@ jobs:
   core:
     name: core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +34,9 @@ jobs:
         os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Départ du chrono
+        run: node scripts/ci-timing.mjs start
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -87,13 +94,29 @@ jobs:
       - name: Build de production
         run: bun run build
 
+      - name: Absence de secrets dans le build
+        run: bun run check:artifacts dist
+
+      - name: Durée du job
+        if: always()
+        run: node scripts/ci-timing.mjs end "core (${{ matrix.os }})"
+
   browser:
-    name: parcours navigateur (Playwright)
-    # Même raison que la matrice : Playwright n'a pas encore de dépendances
-    # système pour Ubuntu 26.04.
-    runs-on: ubuntu-24.04
+    name: parcours navigateur (${{ matrix.os }})
+    # Même règle que le job core : les trois OS sur main, Ubuntu seul en PR.
+    # Les parcours sont courts, mais Chromium et l'analyse coûtent du temps :
+    # le job reste hors de la boucle de revue quand ce n'est pas nécessaire.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Départ du chrono
+        run: node scripts/ci-timing.mjs start
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -118,20 +141,114 @@ jobs:
       - name: Préparer l'environnement Python
         run: uv sync
 
-      - name: Navigateur Chromium
+      - name: Outils système (ffmpeg, Linux et Windows)
+        if: runner.os != 'macOS'
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Outils système (ffmpeg, macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Navigateur Chromium (Linux)
+        # `--with-deps` n'installe des paquets système que sur Linux. Sous
+        # Windows et macOS, Chromium est déjà autonome : la commande échouerait.
+        if: runner.os == 'Linux'
         run: bunx playwright install --with-deps chromium
+
+      - name: Navigateur Chromium (Windows et macOS)
+        if: runner.os != 'Linux'
+        run: bunx playwright install chromium
 
       - name: Build servi par l'API
         run: bun run build
 
-      - name: Vérification navigateur
-        run: bun tests/e2e/browser_check.mjs
-
-      - name: Parcours de premier lancement
+      - name: Accueil et assistant de premier lancement
         run: bun tests/e2e/onboarding_check.mjs
 
-      - name: Parcours de la bibliothèque locale
+      - name: Dépôt, analyse et show
+        run: bun tests/e2e/browser_check.mjs
+
+      - name: Dashboard et écran de show
+        run: bun tests/e2e/dashboard_check.mjs
+
+      - name: Bibliothèque locale
         run: bun tests/e2e/library_check.mjs
+
+      - name: Diagnostic copiable
+        run: bun tests/e2e/diagnostic_check.mjs
+
+      - name: Durée du job
+        if: always()
+        run: node scripts/ci-timing.mjs end "parcours navigateur (${{ matrix.os }})"
+
+  packaging:
+    name: binaire empaqueté (${{ matrix.os }})
+    # PyInstaller produit un binaire par plateforme : c'est le seul moyen de
+    # vérifier réellement l'artefact livré. Le build est lent, donc il ne
+    # tourne pas sur les PR : la matrice complète valide main après merge.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Départ du chrono
+        run: node scripts/ci-timing.mjs start
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache des paquets bun
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Dépendances front
+        run: bun install --frozen-lockfile
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Environnement Python
+        run: uv sync
+
+      - name: Outils système (ffmpeg, Linux et Windows)
+        if: runner.os != 'macOS'
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Outils système (ffmpeg, macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Build front
+        run: bun run build
+
+      - name: Build du binaire
+        run: bun run build:server
+
+      - name: Fumée du binaire (lancement, health, page, arrêt)
+        run: bun run smoke:binary
+
+      - name: Absence de secrets dans l'artefact
+        run: bun run check:artifacts dist packaging/dist
+
+      - name: Durée du job
+        if: always()
+        run: node scripts/ci-timing.mjs end "binaire empaqueté (${{ matrix.os }})"
 
   performance:
     name: performance (informatif)
@@ -192,6 +309,7 @@ jobs:
   sbom:
     name: SBOM et licences (syft)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

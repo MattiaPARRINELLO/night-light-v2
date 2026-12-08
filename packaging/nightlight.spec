@@ -7,7 +7,15 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 block_cipher = None
 
 # Données librosa (modèles, etc.)
-datas = collect_data_files("librosa")
+# `collect_data_files` ramasse aussi les caches numba précompilés
+# (`__pycache__/*.nbc`), qui embarquent le chemin absolu de la machine de
+# build. On les exclut : ils sont recompilés au premier usage, et un artefact
+# publié ne doit pas révéler ce chemin.
+datas = [
+    entry
+    for entry in collect_data_files("librosa")
+    if "__pycache__" not in entry[0] and not entry[0].endswith((".nbc", ".nbi"))
+]
 ROOT = SPECPATH
 PROJECT = os.path.abspath(os.path.join(SPECPATH, ".."))
 

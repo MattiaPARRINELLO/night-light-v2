@@ -48,6 +48,27 @@ Tout doit être vert avant une pull request.
 
 ## Signaler un problème
 
-Ouvre une *issue* en décrivant ce que tu attendais, ce qui s'est produit, et en
+Avant d'ouvrir une issue, regarde la [FAQ](docs/faq.md) et la
+[procédure de support](docs/support.md). Le modèle « Rapport de bug » demande la
+version, l'OS, les étapes de reproduction et le diagnostic copié depuis
+`/diagnostic` : c'est ce qui rend un rapport reproductible.
+
+Ouvre ensuite une *issue* en décrivant ce que tu attendais, ce qui s'est produit, et en
 joignant si possible le format du morceau et la sortie de l'overlay de debug
 (touche `D`) ou de la console du navigateur.
+
+Une faille de sécurité ne se signale pas dans une issue publique : voir
+[`SECURITY.md`](SECURITY.md).
+
+## Documentation
+
+Deux ensembles, deux publics :
+
+- `README.md` et `docs/` techniques : fonctionnement, architecture, tests,
+  mesure ;
+- `docs/guide-utilisateur.md`, `docs/faq.md` et `docs/support.md` : usage sans
+  lire le code.
+
+Quand un comportement change, mets à jour le guide ou la FAQ en même temps que
+le code. Une promesse de la documentation qui ne correspond plus au code est un
+bug.

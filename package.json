@@ -46,7 +46,9 @@
     "check:partial": "bun tests/e2e/partial_check.mjs",
     "check:family": "bun tests/e2e/family_check.mjs",
     "check:diagnostic": "bun tests/e2e/diagnostic_check.mjs",
+    "check:artifacts": "bun scripts/check-artifacts.mjs",
     "check:remote": "bun tests/e2e/remote_check.mjs",
+    "smoke:binary": "bun tests/smoke/binary_smoke.mjs",
     "verify:safety": "bun tools/verify-safety.ts"
   },
   "devDependencies": {

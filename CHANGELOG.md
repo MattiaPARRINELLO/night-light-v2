@@ -8,6 +8,17 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 
 ### Ajouté
 
+- **Documentation utilisateur et support** : guide de démarrage, FAQ, guide
+  projecteur et télécommande, désinstallation et réinitialisation du cache.
+  Modèle de rapport de bug enrichi (version, OS, étapes, diagnostic copié) et
+  procédure de support avec politique de version. Le README renvoie vers ces
+  pages pour l'usage.
+- **Qualité multi-OS** : tests unitaires, lint, types et build sur Linux,
+  Windows et macOS ; parcours navigateur critiques sur les trois OS à chaque
+  push `main` ; fumée du binaire empaqueté (lancement, health, page, arrêt) ;
+  vérification d'absence de secrets dans les artefacts ; marqueurs de
+  plateforme appliqués explicitement ; tests de non-régression sur les sept
+  formats audio documentés.
 - **Refrain et lumière de la salle projetée** : en mode concert, un refrain
   détecté dans les paroles allume toute la surface projetée, qui sert de source
   de lumière pour la soirée. Une nappe additive pleine image s'ajoute aux
