@@ -9,7 +9,9 @@ import type { HazeLayer, HazeTarget } from "../core/families";
 import { drawTransition, renderFrame, sceneHue, variationStrength } from "../core/render";
 import { clamp, formatTime, quantizeQuality } from "../core/series";
 import { FAMILY_LABELS, MOOD_LABELS, SCENE_REASON_LABELS, sceneAt, type ShowPlan } from "../core/show";
+import { renderIntervalMs, shouldRenderFrame } from "../core/frameGate";
 import { el } from "./ui";
+import { windowFocused } from "./windowFocus";
 
 /**
  * Nombre d'images pendant lesquelles un palier de qualité doit être demandé
@@ -134,6 +136,13 @@ export function installLoop(Target: { prototype: App }): void {
         this.fps += (instant - this.fps) * 0.06;
         this.updateQuality();
       }
+      // Le fps se mesure sur les rafraîchissements, pas sur les images peintes :
+      // le bridage hors focus ne doit pas faire croire à une machine à la peine
+      // et coûter un palier de qualité. Un show calé sur un lecteur externe
+      // garde toute sa cadence ; les autres cas passent à une image sur deux.
+      const interval = this.syncedMode ? 0 : renderIntervalMs(windowFocused());
+      if (!shouldRenderFrame(timestamp, this.lastRenderAt, interval)) return;
+      this.lastRenderAt = timestamp;
       this.tick();
     };
     this.rafId = requestAnimationFrame(loop);
