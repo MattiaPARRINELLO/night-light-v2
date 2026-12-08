@@ -187,7 +187,7 @@ try {
   if (actions.resume === "" || actions.resume === "—") {
     failures.push("le résumé de l'état du système reste vide");
   }
-  if (actions.diagnostic !== "/api/diagnostic") {
+  if (actions.diagnostic !== "/diagnostic") {
     failures.push(`le lien de diagnostic est faux (${actions.diagnostic || "absent"})`);
   }
   if (!actions.assistant) failures.push("la relance de l'assistant n'est plus accessible");

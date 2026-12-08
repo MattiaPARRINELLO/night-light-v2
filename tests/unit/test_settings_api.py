@@ -306,6 +306,28 @@ def test_diagnostic_renvoie_un_rapport_texte_sans_secret(configured) -> None:
     assert "deezer_arl" not in body
 
 
+def test_diagnostic_copie_ne_contient_ni_utilisateur_ni_secret(configured, monkeypatch) -> None:
+    import getpass
+    import os
+
+    client, _ = configured
+    monkeypatch.setenv("NIGHTLIGHT_CANARY_TOKEN", "jeton-canari-interdit")
+    response = client.get("/api/diagnostic")
+    assert response.status_code == 200, response.text
+    body = response.text
+    # Le rapport copiable ne doit jamais contenir le nom de compte complet.
+    user = getpass.getuser()
+    if user and len(user) > 2:
+        assert user not in body
+    # Ni le dossier personnel, ni un secret injecté, ni le contenu des réglages.
+    home = str(Path.home())
+    if len(home) > 1:
+        assert home not in body
+    assert "jeton-canari-interdit" not in body
+    assert "cookie-arl-tres-secret" not in body
+    assert os.environ.get("GROQ_API_KEY", "cle-groq-tres-secrete") not in body
+
+
 def test_diagnostic_reflete_letat_degrade(configured, monkeypatch) -> None:
     client, _ = configured
     # Forcer l'absence de ffmpeg et ffprobe pour un état dégradé déterministe.

@@ -1861,6 +1861,13 @@ def mount_frontend() -> None:
         async def bienvenue_page() -> FileResponse:
             return FileResponse(bienvenue)
 
+    diagnostic = dist / "diagnostic.html"
+    if diagnostic.is_file():
+
+        @app.get("/diagnostic", include_in_schema=False)
+        async def diagnostic_page() -> FileResponse:
+            return FileResponse(diagnostic)
+
     app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
 
 
