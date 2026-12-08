@@ -61,18 +61,22 @@ jobs:
       - name: Environnement Python
         run: uv sync
 
-      - name: Outils système (ffmpeg, Linux et Windows)
-        # Binaire statique téléchargé directement : ni apt-get ni choco. Le run
-        # 46913654036 avait passé 19 min 36 s bloqué sur le miroir apt d'Ubuntu.
-        if: runner.os != 'macOS'
-        uses: FedericoCarboni/setup-ffmpeg@v3
+      - name: Outils système (ffmpeg, Linux)
+        # Action tierce épinglée : elle installe et met en cache le paquet apt,
+        # ce qui évite les blocages du miroir Ubuntu observés auparavant.
+        if: runner.os == 'Linux'
+        uses: awalsh128/cache-apt-pkgs-action@latest
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          packages: ffmpeg
+          version: 1.0
+
+      - name: Outils système (ffmpeg, Windows)
+        # Le paquet Chocolatey fournit les encodeurs AAC, Opus et Vorbis, ce
+        # qu'un build minimal ne garantit pas.
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: Outils système (ffmpeg, macOS)
-        # setup-ffmpeg ne fournit que du x64 sur macOS, or macos-latest est
-        # arm64 : l'action échoue avec « Unsupported architecture ». Homebrew
-        # reste la voie fiable, et coûte une trentaine de secondes.
         if: runner.os == 'macOS'
         run: brew install ffmpeg
 
@@ -141,11 +145,20 @@ jobs:
       - name: Préparer l'environnement Python
         run: uv sync
 
-      - name: Outils système (ffmpeg, Linux et Windows)
-        if: runner.os != 'macOS'
-        uses: FedericoCarboni/setup-ffmpeg@v3
+      - name: Outils système (ffmpeg, Linux)
+        # Action tierce épinglée : elle installe et met en cache le paquet apt,
+        # ce qui évite les blocages du miroir Ubuntu observés auparavant.
+        if: runner.os == 'Linux'
+        uses: awalsh128/cache-apt-pkgs-action@latest
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          packages: ffmpeg
+          version: 1.0
+
+      - name: Outils système (ffmpeg, Windows)
+        # Le paquet Chocolatey fournit les encodeurs AAC, Opus et Vorbis, ce
+        # qu'un build minimal ne garantit pas.
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: Outils système (ffmpeg, macOS)
         if: runner.os == 'macOS'
@@ -224,11 +237,20 @@ jobs:
       - name: Environnement Python
         run: uv sync
 
-      - name: Outils système (ffmpeg, Linux et Windows)
-        if: runner.os != 'macOS'
-        uses: FedericoCarboni/setup-ffmpeg@v3
+      - name: Outils système (ffmpeg, Linux)
+        # Action tierce épinglée : elle installe et met en cache le paquet apt,
+        # ce qui évite les blocages du miroir Ubuntu observés auparavant.
+        if: runner.os == 'Linux'
+        uses: awalsh128/cache-apt-pkgs-action@latest
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          packages: ffmpeg
+          version: 1.0
+
+      - name: Outils système (ffmpeg, Windows)
+        # Le paquet Chocolatey fournit les encodeurs AAC, Opus et Vorbis, ce
+        # qu'un build minimal ne garantit pas.
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: Outils système (ffmpeg, macOS)
         if: runner.os == 'macOS'
