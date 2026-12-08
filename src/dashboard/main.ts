@@ -1262,6 +1262,7 @@ class Dashboard {
       setText(el<HTMLElement>("now-build"), "—");
       el<HTMLElement>("now-build").classList.remove("is-good", "is-idle");
       el<HTMLElement>("track-progress-fill").style.width = "0%";
+      el<HTMLElement>("track-progress-fill").parentElement?.setAttribute("aria-valuenow", "0");
       const beat = el<HTMLElement>("beat-pulse");
       beat.style.opacity = "0.3";
       beat.style.transform = "scale(0.8)";
@@ -1295,6 +1296,7 @@ class Dashboard {
     build.classList.toggle("is-good", nextBuild !== null);
     build.classList.toggle("is-idle", nextBuild === null);
     el<HTMLElement>("track-progress-fill").style.width = `${percent}%`;
+    el<HTMLElement>("track-progress-fill").parentElement?.setAttribute("aria-valuenow", percent.toFixed(0));
 
     const beatPeriod = this.analysis.beatPeriod > 0.05 ? this.analysis.beatPeriod : 0.5;
     const pulse = 1 - ((position % beatPeriod) / beatPeriod);
