@@ -86,6 +86,9 @@ export function installControl(Target: { prototype: App }): void {
         this.analysisController?.abort();
         this.backToDrop();
         break;
+      case "fullscreen":
+        void this.toggleFullscreen();
+        break;
       case "request-analysis": {
         // Le dashboard ne voit du morceau qu'un résumé (compteurs) dans l'état
         // publié 5 fois par seconde : il réclame ici l'analyse complète pour

@@ -50,6 +50,7 @@ describe("protocole de contrôle", () => {
       { type: "force-live" },
       { type: "force-show" },
       { type: "cancel-analysis" },
+      { type: "fullscreen" },
       { type: "debug-overlay", on: true },
       { type: "request-analysis" },
       { type: "dmx-preset", id: "preset-1" },

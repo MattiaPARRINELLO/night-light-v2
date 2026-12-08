@@ -406,6 +406,9 @@ export function installShow(Target: { prototype: App }): void {
       }
     } catch {
       setStatus("Plein écran refusé par le navigateur.");
+      // Le dashboard ne peut pas voir l'écran de show : la raison doit remonter
+      // là où l'utilisateur a cliqué sur « Plein écran ».
+      this.setNotice("Plein écran refusé par le navigateur : appuie sur F dans la fenêtre du show.");
     }
   };
 
