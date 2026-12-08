@@ -1,0 +1,171 @@
+{
+  "budgets": [
+    {
+      "category": "démarrage",
+      "comparison": "max",
+      "detail": "3181.73 ms pour un plafond de 5000 ms (hors lancement à froid du navigateur et hors préchauffage numba)",
+      "id": "startup.dashboard",
+      "label": "Démarrage jusqu'au dashboard utilisable",
+      "limit": 5000,
+      "measured": 3181.73,
+      "status": "pass",
+      "target": null,
+      "unit": "ms"
+    },
+    {
+      "category": "analyse",
+      "comparison": "max",
+      "detail": "9902.13 ms pour un plafond de 30000 ms",
+      "id": "analysis.4min",
+      "label": "Analyse d'un morceau de 4 minutes",
+      "limit": 30000,
+      "measured": 9902.13,
+      "status": "pass",
+      "target": null,
+      "unit": "ms"
+    },
+    {
+      "category": "mémoire",
+      "comparison": "max",
+      "detail": "594.89 Mio pour un plafond de 1 Gio",
+      "id": "memory.idle",
+      "label": "RSS au repos du serveur et de son worker",
+      "limit": 1073741824,
+      "measured": 623792128,
+      "status": "pass",
+      "target": null,
+      "unit": "bytes"
+    },
+    {
+      "category": "mémoire",
+      "comparison": "none",
+      "detail": "documenté, aucun seuil dur : il dépend de la durée et du contenu du morceau",
+      "id": "memory.peak",
+      "label": "Pic de RSS pendant l'analyse",
+      "limit": null,
+      "measured": 1018646528,
+      "status": "info",
+      "target": null,
+      "unit": "bytes"
+    },
+    {
+      "category": "rendu",
+      "comparison": "min",
+      "detail": "59.9 img/s pour un plancher de 55 img/s (cible 60 img/s)",
+      "id": "render.1080p",
+      "label": "Rendu du show en 1920×1080",
+      "limit": 55,
+      "measured": 59.9,
+      "status": "pass",
+      "target": 60,
+      "unit": "fps"
+    },
+    {
+      "category": "rendu",
+      "comparison": "none",
+      "detail": "comportement observé, pas de seuil : la qualité s'adapte automatiquement",
+      "id": "render.4k",
+      "label": "Rendu du show en 3840×2160",
+      "limit": null,
+      "measured": 60,
+      "status": "info",
+      "target": null,
+      "unit": "fps"
+    }
+  ],
+  "command": "bun run perf:budget",
+  "errors": [],
+  "generatedAt": "2026-12-08T17:23:45.386Z",
+  "kind": "night-light-performance-budget",
+  "limits": [
+    "Le rendu dépend du backend graphique de Chromium (`machine.renderer`) : SwiftShader sans GPU, pilote matériel sinon.",
+    "Le morceau d'analyse est synthétique (quatre minutes, tempo et sections connus), pas un fichier Deezer réel.",
+    "Le RSS est échantillonné à 100 ms dans l'arbre du serveur : un pic plus court peut être manqué.",
+    "Sur les runners GitHub partagés, seul le rapport est publié : les seuils n'y servent pas de porte bloquante."
+  ],
+  "machine": {
+    "arch": "x64",
+    "browser": "Chromium 156.0.8078.4",
+    "cpuCount": 8,
+    "cpuModel": "Intel(R) Core(TM) Ultra 7 258V",
+    "memoryTotalBytes": 33130479616,
+    "platform": "linux",
+    "release": "6.18.67-1-lts",
+    "renderer": "ANGLE (Intel, Mesa Intel(R) Graphics (LNL), OpenGL ES 3.2)",
+    "runtime": "Bun 1.4.5 · Node 26.3.0"
+  },
+  "measurements": {
+    "analysis": {
+      "durationSec": 240,
+      "idleRssBytes": 623792128,
+      "peakRssBytes": 1018646528,
+      "phases": {
+        "beatTrackSec": 0.121,
+        "buildsSec": 0.003,
+        "curvesSec": 0.014,
+        "decodeSec": 0.01,
+        "featuresSec": 0.064,
+        "mfccChromaSec": 0.273,
+        "onsetSec": 0.132,
+        "onsetsSec": 0,
+        "processStartImportsSec": 0,
+        "resampleSec": 0,
+        "serializationMs": 0,
+        "stftSec": 0.11,
+        "structureSec": 0.273,
+        "workerWarmupSec": 2.195
+      },
+      "realtimeFactor": 24.24,
+      "rssGrowthBytes": 394854400,
+      "samples": 87,
+      "serverAnalysisMs": 9760,
+      "wallMs": 9902.13
+    },
+    "render": {
+      "fps1080p": {
+        "fps": 59.9,
+        "reason": null,
+        "sample": {
+          "durationMs": 6006,
+          "fps": 59.9,
+          "frames": 360,
+          "quality": 1,
+          "reportedFps": 60,
+          "surface": "1920x1080"
+        },
+        "supported": true,
+        "viewport": "1920x1080"
+      },
+      "fps4k": {
+        "fps": 60,
+        "reason": null,
+        "sample": {
+          "durationMs": 6002,
+          "fps": 60,
+          "frames": 360,
+          "quality": 1,
+          "reportedFps": 60,
+          "surface": "2828x1591"
+        },
+        "supported": true,
+        "viewport": "3840x2160"
+      }
+    },
+    "startup": {
+      "dashboardBootMs": 252.52,
+      "serverReadyMs": 2855.07,
+      "startupToDashboardMs": 3181.73
+    }
+  },
+  "protocol": {
+    "cache": "CACHE_DIR, DATA_DIR, CONFIG_DIR et SESSION_DIR dans un dossier temporaire neuf",
+    "fixture": "piste synthétique de 240 s (tests/support/make_fixture.py rich:240)",
+    "render": "show synchronisé sur un faux lecteur, compteur d'images du dashboard",
+    "renderSampleMs": 6000,
+    "renderSurface": "la surface interne est plafonnée par renderPixelRatio ; `surface` donne les pixels réellement dessinés",
+    "startupThreshold": "serveur lancé puis dashboard.html utilisable, navigateur déjà ouvert",
+    "warmup": "piste de 12 s analysée avant la mesure pour chauffer numba",
+    "whisper": "alignement Whisper désactivé (WHISPER_ALIGN=0)"
+  },
+  "schemaVersion": 1
+}
