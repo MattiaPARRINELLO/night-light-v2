@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="description" content="Diagnostic de Night Light : chaque contrôle en français, sa cause et le geste pour le corriger." />
+    <title>Night Light · Diagnostic</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%92%A1%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/dashboard/dashboard.css" />
+    <link rel="stylesheet" href="/src/diagnostic/diagnostic.css" />
+  </head>
+  <body class="dashboard">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Night Light, accueil">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text">
+          <b>Night Light</b>
+          <span>diagnostic</span>
+        </span>
+      </a>
+      <nav class="topbar-links" aria-label="Accès rapides">
+        <a href="/dashboard">Tableau de bord</a>
+        <a href="/bienvenue">Assistant</a>
+      </nav>
+    </header>
+
+    <main class="canvas">
+      <div class="title-row">
+        <div class="title-copy">
+          <h1>Diagnostic</h1>
+          <p class="title-finding" id="diag-summary">Lecture des contrôles…</p>
+        </div>
+        <div class="title-actions">
+          <span class="tag" id="diag-status">—</span>
+        </div>
+      </div>
+
+      <section class="diag-actions" aria-label="Actions du diagnostic">
+        <button class="btn btn-primary" id="btn-retry" type="button">Réessayer</button>
+        <button class="btn" id="btn-copy" type="button">Copier le diagnostic</button>
+        <button class="btn" id="btn-log" type="button" aria-expanded="false">Afficher le journal</button>
+        <span class="note" id="copy-note" role="status"></span>
+      </section>
+
+      <section class="card" aria-labelledby="checks-heading">
+        <header class="card-head">
+          <h2 id="checks-heading">Contrôles</h2>
+          <span class="tag" id="diag-count">—</span>
+        </header>
+        <ul class="diag-list" id="diag-rows">
+          <li class="diag-row is-pending">Lecture des contrôles…</li>
+        </ul>
+        <p class="note" id="diag-meta">—</p>
+        <p class="note">
+          Les chemins personnels sont masqués dans le rapport copié. Aucun secret,
+          aucun jeton, aucun nom de compte complet n'y figure : tu peux le transférer
+          tel quel.
+        </p>
+      </section>
+
+      <details class="card card-log" id="panel-log">
+        <summary>
+          <h2>Journal et événements</h2>
+          <span class="tag" id="log-count">—</span>
+        </summary>
+        <p class="note" id="log-hint">Le journal reprend les dernières lignes de l'écran de show quand il est connecté.</p>
+        <pre id="log" class="log" tabindex="0">En attente de l'écran de show…</pre>
+      </details>
+    </main>
+
+    <script type="module" src="/src/diagnostic/main.ts"></script>
+  </body>
+</html>

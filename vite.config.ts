@@ -37,8 +37,8 @@ export default defineConfig({
     target: "es2022",
     sourcemap: true,
     assetsDir: "assets",
-    // Cinq pages : l'écran de show (toile nue), le tableau de bord, le studio
-    // d'effets, le setup DMX et la télécommande mobile.
+    // Six pages : l'écran de show (toile nue), le tableau de bord, le studio
+    // d'effets, le setup DMX, la télécommande mobile et le diagnostic.
     rollupOptions: {
       input: {
         index: "index.html",
@@ -47,6 +47,7 @@ export default defineConfig({
         effets: "effets.html",
         dmx: "dmx.html",
         remote: "remote.html",
+        diagnostic: "diagnostic.html",
       },
     },
   },
