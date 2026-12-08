@@ -53,9 +53,25 @@
         </div>
         <div class="title-actions">
           <span class="freshness" id="freshness">—</span>
-          <a class="btn btn-primary" id="btn-source-jump" href="#panel-source">Lancer un morceau</a>
         </div>
       </div>
+
+      <!-- Les trois gestes utiles, avant tout réglage : choisir un morceau,
+           lancer le show, passer le show en plein écran. -->
+      <section class="quick-actions" aria-label="Actions principales">
+        <button class="quick is-primary" id="btn-source-jump" type="button">
+          <b>Choisir un morceau</b>
+          <span id="quick-source-note">dépose un fichier ou cherche un titre</span>
+        </button>
+        <button class="quick" id="btn-launch-show" type="button">
+          <b>Lancer le show</b>
+          <span id="quick-show-note">choisis d'abord un morceau</span>
+        </button>
+        <button class="quick" id="btn-fullscreen" type="button">
+          <b>Plein écran</b>
+          <span id="quick-fullscreen-note">sur l'écran de show</span>
+        </button>
+      </section>
 
       <!-- La bande d'état : six faits, un seul cadre divisé. Chaque fait mène
            au panneau qui le détaille. -->
@@ -98,6 +114,82 @@
         <p class="alert is-stale" id="alert-stale" hidden><b class="alert-tag">Figé</b><span id="stale-text">—</span></p>
         <p class="alert is-notice" id="alert-notice" hidden><b class="alert-tag">Info</b><span id="notice-text">—</span></p>
         <p class="alert is-notice" id="alert-resolve" hidden><b class="alert-tag">Auto</b><span id="resolve-text">—</span></p>
+      </div>
+
+      <!-- La prise en main : choisir un morceau à gauche, comprendre l'état du
+           système à droite. Tout ce qui est technique passe après. -->
+      <div class="row-2">
+        <section class="card" id="panel-source" aria-labelledby="source-heading">
+          <header class="card-head">
+            <h2 id="source-heading">Choisir un morceau</h2>
+          </header>
+
+          <div id="dropzone" class="drop" role="button" tabindex="0">
+            <p class="drop-title">Dépose un fichier audio</p>
+            <p class="drop-sub">MP3, WAV, OGG, FLAC, M4A · analysé puis supprimé</p>
+            <button id="btn-pick" class="btn" type="button">Choisir un fichier</button>
+            <input id="file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac" class="visually-hidden" />
+          </div>
+
+          <div class="progress-box" id="analyze-progress" hidden>
+            <div class="progress-bar"><span id="analyze-fill" class="progress-fill"></span></div>
+            <div class="progress-row">
+              <span id="analyze-phase" class="progress-phase">Préparation</span>
+              <span id="analyze-percent" class="progress-percent">0 %</span>
+            </div>
+          </div>
+
+          <form id="resolve-form" class="form" novalidate>
+            <p class="form-title">Ou par titre</p>
+            <div class="form-grid">
+              <label class="field"><span>Titre</span><input id="resolve-title" type="text" placeholder="Ex. Get Lucky" /></label>
+              <label class="field"><span>Artiste</span><input id="resolve-artist" type="text" placeholder="Ex. Daft Punk" /></label>
+            </div>
+            <button id="btn-resolve" class="btn btn-primary" type="submit">Rechercher et analyser</button>
+          </form>
+          <p class="note" id="limits-note">—</p>
+          <p class="note">L'analyse tourne sur cette machine : le fichier est supprimé dès qu'elle est prête. Un morceau déjà analysé se recharge sans repasser par l'analyse.</p>
+        </section>
+
+        <!-- Trois réponses en français courant, puis les deux portes de secours :
+             le diagnostic complet et la relance de l'assistant. -->
+        <section class="card card-system" id="panel-system" aria-labelledby="system-heading">
+          <header class="card-head">
+            <h2 id="system-heading">État du système</h2>
+            <span class="tag" id="system-tag">—</span>
+          </header>
+          <ul class="system-list">
+            <li class="system-row" id="system-player">
+              <span class="system-dot" aria-hidden="true"></span>
+              <div>
+                <b>Lecteur</b>
+                <span id="system-player-value">—</span>
+                <em id="system-player-note">—</em>
+              </div>
+            </li>
+            <li class="system-row" id="system-capture">
+              <span class="system-dot" aria-hidden="true"></span>
+              <div>
+                <b>Capture audio</b>
+                <span id="system-capture-value">—</span>
+                <em id="system-capture-note">—</em>
+              </div>
+            </li>
+            <li class="system-row" id="system-projector">
+              <span class="system-dot" aria-hidden="true"></span>
+              <div>
+                <b>Projecteur</b>
+                <span id="system-projector-value">—</span>
+                <em id="system-projector-note">—</em>
+              </div>
+            </li>
+          </ul>
+          <div class="actions-row system-links">
+            <a class="btn" id="btn-diagnostic" href="/api/diagnostic" target="_blank" rel="noopener">Ouvrir le diagnostic</a>
+            <button id="btn-restart-onboarding" class="btn" type="button">Relancer l'assistant</button>
+          </div>
+          <p class="note">Le diagnostic détaille ffmpeg, les dossiers et les backends. L'assistant rejoue les tests de sécurité, de projecteur, d'audio et le choix du dossier de musique.</p>
+        </section>
       </div>
 
       <!-- Le bloc qui répond à la question : le morceau, son énergie, sa
@@ -229,11 +321,11 @@
       </div>
 
       <!-- ================= Détail technique ================= -->
-      <section class="band" id="zone-detail" aria-labelledby="detail-heading">
-        <div class="band-head">
-          <h2 id="detail-heading">Détail technique</h2>
-          <p>à ouvrir quand quelque chose cloche</p>
-        </div>
+      <details class="band advanced" id="zone-detail">
+        <summary class="band-head">
+          <span class="summary-title" id="detail-heading">Détail technique</span>
+          <span class="summary-hint">chaîne, capture et rendu · à ouvrir quand quelque chose cloche</span>
+        </summary>
         <div class="row-2">
           <section class="card" id="panel-pipeline" aria-labelledby="pipeline-heading">
             <header class="card-head">
@@ -289,7 +381,7 @@
             </dl>
           </section>
         </div>
-      </section>
+      </details>
 
       <!-- ================= Bibliothèque locale ================= -->
       <section class="band" id="zone-library" aria-labelledby="library-heading">
@@ -366,45 +458,13 @@
         </dialog>
       </section>
 
-      <!-- ================= Outils ================= -->
-      <section class="band" id="zone-tools" aria-labelledby="tools-heading">
-        <div class="band-head">
-          <h2 id="tools-heading">Outils</h2>
-          <p>ce que tu manipules</p>
-        </div>
+      <!-- ================= Réglages avancés ================= -->
+      <details class="band advanced" id="advanced-settings">
+        <summary class="band-head">
+          <span class="summary-title" id="tools-heading">Réglages avancés</span>
+          <span class="summary-hint">profils, latence, actions et file d'attente</span>
+        </summary>
         <div class="row-2">
-          <section class="card" id="panel-source" aria-labelledby="source-heading">
-            <header class="card-head">
-              <h2 id="source-heading">Lancer un morceau</h2>
-            </header>
-
-            <div id="dropzone" class="drop" role="button" tabindex="0">
-              <p class="drop-title">Dépose un fichier audio</p>
-              <p class="drop-sub">MP3, WAV, OGG, FLAC, M4A · analysé puis supprimé</p>
-              <button id="btn-pick" class="btn" type="button">Choisir un fichier</button>
-              <input id="file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac" class="visually-hidden" />
-            </div>
-
-            <div class="progress-box" id="analyze-progress" hidden>
-              <div class="progress-bar"><span id="analyze-fill" class="progress-fill"></span></div>
-              <div class="progress-row">
-                <span id="analyze-phase" class="progress-phase">Préparation</span>
-                <span id="analyze-percent" class="progress-percent">0 %</span>
-              </div>
-            </div>
-
-            <form id="resolve-form" class="form" novalidate>
-              <p class="form-title">Ou par titre</p>
-              <div class="form-grid">
-                <label class="field"><span>Titre</span><input id="resolve-title" type="text" placeholder="Ex. Get Lucky" /></label>
-                <label class="field"><span>Artiste</span><input id="resolve-artist" type="text" placeholder="Ex. Daft Punk" /></label>
-              </div>
-              <button id="btn-resolve" class="btn btn-primary" type="submit">Rechercher et analyser</button>
-            </form>
-            <p class="note" id="limits-note">—</p>
-            <p class="note">L'analyse tourne sur cette machine : le fichier est supprimé dès qu'elle est prête. Un morceau déjà analysé se recharge sans repasser par l'analyse.</p>
-          </section>
-
           <section class="card" id="panel-settings" aria-labelledby="settings-heading">
             <header class="card-head">
               <h2 id="settings-heading">Réglages</h2>
@@ -443,11 +503,6 @@
               </div>
             </div>
             <p class="note">La latence avance le show sur le son : augmente-la quand les effets arrivent après la musique.</p>
-            <hr class="sep" />
-            <div class="actions-row">
-              <button id="btn-restart-onboarding" class="btn" type="button">Relancer l'assistant de premier lancement</button>
-            </div>
-            <p class="note">L'assistant rejoue les tests de sécurité, de projecteur, d'audio et le choix du dossier de musique.</p>
           </section>
 
           <section class="card card-wide" id="panel-actions" aria-labelledby="actions-heading">
@@ -473,7 +528,7 @@
             <ul class="preload-list" id="queue-preload"><li>Aucune piste préchargée.</li></ul>
           </section>
         </div>
-      </section>
+      </details>
 
       <!-- ================= Journal ================= -->
       <details class="card card-log" id="panel-log">

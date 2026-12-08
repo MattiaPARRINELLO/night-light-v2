@@ -24,6 +24,7 @@ import {
 import type { Analysis, HardMode } from "../types";
 import { fmtTime, sampleCurve } from "./format";
 import { installLibrary } from "./library";
+import { systemReport, type SystemFact } from "./systemStatus";
 import { TrackChart } from "./trackChart";
 
 const HISTORY_MS = 60_000;
@@ -390,6 +391,8 @@ class Dashboard {
   private hardActive = false;
   /** Profil concert réellement actif ou forcé, pour son bouton rapide. */
   private dynamicActive = false;
+  /** Dernier clic sur « Plein écran » : sert à afficher une consigne utile. */
+  private fullscreenAt = 0;
 
   constructor() {
     // Le tracé a sa propre boucle d'animation : la position lissée qu'il produit
@@ -581,10 +584,15 @@ class Dashboard {
     this.send({ type: "request-analysis" });
   }
 
+  /** Vrai tant que l'écran de show a donné signe de vie récemment. */
+  private linkAlive(): boolean {
+    return this.state.at > 0 && Date.now() - this.state.at < LINK_TIMEOUT_MS;
+  }
+
   private checkLink(): void {
     const seen = this.state.at > 0;
     const age = seen ? Date.now() - this.state.at : null;
-    const alive = seen && age !== null && age < LINK_TIMEOUT_MS;
+    const alive = this.linkAlive();
 
     setText(el<HTMLElement>("link-pill"), alive ? "Show connecté" : "Show hors ligne");
     setText(
@@ -618,8 +626,61 @@ class Dashboard {
       );
     }
     this.refreshAlerts();
+    this.renderSystem(alive);
 
     el<HTMLButtonElement>("btn-force-show").disabled = this.state.analysis === null && this.analysis === null;
+  }
+
+  /**
+   * Les trois constats de la carte « État du système », en français courant :
+   * un lecteur, le son du PC, l'écran de show. La phrase globale résume le plus
+   * grave, pour qu'une seule ligne suffise à savoir s'il y a quelque chose à
+   * corriger.
+   */
+  private renderSystem(alive: boolean): void {
+    const state = this.state;
+    const report = systemReport({
+      now: Date.now(),
+      linkAlive: alive,
+      playerSource: state.sync.source,
+      playerTitle: state.sync.playerTitle,
+      captureOpen: state.capture.open,
+      captureRate: state.capture.rate,
+      captureLastAt: state.capture.lastAt,
+      rms: state.audio.rms,
+      showFps: state.render.showFps,
+    });
+    const paint = (rowId: string, valueId: string, noteId: string, fact: SystemFact): void => {
+      const row = el<HTMLElement>(rowId);
+      row.classList.toggle("is-good", fact.tone === "good");
+      row.classList.toggle("is-warn", fact.tone === "warn");
+      row.classList.toggle("is-bad", fact.tone === "bad");
+      row.classList.toggle("is-off", fact.tone === "off");
+      setText(el<HTMLElement>(valueId), fact.value);
+      setText(el<HTMLElement>(noteId), fact.note);
+    };
+    paint("system-player", "system-player-value", "system-player-note", report.player);
+    paint("system-capture", "system-capture-value", "system-capture-note", report.capture);
+    paint("system-projector", "system-projector-value", "system-projector-note", report.projector);
+    setVerdict(
+      el<HTMLElement>("system-tag"),
+      report.overall.label,
+      report.overall.tone === "off" ? "" : report.overall.tone,
+    );
+
+    const title = this.analysisTitle || state.analysis?.title || "";
+    setText(
+      el<HTMLElement>("quick-show-note"),
+      title === "" ? "choisis d'abord un morceau" : `prêt : ${title}`,
+    );
+    setText(
+      el<HTMLElement>("quick-fullscreen-note"),
+      Date.now() - this.fullscreenAt < 5000
+        ? "demandé · si le navigateur refuse, appuie sur F"
+        : alive
+          ? "sur l'écran de show connecté"
+          : "aucun écran de show connecté",
+    );
   }
 
   private sample(): void {
@@ -651,6 +712,7 @@ class Dashboard {
     const state = this.state;
     const sync = state.sync;
     this.refreshSummary();
+    this.renderSystem(this.linkAlive());
 
     // ---- bande d'état : cinq faits ; le reste de la page ne fait que détailler
     setText(el<HTMLElement>("kpi-mode"), MODE_LABELS[state.mode]);
@@ -910,7 +972,7 @@ class Dashboard {
       sectionCount.textContent = "—";
     } else {
       trackTitle.textContent = "Aucun morceau chargé";
-      trackArtist.textContent = "Dépose un fichier ou cherche par titre, dans « Lancer un morceau »";
+      trackArtist.textContent = "Dépose un fichier ou cherche par titre, dans « Choisir un morceau »";
       trackStatus.textContent = "en attente";
       trackFacts.textContent = "—";
       sectionCount.textContent = "—";
@@ -1339,10 +1401,15 @@ class Dashboard {
   private bindControls(): void {
     // La bande d'état sert de sommaire : cliquer un fait mène au panneau qui le
     // détaille, et le fait clignoter une fois pour qu'on voie où on a atterri.
-    for (const node of Array.from(document.querySelectorAll<HTMLButtonElement>(".sb[data-jump]"))) {
+    for (const node of Array.from(document.querySelectorAll<HTMLButtonElement>(".stat[data-jump]"))) {
       node.addEventListener("click", () => {
         const target = document.getElementById(node.dataset.jump ?? "");
         if (target === null) return;
+        // Le panneau visé peut vivre dans un bloc replié : on l'ouvre avant de
+        // défiler, sinon le clic ne montrerait rien.
+        for (let parent = target.parentElement; parent !== null; parent = parent.parentElement) {
+          if (parent instanceof HTMLDetailsElement) parent.open = true;
+        }
         target.scrollIntoView({ behavior: "smooth", block: "center" });
         target.classList.remove("sb-flash");
         void target.offsetWidth;
@@ -1363,12 +1430,35 @@ class Dashboard {
     el<HTMLButtonElement>("dynamic-toggle").addEventListener("click", () => this.toggleDynamic());
     el<HTMLButtonElement>("blackout-toggle").addEventListener("click", () => this.toggleBlackout());
 
-    // Le geste courant de l'écran : lancer un morceau. Le lien mène au panneau,
-    // le focus suit pour que le clavier n'ait pas à le chercher.
-    el<HTMLAnchorElement>("btn-source-jump").addEventListener("click", (event) => {
-      event.preventDefault();
+    // Le geste courant de l'écran : choisir un morceau. Le bouton ouvre
+    // directement le sélecteur de fichier ; le panneau juste en dessous garde
+    // le dépôt et la recherche par titre pour ceux qui préfèrent.
+    el<HTMLButtonElement>("btn-source-jump").addEventListener("click", () => {
+      el<HTMLInputElement>("file-input").click();
+    });
+
+    // Lancer le show : avec un morceau prêt, on force le show local ; sinon on
+    // conduit au choix du morceau plutôt que d'échouer sans rien dire.
+    el<HTMLButtonElement>("btn-launch-show").addEventListener("click", () => {
+      if (this.analysis !== null || this.state.analysis !== null) {
+        this.send({ type: "force-show" });
+        return;
+      }
       el<HTMLElement>("panel-source").scrollIntoView({ behavior: "smooth", block: "center" });
       window.setTimeout(() => el<HTMLElement>("dropzone").focus({ preventScroll: true }), 320);
+    });
+
+    // Plein écran : la commande part vers l'écran de show. Sans écran connecté,
+    // on ouvre la page du show, qui accepte ensuite F comme avant.
+    el<HTMLButtonElement>("btn-fullscreen").addEventListener("click", () => {
+      this.fullscreenAt = Date.now();
+      if (this.linkAlive()) {
+        this.send({ type: "fullscreen" });
+        this.renderSystem(true);
+        return;
+      }
+      window.open("/", "night-light-show");
+      this.renderSystem(false);
     });
 
     window.addEventListener("keydown", (event) => {
