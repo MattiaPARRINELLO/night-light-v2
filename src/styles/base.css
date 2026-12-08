@@ -514,6 +514,10 @@ body.kiosk #stage {
   min-width: 0;
 }
 
+.remote-link[hidden] {
+  display: none;
+}
+
 .remote-link-title {
   margin: 0;
   color: #e8f0ff;
@@ -569,65 +573,5 @@ body.kiosk .remote-link {
   color: #cfdcf3;
   font: 12px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
   text-align: center;
-}
-
-/* ----------------------------------------------------- QR de la télécommande */
-/* Discret sur l'écran de dépôt : il informe sans concurrencer le spectacle. */
-.remote-link {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: min(360px, calc(100vw - 40px));
-  padding: 12px 14px;
-  border: 1px solid rgba(150, 190, 255, 0.22);
-  border-radius: 14px;
-  background: rgba(8, 12, 22, 0.82);
-  backdrop-filter: blur(10px);
-  color: #cfdcf3;
-  font: 12px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-
-.remote-link[hidden] {
-  display: none;
-}
-
-.remote-link-qr {
-  width: 132px;
-  height: 132px;
-  border-radius: 8px;
-  background: #fff;
-}
-
-.remote-link-title {
-  margin: 0 0 4px;
-  color: #eef4ff;
-  font-weight: 600;
-}
-
-.remote-link-note {
-  margin: 0 0 6px;
-  color: #9db0cc;
-}
-
-.remote-link-url {
-  margin: 0;
-  color: #86a6d8;
-  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  font-size: 11px;
-  word-break: break-all;
-}
-
-body.kiosk .remote-link {
-  display: none;
-}
-
-@media (max-width: 640px) {
-  .remote-link {
-    display: none;
-  }
 }
 
