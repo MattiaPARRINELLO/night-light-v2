@@ -39,8 +39,13 @@ motifs.push(
   { nom: "jeton GitHub", motif: /\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}/ },
   { nom: "jeton AWS", motif: /\bAKIA[0-9A-Z]{16}\b/ },
 );
-if (homedir().length > 3) {
-  motifs.push({ nom: "chemin personnel", texte: homedir() });
+// Le dossier personnel d'un runner CI n'est pas un chemin personnel : les
+// bibliothèques compilées y laissent le chemin de build, et le signaler
+// rendrait la CI rouge sur macOS et Windows pour rien.
+const CHEMIN_RUNNER = /^(?:\/(?:home|Users)\/runner|\/root|[A-Za-z]:\\Users\\runneradmin)$/i;
+const dossierPersonnel = homedir();
+if (dossierPersonnel.length > 3 && !CHEMIN_RUNNER.test(dossierPersonnel)) {
+  motifs.push({ nom: "chemin personnel", texte: dossierPersonnel });
 }
 
 function fichiers(dossier) {
