@@ -6,6 +6,10 @@ const proxy = {
   "/api": {
     target: apiTarget,
     changeOrigin: true,
+    // Derrière le proxy, le serveur doit voir l'adresse réelle du téléphone :
+    // sinon tout le réseau paraîtrait local et le ticket comme le canal de
+    // contrôle perdraient leur garde-fou.
+    xfwd: true,
     // Le canal de contrôle passe par un WebSocket : sans cette option, le proxy
     // HTTP de Vite refuserait la mise à niveau et le téléphone resterait muet.
     ws: true,

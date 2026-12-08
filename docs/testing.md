@@ -109,6 +109,19 @@ dérive max depuis la scène      50.5°      62.0°      +11.5°   ▼
 - Les valeurs affichées sont des **moyennes sur le corpus**. Pour un détail par
   piste, ouvrir les deux JSON et comparer `tracks.<nom>`.
 
+## Budget de performance
+
+Les budgets de démarrage, d'analyse, de mémoire et de rendu sont mesurés par un
+harnais dédié, avec une baseline versionnée :
+
+```bash
+bun run build
+bun run perf:budget
+```
+
+Le protocole, les seuils, la machine de référence et les limites connues sont
+décrits dans `docs/performance.md`.
+
 ## Goldens visuels
 
 Non activés : l'environnement n'a **pas** de toile native (`node-canvas`,

@@ -25,6 +25,7 @@
     "measure": "bun scripts/measure.ts",
     "measure:dmx": "bun tools/dmx-metrics.ts",
     "compare-metrics": "bun scripts/compare-metrics.ts",
+    "perf:budget": "bun scripts/perf-budget.ts",
     "report": "bun tools/plan-report.ts",
     "eval:ref": "bun tools/eval-reference.ts",
     "shots:ref": "bun tools/reference-shots.ts",
@@ -46,6 +47,7 @@
     "check:family": "bun tests/e2e/family_check.mjs",
     "check:diagnostic": "bun tests/e2e/diagnostic_check.mjs",
     "check:artifacts": "bun scripts/check-artifacts.mjs",
+    "check:remote": "bun tests/e2e/remote_check.mjs",
     "smoke:binary": "bun tests/smoke/binary_smoke.mjs",
     "verify:safety": "bun tools/verify-safety.ts"
   },

@@ -80,6 +80,7 @@ from .queue.deezer import lookup_for_queue_track, track_query
 from .queue.manager import QueueManager
 from .queue.models import QueueTrack
 from .relay import attach_control_relay
+from .remote_access import attach_remote_access, generate_remote_token
 from .retrieve.cache import AudioCache
 from .retrieve.deezer import DeezerProvider
 from .retrieve.models import Candidate, TrackQuery, audio_cache_key, normalize_text
@@ -895,9 +896,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 # Relais du canal de contrôle : indispensable quand le téléphone pilote un
-# écran de show ouvert sur un autre appareil. `/api/remote` n'est ouvert que si
-# un jeton d'accès distant est configuré.
-attach_control_relay(app, state.settings.remote_token)
+# écran de show ouvert sur un autre appareil. Le jeton de session est généré au
+# démarrage s'il n'est pas fourni : le réseau local ne peut pas ouvrir le canal
+# sans lui.
+_remote_token = generate_remote_token(state.settings.remote_token)
+attach_control_relay(app, _remote_token)
+attach_remote_access(app, _remote_token, state.settings.port)
 # Transport DMX : optionnel, sans matériel ni pyserial le routeur répond une
 # erreur de configuration et le reste du serveur vit normalement.
 app.include_router(dmx_ws.router)

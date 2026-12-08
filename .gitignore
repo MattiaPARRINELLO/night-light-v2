@@ -32,3 +32,4 @@ package-lock.json
 # Voir assets/demo/README.md.
 assets/demo/*
 !assets/demo/README.md
+docs/metrics/performance-latest.json
