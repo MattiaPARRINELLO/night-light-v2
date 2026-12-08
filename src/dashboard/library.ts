@@ -12,6 +12,7 @@ import {
   fetchCache,
   fetchHistory,
   fetchLibrary,
+  fetchLibraryProgress,
   purgeCache,
   type CacheReport,
   type HistoryEntry,
@@ -76,6 +77,7 @@ export function installLibrary(context: LibraryContext): void {
   let queue = readQueue();
   let tracks: LibraryTrack[] = [];
   let searchGeneration = 0;
+  let progressTimer: number | null = null;
 
   const isAborted = (error: unknown): boolean =>
     error instanceof ApiError && error.code === "aborted";
@@ -217,10 +219,41 @@ export function installLibrary(context: LibraryContext): void {
     }
   };
 
+  const stopProgress = (): void => {
+    if (progressTimer === null) return;
+    window.clearInterval(progressTimer);
+    progressTimer = null;
+  };
+
+  /**
+   * Suit l'avancement du scan le temps que la requête de bibliothèque réponde.
+   * Une requête lancée pendant un autre scan affiche l'avancement de celui-ci,
+   * ce qui reste préférable à un libellé figé.
+   */
+  const followProgress = (generation: number): void => {
+    if (status === null) return;
+    const tick = async (): Promise<void> => {
+      if (generation !== searchGeneration) return;
+      try {
+        const progress = await fetchLibraryProgress();
+        if (generation !== searchGeneration) return;
+        if (progress.running && progress.total > 0 && status !== null) {
+          status.textContent = `Analyse ${progress.scanned} / ${progress.total}`;
+        }
+      } catch {
+        // L'échec du scan principal porte déjà le message utile.
+      }
+    };
+    void tick();
+    progressTimer = window.setInterval(() => void tick(), 400);
+  };
+
   const loadLibrary = async (): Promise<void> => {
     const query = search?.value.trim() ?? "";
     const generation = ++searchGeneration;
+    stopProgress();
     if (status !== null) status.textContent = "Recherche…";
+    followProgress(generation);
     try {
       const library = await fetchLibrary(query);
       if (generation !== searchGeneration) return;
@@ -243,6 +276,8 @@ export function installLibrary(context: LibraryContext): void {
           : text,
         "bad",
       );
+    } finally {
+      if (generation === searchGeneration) stopProgress();
     }
   };
 
