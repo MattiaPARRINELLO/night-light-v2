@@ -10,6 +10,12 @@ changes de morceau, le show suit.
 
 ![Démo du spectacle, calé sur la position du lecteur](./docs/images/demo-night-light.gif)
 
+Tu veux seulement t'en servir ? Le **[guide utilisateur](docs/guide-utilisateur.md)**
+couvre l'installation, le premier lancement, le projecteur et la télécommande. La
+**[FAQ](docs/faq.md)** répond aux problèmes courants, et la
+**[procédure de support](docs/support.md)** dit quoi joindre pour un rapport de bug.
+Le reste de ce README décrit le fonctionnement et le développement.
+
 L'image est une **fonction du temps musical**, pas une réaction au volume :
 
 - **écoute en direct du PC** : le son système (PipeWire/PulseAudio) alimente l'ambiance
@@ -669,6 +675,9 @@ voir [`docs/testing.md`](docs/testing.md).
 
 | document | contenu |
 | --- | --- |
+| [`docs/guide-utilisateur.md`](docs/guide-utilisateur.md) | guide utilisateur : installation, premier lancement, projecteur, télécommande, désinstallation |
+| [`docs/faq.md`](docs/faq.md) | FAQ : pas de son, pas de lumière, lecteur non détecté, format refusé, projecteur sombre |
+| [`docs/support.md`](docs/support.md) | quoi joindre à un rapport, logs, politique de version, signalement de sécurité |
 | [`docs/baseline.md`](docs/baseline.md) | environnement reproductible et mesures de référence |
 | [`docs/testing.md`](docs/testing.md) | tests, corpus de référence, harnais de métriques |
 | [`docs/metrics/README.md`](docs/metrics/README.md) | champs des JSON de mesure (`plan`, `render`, `timing`) |
@@ -686,9 +695,13 @@ bun run lint            # oxlint (front) + ruff (serveur)
 bun run typecheck       # types (tsc)
 bun run test            # types + tests front + tests serveur
 bun run build           # build de production dans dist/
+bun run check:artifacts # aucun secret ni chemin personnel dans dist/ et packaging/dist/
 bun run check:browser   # parcours complet dans un vrai navigateur (Playwright)
-bun run check:sync      # synchronisation Show ↔ lecteur, sans lecteur réel
+bun run check:onboarding # accueil et assistant de premier lancement
 bun run check:dashboard # écran de show + dashboard, de bout en bout
+bun run check:library   # bibliothèque locale et file d'attente
+bun run check:diagnostic # page de diagnostic et copie du rapport
+bun run check:sync      # synchronisation Show ↔ lecteur, sans lecteur réel
 ```
 
 Les vérifications navigateur (`check:*`) exigent un environnement préparé :
@@ -700,14 +713,20 @@ bunx playwright install chromium # navigateur
 bun run build                    # l'API sert dist/ pour ce type de test
 ```
 
-Les vérifications navigateur (`check:*`) ne tournent qu'en intégration continue
-Ubuntu : elles demandent Chromium et un environnement graphique. Les tests
-unitaires, le lint et le typecheck tournent sur les trois systèmes.
+En intégration continue, les tests unitaires, le lint et le typecheck tournent
+sur **Linux, Windows et macOS**. Les parcours navigateur suivent la même
+matrice sur les pushes `main` (Ubuntu seul sur les PR, pour garder la revue
+courte). Le binaire PyInstaller est construit et testé sur les trois OS après
+chaque merge sur `main` (`bun run smoke:binary` : lancement, health, page,
+arrêt). Les tests qui dépendent réellement d'une plateforme portent un marqueur
+`linux`, `windows` ou `macos`, appliqué par `tests/conftest.py` : aucun test
+n'est ignoré en silence.
 
 Les tests couvrent le cœur pur (courbes, scènes, couleurs, rendu déterministe), le serveur
-(détection de format, limites, cycle d'analyse, suppression de session) et un parcours
-navigateur réel : dépôt, analyse, lancement, pause/reprise, mode réduit, redémarrage, retour
-au dépôt, absence d'erreur console.
+(détection de format, limites, cycle d'analyse, suppression de session), un parcours
+navigateur réel (dépôt, analyse, lancement, pause/reprise, mode réduit, redémarrage, retour
+au dépôt, absence d'erreur console) et les formats audio documentés (MP3, WAV, OGG, FLAC,
+M4A/AAC, AIFF, WebM), encodés puis relus par le décodeur de l'analyse.
 
 ### Tester la synchronisation sans lecteur réel
 
