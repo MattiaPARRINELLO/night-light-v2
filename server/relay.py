@@ -8,19 +8,28 @@ les pages connectées, sans les interpréter.
 Un client n'entend jamais ses propres messages (il les a déjà appliqués
 localement) : le relais exclut l'expéditeur de la diffusion.
 
-`/api/control` reste ouvert au réseau local sans authentification. `/api/remote`
-partage le même relais mais exige un jeton porteur : il ouvre l'application
-native Android au contrôle sans exposer le reste de l'API. Sans jeton configuré,
-la route n'existe pas et rien n'est diffusé.
+Modèle d'accès :
+
+- un client de la boucle locale (dashboard et show sur la même machine) ouvre
+  `/api/control` sans jeton ;
+- un client du réseau local doit envoyer le jeton de session dans une première
+  trame `{"type": "auth", "token": "..."}` avant tout message de contrôle ;
+- une adresse publique est toujours refusée, même avec le jeton ;
+- `/api/remote` partage le relais mais accepte le jeton en en-tête porteur pour
+  les clients qui ne parlent pas le protocole de trame. Sans jeton configuré,
+  la route n'existe pas.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import secrets
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
+
+from .remote_access import effective_client_host, is_local_network_address, is_loopback_address
 
 # Un message porte au plus une analyse complète (courbes comprises) : quelques
 # centaines de kilo-octets. Au-delà, c'est une anomalie, on l'ignore.
@@ -29,9 +38,12 @@ MAX_MESSAGE_CHARS = 4_000_000
 # Code de fermeture « policy violation » pour un client sans jeton valide.
 REMOTE_CLOSE_CODE = 1008
 
+# Un client réseau dispose de ce délai pour présenter son jeton.
+AUTH_TIMEOUT_SEC = 5.0
+
 
 def _bearer_token(header: str | None) -> str | None:
-    """Extrait le jeton d'un en-tête `Authorization: Bearer <jeton>`."""
+    """Extrait un jeton d'un en-tête `Authorization: Bearer <jeton>`."""
     if header is None:
         return None
     scheme, separator, value = header.partition(" ")
@@ -44,6 +56,25 @@ def _bearer_token(header: str | None) -> str | None:
 def _authorized(header: str | None, expected: str) -> bool:
     """Compare un jeton en temps constant, sans jamais révéler sa valeur."""
     provided = _bearer_token(header)
+    if provided is None:
+        return False
+    return secrets.compare_digest(provided, expected)
+
+
+def _frame_token(text: str) -> str | None:
+    """Jeton d'une trame d'authentification, `None` pour tout autre message."""
+    try:
+        payload = json.loads(text)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict) or payload.get("type") != "auth":
+        return None
+    token = payload.get("token")
+    return token if isinstance(token, str) else None
+
+
+def _authorized_frame(text: str, expected: str) -> bool:
+    provided = _frame_token(text)
     if provided is None:
         return False
     return secrets.compare_digest(provided, expected)
@@ -83,22 +114,34 @@ class ControlRelay:
                     self._clients.discard(client)
 
 
+def _client_host(websocket: WebSocket) -> str | None:
+    client = websocket.client
+    direct = client.host if client is not None else None
+    return effective_client_host(direct, websocket.headers.get("x-forwarded-for"))
+
+
 def attach_control_relay(app: FastAPI, remote_token: str | None = None) -> ControlRelay:
     """Ajoute le relais de contrôle à une application.
 
-    `/api/control` est toujours présent. `/api/remote` et `/api/remote/health`
-    ne sont ajoutés que si `remote_token` est renseigné : sans jeton, l'accès
-    distant n'existe pas.
+    `/api/control` est toujours présent. Un client non loopback y est admis
+    seulement après authentification par trame. `/api/remote` et
+    `/api/remote/health` ne sont ajoutés que si `remote_token` est renseigné.
     """
     relay = ControlRelay()
+    token = (remote_token or "").strip()
 
-    async def serve(websocket: WebSocket) -> None:
-        await websocket.accept()
+    async def pump(websocket: WebSocket) -> None:
+        """Diffuse les messages d'un client déjà accepté."""
         await relay.join(websocket)
         try:
             while True:
                 text = await websocket.receive_text()
                 if len(text) > MAX_MESSAGE_CHARS:
+                    continue
+                # Une trame d'authentification n'est jamais un message de
+                # contrôle : un proxy local peut la laisser passer après
+                # l'avoir déjà authentifiée, on ne la rediffuse pas.
+                if _frame_token(text) is not None:
                     continue
                 await relay.broadcast(websocket, text)
         except WebSocketDisconnect:
@@ -106,11 +149,30 @@ def attach_control_relay(app: FastAPI, remote_token: str | None = None) -> Contr
         finally:
             await relay.leave(websocket)
 
+    async def authenticate_frame(websocket: WebSocket) -> bool:
+        """Attend et vérifie la première trame, sans la diffuser."""
+        try:
+            text = await asyncio.wait_for(websocket.receive_text(), timeout=AUTH_TIMEOUT_SEC)
+        except (TimeoutError, WebSocketDisconnect):
+            return False
+        return _authorized_frame(text, token)
+
     @app.websocket("/api/control")
     async def control_socket(websocket: WebSocket) -> None:
-        await serve(websocket)
+        host = _client_host(websocket)
+        if is_loopback_address(host):
+            await websocket.accept()
+            await pump(websocket)
+            return
+        if token == "" or not is_local_network_address(host):
+            await websocket.close(code=REMOTE_CLOSE_CODE)
+            return
+        await websocket.accept()
+        if not await authenticate_frame(websocket):
+            await websocket.close(code=REMOTE_CLOSE_CODE)
+            return
+        await pump(websocket)
 
-    token = (remote_token or "").strip()
     if token:
 
         @app.websocket("/api/remote")
@@ -118,7 +180,8 @@ def attach_control_relay(app: FastAPI, remote_token: str | None = None) -> Contr
             if not _authorized(websocket.headers.get("authorization"), token):
                 await websocket.close(code=REMOTE_CLOSE_CODE)
                 return
-            await serve(websocket)
+            await websocket.accept()
+            await pump(websocket)
 
         @app.get("/api/remote/health")
         async def remote_health(request: Request) -> JSONResponse:
