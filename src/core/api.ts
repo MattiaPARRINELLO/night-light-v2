@@ -182,6 +182,20 @@ export async function fetchLibrary(
   return (await parseJson(response)) as LibraryResponse;
 }
 
+export interface LibraryProgress {
+  running: boolean;
+  scanned: number;
+  total: number;
+  root: string;
+}
+
+/** Avancement du scan en cours, lisible pendant que la liste se charge. */
+export async function fetchLibraryProgress(signal?: AbortSignal): Promise<LibraryProgress> {
+  const response = await fetch("/api/library/progress", { signal });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as LibraryProgress;
+}
+
 /** Analyse un fichier de la bibliothèque, sans le renvoyer au serveur. */
 export function playLibraryTrack(
   path: string,
