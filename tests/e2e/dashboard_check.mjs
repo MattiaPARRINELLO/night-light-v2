@@ -147,7 +147,13 @@ try {
   show.on("pageerror", (error) => erreurs.push(`show : ${String(error).slice(0, 200)}`));
   dash.on("pageerror", (error) => erreurs.push(`dash : ${String(error).slice(0, 200)}`));
   show.on("console", (message) => {
-    if (message.type() === "error") erreurs.push(`show[console] ${message.text().slice(0, 240)}`);
+    if (message.type() !== "error") return;
+    const texte = message.text();
+    // Un runner sans PulseAudio ne peut pas capturer le son système : le show
+    // désactive la capture et l'annonce. Ce n'est pas une régression de la page,
+    // et le message est le seul moyen de le savoir sans dépendre de l'OS.
+    if (texte.includes("capture en erreur") && texte.includes("parec/pactl introuvables")) return;
+    erreurs.push(`show[console] ${texte.slice(0, 240)}`);
   });
 
   await show.goto(`${API}/`, { waitUntil: "domcontentloaded" });
@@ -267,6 +273,10 @@ try {
   const residuel = await show.evaluate(() => {
     const visibles = [];
     for (const node of document.querySelectorAll("button, input, select, aside, main, .panel, .hud")) {
+      // Le bandeau de rendu logiciel est un avertissement du navigateur, pas
+      // une interface du show. Un runner sans GPU l'affiche forcément, et sa
+      // croix resterait comptée comme interface résiduelle.
+      if (node.closest("#render-warning") !== null) continue;
       if (node.id === "stage" || node.id === "live-stage" || node.id === "debug-overlay") continue;
       let cache = false;
       for (let current = node; current !== null; current = current.parentElement) {
