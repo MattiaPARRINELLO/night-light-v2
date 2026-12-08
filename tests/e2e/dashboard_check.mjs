@@ -241,7 +241,7 @@ try {
   await dash.click("#btn-launch-show");
   await dash.waitForTimeout(700);
   const focus = await dash.evaluate(() => document.activeElement?.id ?? "");
-  if (focus !== "dropzone") {
+  if (focus !== "btn-pick") {
     failures.push(`« Lancer le show » sans morceau ne mène pas au choix (focus=${focus || "aucun"})`);
   }
 

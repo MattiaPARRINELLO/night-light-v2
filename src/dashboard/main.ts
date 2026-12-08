@@ -1469,7 +1469,7 @@ class Dashboard {
         return;
       }
       el<HTMLElement>("panel-source").scrollIntoView({ behavior: "smooth", block: "center" });
-      window.setTimeout(() => el<HTMLElement>("dropzone").focus({ preventScroll: true }), 320);
+      window.setTimeout(() => el<HTMLElement>("btn-pick").focus({ preventScroll: true }), 320);
     });
 
     // Plein écran : la commande part vers l'écran de show. Sans écran connecté,
@@ -1597,12 +1597,6 @@ class Dashboard {
     const zone = el<HTMLElement>("dropzone");
     const input = el<HTMLInputElement>("file-input");
     zone.addEventListener("click", () => input.click());
-    zone.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        input.click();
-      }
-    });
     zone.addEventListener("dragover", (event) => {
       event.preventDefault();
       zone.classList.add("is-dragover");

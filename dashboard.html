@@ -124,11 +124,11 @@
             <h2 id="source-heading">Choisir un morceau</h2>
           </header>
 
-          <div id="dropzone" class="drop" role="button" tabindex="0">
+          <div id="dropzone" class="drop">
             <p class="drop-title">Dépose un fichier audio</p>
             <p class="drop-sub">MP3, WAV, OGG, FLAC, M4A · analysé puis supprimé</p>
-            <button id="btn-pick" class="btn" type="button">Choisir un fichier</button>
-            <input id="file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac" class="visually-hidden" />
+            <button id="btn-pick" class="btn btn-pick" type="button">Choisir un fichier</button>
+            <input id="file-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac" class="visually-hidden" aria-label="Fichier audio à analyser" />
           </div>
 
           <div class="progress-box" id="analyze-progress" hidden>
