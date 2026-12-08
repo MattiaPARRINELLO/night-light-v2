@@ -286,6 +286,8 @@ export type DashboardCommand =
   | { type: "force-live" }
   | { type: "force-show" }
   | { type: "cancel-analysis" }
+  /** Bascule le plein écran de l'écran de show (le geste F reste disponible). */
+  | { type: "fullscreen" }
   | { type: "debug-overlay"; on: boolean }
   /** Force un effet du studio sur l'écran de show, ou rend la main au show. */
   | { type: "set-effect"; effect: EffectOverride | null }

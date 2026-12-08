@@ -156,6 +156,88 @@ try {
   await show.waitForSelector("canvas#stage");
   await show.waitForFunction(() => typeof window.nightLight !== "undefined");
 
+  // ---- les trois gestes utiles sont visibles sans lire la page
+  const actions = await dash.evaluate(() => {
+    const quick = Array.from(document.querySelectorAll(".quick-actions .quick"));
+    const visible = (node) => {
+      const box = node.getBoundingClientRect();
+      return box.width > 1 && box.height > 1 && box.top < window.innerHeight;
+    };
+    const valeur = (id) => document.getElementById(id)?.textContent?.trim() ?? "";
+    return {
+      libelles: quick.map((node) => (node.querySelector("b")?.textContent ?? "").trim()),
+      visibles: quick.every(visible),
+      systeme: ["system-player-value", "system-capture-value", "system-projector-value"].map(valeur),
+      resume: valeur("system-tag"),
+      diagnostic: document.getElementById("btn-diagnostic")?.getAttribute("href") ?? "",
+      assistant: document.getElementById("btn-restart-onboarding") !== null,
+    };
+  });
+  console.log(
+    `actions : ${actions.libelles.join(" · ")} · état système : ${actions.resume}`,
+  );
+  const attendues = ["Choisir un morceau", "Lancer le show", "Plein écran"];
+  if (JSON.stringify(actions.libelles) !== JSON.stringify(attendues)) {
+    failures.push(`les trois actions prioritaires manquent (${actions.libelles.join(" / ")})`);
+  }
+  if (!actions.visibles) failures.push("les actions prioritaires ne tiennent pas dans le premier écran");
+  if (actions.systeme.some((value) => value === "" || value === "—")) {
+    failures.push(`l'état du système reste vide (${actions.systeme.join(" / ")})`);
+  }
+  if (actions.resume === "" || actions.resume === "—") {
+    failures.push("le résumé de l'état du système reste vide");
+  }
+  if (actions.diagnostic !== "/api/diagnostic") {
+    failures.push(`le lien de diagnostic est faux (${actions.diagnostic || "absent"})`);
+  }
+  if (!actions.assistant) failures.push("la relance de l'assistant n'est plus accessible");
+
+  // ---- les réglages avancés restent accessibles en un clic, mais repliés
+  const replie = await dash.evaluate(() => {
+    const box = document.getElementById("advanced-settings");
+    return { tag: box?.tagName ?? "", ouvert: box instanceof HTMLDetailsElement ? box.open : true };
+  });
+  if (replie.tag !== "DETAILS" || replie.ouvert) {
+    failures.push("les réglages avancés ne sont pas derrière un panneau replié");
+  }
+  await dash.click("#advanced-settings > summary");
+  const deplie = await dash.evaluate(() => {
+    const visible = (id) => {
+      const node = document.getElementById(id);
+      if (node === null) return false;
+      const box = node.getBoundingClientRect();
+      return box.width > 1 && box.height > 1;
+    };
+    return {
+      ouvert: document.getElementById("advanced-settings")?.open === true,
+      reglages: visible("panel-settings"),
+      actions: visible("panel-actions"),
+      file: visible("panel-queue"),
+    };
+  });
+  if (!deplie.ouvert || !deplie.reglages || !deplie.actions || !deplie.file) {
+    failures.push("un clic sur « Réglages avancés » ne déplie pas les panneaux");
+  }
+  await dash.click("#advanced-settings > summary");
+
+  // ---- « Choisir un morceau » ouvre vraiment le sélecteur de fichier
+  try {
+    await Promise.all([
+      dash.waitForEvent("filechooser", { timeout: 5000 }),
+      dash.click("#btn-source-jump"),
+    ]);
+  } catch {
+    failures.push("le bouton « Choisir un morceau » n'ouvre pas le sélecteur");
+  }
+
+  // ---- « Lancer le show » sans morceau conduit au choix du morceau
+  await dash.click("#btn-launch-show");
+  await dash.waitForTimeout(700);
+  const focus = await dash.evaluate(() => document.activeElement?.id ?? "");
+  if (focus !== "dropzone") {
+    failures.push(`« Lancer le show » sans morceau ne mène pas au choix (focus=${focus || "aucun"})`);
+  }
+
   // ---- le dashboard voit l'écran de show et le met en kiosk
   const lien = Date.now() + 15000;
   let connecte = false;
