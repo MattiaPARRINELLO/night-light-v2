@@ -75,8 +75,9 @@ Réponses aux problèmes courants. Si la réponse n'y est pas, suis la
 ## Deezer ne trouve pas le morceau
 
 - La recherche se fait dans le catalogue Deezer, pas dans les clips vidéo.
-- Il faut une session Deezer valide et le cookie `DEEZER_ARL`. Sans lui, la
-  récupération est refusée avec un message explicite.
+- Il faut une session Deezer valide et le cookie `DEEZER_ARL`, placé dans
+  l'environnement du serveur : il n'existe pas de champ dans l'interface pour le
+  saisir. Sans lui, la récupération est refusée avec un message explicite.
 - Un écart de durée franc écarte un candidat : Night Light préfère ne rien
   télécharger plutôt que jouer une autre version (live, remix, edit).
 - Dépose le fichier à la main : c'est le chemin prioritaire et il fonctionne
