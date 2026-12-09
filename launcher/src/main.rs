@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 const HEALTH_INTERVAL: Duration = Duration::from_millis(300);
@@ -46,7 +46,9 @@ impl Drop for SidecarGuard {
 /// profil jetable est supprimé pour que le lancement suivant reparte propre.
 struct BrowserGuard {
     child: Option<Child>,
-    profile: PathBuf,
+    /// Renseigné uniquement quand ce processus a créé le dossier : il ne
+    /// supprime jamais un chemin qu'il n'a pas créé lui-même.
+    profile: Option<PathBuf>,
 }
 
 impl BrowserGuard {
@@ -74,7 +76,9 @@ impl Drop for BrowserGuard {
             let _ = child.wait();
         }
         // Au mieux : Chrome peut encore tenir des fichiers, on ne bloque pas.
-        let _ = fs::remove_dir_all(&self.profile);
+        if let Some(profile) = self.profile.as_ref() {
+            let _ = fs::remove_dir_all(profile);
+        }
     }
 }
 
@@ -144,10 +148,26 @@ fn install_signal_handler() {
     }
 }
 
-/// Profil navigateur jetable, unique à ce lancement : deux lancements
-/// successifs ne partagent ni verrou ni session.
-fn browser_profile_dir() -> PathBuf {
-    env::temp_dir().join(format!("nightlight-browser-{}", std::process::id()))
+/// Crée un profil navigateur jetable, unique à ce lancement.
+///
+/// Le dossier est créé ici, en 0700, avec un nom qui porte le PID et les
+/// nanosecondes : c'est cette création qui prouve qu'on en est propriétaire, et
+/// non le simple fait que le chemin existe. Un échec rend `None` : le lanceur
+/// ouvre alors le navigateur sans profil dédié, plutôt que de supprimer un
+/// chemin qui ne lui appartient pas.
+fn create_browser_profile() -> Option<PathBuf> {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    let dir = env::temp_dir().join(format!("nightlight-browser-{}-{}", std::process::id(), nanos));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(&dir).ok()?;
+    }
+    Some(dir)
 }
 
 /// Lance un navigateur Chromium (chemin ou nom) en kiosque, profil dédié.
@@ -155,16 +175,14 @@ fn browser_profile_dir() -> PathBuf {
 fn spawn_chromium<P: AsRef<std::ffi::OsStr>>(
     program: P,
     url: &str,
-    profile: &Path,
+    profile: Option<&Path>,
 ) -> Option<Child> {
-    Command::new(program)
-        .args([
-            "--kiosk",
-            &format!("--app={}", url),
-            &format!("--user-data-dir={}", profile.display()),
-        ])
-        .spawn()
-        .ok()
+    let mut command = Command::new(program);
+    command.args(["--kiosk", &format!("--app={}", url)]);
+    if let Some(profile) = profile {
+        command.arg(format!("--user-data-dir={}", profile.display()));
+    }
+    command.spawn().ok()
 }
 
 #[cfg(target_os = "linux")]
@@ -186,7 +204,7 @@ fn opened(child: Option<Child>) -> Option<Child> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn open_browser(url: &str, profile: &Path) -> Option<Child> {
+fn open_browser(url: &str, profile: Option<&Path>) -> Option<Child> {
     #[cfg(target_os = "windows")]
     {
         // Chercher Chrome/Edge dans les emplacements standards
@@ -229,7 +247,7 @@ fn open_browser(url: &str, profile: &Path) -> Option<Child> {
 /// macOS : l'application est lancée par Launch Services, donc son processus
 /// n'est pas un enfant direct et la fermeture n'est pas détectable.
 #[cfg(target_os = "macos")]
-fn open_browser(url: &str, _profile: &Path) -> Option<Child> {
+fn open_browser(url: &str, _profile: Option<&Path>) -> Option<Child> {
     let _ = Command::new("open").arg(url).spawn();
     None
 }
@@ -295,9 +313,9 @@ fn main() {
     }
 
     let url = format!("http://127.0.0.1:{}", port);
-    let profile = browser_profile_dir();
+    let profile = create_browser_profile();
     let mut browser = BrowserGuard {
-        child: open_browser(&url, &profile),
+        child: open_browser(&url, profile.as_deref()),
         profile,
     };
     if browser.child.is_none() {
