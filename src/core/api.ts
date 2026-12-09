@@ -106,9 +106,9 @@ export interface ServerPreferences {
   language: string;
 }
 
-export interface DeezerArlState {
+export interface SecretState {
   configured: boolean;
-  /** Origine du cookie : environnement du serveur ou fichier écrit par l'interface. */
+  /** Origine du secret : environnement du serveur ou fichier écrit par l'interface. */
   source: "env" | "file" | null;
 }
 
@@ -116,7 +116,8 @@ export interface SettingsResponse {
   values: ServerPreferences & Record<string, unknown>;
   restartRequired?: string[];
   secrets?: {
-    deezerArl?: DeezerArlState;
+    deezerArl?: SecretState;
+    groqApiKey?: SecretState;
   };
 }
 
@@ -137,6 +138,22 @@ export async function saveDeezerArl(arl: string): Promise<SettingsResponse> {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ arl }),
+  });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as SettingsResponse;
+}
+
+/**
+ * Enregistre ou efface (chaîne vide) la clé Groq des mots marquants.
+ *
+ * Même contrat que le cookie Deezer : `secrets.json` en 0600, valeur jamais
+ * renvoyée, `GROQ_API_KEY` en environnement prioritaire.
+ */
+export async function saveGroqKey(key: string): Promise<SettingsResponse> {
+  const response = await fetch("/api/settings/groq-key", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
   });
   if (!response.ok) throw toApiError(await parseJson(response), response.status);
   return (await parseJson(response)) as SettingsResponse;

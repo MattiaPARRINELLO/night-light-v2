@@ -12,6 +12,7 @@ import {
   playLibraryTrack,
   resolveAndAnalyze,
   saveDeezerArl,
+  saveGroqKey,
   uploadAndAnalyze,
   type Limits,
 } from "../core/api";
@@ -442,6 +443,7 @@ class Dashboard {
     void this.refreshQueue();
     void this.bindRemoteTicket();
     void this.bindDeezerArl();
+    void this.bindGroqKey();
   }
 
   /**
@@ -471,6 +473,94 @@ class Dashboard {
    * n'est jamais réaffiché ici. L'état annonce seulement s'il est enregistré et
    * d'où il vient, et la saisie est neutralisée quand l'environnement prime.
    */
+  /**
+   * Clé Groq des mots marquants : même contrat que le cookie Deezer.
+   *
+   * Facultative, stockée dans `secrets.json` en 0600, jamais réaffichée. La
+   * saisie est neutralisée quand `GROQ_API_KEY` vient de l'environnement.
+   */
+  private async bindGroqKey(): Promise<void> {
+    const input = el<HTMLInputElement>("groq-key-input");
+    const save = el<HTMLButtonElement>("groq-key-save");
+    const clear = el<HTMLButtonElement>("groq-key-clear");
+    const status = el<HTMLElement>("groq-key-state");
+    const tag = el<HTMLElement>("groq-tag");
+
+    const show = (configured: boolean, source: "env" | "file" | null): void => {
+      setText(tag, configured ? "IA active" : "heuristiques");
+      tag.className = configured ? "tag is-good" : "tag is-off";
+      if (source === "env") {
+        setText(
+          status,
+          "Clé fournie par la variable d'environnement GROQ_API_KEY : la saisie ici n'a aucun effet.",
+        );
+        input.disabled = true;
+        save.disabled = true;
+        clear.disabled = true;
+        return;
+      }
+      setText(
+        status,
+        configured
+          ? "Clé enregistrée : les mots marquants viennent du modèle."
+          : "Aucune clé : les mots marquants sont choisis localement.",
+      );
+      input.disabled = false;
+      save.disabled = false;
+      clear.disabled = !configured;
+    };
+
+    const refresh = async (): Promise<void> => {
+      try {
+        const settings = await fetchSettings();
+        const state = settings.secrets?.groqApiKey;
+        show(state?.configured === true, state?.source ?? null);
+      } catch {
+        setText(status, "Réglages indisponibles : le serveur d'analyse ne répond pas.");
+      }
+    };
+
+    const failure = (error: unknown): void => {
+      setText(status, error instanceof Error ? error.message : String(error));
+    };
+
+    const submit = async (): Promise<void> => {
+      const value = input.value.trim();
+      if (value === "") {
+        setText(status, "Colle d'abord la clé, ou passe cette étape.");
+        input.focus();
+        return;
+      }
+      save.disabled = true;
+      try {
+        await saveGroqKey(value);
+        input.value = "";
+        await refresh();
+      } catch (error) {
+        failure(error);
+      } finally {
+        save.disabled = false;
+      }
+    };
+
+    save.addEventListener("click", () => void submit());
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      void submit();
+    });
+    clear.addEventListener("click", () => {
+      clear.disabled = true;
+      void saveGroqKey("")
+        .then(refresh)
+        .catch(failure)
+        .finally(() => {
+          clear.disabled = false;
+        });
+    });
+    await refresh();
+  }
+
   private async bindDeezerArl(): Promise<void> {
     const input = el<HTMLInputElement>("deezer-arl-input");
     const save = el<HTMLButtonElement>("deezer-arl-save");
