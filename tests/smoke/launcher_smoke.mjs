@@ -49,13 +49,13 @@ const DELAI_FERMETURE = 10_000;
 const NAVIGATEUR_FERME = `#!/bin/sh
 case " $* " in
   *" --kiosk "*) sleep 3 ;;
-  *) echo "dashboard" > "$NIGHTLIGHT_TEST_DASHBOARD"; exit 0 ;;
+  *) echo $$ > "$NIGHTLIGHT_TEST_DASHBOARD"; exec sleep 600 ;;
 esac
 `;
 const NAVIGATEUR_OUVERT = `#!/bin/sh
 case " $* " in
   *" --kiosk "*) echo $$ > "$NIGHTLIGHT_TEST_PIDFILE"; exec sleep 600 ;;
-  *) echo "dashboard" > "$NIGHTLIGHT_TEST_DASHBOARD"; exit 0 ;;
+  *) echo $$ > "$NIGHTLIGHT_TEST_DASHBOARD"; exec sleep 600 ;;
 esac
 `;
 
@@ -245,6 +245,13 @@ async function arreter(enfant, sortie, lignes, delai) {
  * d'instance est libéré, donc le prochain lancement ne trouve pas de verrou
  * périmé à reprendre.
  */
+async function verifierTableauDeBordArrete() {
+  if (!existsSync(tableauDeBord)) return;
+  const pid = Number(readFileSync(tableauDeBord, "utf8").trim());
+  if (!Number.isFinite(pid) || pid <= 0) return;
+  await attendre(() => !vivant(pid), DELAI_FERMETURE, `le tableau de bord ${pid} s'arrête`);
+}
+
 async function verifierVerrouLibere() {
   const verrou = join(config, "instance.lock");
   await attendre(() => !existsSync(verrou), DELAI_FERMETURE, "le verrou d'instance est libéré");
@@ -267,6 +274,7 @@ function tuerFauxNavigateur() {
 async function scenarioFenetreFermee() {
   fauxNavigateur(NAVIGATEUR_FERME);
   rmSync(pidfile, { force: true });
+  rmSync(tableauDeBord, { force: true });
   const { enfant, port, sortie, lignes } = demarrer();
   try {
     const numero = await port;
@@ -277,7 +285,8 @@ async function scenarioFenetreFermee() {
 
     await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
     await verifierVerrouLibere();
-    console.log(`ok  fenêtre fermée : serveur arrêté, verrou libéré (port ${numero})`);
+    await verifierTableauDeBordArrete();
+    console.log(`ok  fenêtre fermée : serveur et tableau de bord arrêtés (port ${numero})`);
   } finally {
     enfant.kill("SIGKILL");
     tuerFauxNavigateur();
@@ -288,6 +297,7 @@ async function scenarioFenetreFermee() {
 async function scenarioSignal() {
   fauxNavigateur(NAVIGATEUR_OUVERT);
   rmSync(pidfile, { force: true });
+  rmSync(tableauDeBord, { force: true });
   const { enfant, port, sortie, lignes } = demarrer();
   try {
     const numero = await port;
@@ -305,7 +315,8 @@ async function scenarioSignal() {
     await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
     await attendre(() => !vivant(navigateur), DELAI_FERMETURE, `le navigateur ${navigateur} s'arrête`);
     await verifierVerrouLibere();
-    console.log(`ok  SIGTERM : serveur, navigateur et verrou arrêtés, pas d'orphelin (port ${numero})`);
+    await verifierTableauDeBordArrete();
+    console.log(`ok  SIGTERM : serveur, fenêtres et verrou arrêtés, pas d'orphelin (port ${numero})`);
   } finally {
     enfant.kill("SIGKILL");
     tuerFauxNavigateur();
@@ -359,6 +370,7 @@ server.listen(port, "127.0.0.1", () => {
   fauxNavigateur(NAVIGATEUR_OUVERT);
   rmSync(pidfile, { force: true });
   rmSync(pidServeur, { force: true });
+  rmSync(tableauDeBord, { force: true });
   rmSync(healthTouche, { force: true });
   const { enfant, port, sortie, lignes } = demarrer(lanceur);
   try {
@@ -373,6 +385,9 @@ server.listen(port, "127.0.0.1", () => {
     // si elle était destinée à être refermée aussitôt.
     if (existsSync(pidfile)) {
       throw new Error("le lanceur a ouvert une fenêtre malgré le signal");
+    }
+    if (existsSync(tableauDeBord)) {
+      throw new Error("le lanceur a ouvert le tableau de bord malgré le signal");
     }
     if (existsSync(pidServeur)) {
       const serveur = Number(readFileSync(pidServeur, "utf8").trim());

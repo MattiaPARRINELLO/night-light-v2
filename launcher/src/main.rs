@@ -65,16 +65,16 @@ fn stop_gracefully(child: &mut Child, timeout: Duration) {
     let _ = child.wait();
 }
 
-/// Garde de la fenêtre : le navigateur lancé ici meurt avec le lanceur, et le
+/// Garde d'une fenêtre : le navigateur lancé ici meurt avec le lanceur, et le
 /// profil jetable est supprimé pour que le lancement suivant reparte propre.
-struct BrowserGuard {
+struct WindowGuard {
     child: Option<Child>,
     /// Renseigné uniquement quand ce processus a créé le dossier : il ne
     /// supprime jamais un chemin qu'il n'a pas créé lui-même.
     profile: Option<PathBuf>,
 }
 
-impl BrowserGuard {
+impl WindowGuard {
     /// Vrai quand la fenêtre suivie s'est fermée (ou n'est plus suivable).
     fn closed(&mut self) -> bool {
         let Some(child) = self.child.as_mut() else {
@@ -92,7 +92,7 @@ impl BrowserGuard {
     }
 }
 
-impl Drop for BrowserGuard {
+impl Drop for WindowGuard {
     fn drop(&mut self) {
         if let Some(child) = self.child.as_mut() {
             let _ = child.kill();
@@ -272,34 +272,35 @@ fn open_browser(url: &str, profile: Option<&Path>) -> Option<Child> {
     }
 }
 
-/// Ouvre le tableau de bord dans une seconde fenêtre du même profil.
+/// Ouvre le tableau de bord dans sa propre fenêtre et son propre profil.
 ///
-/// Le tableau de bord est là pour piloter le show : sans lui, une fenêtre
-/// kiosque n'offre aucun moyen de revenir aux réglages. Chrome réutilise
-/// l'instance déjà lancée et rend la main aussitôt ; on ne suit donc pas ce
-/// processus, seule la fenêtre du show décide de la durée de vie.
+/// Le tableau de bord pilote le show : sans lui, une fenêtre kiosque n'offre
+/// aucun moyen de revenir aux réglages. Il a un profil distinct, donc un
+/// processus distinct : la fermeture du show arrête tout, la fermeture du
+/// tableau de bord laisse le show tourner, et l'état kiosque d'une fenêtre ne
+/// contamine jamais l'autre.
 #[cfg(not(target_os = "macos"))]
-fn open_dashboard(url: &str, profile: Option<&Path>) {
-    // Laisse à la première fenêtre le temps de s'enregistrer auprès du profil.
-    thread::sleep(Duration::from_millis(800));
+fn open_dashboard(url: &str, profile: Option<&Path>) -> Option<Child> {
     let dashboard = format!("{}/dashboard", url.trim_end_matches('/'));
     #[cfg(target_os = "windows")]
     {
         for browser in &["chrome", "msedge"] {
-            if spawn_chromium(browser, &dashboard, profile, false).is_some() {
-                return;
+            if let Some(child) = opened(spawn_chromium(browser, &dashboard, profile, false)) {
+                return Some(child);
             }
         }
         let _ = Command::new("cmd").args(["/C", "start", &dashboard]).spawn();
+        None
     }
     #[cfg(target_os = "linux")]
     {
         for browser in &["google-chrome", "chromium", "chromium-browser"] {
-            if spawn_chromium(browser, &dashboard, profile, false).is_some() {
-                return;
+            if let Some(child) = opened(spawn_chromium(browser, &dashboard, profile, false)) {
+                return Some(child);
             }
         }
         let _ = Command::new("xdg-open").arg(&dashboard).spawn();
+        None
     }
 }
 
@@ -312,9 +313,10 @@ fn open_browser(url: &str, _profile: Option<&Path>) -> Option<Child> {
 }
 
 #[cfg(target_os = "macos")]
-fn open_dashboard(url: &str, _profile: Option<&Path>) {
+fn open_dashboard(url: &str, _profile: Option<&Path>) -> Option<Child> {
     let dashboard = format!("{}/dashboard", url.trim_end_matches('/'));
     let _ = Command::new("open").arg(dashboard).spawn();
+    None
 }
 
 fn main() {
@@ -386,10 +388,10 @@ fn main() {
     }
 
     let url = format!("http://127.0.0.1:{}", port);
-    let profile = create_browser_profile();
-    let mut browser = BrowserGuard {
-        child: open_browser(&url, profile.as_deref()),
-        profile,
+    let show_profile = create_browser_profile();
+    let mut browser = WindowGuard {
+        child: open_browser(&url, show_profile.as_deref()),
+        profile: show_profile,
     };
     if browser.child.is_none() {
         eprintln!(
@@ -398,9 +400,13 @@ fn main() {
         );
     }
 
-    if browser.child.is_some() {
-        open_dashboard(&url, browser.profile.as_deref());
-    }
+    // Tableau de bord séparé : profil distinct pour ne pas hériter du kiosque,
+    // processus distinct pour que sa fermeture ne touche pas au show.
+    let dashboard_profile = create_browser_profile();
+    let _dashboard = WindowGuard {
+        child: open_dashboard(&url, dashboard_profile.as_deref()),
+        profile: dashboard_profile,
+    };
 
     while !interrompu() && !browser.closed() && !matches!(guard.child.try_wait(), Ok(Some(_))) {
         thread::sleep(POLL_INTERVAL);
