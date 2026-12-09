@@ -8,12 +8,38 @@ Soirée privée : usage personnel, amis, famille. Pas d'engagement sur des évé
 
 ## 1. Deezer
 
-Décision : la récupération Deezer est **activée par défaut et guidée dans l'installeur**.
+Décision visée : la récupération Deezer est **activée par défaut et guidée dans
+l'installeur**.
 
-- L'assistant de premier lancement explique ce qu'est l'ARL, que c'est un cookie personnel, et que l'utilisateur est responsable de son usage.
-- L'utilisateur colle son propre ARL ; aucun ARL ni clé n'est embarqué dans un installeur.
-- La récupération peut cesser à tout moment côté Deezer : le mode fichier local reste complet et prioritaire, l'application fonctionne sans Deezer.
-- Le README, l'assistant et les messages d'erreur mentionnent ces points.
+- L'assistant de premier lancement explique ce qu'est l'ARL, que c'est un cookie
+  personnel, et que l'utilisateur est responsable de son usage.
+- L'utilisateur colle son propre ARL ; aucun ARL ni clé n'est embarqué dans un
+  installeur.
+- La récupération peut cesser à tout moment côté Deezer : le mode fichier local
+  reste complet et prioritaire, l'application fonctionne sans Deezer.
+
+### État réel dans le code (2026-12)
+
+Cette décision n'est **pas encore construite**. Il n'existe aujourd'hui ni champ
+ARL dans l'assistant de premier lancement, ni réglage dans le dashboard, ni
+mention de Deezer dans une page de l'interface : `DEEZER_ARL` ne vit que dans
+l'environnement du processus serveur (`server/config.py`), et les secrets ne
+sont volontairement jamais écrits sur disque.
+
+Conséquences concrètes :
+
+- un utilisateur qui lance l'application par un raccourci ne peut pas
+  renseigner l'ARL, donc ne peut pas utiliser la récupération Deezer ;
+- une recherche sans ARL affiche un message technique (« renseigne
+  `DEEZER_ARL` dans l'environnement du serveur, puis relance-le ») qui ne
+  convient pas à un utilisateur final ;
+- le mode fichier local fonctionne sans Deezer, sans réseau et sans réglage.
+
+Tant que ce n'est pas implémenté, la récupération Deezer reste une option
+avancée, documentée pour un serveur lancé à la main. Le rendre accessible sans
+terminal demande de stocker le secret dans le trousseau de l'OS (Secret Service,
+Credential Manager, Keychain) ou de le faire saisir par le lanceur et de ne le
+garder qu'en mémoire ; ce choix reste à trancher avant une diffusion large.
 
 ## 2. Secrets et services tiers
 
