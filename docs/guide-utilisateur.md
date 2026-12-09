@@ -41,8 +41,10 @@ Il faut aussi :
 - un **navigateur récent** (Chromium, Firefox ou Safari) pour l'affichage ;
 - un lecteur compatible MPRIS sous Linux (Spotify, VLC, MPD, un navigateur
   Chromium) si tu veux le suivi automatique ;
-- pour la récupération Deezer, une session Deezer et son cookie ARL. Cette
-  fonction est facultative : sans elle, le dépôt de fichiers suffit.
+- pour la récupération Deezer, une session Deezer et son cookie ARL, à saisir
+  dans le tableau de bord, bloc **Récupération Deezer** : le guide y explique
+  où le trouver dans le navigateur. Sans ce cookie, le dépôt de fichiers
+  suffit et reste le chemin recommandé.
 
 ## 2. Installer et lancer
 

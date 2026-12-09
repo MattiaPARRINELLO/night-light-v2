@@ -51,6 +51,7 @@ from .config import (
     frontend_dist_dir,
     is_loopback_host,
     load_settings,
+    save_deezer_arl,
     settings_view,
 )
 from .dmx import ws as dmx_ws
@@ -1455,6 +1456,41 @@ async def update_settings(request: Request) -> JSONResponse:
     view = settings_view(updated)
     view["restartRequired"] = restart
     return JSONResponse(view)
+
+
+@app.put("/api/settings/deezer-arl")
+async def update_deezer_arl(request: Request) -> JSONResponse:
+    """Enregistre ou efface le cookie ARL saisi dans l'interface.
+
+    Le cookie va dans `secrets.json` (0600) à côté de `settings.json`. La
+    variable d'environnement `DEEZER_ARL` reste prioritaire : si elle est
+    définie, l'interface ne peut pas la remplacer et le dit clairement.
+    """
+    global settings
+    try:
+        payload = await request.json()
+    except Exception as error:  # noqa: BLE001 - on renvoie une erreur lisible
+        raise HTTPException(status_code=400, detail="JSON invalide.") from error
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Objet JSON attendu.")
+    arl = payload.get("arl")
+    if not isinstance(arl, str):
+        raise HTTPException(status_code=400, detail="Champ « arl » attendu (texte).")
+    if state.settings.deezer_arl_source == "env":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "DEEZER_ARL est défini dans l'environnement du serveur : "
+                "retire la variable pour gérer le cookie depuis l'interface."
+            ),
+        )
+    try:
+        updated = save_deezer_arl(state.settings, arl)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    settings = updated
+    state.settings = updated
+    return JSONResponse(settings_view(updated))
 
 
 @app.get("/api/lyrics/alignment/{record_id}")

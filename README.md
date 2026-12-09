@@ -159,10 +159,12 @@ et restent hors v1.
 ### Fichier de configuration
 
 Les réglages vivent dans `settings.json`, dans le dossier de configuration de l'OS.
-La précédence est **variables d'environnement > `settings.json` > défauts**. Les
-secrets (`DEEZER_ARL`, `GROQ_API_KEY`) ne sont jamais écrits dans ce fichier : ils
-restent dans l'environnement. `GET /api/settings` les signale seulement par un
-booléen `configured`.
+La précédence est **variables d'environnement > `settings.json` > défauts**. Le
+cookie Deezer saisi dans le tableau de bord va dans `secrets.json`, à côté de
+`settings.json`, créé en 0600 ; `DEEZER_ARL` en environnement reste prioritaire.
+`GROQ_API_KEY` et `NIGHTLIGHT_REMOTE_TOKEN` restent uniquement dans
+l'environnement. `GET /api/settings` ne renvoie jamais un secret : seulement
+`configured` et, pour le cookie Deezer, son origine.
 
 | contenu | Linux | Windows | macOS |
 | --- | --- | --- | --- |
@@ -175,7 +177,9 @@ booléen `configured`.
 modifiables. `PATCH /api/settings` persiste un sous-ensemble (`maxFileMb`,
 `maxDurationSec`, `audioBackend`, `language`, `openBrowser`, `logLevel`…). Les
 dossiers et le nombre de workers ne changent qu'au redémarrage, indiqué par
-`restartRequired`. Un cache existant à l'ancien emplacement
+`restartRequired`. `PUT /api/settings/deezer-arl` enregistre (`{"arl": "…"}`) ou
+efface (`{"arl": ""}`) le cookie Deezer, et répond 409 quand `DEEZER_ARL` est
+défini dans l'environnement. Un cache existant à l'ancien emplacement
 `~/.local/share/night-light/cache` est repris automatiquement s'il est non vide.
 
 ## Développer
@@ -280,11 +284,12 @@ Prérequis :
 
 > ⚠️ **Avertissement.** Cette récupération télécharge des morceaux depuis Deezer en
 > s'appuyant sur une session personnelle, ce qui est contraire aux conditions
-> d'utilisation de Deezer et peut poser un problème de droits. Dans la distribution
-> publique, la récupération Deezer est activée par défaut et guidée dans l'assistant,
-> mais l'utilisateur colle son propre cookie ARL et reste responsable de son usage.
-> La récupération peut cesser à tout moment côté Deezer ; le mode fichier local reste
-> complet et prioritaire. Pour un usage partagé, préfère le dépôt de fichiers locaux.
+> d'utilisation de Deezer et peut poser un problème de droits. Aucun cookie ARL n'est
+> embarqué dans l'application. Le cookie se saisit dans le tableau de bord, bloc
+> « Récupération Deezer » : il est écrit dans `secrets.json` (0600) à côté des réglages,
+> n'est jamais réaffiché par l'interface, et `DEEZER_ARL` en variable d'environnement
+> reste prioritaire pour un serveur lancé à la main. Le mode fichier local reste complet
+> et prioritaire ; pour un usage partagé, préfère le dépôt de fichiers locaux.
 
 Le provider (`server/retrieve/deezer.py`) n'appelle que le CLI : il écrit pour streamrip une
 copie privée (`0600`) de sa configuration dans le répertoire de cache, y pose le cookie et

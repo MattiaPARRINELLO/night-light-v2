@@ -8,12 +8,33 @@ Soirée privée : usage personnel, amis, famille. Pas d'engagement sur des évé
 
 ## 1. Deezer
 
-Décision : la récupération Deezer est **activée par défaut et guidée dans l'installeur**.
+Décision : la récupération Deezer est **activée par défaut et guidée dans
+l'interface**.
 
-- L'assistant de premier lancement explique ce qu'est l'ARL, que c'est un cookie personnel, et que l'utilisateur est responsable de son usage.
-- L'utilisateur colle son propre ARL ; aucun ARL ni clé n'est embarqué dans un installeur.
-- La récupération peut cesser à tout moment côté Deezer : le mode fichier local reste complet et prioritaire, l'application fonctionne sans Deezer.
-- Le README, l'assistant et les messages d'erreur mentionnent ces points.
+- Le tableau de bord contient un bloc « Récupération Deezer », replié par
+  défaut, qui explique ce qu'est le cookie ARL, comment le lire dans le
+  navigateur, et que l'utilisateur en reste responsable.
+- L'utilisateur colle son propre cookie ; aucun ARL ni clé n'est embarqué dans
+  un installeur.
+- La récupération peut cesser à tout moment côté Deezer : le mode fichier local
+  reste complet et prioritaire, l'application fonctionne sans Deezer.
+
+### Mise en œuvre (2026-12)
+
+- `PUT /api/settings/deezer-arl` valide la saisie (pas d'espace, 512 caractères
+  maximum) et l'écrit dans `secrets.json`, à côté de `settings.json`, en 0600.
+  Une chaîne vide efface le cookie et supprime le fichier.
+- `DEEZER_ARL` en variable d'environnement reste prioritaire, pour un serveur
+  lancé à la main ou la CI. Quand elle est définie, l'interface désactive la
+  saisie et l'explique plutôt que de laisser croire qu'elle agit.
+- L'API ne renvoie jamais le cookie : `GET /api/settings` n'expose que
+  `configured` et l'origine (`env`, `file` ou rien).
+- L'assistant de premier lancement, lui, ne demande toujours pas l'ARL : la
+  saisie vit dans le tableau de bord, là où la recherche Deezer se déclenche.
+
+Reste ouvert : changer le secret dans le trousseau de l'OS (Secret Service,
+Credential Manager, Keychain) plutôt que dans un fichier 0600, et demander le
+cookie dès l'assistant au lieu de le laisser découvrir dans le dashboard.
 
 ## 2. Secrets et services tiers
 

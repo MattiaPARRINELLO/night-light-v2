@@ -106,13 +106,38 @@ export interface ServerPreferences {
   language: string;
 }
 
+export interface DeezerArlState {
+  configured: boolean;
+  /** Origine du cookie : environnement du serveur ou fichier écrit par l'interface. */
+  source: "env" | "file" | null;
+}
+
 export interface SettingsResponse {
   values: ServerPreferences & Record<string, unknown>;
   restartRequired?: string[];
+  secrets?: {
+    deezerArl?: DeezerArlState;
+  };
 }
 
 export async function fetchSettings(signal?: AbortSignal): Promise<SettingsResponse> {
   const response = await fetch("/api/settings", { signal });
+  if (!response.ok) throw toApiError(await parseJson(response), response.status);
+  return (await parseJson(response)) as SettingsResponse;
+}
+
+/**
+ * Enregistre ou efface (chaîne vide) le cookie ARL Deezer.
+ *
+ * Le serveur l'écrit dans `secrets.json` (0600) et ne le renvoie jamais : la
+ * réponse ne porte que l'état `configured` et son origine.
+ */
+export async function saveDeezerArl(arl: string): Promise<SettingsResponse> {
+  const response = await fetch("/api/settings/deezer-arl", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ arl }),
+  });
   if (!response.ok) throw toApiError(await parseJson(response), response.status);
   return (await parseJson(response)) as SettingsResponse;
 }

@@ -147,6 +147,42 @@
             </div>
             <button id="btn-resolve" class="btn btn-primary" type="submit">Rechercher et analyser</button>
           </form>
+          <details class="sub" id="deezer-arl-box">
+            <summary>Récupération Deezer</summary>
+            <p class="note">
+              Night Light peut chercher le morceau dans le catalogue Deezer et le télécharger, si tu lui
+              donnes le cookie <code>arl</code> de ta session. Sans ce cookie, le dépôt de fichier
+              fonctionne normalement et reste le chemin recommandé.
+            </p>
+            <ol class="note deezer-arl-steps">
+              <li>Ouvre <b>deezer.com</b> dans ton navigateur et connecte-toi.</li>
+              <li>
+                Ouvre les outils de développement (<b>F12</b>), puis l'onglet <b>Application</b>
+                (Stockage sous Firefox) et la section <b>Cookies</b>.
+              </li>
+              <li>Cherche la ligne <code>arl</code>, copie sa valeur, et colle-la ci-dessous.</li>
+            </ol>
+            <p class="note">
+              Le cookie reste sur cette machine, dans un fichier lisible par ton seul compte, et
+              l'interface ne le réaffiche jamais. Il s'agit d'une session personnelle : son usage relève
+              de ta responsabilité et des conditions d'utilisation de Deezer.
+            </p>
+            <label class="field">
+              <span>Cookie ARL</span>
+              <input
+                id="deezer-arl-input"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="colle la valeur du cookie arl"
+              />
+            </label>
+            <div class="actions-row">
+              <button id="deezer-arl-save" class="btn btn-primary" type="button">Enregistrer le cookie</button>
+              <button id="deezer-arl-clear" class="btn" type="button">Effacer</button>
+            </div>
+            <p class="note" id="deezer-arl-state" role="status">—</p>
+          </details>
           <p class="note" id="limits-note">—</p>
           <p class="note">L'analyse tourne sur cette machine : le fichier est supprimé dès qu'elle est prête. Un morceau déjà analysé se recharge sans repasser par l'analyse.</p>
         </section>

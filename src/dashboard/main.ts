@@ -8,8 +8,10 @@
 import {
   ApiError,
   fetchHealth,
+  fetchSettings,
   playLibraryTrack,
   resolveAndAnalyze,
+  saveDeezerArl,
   uploadAndAnalyze,
   type Limits,
 } from "../core/api";
@@ -439,6 +441,7 @@ class Dashboard {
     this.checkLink();
     void this.refreshQueue();
     void this.bindRemoteTicket();
+    void this.bindDeezerArl();
   }
 
   /**
@@ -459,6 +462,92 @@ class Dashboard {
     // Le fragment porte le jeton : on ne l'affiche jamais en clair.
     url.textContent = displayRemoteUrl(ticket.url);
     panel.hidden = false;
+  }
+
+  /**
+   * Saisie guidée du cookie Deezer.
+   *
+   * Le cookie part au serveur, qui l'écrit dans `secrets.json` (0600) : il
+   * n'est jamais réaffiché ici. L'état annonce seulement s'il est enregistré et
+   * d'où il vient, et la saisie est neutralisée quand l'environnement prime.
+   */
+  private async bindDeezerArl(): Promise<void> {
+    const input = el<HTMLInputElement>("deezer-arl-input");
+    const save = el<HTMLButtonElement>("deezer-arl-save");
+    const clear = el<HTMLButtonElement>("deezer-arl-clear");
+    const status = el<HTMLElement>("deezer-arl-state");
+
+    const show = (configured: boolean, source: "env" | "file" | null): void => {
+      if (source === "env") {
+        setText(
+          status,
+          "Cookie fourni par la variable d'environnement DEEZER_ARL : la saisie ici n'a aucun effet.",
+        );
+        input.disabled = true;
+        save.disabled = true;
+        clear.disabled = true;
+        return;
+      }
+      setText(
+        status,
+        configured
+          ? "Cookie enregistré : la recherche Deezer est active."
+          : "Aucun cookie enregistré : la recherche Deezer est désactivée, le dépôt de fichier fonctionne.",
+      );
+      input.disabled = false;
+      save.disabled = false;
+      clear.disabled = !configured;
+    };
+
+    const refresh = async (): Promise<void> => {
+      try {
+        const settings = await fetchSettings();
+        const state = settings.secrets?.deezerArl;
+        show(state?.configured === true, state?.source ?? null);
+      } catch {
+        setText(status, "Réglages indisponibles : le serveur d'analyse ne répond pas.");
+      }
+    };
+
+    const failure = (error: unknown): void => {
+      setText(status, error instanceof Error ? error.message : String(error));
+    };
+
+    const submit = async (): Promise<void> => {
+      const value = input.value.trim();
+      if (value === "") {
+        setText(status, "Colle d'abord la valeur du cookie arl.");
+        input.focus();
+        return;
+      }
+      save.disabled = true;
+      try {
+        await saveDeezerArl(value);
+        input.value = "";
+        await refresh();
+      } catch (error) {
+        failure(error);
+      } finally {
+        save.disabled = false;
+      }
+    };
+
+    save.addEventListener("click", () => void submit());
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      void submit();
+    });
+    clear.addEventListener("click", () => {
+      clear.disabled = true;
+      void saveDeezerArl("")
+        .then(refresh)
+        .catch(failure)
+        .finally(() => {
+          clear.disabled = false;
+        });
+    });
+    await refresh();
   }
 
   /** Repère les graphes hors écran pour ne pas les repeindre pour rien. */

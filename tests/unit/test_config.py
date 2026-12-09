@@ -212,3 +212,49 @@ def test_variables_d_environnement_de_l_assistant(isolated: Path, monkeypatch) -
     assert settings.playback_mode == "player"
     assert settings.onboarding_completed is True
     assert settings.reduce_flashes is True
+
+
+def test_cookie_arl_saisi_est_repris_au_chargement(isolated: Path) -> None:
+    """Le cookie enregistré par l'interface est relu, avec son origine « file »."""
+    path = isolated / "settings.json"
+    settings = load_settings(config_path=path)
+    assert settings.deezer_arl == ""
+    assert settings.deezer_arl_source == ""
+    assert settings.secrets_file == str(path.parent / "secrets.json")
+
+    updated = config.save_deezer_arl(settings, "  cookie-arl  ")
+    assert updated.deezer_arl == "cookie-arl"
+    assert updated.deezer_arl_source == "file"
+
+    relu = load_settings(config_path=path)
+    assert relu.deezer_arl == "cookie-arl"
+    assert relu.deezer_arl_source == "file"
+
+
+def test_cookie_arl_env_prioritaire_sur_le_fichier(isolated: Path, monkeypatch) -> None:
+    path = isolated / "settings.json"
+    config.save_deezer_arl(load_settings(config_path=path), "cookie-fichier")
+
+    monkeypatch.setenv("DEEZER_ARL", "cookie-env")
+    settings = load_settings(config_path=path)
+    assert settings.deezer_arl == "cookie-env"
+    assert settings.deezer_arl_source == "env"
+
+
+def test_cookie_arl_vide_efface_le_fichier(isolated: Path) -> None:
+    path = isolated / "settings.json"
+    settings = load_settings(config_path=path)
+    config.save_deezer_arl(settings, "cookie-arl")
+    secrets_file = path.parent / "secrets.json"
+    assert secrets_file.is_file()
+
+    cleared = config.save_deezer_arl(settings, "")
+    assert cleared.deezer_arl == ""
+    assert not secrets_file.exists()
+
+
+@pytest.mark.parametrize("value", ["cookie avec espaces", "a" * 600, "cookie\nnouvelle ligne"])
+def test_cookie_arl_invalide_refuse(isolated: Path, value: str) -> None:
+    settings = load_settings(config_path=isolated / "settings.json")
+    with pytest.raises(ValueError):
+        config.save_deezer_arl(settings, value)
