@@ -2,9 +2,13 @@
 
 Précédence explicite : variables d'environnement > fichier `settings.json` >
 défauts. Les dossiers par défaut suivent les conventions du système via
-`platformdirs` ; les secrets (`DEEZER_ARL`, `GROQ_API_KEY`,
-`NIGHTLIGHT_REMOTE_TOKEN`) ne vivent que dans l'environnement, ne sont jamais
-écrits sur disque ni renvoyés en clair.
+`platformdirs`.
+
+Les secrets ont deux origines : la variable d'environnement (prioritaire, pour
+un serveur lancé à la main ou la CI) et `secrets.json`, écrit par l'interface
+quand l'utilisateur saisit son cookie Deezer. `secrets.json` est créé en 0600
+et n'est jamais relu en clair par l'API : seuls un booléen et l'origine sont
+exposés. `NIGHTLIGHT_REMOTE_TOKEN` reste uniquement dans l'environnement.
 """
 
 from __future__ import annotations
@@ -23,6 +27,10 @@ import platformdirs
 
 APP_NAME = "night-light"
 SETTINGS_FILE_NAME = "settings.json"
+SECRETS_FILE_NAME = "secrets.json"
+# Un cookie ARL Deezer fait quelques dizaines de caractères ; la borne ne sert
+# qu'à refuser une saisie aberrante (collage d'une page entière).
+ARL_MAX_LENGTH = 512
 SETTINGS_VERSION = 1
 SESSION_DIR_NAME = "night-light-sessions"
 DEFAULT_CACHE_DIR_NAME = "night-light"
@@ -215,12 +223,14 @@ def read_settings_file(path: Path) -> dict[str, Any]:
     return payload
 
 
-def write_settings_file(path: Path, values: dict[str, Any]) -> None:
-    """Écrit `settings.json` de façon atomique : fichier temporaire puis remplacement."""
+def _write_json_atomic(path: Path, values: dict[str, Any], prefix: str) -> None:
+    """Écrit un JSON de façon atomique : fichier temporaire puis remplacement.
+
+    `mkstemp` crée le temporaire en 0600 : un `secrets.json` n'est jamais
+    lisible par un autre utilisateur, même le temps de l'écriture.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(
-        dir=str(path.parent), prefix=".settings-", suffix=".json"
-    )
+    descriptor, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=prefix, suffix=".json")
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(values, handle, ensure_ascii=False, indent=2)
@@ -230,6 +240,59 @@ def write_settings_file(path: Path, values: dict[str, Any]) -> None:
         with suppress(OSError):
             os.unlink(temporary)
         raise
+
+
+def write_settings_file(path: Path, values: dict[str, Any]) -> None:
+    """Écrit `settings.json` de façon atomique : fichier temporaire puis remplacement."""
+    _write_json_atomic(path, values, ".settings-")
+
+
+def secrets_path(settings_file: str | Path) -> Path:
+    """`secrets.json` vit à côté de `settings.json`, donc dans le dossier de config."""
+    return Path(settings_file).parent / SECRETS_FILE_NAME
+
+
+def read_secrets_file(path: Path) -> dict[str, str]:
+    """Secrets écrits par l'interface : chaînes non vides, jamais relues en clair."""
+    return {
+        key: value
+        for key, value in read_settings_file(path).items()
+        if isinstance(value, str) and value.strip() != ""
+    }
+
+
+def write_secrets_file(path: Path, values: dict[str, str]) -> None:
+    """Écrit `secrets.json` en 0600, de façon atomique."""
+    _write_json_atomic(path, values, ".secrets-")
+
+
+def normalize_deezer_arl(value: str) -> str:
+    """Nettoie la saisie utilisateur ; vide signifie « efface le cookie »."""
+    arl = value.strip()
+    if arl == "":
+        return ""
+    if len(arl) > ARL_MAX_LENGTH:
+        raise ValueError(f"Le cookie ARL doit faire moins de {ARL_MAX_LENGTH} caractères.")
+    if any(character.isspace() or not character.isprintable() for character in arl):
+        raise ValueError("Le cookie ARL ne doit pas contenir d'espace ni de caractère de contrôle.")
+    return arl
+
+
+def save_deezer_arl(settings: Settings, value: str) -> Settings:
+    """Enregistre ou efface le cookie ARL dans `secrets.json`, puis recharge la config."""
+    arl = normalize_deezer_arl(value)
+    path = Path(settings.secrets_file)
+    stored = read_secrets_file(path)
+    if arl == "":
+        stored.pop("deezerArl", None)
+    else:
+        stored["deezerArl"] = arl
+    if stored:
+        write_secrets_file(path, stored)
+    else:
+        with suppress(FileNotFoundError):
+            path.unlink()
+    return load_settings(config_path=settings.settings_file)
 
 
 @dataclass(frozen=True)
@@ -266,6 +329,9 @@ class Settings:
     reduce_flashes: bool = False
     # Secret d'accès distant : uniquement dans l'environnement, jamais écrit.
     remote_token: str = ""
+    # Origine du cookie ARL : « env », « file » ou vide.
+    deezer_arl_source: str = ""
+    secrets_file: str = ""
 
     @property
     def max_file_mb(self) -> float:
@@ -288,6 +354,14 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
     base_config = Path(configured_dir).expanduser() if configured_dir else platform_config_dir()
     file_path = settings_path(base_config, str(config_path) if config_path else None)
     file_values = read_settings_file(file_path)
+    # Le cookie saisi dans l'interface vit à côté de settings.json, pas dedans :
+    # un fichier séparé, en 0600, et la variable d'environnement reste prioritaire.
+    secrets_file = secrets_path(file_path)
+    secret_values = read_secrets_file(secrets_file)
+    env_arl = (os.environ.get("DEEZER_ARL") or "").strip()
+    file_arl = secret_values.get("deezerArl", "").strip()
+    deezer_arl = env_arl or file_arl
+    deezer_arl_source = "env" if env_arl else ("file" if file_arl else "")
 
     data_override = _raw_value("DATA_DIR", file_values, "dataDir", None)
     data_dir = (
@@ -344,8 +418,10 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
         )
         * 1024
         * 1024,
-        # Secret : uniquement dans l'environnement, jamais dans settings.json.
-        deezer_arl=(os.environ.get("DEEZER_ARL") or "").strip(),
+        # Secrets : variable d'environnement prioritaire, puis `secrets.json`.
+        deezer_arl=deezer_arl,
+        deezer_arl_source=deezer_arl_source,
+        secrets_file=str(secrets_file),
         remote_token=(os.environ.get("NIGHTLIGHT_REMOTE_TOKEN") or "").strip(),
         workers=max(
             1, _int_value(_raw_value("ANALYZE_WORKERS", file_values, "analyzeWorkers", 1), 1)
@@ -553,7 +629,7 @@ def apply_settings(settings: Settings, updates: dict[str, Any]) -> tuple[Setting
 
 
 def settings_view(settings: Settings) -> dict[str, Any]:
-    """Vue publique des réglages : aucun secret, seulement un booléen `configured`."""
+    """Vue publique des réglages : aucun secret, seulement `configured` et son origine."""
     return {
         "ok": True,
         "precedence": ["env", "settings.json", "defaults"],
@@ -563,6 +639,7 @@ def settings_view(settings: Settings) -> dict[str, Any]:
             "cache": settings.cache_dir,
             "session": settings.session_dir,
             "settingsFile": settings.settings_file,
+            "secretsFile": settings.secrets_file,
         },
         "values": {
             "dataDir": settings.data_dir,
@@ -592,7 +669,10 @@ def settings_view(settings: Settings) -> dict[str, Any]:
             },
         },
         "secrets": {
-            "deezerArl": {"configured": bool(settings.deezer_arl)},
+            "deezerArl": {
+                "configured": bool(settings.deezer_arl),
+                "source": settings.deezer_arl_source or None,
+            },
             "groqApiKey": {"configured": bool((os.environ.get("GROQ_API_KEY") or "").strip())},
             "remoteToken": {"configured": bool(settings.remote_token)},
         },
