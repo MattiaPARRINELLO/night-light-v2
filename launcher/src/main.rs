@@ -236,13 +236,7 @@ fn open_browser(url: &str, profile: Option<&Path>) -> Option<Child> {
     #[cfg(target_os = "windows")]
     {
         // Chercher Chrome/Edge dans les emplacements standards
-        let paths = [
-            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-        ];
-        for path in &paths {
+        for path in &WINDOWS_CHROME_PATHS {
             if Path::new(path).exists() {
                 if let Some(child) = opened(spawn_chromium(path, url, profile, true)) {
                     return Some(child);
@@ -284,6 +278,15 @@ fn open_dashboard(url: &str, profile: Option<&Path>) -> Option<Child> {
     let dashboard = format!("{}/dashboard", url.trim_end_matches('/'));
     #[cfg(target_os = "windows")]
     {
+        // Mêmes emplacements que pour le show : un Chrome installé hors du PATH
+        // doit aussi pouvoir ouvrir le tableau de bord.
+        for path in &WINDOWS_CHROME_PATHS {
+            if Path::new(path).exists() {
+                if let Some(child) = opened(spawn_chromium(path, &dashboard, profile, false)) {
+                    return Some(child);
+                }
+            }
+        }
         for browser in &["chrome", "msedge"] {
             if let Some(child) = opened(spawn_chromium(browser, &dashboard, profile, false)) {
                 return Some(child);

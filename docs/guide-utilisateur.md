@@ -53,7 +53,9 @@ Il faut aussi :
 Double-clique sur `nightlight-launcher` (ou `nightlight-launcher.exe` sous
 Windows). Il démarre le serveur, ouvre la fenêtre kiosque du show, ouvre aussi le
 tableau de bord dans une seconde fenêtre pour piloter le spectacle, et arrête le
-serveur quand tu fermes la fenêtre du show. `Ctrl+C` fait la même chose.
+serveur quand tu fermes la fenêtre du show. `Ctrl+C` fait la même chose. Sans
+Chrome, Chromium ni Edge, le tableau de bord part dans le navigateur par défaut :
+il reste utilisable, mais n'est plus fermé avec l'application.
 
 Le lanceur a besoin de Chrome, Chromium ou Edge installé. Sans eux, il ouvre le
 navigateur par défaut avec sa barre d'adresse : la fermeture de la fenêtre n'est

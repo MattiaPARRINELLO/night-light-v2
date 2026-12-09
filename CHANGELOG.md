@@ -12,7 +12,9 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
   permettait de rejoindre le tableau de bord après le lancement du show. Le
   lanceur ouvre désormais une seconde fenêtre sur `/dashboard`, avec son propre
   profil et son propre processus : la fermeture du show arrête tout, celle du
-  tableau de bord laisse le show tourner.
+  tableau de bord laisse le show tourner. Sans Chrome, Chromium ni Edge, le
+  tableau de bord s'ouvre dans le navigateur par défaut et n'est alors plus
+  fermé avec l'application.
 
 ## [2.0.2] - 2026-12-09
 
