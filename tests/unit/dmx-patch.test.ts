@@ -19,6 +19,7 @@ import {
   savePatch,
   serializePatch,
   UNIVERSE_SIZE,
+  universeExtent,
   validatePatch,
 } from "../../src/core/dmx/patch";
 import { defaultScreen } from "../../src/core/dmx/screen";
@@ -498,6 +499,24 @@ function errorsOf(value: unknown): string {
   if (result.ok) throw new Error("patch valide inattendu");
   return result.errors.join(" | ");
 }
+
+describe("universeExtent", () => {
+  test("suit le dernier canal du patch", () => {
+    expect(universeExtent(patchWith(wash("a", 1), wash("b", 60)))).toBe(60);
+  });
+
+  test("prend le dernier canal, pas le premier", () => {
+    expect(universeExtent(patchWith(wash("a", 400), wash("b", 12)))).toBe(400);
+  });
+
+  test("un patch vide garde une trame d'un slot", () => {
+    expect(universeExtent(createEmptyPatch())).toBe(1);
+  });
+
+  test("plafonne à l'univers et ignore une adresse aberrante", () => {
+    expect(universeExtent(patchWith(wash("a", UNIVERSE_SIZE + 50)))).toBe(UNIVERSE_SIZE);
+  });
+});
 
 describe("validatePatch : structures défensives", () => {
   test("refuse une valeur qui n'est pas un objet", () => {

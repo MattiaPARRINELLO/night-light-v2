@@ -173,6 +173,7 @@ describe("DmxTransport", () => {
         protocol: "open-dmx",
         device: "/dev/ttyUSB0",
         source: "show",
+        channels: 512,
       }),
     );
     // La dernière trame est rejouée : la salle retrouve son état sans attendre.
@@ -207,6 +208,7 @@ describe("DmxTransport", () => {
         protocol: "open-dmx",
         device: "/dev/ttyUSB0",
         source: "test",
+        channels: 512,
       }),
     );
     transport.close();
@@ -228,6 +230,7 @@ describe("DmxTransport", () => {
         protocol: "open-dmx",
         device: "/dev/ttyUSB0",
         source: "preview",
+        channels: 512,
       }),
     );
     transport.close();
@@ -471,6 +474,7 @@ describe("DmxTransport : propriétés sur 200 cas générés", () => {
           protocol: CONFIG.protocol,
           device: CONFIG.device,
           source: "show",
+          channels: 512,
         });
         expect(reconnected.sent[0]).toBe(configure);
         expect(reconnected.sent[1]).toEqual(frame(before));
@@ -486,5 +490,71 @@ describe("DmxTransport : propriétés sur 200 cas générés", () => {
       globalThis.setTimeout = originalSetTimeout;
       globalThis.clearTimeout = originalClearTimeout;
     }
+  });
+});
+
+describe("étendue déclarée", () => {
+  /** Connecte sans vider `sent`, pour lire le `configure` initial. */
+  function openFresh() {
+    const transport = new DmxTransport({ now: () => clock, url: "ws://test/ws/dmx" });
+    transport.connect(CONFIG);
+    const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+    socket.open();
+    return { transport, socket };
+  }
+
+  test("un patch de 60 canaux annonce 60 slots sans rouvrir la sortie", () => {
+    const { transport, socket } = openFresh();
+
+    transport.setExtent(60);
+
+    // Le premier message est le `configure` de l'ouverture : l'étendue suit.
+    expect(socket.sent.slice(1)).toEqual([
+      JSON.stringify({ type: "extent", channels: 60 }),
+    ]);
+    transport.close();
+  });
+
+  test("l'étendue déclarée avant connexion part dans configure", () => {
+    const transport = new DmxTransport({ now: () => clock, url: "ws://test/ws/dmx" });
+    transport.setExtent(34);
+    transport.connect(CONFIG);
+    const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+    socket.open();
+
+    expect(JSON.parse(socket.sent[0] as string)).toMatchObject({
+      type: "configure",
+      channels: 34,
+    });
+    transport.close();
+  });
+
+  test("une reconnexion réannonce la dernière étendue", async () => {
+    const { transport, socket } = openFresh();
+    transport.setExtent(34);
+    socket.drop();
+
+    await new Promise((resolve) => setTimeout(resolve, 650));
+
+    const reconnected = FakeSocket.instances[1]!;
+    reconnected.open();
+    expect(JSON.parse(reconnected.sent[0] as string)).toMatchObject({
+      type: "configure",
+      channels: 34,
+    });
+    transport.close();
+  });
+
+  test("une étendue aberrante est ramenée dans les bornes", () => {
+    const { transport, socket } = openFresh();
+
+    transport.setExtent(0);
+    transport.setExtent(9999);
+
+    expect(socket.sent.slice(1)).toEqual([
+      JSON.stringify({ type: "extent", channels: 1 }),
+      JSON.stringify({ type: "extent", channels: 512 }),
+    ]);
+    transport.close();
   });
 });

@@ -62,6 +62,8 @@ export class DmxTransport {
   private socket: WebSocket | null = null;
   private config: TransportConfig | null = null;
   private lastFrame: Uint8Array<ArrayBuffer> | null = null;
+  /** Slots déclarés au serveur. 512 par défaut : la page de test garde tout. */
+  private extent = UNIVERSE_BYTES;
   private lastSentAt = -Infinity;
   private reconnectDelayMs = RECONNECT_MIN_MS;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -118,6 +120,25 @@ export class DmxTransport {
 
       this.transmit(this.lastFrame);
       this.lastSentAt = now;
+    } catch (error) {
+      this.state.error = describeError(error);
+    }
+  }
+
+  /**
+   * Déclare le nombre de slots utiles du patch.
+   *
+   * Le serveur n'écrit que ces slots sur la ligne. Un changement de patch
+   * ajuste l'étendue sans rouvrir le port, donc sans coupure de lumière.
+   */
+  setExtent(channels: number): void {
+    try {
+      const next = normalizeExtent(channels);
+      if (next === this.extent) return;
+      this.extent = next;
+      if (this.socket !== null && this.socket.readyState === SOCKET_OPEN) {
+        this.socket.send(JSON.stringify({ type: "extent", channels: next }));
+      }
     } catch (error) {
       this.state.error = describeError(error);
     }
@@ -181,6 +202,7 @@ export class DmxTransport {
           protocol: config.protocol,
           device: config.device,
           source: this.source,
+          channels: this.extent,
         }),
       );
       if (this.lastFrame !== null) {
@@ -282,4 +304,11 @@ function defaultUrl(): string {
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Ramène une étendue à un entier de 1 à 512, 512 si la valeur est absurde. */
+function normalizeExtent(channels: number): number {
+  if (!Number.isFinite(channels)) return UNIVERSE_BYTES;
+  const rounded = Math.trunc(channels);
+  return Math.min(UNIVERSE_BYTES, Math.max(1, rounded));
 }
