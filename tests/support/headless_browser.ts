@@ -165,6 +165,76 @@ function framePng(payload: { time: number; frame: number }): string {
   return session.canvas.toDataURL("image/png");
 }
 
+export interface PngDiff {
+  width: number;
+  height: number;
+  /** Nombre total de pixels comparés. */
+  total: number;
+  /** Pixels dont un canal dépasse `channelDelta`. */
+  mismatched: number;
+  /** `mismatched / total`, 0..1. */
+  ratio: number;
+  /** Plus grand écart de canal observé, 0..255. */
+  maxDelta: number;
+}
+
+/** Décode un PNG (data URL) en pixels RGBA, sans mise à l'échelle. */
+async function decodePng(dataUrl: string): Promise<ImageData> {
+  const image = new Image();
+  image.src = dataUrl;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+  if (ctx === null) throw new Error("canvas 2d indisponible");
+  // Même taille des deux côtés : la copie est pixel à pixel, sans interpolation.
+  ctx.drawImage(image, 0, 0);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+/**
+ * Compare deux PNG dans le navigateur : aucun décodeur natif n'est nécessaire
+ * côté Bun, seul le canvas du Chromium headless sert de référence.
+ */
+async function comparePngs(payload: {
+  reference: string;
+  actual: string;
+  channelDelta: number;
+}): Promise<PngDiff> {
+  const [reference, actual] = await Promise.all([
+    decodePng(payload.reference),
+    decodePng(payload.actual),
+  ]);
+  if (reference.width !== actual.width || reference.height !== actual.height) {
+    throw new Error(
+      `tailles différentes : ${reference.width}×${reference.height} contre ${actual.width}×${actual.height}`,
+    );
+  }
+  let mismatched = 0;
+  let maxDelta = 0;
+  for (let index = 0; index < reference.data.length; index += 4) {
+    let delta = 0;
+    for (let channel = 0; channel < 3; channel += 1) {
+      const value = Math.abs(
+        (reference.data[index + channel] ?? 0) - (actual.data[index + channel] ?? 0),
+      );
+      if (value > delta) delta = value;
+    }
+    if (delta > maxDelta) maxDelta = delta;
+    if (delta > payload.channelDelta) mismatched += 1;
+  }
+  const total = reference.width * reference.height;
+  return {
+    width: reference.width,
+    height: reference.height,
+    total,
+    mismatched,
+    ratio: total === 0 ? 0 : mismatched / total,
+    maxDelta,
+  };
+}
+
 function whiteRatioAt(time: number, frame: number): number {
   renderAt(time, frame);
   if (session === null) throw new Error("setup() d'abord");
@@ -442,6 +512,7 @@ export interface HeadlessApi {
   capture: typeof capture;
   renderLoop: typeof renderLoop;
   compareContinuousSeek: typeof compareContinuousSeek;
+  comparePngs: typeof comparePngs;
 }
 
 (globalThis as unknown as { __nightlight: HeadlessApi }).__nightlight = {
@@ -455,4 +526,5 @@ export interface HeadlessApi {
   capture,
   renderLoop,
   compareContinuousSeek,
+  comparePngs,
 };
