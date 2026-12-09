@@ -557,9 +557,13 @@ class Dashboard {
       save.disabled = true;
       clear.disabled = true;
       try {
-        await saveGroqKey(value);
+        // La réponse du PUT porte déjà l'état : pas besoin d'un GET, qui peut
+        // échouer alors que la clé est bien enregistrée.
+        const reponse = await saveGroqKey(value);
+        const state = reponse.secrets?.groqApiKey;
+        erreur = null;
         input.value = "";
-        await refresh();
+        show(state?.configured === true, state?.source ?? null);
       } catch (error) {
         failure(error);
       } finally {
@@ -579,7 +583,11 @@ class Dashboard {
       save.disabled = true;
       clear.disabled = true;
       void saveGroqKey("")
-        .then(refresh)
+        .then((reponse) => {
+          const state = reponse.secrets?.groqApiKey;
+          erreur = null;
+          show(state?.configured === true, state?.source ?? null);
+        })
         .catch(failure)
         .finally(() => {
           enCours = false;
