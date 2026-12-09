@@ -51,8 +51,9 @@ Il faut aussi :
 ### Depuis un binaire empaqueté
 
 Double-clique sur `nightlight-launcher` (ou `nightlight-launcher.exe` sous
-Windows). Il démarre le serveur, ouvre la fenêtre kiosque, et arrête le serveur
-quand tu la fermes. `Ctrl+C` fait la même chose.
+Windows). Il démarre le serveur, ouvre la fenêtre kiosque du show, ouvre aussi le
+tableau de bord dans une seconde fenêtre pour piloter le spectacle, et arrête le
+serveur quand tu fermes la fenêtre du show. `Ctrl+C` fait la même chose.
 
 Le lanceur a besoin de Chrome, Chromium ou Edge installé. Sans eux, il ouvre le
 navigateur par défaut avec sa barre d'adresse : la fermeture de la fenêtre n'est
