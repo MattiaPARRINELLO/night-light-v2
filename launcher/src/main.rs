@@ -1,16 +1,32 @@
+//! Lanceur natif : démarre le serveur embarqué, ouvre la fenêtre kiosque,
+//! puis ferme le serveur quand la fenêtre se ferme ou sur Ctrl+C / SIGTERM.
+//!
+//! Le navigateur tourne avec un profil dédié (`--user-data-dir`), sinon Chrome
+//! délègue à une instance déjà ouverte, rend la main aussitôt et le lanceur
+//! croirait la fenêtre fermée.
+
 use std::env;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+#[cfg(target_os = "windows")]
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 const HEALTH_INTERVAL: Duration = Duration::from_millis(300);
+/// Délai laissé au navigateur pour ouvrir sa fenêtre avant de le considérer
+/// comme fermé : Chrome peut sortir immédiatement s'il n'arrive pas à démarrer.
+const BROWSER_GRACE: Duration = Duration::from_millis(1200);
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 struct SidecarGuard {
-    child: std::process::Child,
+    child: Child,
 }
 
 impl Drop for SidecarGuard {
@@ -70,7 +86,58 @@ fn wait_for_health(port: u16) -> bool {
     false
 }
 
-fn open_browser(url: &str) {
+/// Installe le gestionnaire Ctrl+C / SIGTERM : sans lui, un `kill` termine le
+/// lanceur sans exécuter le `Drop` du garde, et le serveur survit en orphelin.
+fn install_signal_handler() {
+    if let Err(error) = ctrlc::set_handler(|| {
+        INTERRUPTED.store(true, Ordering::SeqCst);
+    }) {
+        eprintln!("Signal non intercepté : {}", error);
+    }
+}
+
+/// Profil navigateur dédié, dans le dossier temporaire : il évite la
+/// délégation à une instance Chrome déjà lancée et repart propre à chaque
+/// installation.
+#[cfg(not(target_os = "macos"))]
+fn browser_profile_dir() -> PathBuf {
+    env::temp_dir().join("nightlight-browser-profile")
+}
+
+/// Lance un navigateur Chromium (chemin ou nom) en kiosque, avec profil dédié.
+#[cfg(not(target_os = "macos"))]
+fn spawn_chromium<P: AsRef<std::ffi::OsStr>>(program: P, url: &str) -> Option<Child> {
+    Command::new(program)
+        .args([
+            "--kiosk",
+            &format!("--app={}", url),
+            &format!("--user-data-dir={}", browser_profile_dir().display()),
+        ])
+        .spawn()
+        .ok()
+}
+
+#[cfg(target_os = "linux")]
+fn firefox(url: &str) -> Option<Child> {
+    Command::new("firefox").args(["--kiosk", url]).spawn().ok()
+}
+
+/// Ouvre l'interface et rend le processus de la fenêtre quand il est suivable.
+///
+/// Un navigateur qui sort dans les premières millisecondes n'a pas ouvert de
+/// fenêtre : on l'ignore et on essaie le suivant, plutôt que de croire à une
+/// fermeture immédiate.
+#[cfg(not(target_os = "macos"))]
+fn opened(child: Option<Child>) -> Option<Child> {
+    let mut child = child?;
+    thread::sleep(BROWSER_GRACE);
+    match child.try_wait() {
+        Ok(Some(_)) => None,
+        _ => Some(child),
+    }
+}
+
+fn open_browser(url: &str) -> Option<Child> {
     #[cfg(target_os = "windows")]
     {
         // Chercher Chrome/Edge dans les emplacements standards
@@ -80,49 +147,68 @@ fn open_browser(url: &str) {
             "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
             "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
         ];
-        for p in &paths {
-            if std::path::Path::new(p).exists() {
-                if Command::new(p)
-                    .args(["--kiosk", &format!("--app={}", url)])
-                    .spawn()
-                    .is_ok()
-                {
-                    return;
+        for path in &paths {
+            if Path::new(path).exists() {
+                if let Some(child) = opened(spawn_chromium(Path::new(path), url)) {
+                    return Some(child);
                 }
             }
         }
-        // Fallback PATH
         for browser in &["chrome", "msedge"] {
-            if Command::new(browser)
-                .args(["--kiosk", &format!("--app={}", url)])
-                .spawn()
-                .is_ok()
-            {
-                return;
+            if let Some(child) = opened(spawn_chromium(browser, url)) {
+                return Some(child);
             }
         }
         let _ = Command::new("cmd").args(["/C", "start", url]).spawn();
+        None
     }
     #[cfg(target_os = "macos")]
     {
+        // macOS reste sur `open` : l'application est lancée par Launch Services,
+        // donc son processus n'est pas un enfant direct et n'est pas suivable.
         let _ = Command::new("open").arg(url).spawn();
+        None
     }
     #[cfg(target_os = "linux")]
     {
-        for browser in &["google-chrome", "chromium", "chromium-browser", "firefox"] {
-            if Command::new(browser)
-                .args(["--kiosk", &format!("--app={}", url)])
-                .spawn()
-                .is_ok()
-            {
-                return;
+        for browser in &["google-chrome", "chromium", "chromium-browser"] {
+            if let Some(child) = opened(spawn_chromium(browser, url)) {
+                return Some(child);
             }
         }
+        if let Some(child) = opened(firefox(url)) {
+            return Some(child);
+        }
         let _ = Command::new("xdg-open").arg(url).spawn();
+        None
+    }
+}
+
+/// Vrai quand la fenêtre s'est fermée ou que le serveur s'est arrêté.
+fn should_stop(browser: &mut Option<Child>, server: &mut Child) -> bool {
+    if INTERRUPTED.load(Ordering::SeqCst) {
+        return true;
+    }
+    if let Ok(Some(_)) = server.try_wait() {
+        return true;
+    }
+    let Some(child) = browser.as_mut() else {
+        return false;
+    };
+    match child.try_wait() {
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        // Fenêtre non suivable : on continue, l'arrêt restera manuel.
+        Err(_) => {
+            *browser = None;
+            false
+        }
     }
 }
 
 fn main() {
+    install_signal_handler();
+
     let port = find_free_port();
     let sidecar = sidecar_path();
 
@@ -170,13 +256,21 @@ fn main() {
 
     if !wait_for_health(port) {
         eprintln!("Le serveur n'a pas répondu dans le délai imparti.");
-        std::process::exit(1);
+        return;
     }
 
     let url = format!("http://127.0.0.1:{}", port);
-    open_browser(&url);
+    let mut browser = open_browser(&url);
+    if browser.is_none() {
+        eprintln!(
+            "Fenêtre non suivable : ferme Night Light avec Ctrl+C, ou ouvre {} à la main.",
+            url
+        );
+    }
 
-    // Attendre la fin du serveur (ou Ctrl+C via le signal handler par défaut)
-    let _ = guard.child.wait();
-    // guard dropped here → kills sidecar
+    while !should_stop(&mut browser, &mut guard.child) {
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    // Le garde est lâché ici : il arrête le serveur, y compris après un signal.
 }
