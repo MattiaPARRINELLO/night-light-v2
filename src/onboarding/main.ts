@@ -1,10 +1,11 @@
 /**
  * Assistant de premier lancement.
  *
- * Parcours linéaire : sécurité, projecteur, audio, dossier musique, mode de
- * lecture, langue, résumé. Les réglages ne sont écrits qu'à la fin, dans
- * `settings.json` côté serveur, pour qu'un rechargement ne laisse pas un état
- * à moitié appliqué.
+ * Parcours linéaire : sécurité, projecteur, audio, dossier musique, Deezer,
+ * mode de lecture, langue, résumé. Les réglages ne sont écrits qu'à la fin, dans
+ * `settings.json` côté serveur, pour qu'un rechargement ne laisse pas un état à
+ * moitié appliqué. Seul le cookie Deezer, facultatif, est écrit dès qu'on
+ * l'enregistre : c'est un secret, il n'a rien à faire dans un état de parcours.
  */
 
 import {
@@ -13,6 +14,7 @@ import {
   fetchLibraryStatus,
   fetchSettings,
   patchSettings,
+  saveDeezerArl,
   type LibraryStatus,
   type PlaybackMode,
 } from "../core/api";
@@ -22,6 +24,7 @@ const STEPS = [
   "Projecteur",
   "Audio",
   "Musique",
+  "Deezer",
   "Mode",
   "Langue",
   "Résumé",
@@ -35,6 +38,7 @@ interface WizardState {
   musicStatus: LibraryStatus | null;
   playbackMode: PlaybackMode;
   demoAvailable: boolean;
+  deezerConfigured: boolean;
 }
 
 const state: WizardState = {
@@ -45,6 +49,7 @@ const state: WizardState = {
   musicStatus: null,
   playbackMode: "both",
   demoAvailable: false,
+  deezerConfigured: false,
 };
 
 let index = 0;
@@ -319,6 +324,74 @@ function renderMusic(): void {
   });
 }
 
+function renderDeezer(): void {
+  el<HTMLElement>("panel").innerHTML = `
+    <p class="kicker">Étape Deezer</p>
+    <h1>Récupérer un morceau sur Deezer</h1>
+    <p class="lede">Facultatif. Night Light peut chercher un titre dans le catalogue
+      Deezer et le télécharger depuis ta session. Sans ce cookie, le dépôt de
+      fichier fonctionne normalement et reste le chemin recommandé.</p>
+    <ol class="hint-list">
+      <li>Ouvre <b>deezer.com</b> dans ton navigateur et connecte-toi.</li>
+      <li>Outils de développement (<b>F12</b>), onglet <b>Application</b> (Stockage
+        sous Firefox), section <b>Cookies</b>.</li>
+      <li>Ligne <b>arl</b> : copie sa valeur et colle-la ci-dessous.</li>
+    </ol>
+    <label class="field">
+      <span>Cookie ARL</span>
+      <input id="deezer-arl" type="password" autocomplete="off" spellcheck="false"
+        placeholder="colle la valeur du cookie arl" />
+    </label>
+    <p class="hint" id="deezer-hint" role="status">
+      ${
+        state.deezerConfigured
+          ? "Un cookie est déjà enregistré sur cette machine."
+          : "Aucun cookie enregistré pour l'instant."
+      }
+    </p>
+    <button id="deezer-save" class="btn" type="button">Enregistrer le cookie</button>
+    <p class="lede">Le cookie reste sur cette machine, lisible par ton seul compte.
+      Cette récupération s'appuie sur ta session Deezer : son usage relève de ta
+      responsabilité et des conditions d'utilisation de Deezer.</p>
+  `;
+  el<HTMLButtonElement>("deezer-save").addEventListener("click", () => {
+    void enregistrerDeezer();
+  });
+  el<HTMLInputElement>("deezer-arl").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    void enregistrerDeezer();
+  });
+}
+
+async function enregistrerDeezer(): Promise<void> {
+  const input = el<HTMLInputElement>("deezer-arl");
+  const hint = el<HTMLElement>("deezer-hint");
+  const bouton = el<HTMLButtonElement>("deezer-save");
+  const arl = input.value.trim();
+  if (arl === "") {
+    hint.textContent = "Colle d'abord la valeur du cookie arl, ou passe cette étape.";
+    hint.className = "hint is-bad";
+    input.focus();
+    return;
+  }
+  bouton.disabled = true;
+  try {
+    const settings = await saveDeezerArl(arl);
+    state.deezerConfigured = settings.secrets?.deezerArl?.configured === true;
+    input.value = "";
+    hint.textContent = state.deezerConfigured
+      ? "Cookie enregistré : la recherche Deezer est active."
+      : "Cookie enregistré.";
+    hint.className = "hint is-good";
+  } catch (error) {
+    hint.textContent = error instanceof Error ? error.message : String(error);
+    hint.className = "hint is-bad";
+  } finally {
+    bouton.disabled = false;
+  }
+}
+
 function renderMode(): void {
   const options: Array<[PlaybackMode, string, string]> = [
     ["local", "Fichiers locaux", "Tu choisis un morceau dans ta bibliothèque ou tu le déposes."],
@@ -384,6 +457,7 @@ function renderSummary(): void {
     <dl class="summary">
       <div><dt>Dossier musique</dt><dd>${escapeHtml(music)}</dd></div>
       <div><dt>Morceaux</dt><dd>${escapeHtml(count)}</dd></div>
+      <div><dt>Deezer</dt><dd>${state.deezerConfigured ? "cookie enregistré" : "non configuré"}</dd></div>
       <div><dt>Mode de lecture</dt><dd>${modeLabel(state.playbackMode)}</dd></div>
       <div><dt>Langue</dt><dd>Français</dd></div>
       <div><dt>Flashs</dt><dd>${state.reduceFlashes ? "réduits" : "normaux"}</dd></div>
@@ -422,9 +496,12 @@ function render(): void {
       renderMusic();
       break;
     case 4:
-      renderMode();
+      renderDeezer();
       break;
     case 5:
+      renderMode();
+      break;
+    case 6:
       renderLanguage();
       break;
     default:
@@ -590,6 +667,7 @@ async function loadPreferences(): Promise<void> {
     state.musicDir = settingsResult.value.values.musicDir ?? "";
     state.playbackMode = settingsResult.value.values.playbackMode ?? "both";
     state.reduceFlashes = settingsResult.value.values.reduceFlashes ?? false;
+    state.deezerConfigured = settingsResult.value.secrets?.deezerArl?.configured === true;
     preferencesLoaded = true;
   }
   if (healthResult.status === "fulfilled") {
