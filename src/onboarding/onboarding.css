@@ -373,6 +373,20 @@ select {
   color: var(--positive);
 }
 
+/* Guide de saisie Deezer : trois étapes courtes, lisibles comme du texte. */
+.hint-list {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.hint-list li {
+  list-style: decimal;
+  margin-bottom: 4px;
+}
+
 .status-line {
   display: flex;
   align-items: center;
