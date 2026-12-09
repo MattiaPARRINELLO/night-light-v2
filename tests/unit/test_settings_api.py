@@ -28,7 +28,9 @@ def configured(tmp_path: Path, monkeypatch):
         data_dir=str(tmp_path / "data"),
         config_dir=str(settings_file.parent),
         settings_file=str(settings_file),
+        secrets_file=str(settings_file.parent / "secrets.json"),
         deezer_arl="cookie-arl-tres-secret",
+        deezer_arl_source="env",
     )
     main.state = main.AppState(main.settings)
     with TestClient(main.app) as test_client:
@@ -48,12 +50,77 @@ def test_lecture_des_reglages_sans_secret(configured) -> None:
     assert body["values"]["playbackMode"] == "both"
     assert body["values"]["onboardingCompleted"] is False
     assert body["values"]["reduceFlashes"] is False
-    assert body["secrets"]["deezerArl"] == {"configured": True}
+    assert body["secrets"]["deezerArl"] == {"configured": True, "source": "env"}
     assert body["secrets"]["groqApiKey"] == {"configured": True}
     # Aucune valeur de secret ne doit apparaître, même sous forme de clé.
     assert "cookie-arl-tres-secret" not in response.text
     assert "cle-groq-tres-secrete" not in response.text
     assert "deezer_arl" not in response.text
+
+
+@pytest.fixture()
+def sans_arl(configured, monkeypatch):
+    """Application sans cookie en environnement : l'interface peut le définir."""
+    client, settings_file = configured
+    monkeypatch.delenv("DEEZER_ARL", raising=False)
+    main.settings = replace(main.settings, deezer_arl="", deezer_arl_source="")
+    main.state.settings = main.settings
+    return client, settings_file
+
+
+def test_arl_saisi_dans_l_interface_est_enregistre(sans_arl) -> None:
+    client, settings_file = sans_arl
+    response = client.put("/api/settings/deezer-arl", json={"arl": "  cookie-arl-saisi  "})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["secrets"]["deezerArl"] == {"configured": True, "source": "file"}
+    # La valeur saisie n'est jamais renvoyée par l'API.
+    assert "cookie-arl-saisi" not in response.text
+    assert main.settings.deezer_arl == "cookie-arl-saisi"
+
+    secrets_file = settings_file.parent / "secrets.json"
+    assert json.loads(secrets_file.read_text(encoding="utf-8")) == {"deezerArl": "cookie-arl-saisi"}
+    if sys.platform != "win32":
+        # Le cookie n'est lisible que par son propriétaire.
+        assert (secrets_file.stat().st_mode & 0o077) == 0
+
+
+def test_arl_vide_efface_le_cookie(sans_arl) -> None:
+    client, settings_file = sans_arl
+    assert client.put("/api/settings/deezer-arl", json={"arl": "cookie"}).status_code == 200
+    secrets_file = settings_file.parent / "secrets.json"
+    assert secrets_file.is_file()
+
+    response = client.put("/api/settings/deezer-arl", json={"arl": "   "})
+    assert response.status_code == 200, response.text
+    assert response.json()["secrets"]["deezerArl"] == {"configured": False, "source": None}
+    assert not secrets_file.exists()
+    assert main.settings.deezer_arl == ""
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"arl": 3},
+        {},
+        ["arl"],
+        {"arl": "cookie avec des espaces"},
+        {"arl": "a" * 600},
+    ],
+)
+def test_arl_refuse_une_saisie_invalide(sans_arl, payload) -> None:
+    client, _ = sans_arl
+    response = client.put("/api/settings/deezer-arl", json=payload)
+    assert response.status_code == 400, response.text
+
+
+def test_arl_refuse_la_saisie_quand_l_environnement_prime(configured) -> None:
+    """La variable d'environnement gagne : l'interface ne peut pas la masquer."""
+    client, _ = configured
+    response = client.put("/api/settings/deezer-arl", json={"arl": "autre-cookie"})
+    assert response.status_code == 409, response.text
+    assert "DEEZER_ARL" in response.text
+    assert main.settings.deezer_arl == "cookie-arl-tres-secret"
 
 
 def test_patch_persiste_et_applique(configured) -> None:
