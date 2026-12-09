@@ -159,6 +159,10 @@ function demarrer() {
     }, 200);
   });
 
+  // Un parcours peut arrêter le lanceur avant que le serveur n'annonce son port :
+  // l'attente est marquée comme traitée pour ne pas faire échouer le processus.
+  port.catch(() => {});
+
   const sortie = new Promise((resoudre) => {
     enfant.on("exit", (code, signal) => resoudre({ code, signal }));
   });
@@ -197,6 +201,20 @@ async function arreter(enfant, sortie, lignes, delai) {
   });
 }
 
+/** Arrête le faux navigateur même quand le lanceur a échoué à le faire. */
+function tuerFauxNavigateur() {
+  if (!existsSync(pidfile)) return;
+  const pid = Number(readFileSync(pidfile, "utf8").trim());
+  if (Number.isFinite(pid) && vivant(pid)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // déjà parti
+    }
+  }
+  rmSync(pidfile, { force: true });
+}
+
 async function scenarioFenetreFermee() {
   fauxNavigateur(NAVIGATEUR_FERME);
   rmSync(pidfile, { force: true });
@@ -212,6 +230,7 @@ async function scenarioFenetreFermee() {
     console.log(`ok  fenêtre fermée : serveur arrêté (port ${numero})`);
   } finally {
     enfant.kill("SIGKILL");
+    tuerFauxNavigateur();
     await sortie;
   }
 }
@@ -237,6 +256,37 @@ async function scenarioSignal() {
     console.log(`ok  SIGTERM : serveur et navigateur arrêtés, pas d'orphelin (port ${numero})`);
   } finally {
     enfant.kill("SIGKILL");
+    tuerFauxNavigateur();
+    await sortie;
+  }
+}
+
+/** Signal avant la fin du démarrage : le lanceur ne doit pas ouvrir de fenêtre. */
+async function scenarioSignalAuDemarrage() {
+  // Le faux navigateur écrit son PID : s'il apparaît, une fenêtre a été ouverte.
+  fauxNavigateur(NAVIGATEUR_OUVERT);
+  rmSync(pidfile, { force: true });
+  const { enfant, sortie, lignes } = demarrer();
+  try {
+    // Assez tôt pour tomber pendant le health, avant l'ouverture du navigateur.
+    await new Promise((suite) => setTimeout(suite, 250));
+    enfant.kill("SIGTERM");
+
+    const arret = await arreter(enfant, sortie, lignes, DELAI_ARRET);
+    if (arret.code !== 0) throw new Error(`le lanceur sort en ${arret.code}\n${lignes.slice(-12).join("\n")}`);
+    // Le navigateur ne doit jamais avoir été ouvert.
+    if (existsSync(pidfile)) {
+      throw new Error("le lanceur a ouvert une fenêtre malgré le signal");
+    }
+    // Et si le serveur avait déjà annoncé son port, il doit avoir disparu.
+    const annonce = lignes.map((ligne) => /écoute sur http:\/\/127\.0\.0\.1:(\d+)\//.exec(ligne)).find(Boolean);
+    if (annonce) {
+      await attendre(() => portFerme(Number(annonce[1])), DELAI_FERMETURE, `le port ${annonce[1]} se libère`);
+    }
+    console.log("ok  SIGTERM au démarrage : arrêt immédiat, sans fenêtre ni serveur");
+  } finally {
+    enfant.kill("SIGKILL");
+    tuerFauxNavigateur();
     await sortie;
   }
 }
@@ -244,6 +294,7 @@ async function scenarioSignal() {
 try {
   await scenarioFenetreFermee();
   await scenarioSignal();
+  await scenarioSignalAuDemarrage();
   console.log("\nLanceur : fumée verte.");
 } catch (error) {
   console.error(`\n[FAIL] ${error.message}`);
