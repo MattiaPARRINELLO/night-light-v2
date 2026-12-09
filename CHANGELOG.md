@@ -4,6 +4,16 @@ Toutes les évolutions notables de ce projet sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère à [SemVer](https://semver.org/lang/fr/).
 
+## [2.0.3] - 2026-12-09
+
+### Corrigé
+
+- **Tableau de bord accessible** : en mode kiosque, aucune barre d'adresse ne
+  permettait de rejoindre le tableau de bord après le lancement du show. Le
+  lanceur ouvre désormais une seconde fenêtre sur `/dashboard`, avec son propre
+  profil et son propre processus : la fermeture du show arrête tout, celle du
+  tableau de bord laisse le show tourner.
+
 ## [2.0.2] - 2026-12-09
 
 ### Corrigé
@@ -300,7 +310,8 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 - Le show est une fonction du temps musical (`audio.currentTime`) : aucune
   dérive, y compris après pause, reprise ou saut.
 
-[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.0.2...HEAD
+[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.0.3...HEAD
+[2.0.3]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.3
 [2.0.2]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.2
 [2.0.1]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.1
 [2.0.0]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.0
