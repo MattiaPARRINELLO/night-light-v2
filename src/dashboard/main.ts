@@ -494,6 +494,9 @@ class Dashboard {
     // remplacerait « clé refusée » par l'état courant, et l'utilisateur ne
     // saurait pas pourquoi sa saisie n'a pas été prise.
     let erreur: string | null = null;
+    // Une mutation gagne sur une lecture en cours : sans ce compteur, un GET
+    // initial lent écraserait l'état d'un PUT déjà acquitté.
+    let generation = 0;
 
     // Le rendu des boutons dépend de l'état ET de la mutation en cours : il est
     // recalculé après chaque changement, y compris à la fin d'une requête.
@@ -529,12 +532,15 @@ class Dashboard {
     };
 
     const refresh = async (): Promise<void> => {
+      const vue = generation;
       try {
         const settings = await fetchSettings();
+        if (vue !== generation) return;
         const state = settings.secrets?.groqApiKey;
         erreur = null;
         show(state?.configured === true, state?.source ?? null);
       } catch {
+        if (vue !== generation) return;
         erreur = "Réglages indisponibles : le serveur d'analyse ne répond pas.";
         appliquer();
       }
@@ -546,6 +552,9 @@ class Dashboard {
     };
 
     const submit = async (): Promise<void> => {
+      // La touche Entrée passe par ici : elle doit respecter le même verrou que
+      // les boutons, sinon deux mutations peuvent se croiser.
+      if (enCours) return;
       const value = input.value.trim();
       if (value === "") {
         erreur = "Colle d'abord la clé, ou passe cette étape.";
@@ -562,6 +571,7 @@ class Dashboard {
         const reponse = await saveGroqKey(value);
         const state = reponse.secrets?.groqApiKey;
         erreur = null;
+        generation += 1;
         input.value = "";
         show(state?.configured === true, state?.source ?? null);
       } catch (error) {
@@ -579,6 +589,7 @@ class Dashboard {
       void submit();
     });
     clear.addEventListener("click", () => {
+      if (enCours) return;
       enCours = true;
       save.disabled = true;
       clear.disabled = true;
@@ -586,6 +597,7 @@ class Dashboard {
         .then((reponse) => {
           const state = reponse.secrets?.groqApiKey;
           erreur = null;
+          generation += 1;
           show(state?.configured === true, state?.source ?? null);
         })
         .catch(failure)
