@@ -2,3 +2,15 @@
 name = "nightlight-launcher"
 version = "2.0.0"
 edition = "2021"
+
+[dependencies]
+# Intercepte Ctrl+C, SIGTERM et SIGHUP pour arrêter le serveur au lieu de le
+# laisser en orphelin quand le lanceur est interrompu. La fonctionnalité
+# `termination` est indispensable : sans elle, SIGTERM tue le processus avant
+# que le garde ne puisse arrêter le serveur.
+ctrlc = { version = "3.4", features = ["termination"] }
+
+[target.'cfg(unix)'.dependencies]
+# SIGTERM au serveur avant de le tuer : il libère son verrou d'instance et
+# termine sa purge de sessions au lieu de laisser un état sale derrière lui.
+libc = "0.2"

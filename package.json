@@ -52,6 +52,7 @@
     "check:artifacts": "bun scripts/check-artifacts.mjs",
     "check:remote": "bun tests/e2e/remote_check.mjs",
     "smoke:binary": "bun tests/smoke/binary_smoke.mjs",
+    "smoke:launcher": "bun tests/smoke/launcher_smoke.mjs",
     "verify:safety": "bun tools/verify-safety.ts"
   },
   "devDependencies": {

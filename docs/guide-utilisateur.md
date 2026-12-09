@@ -50,9 +50,20 @@ Il faut aussi :
 
 ### Depuis un binaire empaqueté
 
-Lance le binaire `nightlight-server` (ou `nightlight-server.exe` sous Windows).
-Il sert l'interface et l'API sur un port local, puis ouvre ton navigateur. Ne
-ferme pas la fenêtre du terminal : elle porte le serveur.
+Double-clique sur `nightlight-launcher` (ou `nightlight-launcher.exe` sous
+Windows). Il démarre le serveur, ouvre la fenêtre kiosque, et arrête le serveur
+quand tu la fermes. `Ctrl+C` fait la même chose.
+
+Le lanceur a besoin de Chrome, Chromium ou Edge installé. Sans eux, il ouvre le
+navigateur par défaut avec sa barre d'adresse : la fermeture de la fenêtre n'est
+alors plus détectée, et c'est `Ctrl+C` qui arrête tout. Sous macOS, la fenêtre
+est lancée par le système (`open`), donc sa fermeture n'est jamais détectée :
+utilise `Ctrl+C` dans le terminal, ou ferme le terminal, pour arrêter Night
+Light.
+
+`nightlight-server` reste utilisable seul, pour garder l'interface dans un onglet
+normal : il sert l'API sur un port local puis ouvre ton navigateur. Ne ferme pas
+la fenêtre du terminal : elle porte le serveur.
 
 Si le navigateur ne s'ouvre pas, ouvre à la main l'adresse affichée dans la
 console, de la forme `http://127.0.0.1:8787/`.
