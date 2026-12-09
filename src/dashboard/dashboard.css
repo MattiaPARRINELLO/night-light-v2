@@ -571,6 +571,17 @@ dd,
   color: var(--muted);
 }
 
+/* Guide de saisie du cookie Deezer : une liste courte, lisible comme du texte. */
+.deezer-arl-steps {
+  margin: 6px 0 8px;
+  padding-left: 20px;
+}
+
+.deezer-arl-steps li {
+  list-style: decimal;
+  margin-bottom: 2px;
+}
+
 .verdict {
   font-size: 13px;
   color: var(--muted);
