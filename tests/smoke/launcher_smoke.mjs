@@ -201,6 +201,16 @@ async function arreter(enfant, sortie, lignes, delai) {
   });
 }
 
+/**
+ * Le serveur doit avoir eu le temps de sortir proprement : son verrou
+ * d'instance est libéré, donc le prochain lancement ne trouve pas de verrou
+ * périmé à reprendre.
+ */
+async function verifierVerrouLibere() {
+  const verrou = join(config, "instance.lock");
+  await attendre(() => !existsSync(verrou), DELAI_FERMETURE, "le verrou d'instance est libéré");
+}
+
 /** Arrête le faux navigateur même quand le lanceur a échoué à le faire. */
 function tuerFauxNavigateur() {
   if (!existsSync(pidfile)) return;
@@ -227,7 +237,8 @@ async function scenarioFenetreFermee() {
     if (arret.code !== 0) throw new Error(`le lanceur sort en ${arret.code}\n${lignes.slice(-12).join("\n")}`);
 
     await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
-    console.log(`ok  fenêtre fermée : serveur arrêté (port ${numero})`);
+    await verifierVerrouLibere();
+    console.log(`ok  fenêtre fermée : serveur arrêté, verrou libéré (port ${numero})`);
   } finally {
     enfant.kill("SIGKILL");
     tuerFauxNavigateur();
@@ -253,7 +264,8 @@ async function scenarioSignal() {
     // navigateur lancé par le lanceur a bien été arrêté avec lui.
     await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
     await attendre(() => !vivant(navigateur), DELAI_FERMETURE, `le navigateur ${navigateur} s'arrête`);
-    console.log(`ok  SIGTERM : serveur et navigateur arrêtés, pas d'orphelin (port ${numero})`);
+    await verifierVerrouLibere();
+    console.log(`ok  SIGTERM : serveur, navigateur et verrou arrêtés, pas d'orphelin (port ${numero})`);
   } finally {
     enfant.kill("SIGKILL");
     tuerFauxNavigateur();
