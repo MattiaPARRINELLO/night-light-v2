@@ -56,7 +56,10 @@ quand tu la fermes. `Ctrl+C` fait la même chose.
 
 Le lanceur a besoin de Chrome, Chromium ou Edge installé. Sans eux, il ouvre le
 navigateur par défaut avec sa barre d'adresse : la fermeture de la fenêtre n'est
-alors plus détectée, et c'est `Ctrl+C` qui arrête tout.
+alors plus détectée, et c'est `Ctrl+C` qui arrête tout. Sous macOS, la fenêtre
+est lancée par le système (`open`), donc sa fermeture n'est jamais détectée :
+utilise `Ctrl+C` dans le terminal, ou ferme le terminal, pour arrêter Night
+Light.
 
 `nightlight-server` reste utilisable seul, pour garder l'interface dans un onglet
 normal : il sert l'API sur un port local puis ouvre ton navigateur. Ne ferme pas
