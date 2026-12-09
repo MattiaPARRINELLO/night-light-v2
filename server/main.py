@@ -1532,8 +1532,10 @@ async def update_groq_key(request: Request) -> JSONResponse:
     settings = updated
     state.settings = updated
     # Le client vit avec l'application : on le remplace pour que la clé prenne
-    # effet sans redémarrage.
+    # effet sans redémarrage, et on oublie les payloads déjà calculés, sinon un
+    # morceau écouté sans clé garderait ses mots marquants heuristiques.
     state.lyrics.groq = GroqClient(api_key=updated.groq_api_key)
+    state.lyrics.clear_memo()
     return JSONResponse(settings_view(updated))
 
 

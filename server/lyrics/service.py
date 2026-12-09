@@ -42,6 +42,11 @@ class LyricsService:
         self._memo: dict[str, dict[str, Any] | None] = {}
         self._lock = threading.Lock()
 
+    def clear_memo(self) -> None:
+        """Oublie les payloads déjà calculés (changement de clé ou de modèle)."""
+        with self._lock:
+            self._memo.clear()
+
     def for_track(self, track: TrackQuery, *, allow_network: bool = True) -> dict[str, Any] | None:
         """Payload prêt à servir. `allow_network=False` ne lit que le mémo."""
         key = self._memo_key(track)
