@@ -4,6 +4,21 @@ Toutes les évolutions notables de ce projet sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère à [SemVer](https://semver.org/lang/fr/).
 
+## [2.0.2] - 2026-12-09
+
+### Corrigé
+
+- **Récupération Deezer sur l'application installée** : le binaire empaqueté
+  imposait son `libcrypto` à l'interpréteur Python externe de streamrip, qui
+  échouait à importer son module `ssl` (`OPENSSL_3.3.0` introuvable). Les
+  variables du gel sont retirées de l'environnement de la CLI.
+
+### Ajouté
+
+- **Cookie Deezer dans l'assistant** : une étape facultative, avec guide de
+  lecture du cookie, remplace la découverte du bloc replié dans le tableau de
+  bord.
+
 ## [2.0.1] - 2026-12-09
 
 ### Corrigé
@@ -285,6 +300,7 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 - Le show est une fonction du temps musical (`audio.currentTime`) : aucune
   dérive, y compris après pause, reprise ou saut.
 
-[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.0.1...HEAD
+[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.0.2...HEAD
+[2.0.2]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.2
 [2.0.1]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.1
 [2.0.0]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.0

@@ -17,6 +17,42 @@ from server import main
 
 @pytest.fixture()
 def configured(tmp_path: Path, monkeypatch):
+    # Les variables d'environnement priment sur settings.json : si la machine en
+    # pose une, les valeurs figées ci-dessous seraient ignorées, y compris après
+    # un PATCH qui relit la configuration depuis le disque.
+    for nom in (
+        "HOST",
+        "PORT",
+        "MAX_FILE_MB",
+        "MAX_DURATION_SEC",
+        "ANALYZE_TIMEOUT_SEC",
+        "SESSION_TTL_SEC",
+        "ANALYZE_WORKERS",
+        "DATA_DIR",
+        "CACHE_DIR",
+        "CONFIG_DIR",
+        "CONFIG_FILE",
+        "SESSION_DIR",
+        "ANALYSIS_CACHE_MAX_MB",
+        "LOCAL_CACHE_MAX_MB",
+        "ANALYSIS_SAMPLE_RATE",
+        "CURVE_RATE_HZ",
+        "AUDIO_BACKEND",
+        "LANGUAGE",
+        "NIGHTLIGHT_OPEN_BROWSER",
+        "OPEN_BROWSER",
+        "LOG_LEVEL",
+        "ALLOW_NETWORK",
+        "MUSIC_DIR",
+        "PLAYBACK_MODE",
+        "ONBOARDING_COMPLETED",
+        "REDUCE_FLASHES",
+        "WHISPER_MODEL",
+        "WHISPER_ALIGN",
+        "WHISPER_ALIGN_WORD_SYNCED",
+        "DEEZER_ARL",
+    ):
+        monkeypatch.delenv(nom, raising=False)
     monkeypatch.setenv("GROQ_API_KEY", "cle-groq-tres-secrete")
     previous_state = main.state
     previous_settings = main.settings
@@ -31,6 +67,19 @@ def configured(tmp_path: Path, monkeypatch):
         secrets_file=str(settings_file.parent / "secrets.json"),
         deezer_arl="cookie-arl-tres-secret",
         deezer_arl_source="env",
+        # Réglages de parcours figés : sans cela, les tests héritent du
+        # settings.json de la machine et changent de résultat après un usage
+        # réel de l'application.
+        music_dir="",
+        playback_mode="both",
+        onboarding_completed=False,
+        reduce_flashes=False,
+        max_file_bytes=40 * 1024 * 1024,
+        max_duration_sec=900,
+        analyze_timeout_sec=240,
+        session_ttl_sec=1800,
+        workers=1,
+        allow_network=False,
     )
     main.state = main.AppState(main.settings)
     with TestClient(main.app) as test_client:
@@ -363,7 +412,7 @@ def test_diagnostic_renvoie_un_rapport_texte_sans_secret(configured) -> None:
     assert response.headers["content-type"].startswith("text/plain")
     body = response.text
     assert "Night Light" in body
-    assert "Version : 2.0.1" in body
+    assert "Version : 2.0.2" in body
     assert "Vérifications :" in body
     assert "Médias :" in body
     assert "Capture :" in body
