@@ -485,6 +485,9 @@ class Dashboard {
     const clear = el<HTMLButtonElement>("groq-key-clear");
     const status = el<HTMLElement>("groq-key-state");
     const tag = el<HTMLElement>("groq-tag");
+    // Une seule mutation à la fois : sans ce verrou, un clic sur Effacer pendant
+    // l'enregistrement peut partir avec un état serveur encore différent.
+    let enCours = false;
 
     const show = (configured: boolean, source: "env" | "file" | null): void => {
       setText(tag, configured ? "IA active" : "heuristiques");
@@ -506,8 +509,8 @@ class Dashboard {
           : "Aucune clé : les mots marquants sont choisis localement.",
       );
       input.disabled = false;
-      save.disabled = false;
-      clear.disabled = !configured;
+      save.disabled = enCours;
+      clear.disabled = enCours || !configured;
     };
 
     const refresh = async (): Promise<void> => {
@@ -531,7 +534,9 @@ class Dashboard {
         input.focus();
         return;
       }
+      enCours = true;
       save.disabled = true;
+      clear.disabled = true;
       try {
         await saveGroqKey(value);
         input.value = "";
@@ -539,6 +544,7 @@ class Dashboard {
       } catch (error) {
         failure(error);
       } finally {
+        enCours = false;
         save.disabled = false;
       }
     };
@@ -550,12 +556,15 @@ class Dashboard {
       void submit();
     });
     clear.addEventListener("click", () => {
+      enCours = true;
+      save.disabled = true;
       clear.disabled = true;
       void saveGroqKey("")
         .then(refresh)
         .catch(failure)
         .finally(() => {
-          clear.disabled = false;
+          enCours = false;
+          save.disabled = false;
         });
     });
     await refresh();
