@@ -10,10 +10,10 @@
  * 1. « fenêtre fermée » : le navigateur rend la main, le lanceur doit sortir et
  *    arrêter le serveur ;
  * 2. « SIGTERM » : le navigateur reste ouvert, on envoie SIGTERM au lanceur, et
- *    le serveur doit disparaître au lieu de survivre en orphelin.
+ *    le serveur comme le navigateur lancé doivent disparaître, sans orphelin.
  *
  * Chaque parcours vérifie le health avant l'arrêt, puis que le port ne répond
- * plus. Un échec remonte les dernières lignes de sortie du lanceur.
+ * plus. Toute erreur coupe les processus lancés ici avant de remonter.
  *
  * Sous macOS et Windows, le lanceur ne suit pas de processus navigateur (l'app
  * est lancée par Launch Services ou `cmd /C start`) : le test est ignoré, comme
@@ -21,7 +21,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -31,11 +31,12 @@ const RACINE = resolve(import.meta.dir, "../..");
 const EXTENSION = process.platform === "win32" ? ".exe" : "";
 const DEFAUT = join(RACINE, "packaging", "dist", "nightlight");
 const DELAI_ECOUTE = 90_000;
+const DELAI_HEALTH = 60_000;
 const DELAI_ARRET = 20_000;
 const DELAI_FERMETURE = 10_000;
 /** Le faux navigateur doit survivre au délai de grâce du lanceur (1,2 s). */
 const NAVIGATEUR_FERME = "#!/bin/sh\nsleep 3\n";
-const NAVIGATEUR_OUVERT = "#!/bin/sh\nexec sleep 600\n";
+const NAVIGATEUR_OUVERT = '#!/bin/sh\necho $$ > "$NIGHTLIGHT_TEST_PIDFILE"\nexec sleep 600\n';
 
 const dossier = resolve(process.argv[2] ?? DEFAUT);
 const launcher = join(dossier, `nightlight-launcher${EXTENSION}`);
@@ -57,6 +58,7 @@ if (!existsSync(launcher) || !existsSync(serveur)) {
 const travail = mkdtempSync(join(tmpdir(), "nightlight-launcher-"));
 const navigateurs = join(travail, "browsers");
 const config = join(travail, "config");
+const pidfile = join(travail, "browser.pid");
 mkdirSync(navigateurs, { recursive: true });
 mkdirSync(config, { recursive: true });
 
@@ -101,6 +103,15 @@ function portFerme(port) {
   });
 }
 
+function vivant(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function attendre(predicat, delai, quoi) {
   const fin = Date.now() + delai;
   while (Date.now() < fin) {
@@ -110,16 +121,17 @@ async function attendre(predicat, delai, quoi) {
   throw new Error(`délai dépassé : ${quoi}`);
 }
 
-async function attendreFermeture(port) {
-  return attendre(() => portFerme(port), DELAI_FERMETURE, `le port ${port} se libère`);
-}
-
 function demarrer() {
   const lignes = [];
   const enfant = spawn(launcher, [], {
     env: {
       ...process.env,
+      // Tout isoler : réglages, sessions, cache et données de la machine.
       CONFIG_DIR: config,
+      SESSION_DIR: join(travail, "night-light-sessions"),
+      CACHE_DIR: join(travail, "cache"),
+      DATA_DIR: join(travail, "data"),
+      NIGHTLIGHT_TEST_PIDFILE: pidfile,
       PATH: `${navigateurs}:${process.env.PATH ?? ""}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -153,55 +165,77 @@ function demarrer() {
   return { enfant, port, sortie, lignes };
 }
 
-function verifierHealth(corps) {
-  const health = JSON.parse(corps);
-  if (health.ok !== true) throw new Error(`health inattendu : ${corps}`);
+/** Le port est annoncé avant le démarrage applicatif : on interroge jusqu'au ok. */
+async function attendreHealth(port) {
+  let dernier = "";
+  await attendre(
+    async () => {
+      try {
+        const reponse = await get(`http://127.0.0.1:${port}/api/health`);
+        dernier = reponse.corps;
+        return reponse.statut === 200 && reponse.corps.includes('"ok"');
+      } catch {
+        return false;
+      }
+    },
+    DELAI_HEALTH,
+    "le health du serveur",
+  );
+  return dernier;
+}
+
+async function arreter(enfant, sortie, lignes, delai) {
+  return Promise.race([
+    sortie,
+    new Promise((_, rejeter) => setTimeout(() => rejeter(new Error("le lanceur ne s'arrête pas")), delai)),
+  ]).catch((error) => {
+    enfant.kill("SIGKILL");
+    throw new Error(`${error.message}\n${lignes.slice(-12).join("\n")}`);
+  });
 }
 
 async function scenarioFenetreFermee() {
   fauxNavigateur(NAVIGATEUR_FERME);
+  rmSync(pidfile, { force: true });
   const { enfant, port, sortie, lignes } = demarrer();
-  const numero = await port;
-  const health = await get(`http://127.0.0.1:${numero}/api/health`);
-  verifierHealth(health.corps);
+  try {
+    const numero = await port;
+    await attendreHealth(numero);
 
-  const arret = await Promise.race([
-    sortie,
-    new Promise((_, rejeter) =>
-      setTimeout(() => rejeter(new Error("le lanceur ne s'arrête pas après la fenêtre")), DELAI_ARRET),
-    ),
-  ]).catch((error) => {
+    const arret = await arreter(enfant, sortie, lignes, DELAI_ARRET);
+    if (arret.code !== 0) throw new Error(`le lanceur sort en ${arret.code}\n${lignes.slice(-12).join("\n")}`);
+
+    await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
+    console.log(`ok  fenêtre fermée : serveur arrêté (port ${numero})`);
+  } finally {
     enfant.kill("SIGKILL");
-    throw new Error(`${error.message}\n${lignes.slice(-12).join("\n")}`);
-  });
-  if (arret.code !== 0) throw new Error(`le lanceur sort en ${arret.code}\n${lignes.slice(-12).join("\n")}`);
-
-  await attendreFermeture(numero);
-  console.log(`ok  fenêtre fermée : serveur arrêté (port ${numero})`);
+    await sortie;
+  }
 }
 
 async function scenarioSignal() {
   fauxNavigateur(NAVIGATEUR_OUVERT);
+  rmSync(pidfile, { force: true });
   const { enfant, port, sortie, lignes } = demarrer();
-  const numero = await port;
-  const health = await get(`http://127.0.0.1:${numero}/api/health`);
-  verifierHealth(health.corps);
+  try {
+    const numero = await port;
+    await attendreHealth(numero);
+    await attendre(() => existsSync(pidfile), 10_000, "le faux navigateur démarre");
+    const navigateur = Number(readFileSync(pidfile, "utf8").trim());
 
-  enfant.kill("SIGTERM");
-  const arret = await Promise.race([
-    sortie,
-    new Promise((_, rejeter) =>
-      setTimeout(() => rejeter(new Error("le lanceur ne s'arrête pas sur SIGTERM")), DELAI_ARRET),
-    ),
-  ]).catch((error) => {
+    enfant.kill("SIGTERM");
+    const arret = await arreter(enfant, sortie, lignes, DELAI_ARRET);
+    if (arret.code !== 0) throw new Error(`le lanceur sort en ${arret.code}\n${lignes.slice(-12).join("\n")}`);
+
+    // Les deux vrais contrôles : le serveur n'est plus joignable, et le
+    // navigateur lancé par le lanceur a bien été arrêté avec lui.
+    await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
+    await attendre(() => !vivant(navigateur), DELAI_FERMETURE, `le navigateur ${navigateur} s'arrête`);
+    console.log(`ok  SIGTERM : serveur et navigateur arrêtés, pas d'orphelin (port ${numero})`);
+  } finally {
     enfant.kill("SIGKILL");
-    throw new Error(`${error.message}\n${lignes.slice(-12).join("\n")}`);
-  });
-  if (arret.code !== 0) throw new Error(`le lanceur sort en ${arret.code}\n${lignes.slice(-12).join("\n")}`);
-
-  // Le vrai contrôle : le serveur n'est plus joignable, il n'est pas orphelin.
-  await attendreFermeture(numero);
-  console.log(`ok  SIGTERM : serveur arrêté, pas d'orphelin (port ${numero})`);
+    await sortie;
+  }
 }
 
 try {
