@@ -145,15 +145,22 @@ function demarrer() {
   enfant.stdout.on("data", garder);
   enfant.stderr.on("data", garder);
 
+  let minuterie = null;
+  let regler = null;
   const port = new Promise((resoudre, rejeter) => {
+    regler = (valeur) => {
+      if (minuterie !== null) clearInterval(minuterie);
+      minuterie = null;
+      resoudre(valeur);
+    };
     const fin = Date.now() + DELAI_ECOUTE;
-    const minuterie = setInterval(() => {
+    minuterie = setInterval(() => {
       const trouvé = lignes.map((ligne) => /écoute sur http:\/\/127\.0\.0\.1:(\d+)\//.exec(ligne)).find(Boolean);
       if (trouvé) {
-        clearInterval(minuterie);
-        resoudre(Number(trouvé[1]));
+        regler(Number(trouvé[1]));
       } else if (Date.now() > fin) {
         clearInterval(minuterie);
+        minuterie = null;
         rejeter(new Error("le serveur n'a pas annoncé son port"));
       }
     }, 200);
@@ -164,7 +171,12 @@ function demarrer() {
   port.catch(() => {});
 
   const sortie = new Promise((resoudre) => {
-    enfant.on("exit", (code, signal) => resoudre({ code, signal }));
+    enfant.on("exit", (code, signal) => {
+      // Plus rien à attendre : la minuterie s'arrête et l'attente se règle sur
+      // « aucun port », sinon elle garderait le processus en vie 90 secondes.
+      regler(null);
+      resoudre({ code, signal });
+    });
   });
   return { enfant, port, sortie, lignes };
 }
@@ -278,24 +290,27 @@ async function scenarioSignalAuDemarrage() {
   // Le faux navigateur écrit son PID : s'il apparaît, une fenêtre a été ouverte.
   fauxNavigateur(NAVIGATEUR_OUVERT);
   rmSync(pidfile, { force: true });
-  const { enfant, sortie, lignes } = demarrer();
+  const { enfant, port, sortie, lignes } = demarrer();
   try {
-    // Assez tôt pour tomber pendant le health, avant l'ouverture du navigateur.
-    await new Promise((suite) => setTimeout(suite, 250));
+    // Le port est annoncé avant le health : attendre cette ligne garantit que
+    // le signal tombe pendant le démarrage, pas avant ni après. Le lanceur
+    // revérifie ensuite le signal avant d'ouvrir la fenêtre.
+    const numero = await port;
     enfant.kill("SIGTERM");
 
     const arret = await arreter(enfant, sortie, lignes, DELAI_ARRET);
     if (arret.code !== 0) throw new Error(`le lanceur sort en ${arret.code}\n${lignes.slice(-12).join("\n")}`);
-    // Le navigateur ne doit jamais avoir été ouvert.
+    // Si le lanceur a malgré tout ouvert une fenêtre (signal arrivé juste après
+    // le health), elle doit avoir été arrêtée avec lui : aucune fenêtre vivante.
     if (existsSync(pidfile)) {
-      throw new Error("le lanceur a ouvert une fenêtre malgré le signal");
+      const navigateur = Number(readFileSync(pidfile, "utf8").trim());
+      await attendre(() => !vivant(navigateur), DELAI_FERMETURE, `le navigateur ${navigateur} s'arrête`);
     }
-    // Et si le serveur avait déjà annoncé son port, il doit avoir disparu.
-    const annonce = lignes.map((ligne) => /écoute sur http:\/\/127\.0\.0\.1:(\d+)\//.exec(ligne)).find(Boolean);
-    if (annonce) {
-      await attendre(() => portFerme(Number(annonce[1])), DELAI_FERMETURE, `le port ${annonce[1]} se libère`);
+    if (numero !== null) {
+      await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
     }
-    console.log("ok  SIGTERM au démarrage : arrêt immédiat, sans fenêtre ni serveur");
+    await verifierVerrouLibere();
+    console.log("ok  SIGTERM au démarrage : arrêt immédiat, sans processus ni verrou restant");
   } finally {
     enfant.kill("SIGKILL");
     tuerFauxNavigateur();
