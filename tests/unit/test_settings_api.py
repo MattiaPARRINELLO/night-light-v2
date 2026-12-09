@@ -363,7 +363,7 @@ def test_diagnostic_renvoie_un_rapport_texte_sans_secret(configured) -> None:
     assert response.headers["content-type"].startswith("text/plain")
     body = response.text
     assert "Night Light" in body
-    assert "Version : 2.0.0" in body
+    assert "Version : 2.0.1" in body
     assert "Vérifications :" in body
     assert "Médias :" in body
     assert "Capture :" in body
