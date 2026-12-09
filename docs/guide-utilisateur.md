@@ -122,8 +122,10 @@ lancement du même fichier ne le réanalyse pas.
 
 ## 5. Paroles et mots marquants
 
-Les paroles viennent de LRCLIB, cherchées par titre et artiste : un fichier sans
-métadonnées, ou une récupération Deezer non configurée, n'en donne pas. Une clé
+Les paroles viennent de LRCLIB, cherchées par titre et artiste. Un fichier de la
+bibliothèque nommé `Artiste - Titre.mp3` fournit les deux même sans tags ; un
+dépôt direct sans tags ni nom parlant, ou une récupération Deezer non
+configurée, ne donne rien à chercher. Une clé
 Groq, facultative, fait choisir les mots marquants par un modèle au lieu des
 heuristiques locales : tableau de bord, réglages avancés, bloc **Paroles
 assistées par IA**. La clé est stockée sur la machine, en 0600, et jamais

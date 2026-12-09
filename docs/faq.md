@@ -95,7 +95,7 @@ Réponses aux problèmes courants. Si la réponse n'y est pas, suis la
 ## Où sont mes fichiers, mon cache, mes réglages ?
 
 Les chemins par plateforme sont dans le
-[guide utilisateur, section 9](guide-utilisateur.md#9-désinstaller-et-réinitialiser).
+[guide utilisateur, section 10](guide-utilisateur.md#10-désinstaller-et-réinitialiser).
 Le panneau **Bibliothèque** du tableau de bord détaille la taille du cache et
 permet de le purger par catégorie.
 
