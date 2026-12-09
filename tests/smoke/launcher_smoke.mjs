@@ -172,8 +172,11 @@ async function attendreHealth(port) {
     async () => {
       try {
         const reponse = await get(`http://127.0.0.1:${port}/api/health`);
+        if (reponse.statut !== 200) return false;
         dernier = reponse.corps;
-        return reponse.statut === 200 && reponse.corps.includes('"ok"');
+        // Un 200 peut annoncer un serveur dégradé (`ok: false`, ffmpeg absent) :
+        // seul `ok: true` prouve que Night Light est réellement prêt.
+        return JSON.parse(reponse.corps).ok === true;
       } catch {
         return false;
       }
