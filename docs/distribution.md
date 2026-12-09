@@ -8,38 +8,33 @@ Soirée privée : usage personnel, amis, famille. Pas d'engagement sur des évé
 
 ## 1. Deezer
 
-Décision visée : la récupération Deezer est **activée par défaut et guidée dans
-l'installeur**.
+Décision : la récupération Deezer est **activée par défaut et guidée dans
+l'interface**.
 
-- L'assistant de premier lancement explique ce qu'est l'ARL, que c'est un cookie
-  personnel, et que l'utilisateur est responsable de son usage.
-- L'utilisateur colle son propre ARL ; aucun ARL ni clé n'est embarqué dans un
-  installeur.
+- Le tableau de bord contient un bloc « Récupération Deezer », replié par
+  défaut, qui explique ce qu'est le cookie ARL, comment le lire dans le
+  navigateur, et que l'utilisateur en reste responsable.
+- L'utilisateur colle son propre cookie ; aucun ARL ni clé n'est embarqué dans
+  un installeur.
 - La récupération peut cesser à tout moment côté Deezer : le mode fichier local
   reste complet et prioritaire, l'application fonctionne sans Deezer.
 
-### État réel dans le code (2026-12)
+### Mise en œuvre (2026-12)
 
-Cette décision n'est **pas encore construite**. Il n'existe aujourd'hui ni champ
-ARL dans l'assistant de premier lancement, ni réglage dans le dashboard, ni
-mention de Deezer dans une page de l'interface : `DEEZER_ARL` ne vit que dans
-l'environnement du processus serveur (`server/config.py`), et les secrets ne
-sont volontairement jamais écrits sur disque.
+- `PUT /api/settings/deezer-arl` valide la saisie (pas d'espace, 512 caractères
+  maximum) et l'écrit dans `secrets.json`, à côté de `settings.json`, en 0600.
+  Une chaîne vide efface le cookie et supprime le fichier.
+- `DEEZER_ARL` en variable d'environnement reste prioritaire, pour un serveur
+  lancé à la main ou la CI. Quand elle est définie, l'interface désactive la
+  saisie et l'explique plutôt que de laisser croire qu'elle agit.
+- L'API ne renvoie jamais le cookie : `GET /api/settings` n'expose que
+  `configured` et l'origine (`env`, `file` ou rien).
+- L'assistant de premier lancement, lui, ne demande toujours pas l'ARL : la
+  saisie vit dans le tableau de bord, là où la recherche Deezer se déclenche.
 
-Conséquences concrètes :
-
-- un utilisateur qui lance l'application par un raccourci ne peut pas
-  renseigner l'ARL, donc ne peut pas utiliser la récupération Deezer ;
-- une recherche sans ARL affiche un message technique (« renseigne
-  `DEEZER_ARL` dans l'environnement du serveur, puis relance-le ») qui ne
-  convient pas à un utilisateur final ;
-- le mode fichier local fonctionne sans Deezer, sans réseau et sans réglage.
-
-Tant que ce n'est pas implémenté, la récupération Deezer reste une option
-avancée, documentée pour un serveur lancé à la main. Le rendre accessible sans
-terminal demande de stocker le secret dans le trousseau de l'OS (Secret Service,
-Credential Manager, Keychain) ou de le faire saisir par le lanceur et de ne le
-garder qu'en mémoire ; ce choix reste à trancher avant une diffusion large.
+Reste ouvert : changer le secret dans le trousseau de l'OS (Secret Service,
+Credential Manager, Keychain) plutôt que dans un fichier 0600, et demander le
+cookie dès l'assistant au lieu de le laisser découvrir dans le dashboard.
 
 ## 2. Secrets et services tiers
 
