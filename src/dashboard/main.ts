@@ -490,6 +490,10 @@ class Dashboard {
     let enCours = false;
     let configuree = false;
     let origine: "env" | "file" | null = null;
+    // Le message d'erreur survit au rendu final : sans cela, le `finally`
+    // remplacerait « clé refusée » par l'état courant, et l'utilisateur ne
+    // saurait pas pourquoi sa saisie n'a pas été prise.
+    let erreur: string | null = null;
 
     // Le rendu des boutons dépend de l'état ET de la mutation en cours : il est
     // recalculé après chaque changement, y compris à la fin d'une requête.
@@ -508,9 +512,10 @@ class Dashboard {
       }
       setText(
         status,
-        configuree
-          ? "Clé enregistrée : les mots marquants viennent du modèle."
-          : "Aucune clé : les mots marquants sont choisis localement.",
+        erreur ??
+          (configuree
+            ? "Clé enregistrée : les mots marquants viennent du modèle."
+            : "Aucune clé : les mots marquants sont choisis localement."),
       );
       input.disabled = false;
       save.disabled = enCours;
@@ -527,20 +532,24 @@ class Dashboard {
       try {
         const settings = await fetchSettings();
         const state = settings.secrets?.groqApiKey;
+        erreur = null;
         show(state?.configured === true, state?.source ?? null);
       } catch {
-        setText(status, "Réglages indisponibles : le serveur d'analyse ne répond pas.");
+        erreur = "Réglages indisponibles : le serveur d'analyse ne répond pas.";
+        appliquer();
       }
     };
 
     const failure = (error: unknown): void => {
-      setText(status, error instanceof Error ? error.message : String(error));
+      erreur = error instanceof Error ? error.message : String(error);
+      appliquer();
     };
 
     const submit = async (): Promise<void> => {
       const value = input.value.trim();
       if (value === "") {
-        setText(status, "Colle d'abord la clé, ou passe cette étape.");
+        erreur = "Colle d'abord la clé, ou passe cette étape.";
+        appliquer();
         input.focus();
         return;
       }
