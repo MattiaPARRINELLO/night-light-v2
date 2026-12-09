@@ -38,6 +38,12 @@ def configured(tmp_path: Path, monkeypatch):
         playback_mode="both",
         onboarding_completed=False,
         reduce_flashes=False,
+        max_file_bytes=40 * 1024 * 1024,
+        max_duration_sec=900,
+        analyze_timeout_sec=240,
+        session_ttl_sec=1800,
+        workers=1,
+        allow_network=False,
     )
     main.state = main.AppState(main.settings)
     with TestClient(main.app) as test_client:
