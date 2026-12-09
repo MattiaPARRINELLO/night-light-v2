@@ -213,15 +213,16 @@ fn firefox(url: &str) -> Option<Child> {
     Command::new("firefox").args(["--kiosk", url]).spawn().ok()
 }
 
-/// Un navigateur qui sort dans les premières millisecondes n'a pas ouvert de
-/// fenêtre : on l'ignore et on essaie le suivant, plutôt que de croire à une
-/// fermeture immédiate.
+/// Un navigateur qui échoue dans les premières millisecondes n'a pas ouvert de
+/// fenêtre : on l'ignore et on essaie le suivant. Un code de sortie 0 signifie
+/// au contraire une fenêtre ouverte puis refermée aussitôt, et le lanceur doit
+/// alors s'arrêter, pas tenter un autre navigateur.
 #[cfg(not(target_os = "macos"))]
 fn opened(child: Option<Child>) -> Option<Child> {
     let mut child = child?;
     thread::sleep(BROWSER_GRACE);
     match child.try_wait() {
-        Ok(Some(_)) => None,
+        Ok(Some(status)) if !status.success() => None,
         _ => Some(child),
     }
 }
