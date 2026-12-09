@@ -13,7 +13,7 @@ import { build } from "bun";
 import { chromium, type Browser, type Page } from "playwright";
 
 import type { RenderSettings } from "../../src/types";
-import type { HeadlessApi } from "./headless_browser";
+import type { HeadlessApi, PngDiff } from "./headless_browser";
 
 export interface RenderSetup {
   /** Analyse du morceau (JSON du serveur). */
@@ -102,6 +102,11 @@ export interface HeadlessRenderer {
   }>;
   /** Compare rendu continu puis seek, sur deux canvas distincts. */
   compareContinuousSeek(payload: CompareRequest): Promise<CompareResult>;
+  /**
+   * Compare deux PNG (data URLs) pixel à pixel. Un pixel est différent quand un
+   * canal dépasse `channelDelta` niveaux (0-255).
+   */
+  comparePngs(reference: string, actual: string, channelDelta?: number): Promise<PngDiff>;
   close(): Promise<void>;
 }
 
@@ -196,6 +201,9 @@ export async function createHeadlessRenderer(): Promise<HeadlessRenderer> {
     },
     async compareContinuousSeek(payload) {
       return invoke("compareContinuousSeek", payload);
+    },
+    async comparePngs(reference, actual, channelDelta = 3) {
+      return invoke("comparePngs", { reference, actual, channelDelta });
     },
     async close() {
       await browser.close();

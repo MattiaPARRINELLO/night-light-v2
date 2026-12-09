@@ -26,6 +26,8 @@
     "measure:dmx": "bun tools/dmx-metrics.ts",
     "compare-metrics": "bun scripts/compare-metrics.ts",
     "perf:budget": "bun scripts/perf-budget.ts",
+    "golden": "node scripts/golden.mjs",
+    "golden:update": "bun tools/golden-update.ts",
     "report": "bun tools/plan-report.ts",
     "eval:ref": "bun tools/eval-reference.ts",
     "shots:ref": "bun tools/reference-shots.ts",

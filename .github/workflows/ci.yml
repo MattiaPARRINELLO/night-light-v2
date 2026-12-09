@@ -93,6 +93,12 @@ jobs:
       - name: Tests front
         run: bun test tests
 
+      - name: Goldens visuels (Linux)
+        # Références produites sous Linux : c'est le seul OS qui fait autorité
+        # sur la rastérisation, les autres peuvent dériver de quelques pixels.
+        if: runner.os == 'Linux'
+        run: bun run golden
+
       - name: Tests serveur
         run: uv run pytest tests -q
 
