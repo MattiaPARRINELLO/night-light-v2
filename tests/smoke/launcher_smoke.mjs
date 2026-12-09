@@ -300,11 +300,10 @@ async function scenarioSignalAuDemarrage() {
 
     const arret = await arreter(enfant, sortie, lignes, DELAI_ARRET);
     if (arret.code !== 0) throw new Error(`le lanceur sort en ${arret.code}\n${lignes.slice(-12).join("\n")}`);
-    // Si le lanceur a malgré tout ouvert une fenêtre (signal arrivé juste après
-    // le health), elle doit avoir été arrêtée avec lui : aucune fenêtre vivante.
+    // Le signal tombe pendant le health : aucune fenêtre ne doit s'ouvrir, même
+    // si elle était destinée à être refermée aussitôt.
     if (existsSync(pidfile)) {
-      const navigateur = Number(readFileSync(pidfile, "utf8").trim());
-      await attendre(() => !vivant(navigateur), DELAI_FERMETURE, `le navigateur ${navigateur} s'arrête`);
+      throw new Error("le lanceur a ouvert une fenêtre malgré le signal");
     }
     if (numero !== null) {
       await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
