@@ -22,6 +22,17 @@ const HEALTH_INTERVAL: Duration = Duration::from_millis(300);
 /// comme fermé : Chrome peut sortir immédiatement s'il n'arrive pas à démarrer.
 const BROWSER_GRACE: Duration = Duration::from_millis(1200);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Emplacements standard de Chrome et Edge sous Windows : `PATH` ne les contient
+/// pas toujours, et le show comme le tableau de bord doivent les essayer pareil.
+#[cfg(target_os = "windows")]
+const WINDOWS_CHROME_PATHS: [&str; 4] = [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+];
+
 /// Délai laissé au serveur pour sortir proprement avant un SIGKILL.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -47,6 +58,8 @@ impl Drop for SidecarGuard {
 /// (verrou d'instance libéré, sessions purgées), puis SIGKILL en dernier
 /// recours. Sous Windows, `Child::kill` termine le processus directement.
 fn stop_gracefully(child: &mut Child, timeout: Duration) {
+    #[cfg(not(unix))]
+    let _ = timeout;
     #[cfg(unix)]
     {
         // `kill` échoue si le processus est déjà parti : sans conséquence.
