@@ -256,8 +256,16 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
   if (!connecte) failures.push("le dashboard ne voit pas l'écran de show");
-  await show.waitForTimeout(500);
-  const kiosk = await show.evaluate(() => document.body.classList.contains("kiosk"));
+  // Le passage en kiosk dépend d'un message reçu par l'autre page : sur un
+  // runner chargé, 500 ms ne suffisent pas toujours. On attend le basculement
+  // jusqu'à dix secondes, puis on échoue pour de vrai.
+  let kiosk = false;
+  const bascule = Date.now() + 10000;
+  while (Date.now() < bascule) {
+    kiosk = await show.evaluate(() => document.body.classList.contains("kiosk"));
+    if (kiosk) break;
+    await show.waitForTimeout(250);
+  }
   if (!kiosk) failures.push("l'écran de show n'est pas passé en kiosk");
 
   // Le bouton « Afficher panneau » a été supprimé (il ajoutait un overlay sur
