@@ -4,6 +4,24 @@ Toutes les évolutions notables de ce projet sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère à [SemVer](https://semver.org/lang/fr/).
 
+## [2.1.0] - 2026-12-09
+
+### Ajouté
+
+- **Clé Groq dans l'interface** : un bloc « Paroles assistées par IA » dans les
+  réglages avancés du tableau de bord permet de saisir, remplacer ou effacer la
+  clé utilisée pour choisir les mots marquants. Elle est stockée dans
+  `secrets.json` en 0600, jamais réaffichée, et `GROQ_API_KEY` en environnement
+  reste prioritaire. Le client est remplacé à chaud, sans redémarrage.
+- **Guide des paroles** : nouvelle section du guide utilisateur (LRCLIB,
+  métadonnées, nom de fichier `Artiste - Titre.mp3`, rôle de la clé Groq).
+
+### Corrigé
+
+- Le changement de clé oublie les paroles déjà calculées, et l'interface du
+  champ ne peut plus lancer deux mutations à la fois ni laisser un message
+  d'erreur disparaître.
+
 ## [2.0.3] - 2026-12-09
 
 ### Corrigé
@@ -312,7 +330,8 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 - Le show est une fonction du temps musical (`audio.currentTime`) : aucune
   dérive, y compris après pause, reprise ou saut.
 
-[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.0.3...HEAD
+[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.0
 [2.0.3]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.3
 [2.0.2]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.2
 [2.0.1]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.1
