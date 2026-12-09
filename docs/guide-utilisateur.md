@@ -10,13 +10,14 @@ Sommaire :
 2. [Installer et lancer](#2-installer-et-lancer)
 3. [Premier lancement](#3-premier-lancement)
 4. [Déposer un morceau](#4-déposer-un-morceau)
-5. [Pendant le show](#5-pendant-le-show)
-6. [Projecteur et plein écran](#6-projecteur-et-plein-écran)
-7. [Télécommande et réseau local](#7-télécommande-et-réseau-local)
-8. [Formats et limites connues](#8-formats-et-limites-connues)
-9. [Désinstaller et réinitialiser](#9-désinstaller-et-réinitialiser)
-10. [Accessibilité et sécurité lumineuse](#10-accessibilité-et-sécurité-lumineuse)
-11. [Besoin d'aide](#11-besoin-daide)
+5. [Paroles et mots marquants](#5-paroles-et-mots-marquants)
+6. [Pendant le show](#6-pendant-le-show)
+7. [Projecteur et plein écran](#7-projecteur-et-plein-écran)
+8. [Télécommande et réseau local](#8-télécommande-et-réseau-local)
+9. [Formats et limites connues](#9-formats-et-limites-connues)
+10. [Désinstaller et réinitialiser](#10-désinstaller-et-réinitialiser)
+11. [Accessibilité et sécurité lumineuse](#11-accessibilité-et-sécurité-lumineuse)
+12. [Besoin d'aide](#12-besoin-daide)
 
 ## 1. Avant de commencer
 
@@ -119,7 +120,18 @@ Deux chemins :
 Le morceau déposé et son analyse sont conservés dans un cache : un second
 lancement du même fichier ne le réanalyse pas.
 
-## 5. Pendant le show
+## 5. Paroles et mots marquants
+
+Les paroles viennent de LRCLIB, cherchées par titre et artiste. Un fichier de la
+bibliothèque nommé `Artiste - Titre.mp3` fournit les deux même sans tags ; un
+dépôt direct sans tags ni nom parlant, ou une récupération Deezer non
+configurée, ne donne rien à chercher. Une clé
+Groq, facultative, fait choisir les mots marquants par un modèle au lieu des
+heuristiques locales : tableau de bord, réglages avancés, bloc **Paroles
+assistées par IA**. La clé est stockée sur la machine, en 0600, et jamais
+réaffichée par l'interface.
+
+## 6. Pendant le show
 
 Raccourcis de l'écran de show :
 
@@ -142,7 +154,7 @@ l'arrêt d'urgence visuel : garde la touche `B` accessible pendant une soirée.
 Depuis le tableau de bord, tu règles aussi l'intensité, les flashs, le mode
 réduit, le mode sans flashs et la latence.
 
-## 6. Projecteur et plein écran
+## 7. Projecteur et plein écran
 
 - **Résolution** : le rendu s'adapte à la taille de l'écran, mais la résolution
   native du projecteur (souvent 1920×1080) donne l'image la plus nette. Évite la
@@ -160,7 +172,7 @@ réduit, le mode sans flashs et la latence.
 - **Veille et économiseur d'écran** : désactive-les sur la machine de
   projection, sinon l'écran s'éteint au milieu d'un morceau.
 
-## 7. Télécommande et réseau local
+## 8. Télécommande et réseau local
 
 La page `/remote` est pensée pour le téléphone. Elle permet de régler l'intensité,
 les flashs, un boost de strobe, le blackout, le mode réduit et le mode sans
@@ -185,7 +197,7 @@ Règles à respecter :
   salle ;
 - le mode sans flashs et le mode réduit gagnent toujours sur la télécommande.
 
-## 8. Formats et limites connues
+## 9. Formats et limites connues
 
 - **M4A/AAC** : si `ffmpeg` est absent, le fichier est refusé avec un message
   explicite. Installe ffmpeg et relance.
@@ -201,7 +213,7 @@ Règles à respecter :
   reste complet et prioritaire.
 - **macOS** : pas de suivi du lecteur ni de capture du son système en v1.
 
-## 9. Désinstaller et réinitialiser
+## 10. Désinstaller et réinitialiser
 
 Night Light n'installe pas de service système. Pour désinstaller :
 
@@ -224,7 +236,7 @@ Pour tout réinitialiser sans supprimer les fichiers : arrête le serveur, suppr
 `settings.json` dans le dossier de configuration, puis relance. L'assistant de
 premier lancement revient.
 
-## 10. Accessibilité et sécurité lumineuse
+## 11. Accessibilité et sécurité lumineuse
 
 - **Photosensibilité** : le mode standard garde des flashs espacés. Les profils
   concert et rave ajoutent des stroboscopes. Si toi ou quelqu'un dans la salle
@@ -239,7 +251,7 @@ premier lancement revient.
   au clavier et par un lecteur d'écran. La toile du show, elle, est un canvas :
   elle ne transmet pas de contenu textuel.
 
-## 11. Besoin d'aide
+## 12. Besoin d'aide
 
 - Les problèmes courants sont traités dans la [`FAQ`](faq.md).
 - Pour signaler un bug ou demander de l'aide, suis la

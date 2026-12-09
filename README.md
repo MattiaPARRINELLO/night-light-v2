@@ -162,8 +162,9 @@ Les réglages vivent dans `settings.json`, dans le dossier de configuration de l
 La précédence est **variables d'environnement > `settings.json` > défauts**. Le
 cookie Deezer saisi dans le tableau de bord va dans `secrets.json`, à côté de
 `settings.json`, créé en 0600 ; `DEEZER_ARL` en environnement reste prioritaire.
-`GROQ_API_KEY` et `NIGHTLIGHT_REMOTE_TOKEN` restent uniquement dans
-l'environnement. `GET /api/settings` ne renvoie jamais un secret : seulement
+La clé Groq des mots marquants se saisit aussi dans le tableau de bord et va dans
+`secrets.json` (0600) ; `GROQ_API_KEY` en environnement reste prioritaire.
+`NIGHTLIGHT_REMOTE_TOKEN` reste uniquement dans l'environnement. `GET /api/settings` ne renvoie jamais un secret : seulement
 `configured` et, pour le cookie Deezer, son origine.
 
 | contenu | Linux | Windows | macOS |

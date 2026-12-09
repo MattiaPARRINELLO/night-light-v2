@@ -550,6 +550,38 @@
             </div>
           </section>
 
+          <section class="card card-wide" id="panel-groq" aria-labelledby="groq-heading">
+            <header class="card-head">
+              <h2 id="groq-heading">Paroles assistées par IA</h2>
+              <span class="tag" id="groq-tag">—</span>
+            </header>
+            <p class="note">
+              Facultatif. Avec une clé Groq, Night Light demande à un modèle de choisir les mots
+              marquants d'un morceau et les moments à accentuer. Sans clé, les mots sont choisis
+              par les heuristiques locales, et les paroles restent affichées.
+            </p>
+            <p class="note">
+              Crée une clé sur <b>console.groq.com</b>, puis colle-la ci-dessous. Elle reste sur
+              cette machine, dans un fichier lisible par ton seul compte, et l'interface ne la
+              réaffiche jamais.
+            </p>
+            <label class="field">
+              <span>Clé API Groq</span>
+              <input
+                id="groq-key-input"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="gsk_…"
+              />
+            </label>
+            <div class="actions-row">
+              <button id="groq-key-save" class="btn btn-primary" type="button">Enregistrer la clé</button>
+              <button id="groq-key-clear" class="btn" type="button">Effacer</button>
+            </div>
+            <p class="note" id="groq-key-state" role="status">—</p>
+          </section>
+
           <section class="card card-wide" id="panel-actions" aria-labelledby="actions-heading">
             <header class="card-head">
               <h2 id="actions-heading">Actions</h2>

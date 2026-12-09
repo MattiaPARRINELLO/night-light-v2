@@ -52,6 +52,7 @@ from .config import (
     is_loopback_host,
     load_settings,
     save_deezer_arl,
+    save_groq_key,
     settings_view,
 )
 from .dmx import ws as dmx_ws
@@ -72,6 +73,7 @@ from .library_overrides import LibraryOverrides
 from .local_cache import LocalUploadCache, content_hash, probe_metadata
 from .logs import configure_logging, duration, short_id, size_text
 from .lyrics import (
+    GroqClient,
     LyricsAlignment,
     LyricsService,
     apply_chorus_sections,
@@ -179,7 +181,12 @@ class AppState:
             Path(settings.cache_dir) / "local-uploads",
             max_bytes=settings.local_cache_max_bytes,
         )
-        self.lyrics = LyricsService(Path(settings.cache_dir) / "lyrics")
+        # La clé peut venir de `secrets.json` : elle est passée explicitement,
+        # pas seulement lue depuis l'environnement par le client.
+        self.lyrics = LyricsService(
+            Path(settings.cache_dir) / "lyrics",
+            groq=GroqClient(api_key=settings.groq_api_key),
+        )
         self.history = LibraryHistory(Path(settings.data_dir) / "library-history.json")
         self.overrides = LibraryOverrides(Path(settings.data_dir) / "library-overrides.json")
         self.aligner = LyricsAlignment(
@@ -1490,6 +1497,45 @@ async def update_deezer_arl(request: Request) -> JSONResponse:
         raise HTTPException(status_code=400, detail=str(error)) from error
     settings = updated
     state.settings = updated
+    return JSONResponse(settings_view(updated))
+
+
+@app.put("/api/settings/groq-key")
+async def update_groq_key(request: Request) -> JSONResponse:
+    """Enregistre ou efface la clé Groq utilisée pour les mots marquants.
+
+    Même contrat que le cookie Deezer : `secrets.json` en 0600, jamais renvoyé,
+    et `GROQ_API_KEY` en environnement reste prioritaire.
+    """
+    global settings
+    try:
+        payload = await request.json()
+    except Exception as error:  # noqa: BLE001 - on renvoie une erreur lisible
+        raise HTTPException(status_code=400, detail="JSON invalide.") from error
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Objet JSON attendu.")
+    key = payload.get("key")
+    if not isinstance(key, str):
+        raise HTTPException(status_code=400, detail="Champ « key » attendu (texte).")
+    if state.settings.groq_api_key_source == "env":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "GROQ_API_KEY est défini dans l'environnement du serveur : "
+                "retire la variable pour gérer la clé depuis l'interface."
+            ),
+        )
+    try:
+        updated = save_groq_key(state.settings, key)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    settings = updated
+    state.settings = updated
+    # Le client vit avec l'application : on le remplace pour que la clé prenne
+    # effet sans redémarrage, et on oublie les payloads déjà calculés, sinon un
+    # morceau écouté sans clé garderait ses mots marquants heuristiques.
+    state.lyrics.groq = GroqClient(api_key=updated.groq_api_key)
+    state.lyrics.clear_memo()
     return JSONResponse(settings_view(updated))
 
 

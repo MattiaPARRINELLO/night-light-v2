@@ -12,6 +12,7 @@ import {
   playLibraryTrack,
   resolveAndAnalyze,
   saveDeezerArl,
+  saveGroqKey,
   uploadAndAnalyze,
   type Limits,
 } from "../core/api";
@@ -442,6 +443,7 @@ class Dashboard {
     void this.refreshQueue();
     void this.bindRemoteTicket();
     void this.bindDeezerArl();
+    void this.bindGroqKey();
   }
 
   /**
@@ -471,6 +473,149 @@ class Dashboard {
    * n'est jamais réaffiché ici. L'état annonce seulement s'il est enregistré et
    * d'où il vient, et la saisie est neutralisée quand l'environnement prime.
    */
+  /**
+   * Clé Groq des mots marquants : même contrat que le cookie Deezer.
+   *
+   * Facultative, stockée dans `secrets.json` en 0600, jamais réaffichée. La
+   * saisie est neutralisée quand `GROQ_API_KEY` vient de l'environnement.
+   */
+  private async bindGroqKey(): Promise<void> {
+    const input = el<HTMLInputElement>("groq-key-input");
+    const save = el<HTMLButtonElement>("groq-key-save");
+    const clear = el<HTMLButtonElement>("groq-key-clear");
+    const status = el<HTMLElement>("groq-key-state");
+    const tag = el<HTMLElement>("groq-tag");
+    // Une seule mutation à la fois : sans ce verrou, un clic sur Effacer pendant
+    // l'enregistrement peut partir avec un état serveur encore différent.
+    let enCours = false;
+    let configuree = false;
+    let origine: "env" | "file" | null = null;
+    // Le message d'erreur survit au rendu final : sans cela, le `finally`
+    // remplacerait « clé refusée » par l'état courant, et l'utilisateur ne
+    // saurait pas pourquoi sa saisie n'a pas été prise.
+    let erreur: string | null = null;
+    // Une erreur de saisie ne doit pas être effacée par le chargement initial
+    // des réglages, qui peut répondre après le clic de l'utilisateur.
+    let erreurLocale = false;
+    // Une mutation gagne sur une lecture en cours : sans ce compteur, un GET
+    // initial lent écraserait l'état d'un PUT déjà acquitté.
+    let generation = 0;
+
+    // Le rendu des boutons dépend de l'état ET de la mutation en cours : il est
+    // recalculé après chaque changement, y compris à la fin d'une requête.
+    const appliquer = (): void => {
+      setText(tag, configuree ? "IA active" : "heuristiques");
+      tag.className = configuree ? "tag is-good" : "tag is-off";
+      if (origine === "env") {
+        setText(
+          status,
+          "Clé fournie par la variable d'environnement GROQ_API_KEY : la saisie ici n'a aucun effet.",
+        );
+        input.disabled = true;
+        save.disabled = true;
+        clear.disabled = true;
+        return;
+      }
+      setText(
+        status,
+        erreur ??
+          (configuree
+            ? "Clé enregistrée : les mots marquants viennent du modèle."
+            : "Aucune clé : les mots marquants sont choisis localement."),
+      );
+      input.disabled = false;
+      save.disabled = enCours;
+      clear.disabled = enCours || !configuree;
+    };
+
+    const show = (configured: boolean, source: "env" | "file" | null): void => {
+      configuree = configured;
+      origine = source;
+      appliquer();
+    };
+
+    const refresh = async (): Promise<void> => {
+      const vue = generation;
+      try {
+        const settings = await fetchSettings();
+        if (vue !== generation) return;
+        const state = settings.secrets?.groqApiKey;
+        if (!erreurLocale) erreur = null;
+        show(state?.configured === true, state?.source ?? null);
+      } catch {
+        if (vue !== generation) return;
+        erreur = "Réglages indisponibles : le serveur d'analyse ne répond pas.";
+        appliquer();
+      }
+    };
+
+    const failure = (error: unknown): void => {
+      erreur = error instanceof Error ? error.message : String(error);
+      erreurLocale = true;
+      appliquer();
+    };
+
+    const submit = async (): Promise<void> => {
+      // La touche Entrée passe par ici : elle doit respecter le même verrou que
+      // les boutons, sinon deux mutations peuvent se croiser.
+      if (enCours) return;
+      const value = input.value.trim();
+      if (value === "") {
+        erreur = "Colle d'abord la clé, ou passe cette étape.";
+        erreurLocale = true;
+        appliquer();
+        input.focus();
+        return;
+      }
+      enCours = true;
+      save.disabled = true;
+      clear.disabled = true;
+      try {
+        // La réponse du PUT porte déjà l'état : pas besoin d'un GET, qui peut
+        // échouer alors que la clé est bien enregistrée.
+        const reponse = await saveGroqKey(value);
+        const state = reponse.secrets?.groqApiKey;
+        erreur = null;
+        erreurLocale = false;
+        generation += 1;
+        input.value = "";
+        show(state?.configured === true, state?.source ?? null);
+      } catch (error) {
+        failure(error);
+      } finally {
+        enCours = false;
+        appliquer();
+      }
+    };
+
+    save.addEventListener("click", () => void submit());
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      void submit();
+    });
+    clear.addEventListener("click", () => {
+      if (enCours) return;
+      enCours = true;
+      save.disabled = true;
+      clear.disabled = true;
+      void saveGroqKey("")
+        .then((reponse) => {
+          const state = reponse.secrets?.groqApiKey;
+          erreur = null;
+          erreurLocale = false;
+          generation += 1;
+          show(state?.configured === true, state?.source ?? null);
+        })
+        .catch(failure)
+        .finally(() => {
+          enCours = false;
+          appliquer();
+        });
+    });
+    await refresh();
+  }
+
   private async bindDeezerArl(): Promise<void> {
     const input = el<HTMLInputElement>("deezer-arl-input");
     const save = el<HTMLButtonElement>("deezer-arl-save");

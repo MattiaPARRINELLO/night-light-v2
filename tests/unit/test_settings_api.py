@@ -67,6 +67,8 @@ def configured(tmp_path: Path, monkeypatch):
         secrets_file=str(settings_file.parent / "secrets.json"),
         deezer_arl="cookie-arl-tres-secret",
         deezer_arl_source="env",
+        groq_api_key="cle-groq-tres-secrete",
+        groq_api_key_source="env",
         # Réglages de parcours figés : sans cela, les tests héritent du
         # settings.json de la machine et changent de résultat après un usage
         # réel de l'application.
@@ -100,7 +102,7 @@ def test_lecture_des_reglages_sans_secret(configured) -> None:
     assert body["values"]["onboardingCompleted"] is False
     assert body["values"]["reduceFlashes"] is False
     assert body["secrets"]["deezerArl"] == {"configured": True, "source": "env"}
-    assert body["secrets"]["groqApiKey"] == {"configured": True}
+    assert body["secrets"]["groqApiKey"] == {"configured": True, "source": "env"}
     # Aucune valeur de secret ne doit apparaître, même sous forme de clé.
     assert "cookie-arl-tres-secret" not in response.text
     assert "cle-groq-tres-secrete" not in response.text
@@ -170,6 +172,54 @@ def test_arl_refuse_la_saisie_quand_l_environnement_prime(configured) -> None:
     assert response.status_code == 409, response.text
     assert "DEEZER_ARL" in response.text
     assert main.settings.deezer_arl == "cookie-arl-tres-secret"
+
+
+@pytest.fixture()
+def sans_groq(configured, monkeypatch):
+    """Application sans clé Groq en environnement : l'interface peut la définir."""
+    client, settings_file = configured
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    main.settings = replace(main.settings, groq_api_key="", groq_api_key_source="")
+    main.state.settings = main.settings
+    return client, settings_file
+
+
+def test_cle_groq_saisie_est_enregistree(sans_groq) -> None:
+    client, settings_file = sans_groq
+    response = client.put("/api/settings/groq-key", json={"key": "  gsk_test_123  "})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["secrets"]["groqApiKey"] == {"configured": True, "source": "file"}
+    assert "gsk_test_123" not in response.text
+    secrets_file = settings_file.parent / "secrets.json"
+    stored = json.loads(secrets_file.read_text(encoding="utf-8"))
+    assert stored["groqApiKey"] == "gsk_test_123"
+
+
+def test_cle_groq_vide_efface(sans_groq) -> None:
+    client, settings_file = sans_groq
+    assert client.put("/api/settings/groq-key", json={"key": "gsk_test"}).status_code == 200
+    response = client.put("/api/settings/groq-key", json={"key": "   "})
+    assert response.status_code == 200, response.text
+    assert response.json()["secrets"]["groqApiKey"] == {"configured": False, "source": None}
+    assert not (settings_file.parent / "secrets.json").exists()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"key": 3}, {}, ["key"], {"key": "deux mots"}, {"key": "k" * 300}],
+)
+def test_cle_groq_refuse_une_saisie_invalide(sans_groq, payload) -> None:
+    client, _ = sans_groq
+    response = client.put("/api/settings/groq-key", json=payload)
+    assert response.status_code == 400, response.text
+
+
+def test_cle_groq_refuse_quand_l_environnement_prime(configured) -> None:
+    client, _ = configured
+    response = client.put("/api/settings/groq-key", json={"key": "gsk_autre"})
+    assert response.status_code == 409, response.text
+    assert "GROQ_API_KEY" in response.text
 
 
 def test_patch_persiste_et_applique(configured) -> None:

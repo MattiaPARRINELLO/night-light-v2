@@ -115,3 +115,27 @@ def _track():
     from server.retrieve.models import TrackQuery
 
     return TrackQuery(title="Otto", artist="SCH", duration_sec=290.0)
+
+
+def test_clear_memo_recalcule_les_paroles(tmp_path):
+    """Après un changement de clé, le morceau ne doit pas garder ses cues en mémoire."""
+    from server.retrieve.models import TrackQuery
+
+    client = FakeLrclib()
+    service = LyricsService(tmp_path, client=client, groq=FakeGroq(configured=False))
+    track = TrackQuery(title="Otto", artist="SCH", duration_sec=290.0)
+
+    premier = service.for_track(track)
+    assert premier is not None
+    assert client.calls == 1
+
+    # Mémoïsé : un second appel ne repasse pas par LRCLIB.
+    assert service.for_track(track) is premier
+    assert client.calls == 1
+
+    # Après un changement de clé, le payload doit être recalculé.
+    service.clear_memo()
+    second = service.for_track(track)
+    assert second is not None
+    assert client.calls == 2
+    assert second is not premier
