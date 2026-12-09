@@ -93,6 +93,17 @@ jobs:
       - name: Tests front
         run: bun test tests
 
+      - name: Outils Rust (lanceur, Linux)
+        if: runner.os == 'Linux'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Tests du lanceur (Linux)
+        # Les tests unitaires du lanceur couvrent des données Windows qu'aucune
+        # machine Linux n'exécute : ils doivent donc tourner sur les PR.
+        if: runner.os == 'Linux'
+        working-directory: launcher
+        run: cargo test --release --quiet
+
       - name: Goldens visuels (Linux)
         # Références produites sous Linux : c'est le seul OS qui fait autorité
         # sur la rastérisation, les autres peuvent dériver de quelques pixels.

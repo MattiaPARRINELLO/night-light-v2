@@ -22,6 +22,18 @@ const HEALTH_INTERVAL: Duration = Duration::from_millis(300);
 /// comme fermé : Chrome peut sortir immédiatement s'il n'arrive pas à démarrer.
 const BROWSER_GRACE: Duration = Duration::from_millis(1200);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Emplacements standard de Chrome et Edge sous Windows : `PATH` ne les contient
+/// pas toujours, et le show comme le tableau de bord doivent les essayer pareil.
+/// La liste reste compilée partout : elle est sans effet hors Windows, et un
+/// test unitaire la vérifie sans machine Windows.
+const WINDOWS_CHROME_PATHS: [&str; 4] = [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+];
+
 /// Délai laissé au serveur pour sortir proprement avant un SIGKILL.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -47,6 +59,8 @@ impl Drop for SidecarGuard {
 /// (verrou d'instance libéré, sessions purgées), puis SIGKILL en dernier
 /// recours. Sous Windows, `Child::kill` termine le processus directement.
 fn stop_gracefully(child: &mut Child, timeout: Duration) {
+    #[cfg(not(unix))]
+    let _ = timeout;
     #[cfg(unix)]
     {
         // `kill` échoue si le processus est déjà parti : sans conséquence.
@@ -236,13 +250,7 @@ fn open_browser(url: &str, profile: Option<&Path>) -> Option<Child> {
     #[cfg(target_os = "windows")]
     {
         // Chercher Chrome/Edge dans les emplacements standards
-        let paths = [
-            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-        ];
-        for path in &paths {
+        for path in &WINDOWS_CHROME_PATHS {
             if Path::new(path).exists() {
                 if let Some(child) = opened(spawn_chromium(path, url, profile, true)) {
                     return Some(child);
@@ -284,6 +292,15 @@ fn open_dashboard(url: &str, profile: Option<&Path>) -> Option<Child> {
     let dashboard = format!("{}/dashboard", url.trim_end_matches('/'));
     #[cfg(target_os = "windows")]
     {
+        // Mêmes emplacements que pour le show : un Chrome installé hors du PATH
+        // doit aussi pouvoir ouvrir le tableau de bord.
+        for path in &WINDOWS_CHROME_PATHS {
+            if Path::new(path).exists() {
+                if let Some(child) = opened(spawn_chromium(path, &dashboard, profile, false)) {
+                    return Some(child);
+                }
+            }
+        }
         for browser in &["chrome", "msedge"] {
             if let Some(child) = opened(spawn_chromium(browser, &dashboard, profile, false)) {
                 return Some(child);
@@ -414,4 +431,29 @@ fn main() {
 
     // Les gardes tombent ici, dans l'ordre inverse : la fenêtre puis le
     // serveur, arrêté proprement pour libérer son verrou d'instance.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Garde-fou : le tableau de bord et le show cherchent Chrome et Edge aux
+    /// mêmes endroits. Une liste vidée ou réduite à un navigateur casserait
+    /// silencieusement l'un des deux sous Windows, invisible depuis Linux.
+    #[test]
+    fn les_chemins_windows_couvrent_chrome_et_edge() {
+        let chrome = WINDOWS_CHROME_PATHS
+            .iter()
+            .filter(|chemin| chemin.ends_with("chrome.exe"))
+            .count();
+        let edge = WINDOWS_CHROME_PATHS
+            .iter()
+            .filter(|chemin| chemin.ends_with("msedge.exe"))
+            .count();
+        assert_eq!(chrome, 2, "deux emplacements Chrome attendus");
+        assert_eq!(edge, 2, "deux emplacements Edge attendus");
+        assert!(WINDOWS_CHROME_PATHS
+            .iter()
+            .all(|chemin| chemin.starts_with("C:\\")));
+    }
 }
