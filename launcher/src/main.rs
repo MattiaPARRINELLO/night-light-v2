@@ -22,6 +22,8 @@ const HEALTH_INTERVAL: Duration = Duration::from_millis(300);
 /// comme fermé : Chrome peut sortir immédiatement s'il n'arrive pas à démarrer.
 const BROWSER_GRACE: Duration = Duration::from_millis(1200);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// Délai laissé au serveur pour sortir proprement avant un SIGKILL.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -37,9 +39,30 @@ struct SidecarGuard {
 
 impl Drop for SidecarGuard {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        stop_gracefully(&mut self.child, STOP_TIMEOUT);
     }
+}
+
+/// Arrête le serveur en douceur : SIGTERM lui laisse le temps de rendre la main
+/// (verrou d'instance libéré, sessions purgées), puis SIGKILL en dernier
+/// recours. Sous Windows, `Child::kill` termine le processus directement.
+fn stop_gracefully(child: &mut Child, timeout: Duration) {
+    #[cfg(unix)]
+    {
+        // `kill` échoue si le processus est déjà parti : sans conséquence.
+        unsafe {
+            libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Garde de la fenêtre : le navigateur lancé ici meurt avec le lanceur, et le
@@ -338,5 +361,5 @@ fn main() {
     }
 
     // Les gardes tombent ici, dans l'ordre inverse : la fenêtre puis le
-    // serveur, y compris après un signal.
+    // serveur, arrêté proprement pour libérer son verrou d'instance.
 }

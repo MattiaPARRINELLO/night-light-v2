@@ -63,6 +63,7 @@ name = "nightlight-launcher"
 version = "2.0.0"
 dependencies = [
  "ctrlc",
+ "libc",
 ]
 
 [[package]]
