@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -234,10 +235,42 @@ class DeezerProvider:
             return config
 
 
+# Variables que le gel PyInstaller pose pour son propre processus et qui n'ont
+# rien à faire dans un interpréteur Python externe. Le bundle exporte
+# LD_LIBRARY_PATH vers son dossier `_internal` : streamrip (Python 3.14, hors
+# bundle) y chargerait le libcrypto de l'application et casserait son module
+# ssl (« OPENSSL_3.3.0 not found »).
+_FROZEN_ENV_VARS = (
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONEXECUTABLE",
+    "PYTHONSTARTUP",
+)
+
+
+def _command_environment() -> dict[str, str]:
+    """Environnement de la CLI streamrip, débarrassé du gel PyInstaller.
+
+    Hors binaire empaqueté, l'environnement est repris tel quel : les variables
+    sont utiles au développement. Dans le bundle, les chemins de bibliothèques
+    du gel sont retirés pour que l'interpréteur externe utilise celles du
+    système.
+    """
+    environment = dict(os.environ, NO_COLOR="1", TERM="dumb")
+    if getattr(sys, "_MEIPASS", None) is None:
+        return environment
+    for name in _FROZEN_ENV_VARS:
+        environment.pop(name, None)
+    return environment
+
+
 def _run_command(
     command: list[str], *, timeout: int, operation: str
 ) -> subprocess.CompletedProcess[str]:
-    environment = dict(os.environ, NO_COLOR="1", TERM="dumb")
+    environment = _command_environment()
     try:
         completed = subprocess.run(
             command,

@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,8 +13,10 @@ from server.retrieve.deezer import (
     DeezerProviderError,
     _build_query,
     _candidate_from_result,
+    _command_environment,
     _error_detail,
     _parse_desc,
+    _run_command,
     _set_option,
     _toml_string,
 )
@@ -354,3 +357,45 @@ def test_generated_config_carries_the_arl_and_the_lowest_quality(
     assert "lyrics = false" in text
     assert "downloads_enabled = false" in text
     assert "save_artwork = false" in text
+
+
+def test_environnement_streamrip_retire_les_variables_du_gel(monkeypatch) -> None:
+    """Le bundle ne doit pas imposer son libcrypto à l'interpréteur de streamrip."""
+    monkeypatch.setattr(sys, "_MEIPASS", "/opt/night-light/_internal", raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/night-light/_internal")
+    monkeypatch.setenv("PYTHONPATH", "/opt/night-light/_internal")
+    monkeypatch.setenv("PYTHONHOME", "/opt/night-light")
+
+    environment = _command_environment()
+
+    assert "LD_LIBRARY_PATH" not in environment
+    assert "PYTHONPATH" not in environment
+    assert "PYTHONHOME" not in environment
+    assert environment["NO_COLOR"] == "1"
+    assert environment["TERM"] == "dumb"
+
+
+def test_environnement_streamrip_intact_hors_gel(monkeypatch) -> None:
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/usr/local/lib")
+
+    environment = _command_environment()
+
+    assert environment["LD_LIBRARY_PATH"] == "/usr/local/lib"
+
+
+def test_run_command_utilise_l_environnement_nettoye(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "_MEIPASS", "/opt/night-light/_internal", raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/night-light/_internal")
+    vus: dict[str, object] = {}
+
+    def faux_run(command, **kwargs):  # noqa: ANN001 - signature imitée
+        vus.update(kwargs)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", faux_run)
+    _run_command(["streamrip", "search", "x"], timeout=5, operation="test")
+
+    environment = vus["env"]
+    assert isinstance(environment, dict)
+    assert "LD_LIBRARY_PATH" not in environment
