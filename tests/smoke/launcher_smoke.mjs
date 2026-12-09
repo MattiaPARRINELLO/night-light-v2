@@ -44,8 +44,20 @@ const DELAI_HEALTH = 60_000;
 const DELAI_ARRET = 20_000;
 const DELAI_FERMETURE = 10_000;
 /** Le faux navigateur doit survivre au délai de grâce du lanceur (1,2 s). */
-const NAVIGATEUR_FERME = "#!/bin/sh\nsleep 3\n";
-const NAVIGATEUR_OUVERT = '#!/bin/sh\necho $$ > "$NIGHTLIGHT_TEST_PIDFILE"\nexec sleep 600\n';
+// Seule la fenêtre kiosque (le show) est suivie : le script note son PID pour
+// ce cas et sort aussitôt pour la seconde fenêtre (tableau de bord).
+const NAVIGATEUR_FERME = `#!/bin/sh
+case " $* " in
+  *" --kiosk "*) sleep 3 ;;
+  *) echo "dashboard" > "$NIGHTLIGHT_TEST_DASHBOARD"; exit 0 ;;
+esac
+`;
+const NAVIGATEUR_OUVERT = `#!/bin/sh
+case " $* " in
+  *" --kiosk "*) echo $$ > "$NIGHTLIGHT_TEST_PIDFILE"; exec sleep 600 ;;
+  *) echo "dashboard" > "$NIGHTLIGHT_TEST_DASHBOARD"; exit 0 ;;
+esac
+`;
 
 const dossier = resolve(process.argv[2] ?? DEFAUT);
 const launcher = join(dossier, `nightlight-launcher${EXTENSION}`);
@@ -70,6 +82,7 @@ const config = join(travail, "config");
 const pidfile = join(travail, "browser.pid");
 const pidServeur = join(travail, "server.pid");
 const healthTouche = join(travail, "health.hit");
+const tableauDeBord = join(travail, "dashboard.opened");
 mkdirSync(navigateurs, { recursive: true });
 mkdirSync(config, { recursive: true });
 
@@ -145,6 +158,7 @@ function demarrer(lanceur = launcher) {
       NIGHTLIGHT_TEST_PIDFILE: pidfile,
       NIGHTLIGHT_TEST_SERVER_PID: pidServeur,
       NIGHTLIGHT_TEST_HEALTH_HIT: healthTouche,
+      NIGHTLIGHT_TEST_DASHBOARD: tableauDeBord,
       PATH: `${navigateurs}:${process.env.PATH ?? ""}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -279,6 +293,7 @@ async function scenarioSignal() {
     const numero = await port;
     await attendreHealth(numero);
     await attendre(() => existsSync(pidfile), 10_000, "le faux navigateur démarre");
+    await attendre(() => existsSync(tableauDeBord), 10_000, "le tableau de bord s'ouvre");
     const navigateur = Number(readFileSync(pidfile, "utf8").trim());
 
     enfant.kill("SIGTERM");

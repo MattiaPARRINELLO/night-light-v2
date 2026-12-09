@@ -199,9 +199,13 @@ fn spawn_chromium<P: AsRef<std::ffi::OsStr>>(
     program: P,
     url: &str,
     profile: Option<&Path>,
+    kiosk: bool,
 ) -> Option<Child> {
     let mut command = Command::new(program);
-    command.args(["--kiosk", &format!("--app={}", url)]);
+    if kiosk {
+        command.arg("--kiosk");
+    }
+    command.arg(format!("--app={}", url));
     if let Some(profile) = profile {
         command.arg(format!("--user-data-dir={}", profile.display()));
     }
@@ -240,13 +244,13 @@ fn open_browser(url: &str, profile: Option<&Path>) -> Option<Child> {
         ];
         for path in &paths {
             if Path::new(path).exists() {
-                if let Some(child) = opened(spawn_chromium(path, url, profile)) {
+                if let Some(child) = opened(spawn_chromium(path, url, profile, true)) {
                     return Some(child);
                 }
             }
         }
         for browser in &["chrome", "msedge"] {
-            if let Some(child) = opened(spawn_chromium(browser, url, profile)) {
+            if let Some(child) = opened(spawn_chromium(browser, url, profile, true)) {
                 return Some(child);
             }
         }
@@ -256,7 +260,7 @@ fn open_browser(url: &str, profile: Option<&Path>) -> Option<Child> {
     #[cfg(target_os = "linux")]
     {
         for browser in &["google-chrome", "chromium", "chromium-browser"] {
-            if let Some(child) = opened(spawn_chromium(browser, url, profile)) {
+            if let Some(child) = opened(spawn_chromium(browser, url, profile, true)) {
                 return Some(child);
             }
         }
@@ -268,12 +272,49 @@ fn open_browser(url: &str, profile: Option<&Path>) -> Option<Child> {
     }
 }
 
+/// Ouvre le tableau de bord dans une seconde fenêtre du même profil.
+///
+/// Le tableau de bord est là pour piloter le show : sans lui, une fenêtre
+/// kiosque n'offre aucun moyen de revenir aux réglages. Chrome réutilise
+/// l'instance déjà lancée et rend la main aussitôt ; on ne suit donc pas ce
+/// processus, seule la fenêtre du show décide de la durée de vie.
+#[cfg(not(target_os = "macos"))]
+fn open_dashboard(url: &str, profile: Option<&Path>) {
+    // Laisse à la première fenêtre le temps de s'enregistrer auprès du profil.
+    thread::sleep(Duration::from_millis(800));
+    let dashboard = format!("{}/dashboard", url.trim_end_matches('/'));
+    #[cfg(target_os = "windows")]
+    {
+        for browser in &["chrome", "msedge"] {
+            if spawn_chromium(browser, &dashboard, profile, false).is_some() {
+                return;
+            }
+        }
+        let _ = Command::new("cmd").args(["/C", "start", &dashboard]).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for browser in &["google-chrome", "chromium", "chromium-browser"] {
+            if spawn_chromium(browser, &dashboard, profile, false).is_some() {
+                return;
+            }
+        }
+        let _ = Command::new("xdg-open").arg(&dashboard).spawn();
+    }
+}
+
 /// macOS : l'application est lancée par Launch Services, donc son processus
 /// n'est pas un enfant direct et la fermeture n'est pas détectable.
 #[cfg(target_os = "macos")]
 fn open_browser(url: &str, _profile: Option<&Path>) -> Option<Child> {
     let _ = Command::new("open").arg(url).spawn();
     None
+}
+
+#[cfg(target_os = "macos")]
+fn open_dashboard(url: &str, _profile: Option<&Path>) {
+    let dashboard = format!("{}/dashboard", url.trim_end_matches('/'));
+    let _ = Command::new("open").arg(dashboard).spawn();
 }
 
 fn main() {
@@ -355,6 +396,10 @@ fn main() {
             "Fenêtre non suivable : ferme Night Light avec Ctrl+C, ou ouvre {} à la main.",
             url
         );
+    }
+
+    if browser.child.is_some() {
+        open_dashboard(&url, browser.profile.as_deref());
     }
 
     while !interrompu() && !browser.closed() && !matches!(guard.child.try_wait(), Ok(Some(_))) {
