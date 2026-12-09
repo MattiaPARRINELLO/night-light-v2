@@ -31,6 +31,9 @@ SECRETS_FILE_NAME = "secrets.json"
 # Un cookie ARL Deezer fait quelques dizaines de caractères ; la borne ne sert
 # qu'à refuser une saisie aberrante (collage d'une page entière).
 ARL_MAX_LENGTH = 512
+# Une clé Groq fait quelques dizaines de caractères ; la borne refuse un collage
+# accidentel d'un fichier entier.
+GROQ_KEY_MAX_LENGTH = 200
 SETTINGS_VERSION = 1
 SESSION_DIR_NAME = "night-light-sessions"
 DEFAULT_CACHE_DIR_NAME = "night-light"
@@ -278,21 +281,42 @@ def normalize_deezer_arl(value: str) -> str:
     return arl
 
 
-def save_deezer_arl(settings: Settings, value: str) -> Settings:
-    """Enregistre ou efface le cookie ARL dans `secrets.json`, puis recharge la config."""
-    arl = normalize_deezer_arl(value)
+def _save_secret(settings: Settings, key: str, value: str) -> Settings:
+    """Écrit ou efface un secret de `secrets.json`, puis recharge la config."""
     path = Path(settings.secrets_file)
     stored = read_secrets_file(path)
-    if arl == "":
-        stored.pop("deezerArl", None)
+    if value == "":
+        stored.pop(key, None)
     else:
-        stored["deezerArl"] = arl
+        stored[key] = value
     if stored:
         write_secrets_file(path, stored)
     else:
         with suppress(FileNotFoundError):
             path.unlink()
     return load_settings(config_path=settings.settings_file)
+
+
+def normalize_groq_key(value: str) -> str:
+    """Nettoie la saisie de la clé Groq ; vide signifie « efface la clé »."""
+    key = value.strip()
+    if key == "":
+        return ""
+    if len(key) > GROQ_KEY_MAX_LENGTH:
+        raise ValueError(f"La clé Groq doit faire moins de {GROQ_KEY_MAX_LENGTH} caractères.")
+    if any(character.isspace() or not character.isprintable() for character in key):
+        raise ValueError("La clé Groq ne doit pas contenir d'espace ni de caractère de contrôle.")
+    return key
+
+
+def save_groq_key(settings: Settings, value: str) -> Settings:
+    """Enregistre ou efface la clé Groq dans `secrets.json`."""
+    return _save_secret(settings, "groqApiKey", normalize_groq_key(value))
+
+
+def save_deezer_arl(settings: Settings, value: str) -> Settings:
+    """Enregistre ou efface le cookie ARL dans `secrets.json`, puis recharge la config."""
+    return _save_secret(settings, "deezerArl", normalize_deezer_arl(value))
 
 
 @dataclass(frozen=True)
@@ -329,8 +353,10 @@ class Settings:
     reduce_flashes: bool = False
     # Secret d'accès distant : uniquement dans l'environnement, jamais écrit.
     remote_token: str = ""
-    # Origine du cookie ARL : « env », « file » ou vide.
+    # Origine des secrets : « env », « file » ou vide.
     deezer_arl_source: str = ""
+    groq_api_key: str = ""
+    groq_api_key_source: str = ""
     secrets_file: str = ""
 
     @property
@@ -362,6 +388,10 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
     file_arl = secret_values.get("deezerArl", "").strip()
     deezer_arl = env_arl or file_arl
     deezer_arl_source = "env" if env_arl else ("file" if file_arl else "")
+    env_groq = (os.environ.get("GROQ_API_KEY") or "").strip()
+    file_groq = secret_values.get("groqApiKey", "").strip()
+    groq_api_key = env_groq or file_groq
+    groq_api_key_source = "env" if env_groq else ("file" if file_groq else "")
 
     data_override = _raw_value("DATA_DIR", file_values, "dataDir", None)
     data_dir = (
@@ -421,6 +451,8 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
         # Secrets : variable d'environnement prioritaire, puis `secrets.json`.
         deezer_arl=deezer_arl,
         deezer_arl_source=deezer_arl_source,
+        groq_api_key=groq_api_key,
+        groq_api_key_source=groq_api_key_source,
         secrets_file=str(secrets_file),
         remote_token=(os.environ.get("NIGHTLIGHT_REMOTE_TOKEN") or "").strip(),
         workers=max(
@@ -673,7 +705,10 @@ def settings_view(settings: Settings) -> dict[str, Any]:
                 "configured": bool(settings.deezer_arl),
                 "source": settings.deezer_arl_source or None,
             },
-            "groqApiKey": {"configured": bool((os.environ.get("GROQ_API_KEY") or "").strip())},
+            "groqApiKey": {
+                "configured": bool(settings.groq_api_key),
+                "source": settings.groq_api_key_source or None,
+            },
             "remoteToken": {"configured": bool(settings.remote_token)},
         },
         "editable": list(EDITABLE_KEYS),

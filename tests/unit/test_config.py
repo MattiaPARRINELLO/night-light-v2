@@ -258,3 +258,35 @@ def test_cookie_arl_invalide_refuse(isolated: Path, value: str) -> None:
     settings = load_settings(config_path=isolated / "settings.json")
     with pytest.raises(ValueError):
         config.save_deezer_arl(settings, value)
+
+
+def test_cle_groq_saisie_est_reprise_au_chargement(isolated: Path) -> None:
+    path = isolated / "settings.json"
+    settings = load_settings(config_path=path)
+    assert settings.groq_api_key == ""
+    assert settings.groq_api_key_source == ""
+
+    updated = config.save_groq_key(settings, "  gsk_fichier  ")
+    assert updated.groq_api_key == "gsk_fichier"
+    assert updated.groq_api_key_source == "file"
+
+    relu = load_settings(config_path=path)
+    assert relu.groq_api_key == "gsk_fichier"
+    assert relu.groq_api_key_source == "file"
+
+
+def test_cle_groq_env_prioritaire(isolated: Path, monkeypatch) -> None:
+    path = isolated / "settings.json"
+    config.save_groq_key(load_settings(config_path=path), "gsk_fichier")
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_env")
+    settings = load_settings(config_path=path)
+    assert settings.groq_api_key == "gsk_env"
+    assert settings.groq_api_key_source == "env"
+
+
+@pytest.mark.parametrize("value", ["deux mots", "k" * 300, "cle\nnouvelle"])
+def test_cle_groq_invalide_refusee(isolated: Path, value: str) -> None:
+    settings = load_settings(config_path=isolated / "settings.json")
+    with pytest.raises(ValueError):
+        config.save_groq_key(settings, value)
