@@ -312,6 +312,14 @@ fn main() {
         std::process::exit(1);
     }
 
+    // Le health peut réussir juste après l'arrivée du signal : on revérifie
+    // avant d'ouvrir une fenêtre, sinon un Ctrl+C pendant le démarrage
+    // laisserait le navigateur et le serveur tourner.
+    if interrompu() {
+        eprintln!("Arrêt demandé pendant le démarrage.");
+        return;
+    }
+
     let url = format!("http://127.0.0.1:{}", port);
     let profile = create_browser_profile();
     let mut browser = BrowserGuard {
