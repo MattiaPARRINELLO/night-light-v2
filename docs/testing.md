@@ -29,6 +29,10 @@ La mesure de référence (nombre de tests, durée, versions) est dans
 - Job `packaging` : build PyInstaller puis `bun run smoke:binary` (lancement,
   health, page, arrêt) sur les trois OS, uniquement sur `main` et en lancement
   manuel.
+- Sous Linux seulement, le même job compile le lanceur Rust et lance
+  `bun run smoke:launcher` : fermer la fenêtre kiosque et envoyer `SIGTERM`
+  doivent tous deux arrêter le serveur, sans orphelin. macOS et Windows ne
+  suivent pas le processus de la fenêtre, donc la fumée n'y testerait rien.
 - `bun run check:artifacts` vérifie l'absence de secret connu, de clé et de
   chemin personnel dans `dist/` et `packaging/dist/`.
 - Chaque job publie sa durée dans le résumé du run (`scripts/ci-timing.mjs`) et

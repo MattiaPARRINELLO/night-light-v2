@@ -271,8 +271,29 @@ jobs:
       - name: Build du binaire
         run: bun run build:server
 
+      - name: Build du lanceur (Rust, Linux)
+        # Le lanceur n'est exercé que sous Linux : macOS et Windows ne suivent
+        # pas le processus de la fenêtre, donc la fumée n'y testerait rien.
+        if: runner.os == 'Linux'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compiler le lanceur (Linux)
+        if: runner.os == 'Linux'
+        working-directory: launcher
+        run: cargo build --release
+
+      - name: Placer le lanceur à côté du serveur (Linux)
+        if: runner.os == 'Linux'
+        run: cp launcher/target/release/nightlight-launcher packaging/dist/nightlight/
+
       - name: Fumée du binaire (lancement, health, page, arrêt)
         run: bun run smoke:binary
+
+      - name: Fumée du lanceur (fenêtre fermée et signal)
+        # Le lanceur ne suit pas la fenêtre sous macOS ni Windows : le script
+        # s'ignore lui-même hors Linux, mais le `if` évite un run inutile.
+        if: runner.os == 'Linux'
+        run: bun run smoke:launcher packaging/dist/nightlight
 
       - name: Absence de secrets dans l'artefact
         run: bun run check:artifacts dist packaging/dist
