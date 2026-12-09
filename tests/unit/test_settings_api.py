@@ -17,6 +17,27 @@ from server import main
 
 @pytest.fixture()
 def configured(tmp_path: Path, monkeypatch):
+    # Les variables d'environnement priment sur settings.json : si la machine en
+    # pose une, les valeurs figées ci-dessous seraient ignorées, y compris après
+    # un PATCH qui relit la configuration depuis le disque.
+    for nom in (
+        "HOST",
+        "PORT",
+        "MAX_FILE_MB",
+        "MAX_DURATION_SEC",
+        "ANALYZE_TIMEOUT_SEC",
+        "SESSION_TTL_SEC",
+        "ANALYZE_WORKERS",
+        "AUDIO_BACKEND",
+        "LANGUAGE",
+        "OPEN_BROWSER",
+        "LOG_LEVEL",
+        "ALLOW_NETWORK",
+        "ONBOARDING_COMPLETED",
+        "REDUCE_FLASHES",
+        "DEEZER_ARL",
+    ):
+        monkeypatch.delenv(nom, raising=False)
     monkeypatch.setenv("GROQ_API_KEY", "cle-groq-tres-secrete")
     previous_state = main.state
     previous_settings = main.settings
