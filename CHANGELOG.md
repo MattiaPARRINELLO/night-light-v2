@@ -4,7 +4,15 @@ Toutes les évolutions notables de ce projet sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère à [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [2.0.1] - 2026-12-09
+
+### Corrigé
+
+- **Lanceur** : fermer la fenêtre kiosque arrête enfin le serveur, et Ctrl+C,
+  SIGTERM ou SIGHUP ne laissent plus de serveur orphelin. Une fumée automatisée
+  vérifie les deux chemins sous Linux.
+
+## [2.0.0] - 2026-12-09
 
 ### Ajouté
 
@@ -254,7 +262,6 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
   kick en mode concert (impulsion de temps fort pondérée par la basse), avec une
   veilleuse entre les frappes.
 
-## [2.0.0]
 
 ### Ajouté
 
@@ -278,5 +285,6 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 - Le show est une fonction du temps musical (`audio.currentTime`) : aucune
   dérive, y compris après pause, reprise ou saut.
 
-[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.0.0...HEAD
+[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.1
 [2.0.0]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.0

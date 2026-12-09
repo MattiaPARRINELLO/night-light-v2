@@ -89,7 +89,7 @@ from .retrieve.resolver import RetrievalError, resolve_track
 from .store import SessionStore
 from .system import get_capture_provider, get_media_provider, match_playback
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 APP_TITLE = "Night Light · analyse audio"
 MAX_ACTIVE_JOBS = 24
 DEMO_DIR = Path(__file__).resolve().parent.parent / "assets" / "demo"
