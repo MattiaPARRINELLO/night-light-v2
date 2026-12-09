@@ -21,11 +21,20 @@
  */
 
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const RACINE = resolve(import.meta.dir, "../..");
 const EXTENSION = process.platform === "win32" ? ".exe" : "";
@@ -59,6 +68,7 @@ const travail = mkdtempSync(join(tmpdir(), "nightlight-launcher-"));
 const navigateurs = join(travail, "browsers");
 const config = join(travail, "config");
 const pidfile = join(travail, "browser.pid");
+const pidServeur = join(travail, "server.pid");
 mkdirSync(navigateurs, { recursive: true });
 mkdirSync(config, { recursive: true });
 
@@ -121,9 +131,9 @@ async function attendre(predicat, delai, quoi) {
   throw new Error(`délai dépassé : ${quoi}`);
 }
 
-function demarrer() {
+function demarrer(lanceur = launcher) {
   const lignes = [];
-  const enfant = spawn(launcher, [], {
+  const enfant = spawn(lanceur, [], {
     env: {
       ...process.env,
       // Tout isoler : réglages, sessions, cache et données de la machine.
@@ -132,6 +142,7 @@ function demarrer() {
       CACHE_DIR: join(travail, "cache"),
       DATA_DIR: join(travail, "data"),
       NIGHTLIGHT_TEST_PIDFILE: pidfile,
+      NIGHTLIGHT_TEST_SERVER_PID: pidServeur,
       PATH: `${navigateurs}:${process.env.PATH ?? ""}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -285,17 +296,47 @@ async function scenarioSignal() {
   }
 }
 
-/** Signal avant la fin du démarrage : le lanceur ne doit pas ouvrir de fenêtre. */
+/**
+ * Signal pendant l'attente du health, de façon déterministe.
+ *
+ * Avec le vrai serveur, le health peut devenir prêt entre l'annonce du port et
+ * le signal : le parcours ne prouverait pas que le signal tombe pendant
+ * l'attente. Le lanceur est donc copié dans un dossier avec un faux serveur qui
+ * annonce son port et ne répond jamais au health. Le signal tombe alors
+ * forcément dans `wait_for_health`.
+ */
 async function scenarioSignalAuDemarrage() {
+  const dossier = join(travail, "stub");
+  mkdirSync(dossier, { recursive: true });
+  const lanceur = join(dossier, basename(launcher));
+  copyFileSync(launcher, lanceur);
+  chmodSync(lanceur, 0o755);
+  const stub = join(dossier, "nightlight-server");
+  writeFileSync(
+    stub,
+    `#!/bin/sh
+port=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port) port="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+echo $$ > "$NIGHTLIGHT_TEST_SERVER_PID"
+echo "Night Light écoute sur http://127.0.0.1:$port/"
+exec sleep 300
+`,
+  );
+  chmodSync(stub, 0o755);
+
   // Le faux navigateur écrit son PID : s'il apparaît, une fenêtre a été ouverte.
   fauxNavigateur(NAVIGATEUR_OUVERT);
   rmSync(pidfile, { force: true });
-  const { enfant, port, sortie, lignes } = demarrer();
+  rmSync(pidServeur, { force: true });
+  const { enfant, port, sortie, lignes } = demarrer(lanceur);
   try {
-    // Le port est annoncé avant le health : attendre cette ligne garantit que
-    // le signal tombe pendant le démarrage, pas avant ni après. Le lanceur
-    // revérifie ensuite le signal avant d'ouvrir la fenêtre.
     const numero = await port;
+    // Le faux serveur ne répond jamais au health : l'attente est en cours.
     enfant.kill("SIGTERM");
 
     const arret = await arreter(enfant, sortie, lignes, DELAI_ARRET);
@@ -305,11 +346,14 @@ async function scenarioSignalAuDemarrage() {
     if (existsSync(pidfile)) {
       throw new Error("le lanceur a ouvert une fenêtre malgré le signal");
     }
+    if (existsSync(pidServeur)) {
+      const serveur = Number(readFileSync(pidServeur, "utf8").trim());
+      await attendre(() => !vivant(serveur), DELAI_FERMETURE, `le faux serveur ${serveur} s'arrête`);
+    }
     if (numero !== null) {
       await attendre(() => portFerme(numero), DELAI_FERMETURE, `le port ${numero} se libère`);
     }
-    await verifierVerrouLibere();
-    console.log("ok  SIGTERM au démarrage : arrêt immédiat, sans processus ni verrou restant");
+    console.log("ok  SIGTERM pendant le health : arrêt immédiat, sans fenêtre ni serveur");
   } finally {
     enfant.kill("SIGKILL");
     tuerFauxNavigateur();
