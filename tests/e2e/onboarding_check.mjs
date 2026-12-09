@@ -97,14 +97,18 @@ try {
   });
   await page.click("#btn-next");
 
-  // 5. Mode de lecture
+  // 5. Deezer (facultatif) : l'étape existe, on la passe sans cookie.
+  await page.waitForSelector("#deezer-arl");
+  await page.click("#btn-next");
+
+  // 6. Mode de lecture
   await page.check('input[name="playback-mode"][value="local"]');
   await page.click("#btn-next");
 
-  // 6. Langue
+  // 7. Langue
   await page.click("#btn-next");
 
-  // 7. Résumé
+  // 8. Résumé
   await page.click("#btn-next");
   await page.waitForURL("**/dashboard", { timeout: 15000 });
   console.log("assistant terminé : réglages enregistrés");
