@@ -488,11 +488,15 @@ class Dashboard {
     // Une seule mutation à la fois : sans ce verrou, un clic sur Effacer pendant
     // l'enregistrement peut partir avec un état serveur encore différent.
     let enCours = false;
+    let configuree = false;
+    let origine: "env" | "file" | null = null;
 
-    const show = (configured: boolean, source: "env" | "file" | null): void => {
-      setText(tag, configured ? "IA active" : "heuristiques");
-      tag.className = configured ? "tag is-good" : "tag is-off";
-      if (source === "env") {
+    // Le rendu des boutons dépend de l'état ET de la mutation en cours : il est
+    // recalculé après chaque changement, y compris à la fin d'une requête.
+    const appliquer = (): void => {
+      setText(tag, configuree ? "IA active" : "heuristiques");
+      tag.className = configuree ? "tag is-good" : "tag is-off";
+      if (origine === "env") {
         setText(
           status,
           "Clé fournie par la variable d'environnement GROQ_API_KEY : la saisie ici n'a aucun effet.",
@@ -504,13 +508,19 @@ class Dashboard {
       }
       setText(
         status,
-        configured
+        configuree
           ? "Clé enregistrée : les mots marquants viennent du modèle."
           : "Aucune clé : les mots marquants sont choisis localement.",
       );
       input.disabled = false;
       save.disabled = enCours;
-      clear.disabled = enCours || !configured;
+      clear.disabled = enCours || !configuree;
+    };
+
+    const show = (configured: boolean, source: "env" | "file" | null): void => {
+      configuree = configured;
+      origine = source;
+      appliquer();
     };
 
     const refresh = async (): Promise<void> => {
@@ -545,7 +555,7 @@ class Dashboard {
         failure(error);
       } finally {
         enCours = false;
-        save.disabled = false;
+        appliquer();
       }
     };
 
@@ -564,7 +574,7 @@ class Dashboard {
         .catch(failure)
         .finally(() => {
           enCours = false;
-          save.disabled = false;
+          appliquer();
         });
     });
     await refresh();
