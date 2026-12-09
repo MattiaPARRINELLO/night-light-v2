@@ -128,23 +128,34 @@ décrits dans `docs/performance.md`.
 
 ## Goldens visuels
 
-Non activés : l'environnement n'a **pas** de toile native (`node-canvas`,
-skia) et le projet refuse d'ajouter une dépendance lourde pour ça. La procédure,
-si une toile devient disponible :
+`tests/golden/` contient cinq PNG de référence (320×180) produits par le vrai
+moteur Chromium sur un morceau synthétique (`tests/support/golden_track.ts`) :
+calme, montée, impact, intense, et la même image en mode réduit. Aucun audio,
+aucune analyse librosa, donc les mêmes entrées sur toutes les machines.
 
-1. ajouter un rendu hors écran 320×180 (mêmes appels que `renderFrame`) ;
-2. comparer les pixels à une référence PNG versionnée, tolérance 2 % de pixels
-   et delta de couleur borné ;
-3. mettre à jour explicitement via `bun run golden:update`, jamais
-   automatiquement ;
-4. garder l'ensemble des références sous 2 Mo ;
-5. ne lancer ces tests que si `GOLDEN=1` (les changements esthétiques volontaires
-   ne doivent pas bloquer la CI).
+```bash
+bun run golden          # compare, échoue au-delà du seuil
+bun run golden:update   # régénère les références (changement voulu uniquement)
+```
 
-Aucun fichier `tests/golden/` n'est créé tant que ces conditions ne sont pas
-réunies. Les parcours `check:*` vérifient des comportements (éléments présents,
-lecture qui avance, absence d'erreur console), pas des pixels : ils ne
-remplacent donc pas des goldens visuels.
+Règles :
+
+1. Un pixel est différent quand un canal dépasse 3 niveaux (0-255).
+2. La part de pixels différents doit rester sous **2 %** : c'est la tolérance
+   aux variations de rastérisation entre versions de Chromium, documentée et
+   appliquée dans `tests/support/golden_track.ts`, pas enfouie dans le test.
+3. Les références se mettent à jour explicitement via `bun run golden:update`,
+   jamais automatiquement, et se livrent dans le même commit que le changement.
+4. L'ensemble des références reste sous 2 Mo (environ 580 Ko aujourd'hui).
+
+`bun test tests` ignore ces tests : ils ne tournent que via `GOLDEN=1`, ce que
+`bun run golden` pose. La CI lance `bun run golden` dans le job `core` sous
+Linux seulement : les runners Windows et macOS peuvent rasteriser avec de très
+légers écarts, et une référence versionnée doit avoir une seule autorité.
+
+Les parcours `check:*` vérifient des comportements (éléments présents, lecture
+qui avance, absence d'erreur console), pas des pixels : ils ne remplacent donc
+pas les goldens.
 
 ## Bench rap de référence
 
