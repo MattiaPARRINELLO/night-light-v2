@@ -494,6 +494,9 @@ class Dashboard {
     // remplacerait « clé refusée » par l'état courant, et l'utilisateur ne
     // saurait pas pourquoi sa saisie n'a pas été prise.
     let erreur: string | null = null;
+    // Une erreur de saisie ne doit pas être effacée par le chargement initial
+    // des réglages, qui peut répondre après le clic de l'utilisateur.
+    let erreurLocale = false;
     // Une mutation gagne sur une lecture en cours : sans ce compteur, un GET
     // initial lent écraserait l'état d'un PUT déjà acquitté.
     let generation = 0;
@@ -537,7 +540,7 @@ class Dashboard {
         const settings = await fetchSettings();
         if (vue !== generation) return;
         const state = settings.secrets?.groqApiKey;
-        erreur = null;
+        if (!erreurLocale) erreur = null;
         show(state?.configured === true, state?.source ?? null);
       } catch {
         if (vue !== generation) return;
@@ -548,6 +551,7 @@ class Dashboard {
 
     const failure = (error: unknown): void => {
       erreur = error instanceof Error ? error.message : String(error);
+      erreurLocale = true;
       appliquer();
     };
 
@@ -558,6 +562,7 @@ class Dashboard {
       const value = input.value.trim();
       if (value === "") {
         erreur = "Colle d'abord la clé, ou passe cette étape.";
+        erreurLocale = true;
         appliquer();
         input.focus();
         return;
@@ -571,6 +576,7 @@ class Dashboard {
         const reponse = await saveGroqKey(value);
         const state = reponse.secrets?.groqApiKey;
         erreur = null;
+        erreurLocale = false;
         generation += 1;
         input.value = "";
         show(state?.configured === true, state?.source ?? null);
@@ -597,6 +603,7 @@ class Dashboard {
         .then((reponse) => {
           const state = reponse.secrets?.groqApiKey;
           erreur = null;
+          erreurLocale = false;
           generation += 1;
           show(state?.configured === true, state?.source ?? null);
         })
