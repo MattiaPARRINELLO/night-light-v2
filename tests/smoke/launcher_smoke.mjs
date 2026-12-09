@@ -69,6 +69,7 @@ const navigateurs = join(travail, "browsers");
 const config = join(travail, "config");
 const pidfile = join(travail, "browser.pid");
 const pidServeur = join(travail, "server.pid");
+const healthTouche = join(travail, "health.hit");
 mkdirSync(navigateurs, { recursive: true });
 mkdirSync(config, { recursive: true });
 
@@ -143,6 +144,7 @@ function demarrer(lanceur = launcher) {
       DATA_DIR: join(travail, "data"),
       NIGHTLIGHT_TEST_PIDFILE: pidfile,
       NIGHTLIGHT_TEST_SERVER_PID: pidServeur,
+      NIGHTLIGHT_TEST_HEALTH_HIT: healthTouche,
       PATH: `${navigateurs}:${process.env.PATH ?? ""}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -311,32 +313,43 @@ async function scenarioSignalAuDemarrage() {
   const lanceur = join(dossier, basename(launcher));
   copyFileSync(launcher, lanceur);
   chmodSync(lanceur, 0o755);
-  const stub = join(dossier, "nightlight-server");
+  // Le faux serveur écoute vraiment : il annonce le port, note la première
+  // connexion reçue (donc le lanceur sonde le health) et ne répond jamais.
+  const corps = join(dossier, "stub-server.mjs");
   writeFileSync(
-    stub,
-    `#!/bin/sh
-port=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --port) port="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-echo $$ > "$NIGHTLIGHT_TEST_SERVER_PID"
-echo "Night Light écoute sur http://127.0.0.1:$port/"
-exec sleep 300
+    corps,
+    `import { createServer } from "node:net";
+import { writeFileSync } from "node:fs";
+
+const args = process.argv.slice(2);
+const port = Number(args[args.indexOf("--port") + 1]);
+writeFileSync(process.env.NIGHTLIGHT_TEST_SERVER_PID, String(process.pid));
+
+const server = createServer((socket) => {
+  // Une connexion prouve que le lanceur interroge /api/health.
+  writeFileSync(process.env.NIGHTLIGHT_TEST_HEALTH_HIT, "1");
+  socket.pause();
+});
+
+server.listen(port, "127.0.0.1", () => {
+  console.log(\`Night Light écoute sur http://127.0.0.1:\${port}/\`);
+});
 `,
   );
+  const stub = join(dossier, "nightlight-server");
+  writeFileSync(stub, `#!/bin/sh\nexec bun "${corps}" "$@"\n`);
   chmodSync(stub, 0o755);
 
   // Le faux navigateur écrit son PID : s'il apparaît, une fenêtre a été ouverte.
   fauxNavigateur(NAVIGATEUR_OUVERT);
   rmSync(pidfile, { force: true });
   rmSync(pidServeur, { force: true });
+  rmSync(healthTouche, { force: true });
   const { enfant, port, sortie, lignes } = demarrer(lanceur);
   try {
     const numero = await port;
-    // Le faux serveur ne répond jamais au health : l'attente est en cours.
+    // Le lanceur a réellement sonde /api/health : il est dans wait_for_health.
+    await attendre(() => existsSync(healthTouche), 10_000, "le lanceur interroge le health");
     enfant.kill("SIGTERM");
 
     const arret = await arreter(enfant, sortie, lignes, DELAI_ARRET);
