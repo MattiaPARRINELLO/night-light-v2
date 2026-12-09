@@ -31,6 +31,13 @@ def configured(tmp_path: Path, monkeypatch):
         secrets_file=str(settings_file.parent / "secrets.json"),
         deezer_arl="cookie-arl-tres-secret",
         deezer_arl_source="env",
+        # Réglages de parcours figés : sans cela, les tests héritent du
+        # settings.json de la machine et changent de résultat après un usage
+        # réel de l'application.
+        music_dir="",
+        playback_mode="both",
+        onboarding_completed=False,
+        reduce_flashes=False,
     )
     main.state = main.AppState(main.settings)
     with TestClient(main.app) as test_client:
@@ -363,7 +370,7 @@ def test_diagnostic_renvoie_un_rapport_texte_sans_secret(configured) -> None:
     assert response.headers["content-type"].startswith("text/plain")
     body = response.text
     assert "Night Light" in body
-    assert "Version : 2.0.1" in body
+    assert "Version : 2.0.2" in body
     assert "Vérifications :" in body
     assert "Médias :" in body
     assert "Capture :" in body
