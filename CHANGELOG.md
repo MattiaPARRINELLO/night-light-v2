@@ -4,6 +4,16 @@ Toutes les évolutions notables de ce projet sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère à [SemVer](https://semver.org/lang/fr/).
 
+## [2.1.2] - 2026-12-10
+
+### Corrigé
+
+- **Paroles dans l'application installée** : le binaire empaqueté ne chargeait
+  pas les autorités de certification du système, donc tout appel HTTPS sortant
+  échouait en `CERTIFICATE_VERIFY_FAILED` et les paroles LRCLIB n'arrivaient
+  jamais. Le contexte HTTPS s'appuie désormais sur le bundle `certifi` embarqué,
+  pour LRCLIB, Groq et l'API Deezer.
+
 ## [2.1.1] - 2026-12-10
 
 ### Corrigé
@@ -349,7 +359,8 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 - Le show est une fonction du temps musical (`audio.currentTime`) : aucune
   dérive, y compris après pause, reprise ou saut.
 
-[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.1.1...HEAD
+[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.1.2...HEAD
+[2.1.2]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.2
 [2.1.1]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.1
 [2.1.0]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.0
 [2.0.3]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.3
