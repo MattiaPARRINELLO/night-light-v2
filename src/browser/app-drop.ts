@@ -7,6 +7,7 @@ import type { App } from "./app";
 import { ApiError, uploadAndAnalyze } from "../core/api";
 import { dbgThrottled } from "../core/debug";
 import { el, setDropError, setShowError, setUploadState, showScreen } from "./ui";
+import { trackColorKey } from "../core/show";
 
 const AUDIO_EXTENSIONS = /\.(mp3|wav|ogg|oga|flac|m4a|aac|opus|weba|webm)$/i;
 
@@ -93,8 +94,10 @@ export function installDrop(Target: { prototype: App }): void {
     }
 
     const title = file.name.replace(/\.[^.]+$/, "");
+    const colorKey = trackColorKey(title, "");
     this.pendingTitle = title;
     this.pendingAnalysis = null;
+    this.pendingAnalysisKey = "";
     el<HTMLElement>("dock-panel").classList.add("is-hidden");
     setUploadState({
       phase: "Envoi",
@@ -132,6 +135,7 @@ export function installDrop(Target: { prototype: App }): void {
       });
       this.jobId = jobId;
       this.pendingAnalysis = analysis;
+      this.pendingAnalysisKey = colorKey;
       document.body.dataset.analysisReady = "true";
       this.debug("analyse", `analyse prête · « ${title} »`, {
         duree: `${analysis.duration.toFixed(1)} s`,
@@ -223,6 +227,7 @@ export function installDrop(Target: { prototype: App }): void {
     this.view = null;
     this.plan = null;
     this.pendingAnalysis = null;
+    this.pendingAnalysisKey = "";
     if (session === null) return;
     try {
       await fetch(`/api/session/${encodeURIComponent(session.jobId)}`, { method: "DELETE" });

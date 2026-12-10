@@ -167,6 +167,15 @@ export class App {
   /** Écouteur de `loadedmetadata` qui replace la lecture à la position du lecteur. */
   pendingSeekHandler: (() => void) | null = null;
   pendingTitle = "";
+  /**
+   * Clé de palette de l'analyse en attente (`pendingAnalysis`) : titre et
+   * artiste normalisés, indépendants de l'analyse.
+   *
+   * Elle est rangée avec l'analyse elle-même : une autre résolution peut
+   * démarrer entre-temps sans que le morceau affiché par un show local forcé
+   * hérite de sa palette.
+   */
+  pendingAnalysisKey = "";
   lastAutoTrackKey = "";
   /**
    * Dernier échec automatique (durée annoncée comprise). Si le lecteur corrige
