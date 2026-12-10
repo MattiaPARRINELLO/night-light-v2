@@ -12,6 +12,7 @@ import { createEmptyPatch, PATCH_STORAGE_KEY, savePatch } from "../../src/core/d
 import { ACTIVE_PRESET_STORAGE_KEY, PRESETS_STORAGE_KEY } from "../../src/core/dmx/presets";
 import {
   applyDmxState,
+  discardStaleActivePreset,
   flushDmxPersistence,
   installDmxPersistence,
   resetDmxPersistenceForTests,
@@ -90,7 +91,7 @@ describe("setup DMX durable", () => {
       JSON.stringify({ id: "rejeu", serial: 1, at: Date.now() - 60_000 }),
     );
 
-    installDmxPersistence();
+    discardStaleActivePreset();
 
     expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).toBeNull();
   });
@@ -103,7 +104,7 @@ describe("setup DMX durable", () => {
       JSON.stringify({ id: "encours", serial: 2, at: Date.now() - 1000 }),
     );
 
-    installDmxPersistence();
+    discardStaleActivePreset();
 
     expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).not.toBeNull();
   });
@@ -247,6 +248,17 @@ describe("setup DMX durable", () => {
     }
 
     expect(storage.getItem(UPDATED_AT_KEY)).toBe("100");
+  });
+
+  test("une écriture locale horodate le cache partagé", () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    installDmxPersistence();
+
+    savePatch(createEmptyPatch());
+
+    expect(Number(storage.getItem("night-light-dmx-local-write-at"))).toBeGreaterThan(0);
+    resetDmxPersistenceForTests();
   });
 
   test("une écriture de patch part vers le serveur, regroupée", async () => {

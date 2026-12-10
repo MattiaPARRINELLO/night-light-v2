@@ -2,7 +2,7 @@ import { App } from "./browser/app";
 import { isEmbedded } from "./browser/embed";
 import { mountRemoteTicket } from "./browser/remote-ticket";
 import { fetchSettings } from "./core/api";
-import { hydrateDmxState, installDmxPersistence } from "./shared/dmxState";
+import { discardStaleActivePreset, hydrateDmxState, installDmxPersistence } from "./shared/dmxState";
 
 /**
  * Préférences nécessaires avant le premier rendu.
@@ -45,6 +45,9 @@ async function boot(): Promise<void> {
     }
     // Le setup DMX précède la construction de l'application : `AppDmx` lit le
     // patch à son démarrage, et le navigateur du lanceur a un profil neuf.
+    // L'oubli du preset actif périmé se fait ici, après les attentes : un
+    // démarrage lent ne doit pas laisser passer un effet devenu trop vieux.
+    discardStaleActivePreset();
     if (embed) document.documentElement.dataset.embed = "1";
     const app = new App({ embed, reduceFlashes: preferences?.reduceFlashes === true });
     (window as unknown as { nightLight: App }).nightLight = app;
