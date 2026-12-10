@@ -41,6 +41,16 @@ const HISTORY_RENDER_MS = 250;
 /** Le journal affiché s'arrête aux dernières lignes : au-delà, il noie l'écran. */
 const LOG_LIMIT = 200;
 
+/** Les onglets du tableau de bord ; l'ordre suit la barre d'onglets. */
+const TAB_IDS = ["scene", "track", "audio", "dmx", "system"] as const;
+type TabId = (typeof TAB_IDS)[number];
+
+/** Onglet demandé par le fragment d'URL, « scène » par défaut. */
+function tabIdFromHash(): TabId {
+  const value = window.location.hash.replace("#", "");
+  return ((TAB_IDS as readonly string[]).find((id) => id === value) as TabId | undefined) ?? "scene";
+}
+
 interface Sample {
   at: number;
   rms: number;
@@ -397,6 +407,8 @@ class Dashboard {
   private dynamicActive = false;
   /** Dernier clic sur « Plein écran » : sert à afficher une consigne utile. */
   private fullscreenAt = 0;
+  /** Onglet affiché : lui seul peint ses panneaux, les autres restent à jour. */
+  private activeTab: TabId = "scene";
 
   constructor() {
     // Le tracé a sa propre boucle d'animation : la position lissée qu'il produit
@@ -439,6 +451,7 @@ class Dashboard {
     this.observeCharts();
     void this.loadLimits();
     this.bindControls();
+    this.bindTabs();
     this.checkLink();
     void this.refreshQueue();
     void this.bindRemoteTicket();
@@ -713,12 +726,6 @@ class Dashboard {
       "drift-canvas",
       "render-canvas",
       "render-spark",
-      "spark-rms",
-      "spark-energy",
-      "spark-bass",
-      "spark-mid",
-      "spark-high",
-      "spark-transient",
       "spark-drift",
       "spark-corr",
     ]) {
@@ -1070,15 +1077,6 @@ class Dashboard {
       );
     }
 
-    el<HTMLElement>("val-rms").textContent = state.audio.rms.toFixed(3);
-    el<HTMLElement>("val-energy").textContent = state.audio.energy.toFixed(3);
-    el<HTMLElement>("val-bass").textContent = state.audio.bass.toFixed(2);
-    el<HTMLElement>("val-mid").textContent = state.audio.mid.toFixed(2);
-    el<HTMLElement>("val-high").textContent = state.audio.high.toFixed(2);
-    el<HTMLElement>("val-transient").textContent = state.audio.transient.toFixed(3);
-    el<HTMLElement>("val-rms-smooth").textContent = state.smooth.rms.toFixed(3);
-    el<HTMLElement>("val-energy-smooth").textContent = state.smooth.energy.toFixed(3);
-
     const meter = (id: string, value: number): void => {
       const node = document.getElementById(id);
       if (node === null) return;
@@ -1167,14 +1165,13 @@ class Dashboard {
     // canvases
     // Sans signal, tous les relevés audio tombent à plat : un niveau de repos de
     // ⅓ affiché à côté de « silence » se lirait comme un son réel.
-    const level = (fn: (sample: Sample) => number) => (sample: Sample): number => (idle ? 0 : fn(sample));
     // Le spectre suit les messages (trois barres, rien de coûteux) ; l'historique
     // est peint quatre fois par seconde, et seulement pour les graphes à l'écran.
     drawSpectrum(el<HTMLCanvasElement>("audio-canvas"), state, idle);
     const now = Date.now();
     if (now - this.lastHistoryAt >= HISTORY_RENDER_MS && !document.hidden) {
       this.lastHistoryAt = now;
-      this.renderHistory(idle, level);
+      this.renderHistory(idle);
     }
 
     // morceau en cours : titre, artiste, puis la fiche technique en une ligne
@@ -1544,7 +1541,7 @@ class Dashboard {
    * peint que quatre fois par seconde, et seulement si le graphe est dans la
    * fenêtre (ou à moins de 200 px d'elle).
    */
-  private renderHistory(idle: boolean, level: (fn: (sample: Sample) => number) => (sample: Sample) => number): void {
+  private renderHistory(idle: boolean): void {
     const canDraw = (id: string): boolean => !this.offscreen.has(id);
     if (canDraw("rms-canvas")) drawHistory(el<HTMLCanvasElement>("rms-canvas"), this.samples, idle);
     if (canDraw("drift-canvas")) {
@@ -1554,24 +1551,6 @@ class Dashboard {
         zero: true,
         tolerance: 150,
       });
-    }
-    if (canDraw("spark-rms")) {
-      drawSeries(el<HTMLCanvasElement>("spark-rms"), this.samples, level((sample) => sample.rms), "#e6e6e6", { max: 1 });
-    }
-    if (canDraw("spark-energy")) {
-      drawSeries(el<HTMLCanvasElement>("spark-energy"), this.samples, level((sample) => sample.energy), "#6fc3ff", { max: 1 });
-    }
-    if (canDraw("spark-bass")) {
-      drawSeries(el<HTMLCanvasElement>("spark-bass"), this.samples, level((sample) => sample.bass), "#b4b4b4", { max: 1 });
-    }
-    if (canDraw("spark-mid")) {
-      drawSeries(el<HTMLCanvasElement>("spark-mid"), this.samples, level((sample) => sample.mid), "#8a8a8a", { max: 1 });
-    }
-    if (canDraw("spark-high")) {
-      drawSeries(el<HTMLCanvasElement>("spark-high"), this.samples, level((sample) => sample.high), "#6e6e6e", { max: 1 });
-    }
-    if (canDraw("spark-transient")) {
-      drawSeries(el<HTMLCanvasElement>("spark-transient"), this.samples, level((sample) => sample.transient), "#c9c9c9", { max: 1 });
     }
     if (canDraw("spark-drift")) {
       drawSeries(el<HTMLCanvasElement>("spark-drift"), this.samples, (sample) => Math.abs(sample.driftMs) / 1500, "#8a8a8a", { max: 1 });
@@ -1656,6 +1635,53 @@ class Dashboard {
     this.send({ type: "set-settings", patch: { blackout: next } });
   }
 
+  /**
+   * Barre d'onglets : une seule famille d'informations à l'écran.
+   *
+   * Le fragment d'URL porte l'onglet (`#track`, `#audio`…) : un rechargement
+   * retrouve la même vue et un lien peut viser directement un panneau.
+   */
+  private bindTabs(): void {
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab[data-tab]"));
+    for (const button of buttons) {
+      button.addEventListener("click", () => this.showTab(button.dataset.tab as TabId));
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        const index = buttons.indexOf(button);
+        const step = event.key === "ArrowRight" ? 1 : -1;
+        const next = buttons[(index + step + buttons.length) % buttons.length];
+        if (next === undefined) return;
+        next.focus();
+        this.showTab(next.dataset.tab as TabId);
+      });
+    }
+    window.addEventListener("hashchange", () => this.showTab(tabIdFromHash(), false));
+    this.showTab(tabIdFromHash(), false);
+  }
+
+  /** Affiche un onglet, masque les autres et repeint la vue qui arrive. */
+  private showTab(id: TabId, updateHash = true): void {
+    this.activeTab = TAB_IDS.includes(id) ? id : "scene";
+    for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>(".tab[data-tab]"))) {
+      const active = button.dataset.tab === this.activeTab;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    }
+    for (const panel of Array.from(document.querySelectorAll<HTMLElement>(".tab-panel"))) {
+      panel.hidden = panel.id !== `tab-${this.activeTab}`;
+    }
+    if (updateHash && window.location.hash !== `#${this.activeTab}`) {
+      window.history.replaceState(null, "", `#${this.activeTab}`);
+    }
+    // Les canvas cachés étaient sortis de l'observateur : on les repeint dès
+    // l'affichage au lieu d'attendre le prochain message du show.
+    this.offscreen.clear();
+    this.lastHistoryAt = 0;
+    this.render();
+  }
+
   private bindControls(): void {
     // La bande d'état sert de sommaire : cliquer un fait mène au panneau qui le
     // détaille, et le fait clignoter une fois pour qu'on voie où on a atterri.
@@ -1663,8 +1689,11 @@ class Dashboard {
       node.addEventListener("click", () => {
         const target = document.getElementById(node.dataset.jump ?? "");
         if (target === null) return;
-        // Le panneau visé peut vivre dans un bloc replié : on l'ouvre avant de
-        // défiler, sinon le clic ne montrerait rien.
+        // Le panneau visé peut vivre dans un autre onglet : on l'ouvre d'abord,
+        // sinon le défilement n'aurait rien à montrer.
+        const panel = target.closest<HTMLElement>(".tab-panel");
+        if (panel !== null) this.showTab((panel.id.replace("tab-", "") || "scene") as TabId);
+        // Le panneau visé peut aussi vivre dans un bloc replié.
         for (let parent = target.parentElement; parent !== null; parent = parent.parentElement) {
           if (parent instanceof HTMLDetailsElement) parent.open = true;
         }
@@ -1702,6 +1731,7 @@ class Dashboard {
         this.send({ type: "force-show" });
         return;
       }
+      this.showTab("scene");
       el<HTMLElement>("panel-source").scrollIntoView({ behavior: "smooth", block: "center" });
       window.setTimeout(() => el<HTMLElement>("btn-pick").focus({ preventScroll: true }), 320);
     });
