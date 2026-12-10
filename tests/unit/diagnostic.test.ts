@@ -164,7 +164,7 @@ describe("diagnostic en français", () => {
   test("un rapport sain reste vert même sans action", () => {
     const view = diagnosticView(
       report([
-        check("version", true, "2.1.1"),
+        check("version", true, "2.1.2"),
         check("platform", true, "Linux"),
         check("ffmpeg", true, "/usr/bin/ffmpeg"),
         check("ffprobe", true, "/usr/bin/ffprobe"),
