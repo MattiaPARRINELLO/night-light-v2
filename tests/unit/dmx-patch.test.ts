@@ -22,6 +22,7 @@ import {
   universeExtent,
   validatePatch,
 } from "../../src/core/dmx/patch";
+import { setDmxPersistSink } from "../../src/core/dmx/persist";
 import { defaultScreen } from "../../src/core/dmx/screen";
 import type { AimZone, ChannelFunction, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
 import { defaultZone } from "../../src/core/dmx/zone";
@@ -794,5 +795,22 @@ describe("persistance", () => {
     savePatch(patch);
 
     expect(loadPatch()).toEqual(patch);
+  });
+
+  test("savePatch recopie aussi le patch vers l'émetteur durable", () => {
+    useStorage(fakeStorage());
+    const seen: Array<[string, unknown]> = [];
+    setDmxPersistSink((part, value) => seen.push([part, value]));
+    const patch = patchWith(wash("wash-1", 1));
+
+    try {
+      savePatch(patch);
+    } finally {
+      setDmxPersistSink(null);
+    }
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.[0]).toBe("patch");
+    expect(seen[0]?.[1]).toEqual(patch);
   });
 });

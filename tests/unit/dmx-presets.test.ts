@@ -12,6 +12,7 @@ import { AppDmx } from "../../src/browser/app-dmx";
 import { angularDeltaDeg, dmxToDegrees16 } from "../../src/core/dmx/aim";
 import type { FrameState } from "../../src/core/families/types";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { setDmxPersistSink } from "../../src/core/dmx/persist";
 import {
   ACTIVE_PRESET_STORAGE_KEY,
   PRESETS_STORAGE_KEY,
@@ -607,6 +608,25 @@ describe("persistance des presets", () => {
 
       expect(storage.getItem(PRESETS_STORAGE_KEY)).not.toBeNull();
       expect(loadPresets()).toEqual(list);
+    });
+  });
+
+  test("les écritures partent aussi vers l'émetteur durable", () => {
+    withMemoryStorage(() => {
+      const seen: Array<[string, unknown]> = [];
+      setDmxPersistSink((part, value) => seen.push([part, value]));
+      const list = [preset([{ category: "lyre", values: { dimmer: 128 } }], true)];
+      try {
+        savePresets(list);
+        saveActivePreset({ id: list[0]!.id, serial: 1, at: 10 });
+        saveActivePreset(null);
+      } finally {
+        setDmxPersistSink(null);
+      }
+
+      expect(seen.map(([part]) => part)).toEqual(["presets", "active", "active"]);
+      expect(seen[0]?.[1]).toEqual(list);
+      expect(seen[2]?.[1]).toBeNull();
     });
   });
 
