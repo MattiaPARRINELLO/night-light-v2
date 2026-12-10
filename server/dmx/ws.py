@@ -282,9 +282,18 @@ class DmxSession:
         self._output = output
         await self.send_status()
 
-    async def send_status(self) -> None:
-        """Publie l'état courant, sans jamais lever vers l'appelant."""
+    async def send_status(self, *, periodic: bool = False) -> None:
+        """Publie l'état courant, sans jamais lever vers l'appelant.
+
+        Un statut périodique peut attendre derrière un autre envoi. Une commande
+        peut démarrer pendant cette attente : l'état est donc relu sous le
+        verrou, et le statut périodique renonce si une commande est en cours.
+        Sans cette seconde vérification, il pourrait sérialiser l'état partiel
+        d'un blackout (sortie déjà détachée, pilote pas encore refermé).
+        """
         async with self._send_lock:
+            if periodic and self._busy:
+                return
             self._last_status_at = time.monotonic()
             try:
                 await self._websocket.send_text(json.dumps(self._status(), ensure_ascii=False))
@@ -335,7 +344,7 @@ class DmxSession:
                     if reported:
                         self._fail_output(reported)
         if not self._busy and time.monotonic() - self._last_status_at >= STATUS_INTERVAL_SEC:
-            await self.send_status()
+            await self.send_status(periodic=True)
 
     def _fail_output(self, message: str) -> None:
         self._error = message

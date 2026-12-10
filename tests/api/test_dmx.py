@@ -604,6 +604,34 @@ def test_no_status_is_published_while_a_command_runs(monkeypatch: pytest.MonkeyP
     assert len(socket.sent) == 1
 
 
+def test_periodic_status_yields_to_a_command_started_while_it_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un statut périodique qui attend son tour renonce si une commande démarre.
+
+    Reproduction de la course : le statut périodique est bloqué sur le verrou
+    d'envoi, la commande prend la main entre-temps, puis le verrou se libère.
+    Sans la seconde vérification sous le verrou, l'état partiel de la commande
+    serait publié quand même.
+    """
+    clock = FakeClock()
+    session, _output, socket = _prepare_session(monkeypatch, clock)
+    session._last_status_at = clock.value - 5
+
+    async def scenario() -> None:
+        await session._send_lock.acquire()
+        task = asyncio.create_task(session.send_status(periodic=True))
+        await asyncio.sleep(0)
+        # La commande démarre pendant que le statut attend le verrou.
+        session._busy = True
+        session._send_lock.release()
+        await task
+
+    asyncio.run(scenario())
+
+    assert socket.sent == []
+
+
 def test_first_periodic_status_waits_for_a_full_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
