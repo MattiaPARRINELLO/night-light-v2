@@ -470,6 +470,28 @@ describe("dessin", () => {
     expect(colors.some((color) => color.startsWith("rgba(255, 0, 0"))).toBe(true);
   });
 
+  test("un faisceau seul ne sature pas son canal à dimmer plein", () => {
+    const { ctx, gradients } = stubContext();
+
+    drawSimulator(
+      ctx,
+      patchWith(mobileFixture()),
+      universeWith(0, 255),
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    // Nappe, corps et cœur se cumulent en additif : si leur somme atteint 1,
+    // un seul appareil paraît déjà blanc et tout croisement blanchit d'un coup.
+    const coneAlphas = gradients
+      .filter((gradient) => gradient.kind === "linear")
+      .map((gradient) => alphaOf(gradient.stops[0]?.color ?? ""));
+    const total = coneAlphas.reduce((sum, alpha) => sum + alpha, 0);
+    expect(total).toBeGreaterThan(0);
+    expect(total).toBeLessThan(1);
+  });
+
   test("tourner le pan déplace le faisceau à l'écran", () => {
     const patch = patchWith(mobileFixture());
     const view = createSimulatorView();
@@ -575,6 +597,12 @@ describe("écran de projection", () => {
     expect(stub.transforms).toBe(2);
   });
 });
+
+/** Opacité d'une couleur `rgba(...)`, lue dans la chaîne produite par le rendu. */
+function alphaOf(color: string): number {
+  const match = /rgba\([^)]*,\s*([\d.]+)\)$/.exec(color.trim());
+  return match === null ? 0 : Number(match[1]);
+}
 
 /** Coordonnées écran du centre d'un cercle au sol. */
 function screenOf(
