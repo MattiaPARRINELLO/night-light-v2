@@ -48,6 +48,7 @@ import {
   type PresetTarget,
 } from "../core/dmx/presets";
 import { TUNING } from "../core/dmx/tuning";
+import { hydrateDmxState, installDmxPersistence } from "../shared/dmxState";
 import {
   SIMULATOR_HEIGHT,
   SIMULATOR_WIDTH,
@@ -186,6 +187,12 @@ const presetAdd = byId<HTMLButtonElement>("preset-add");
 const presetEditor = byId("preset-editor");
 const presetStatus = byId("preset-status");
 const presetErrors = byId("preset-errors");
+
+// Le setup durable arrive du serveur avant la première lecture du patch : le
+// profil du navigateur est temporaire, donc `localStorage` est vide au départ.
+// L'attente est bornée dans `hydrateDmxState` et ne bloque pas indéfiniment.
+installDmxPersistence();
+await hydrateDmxState();
 
 let patch: Patch = loadPatch();
 let selectedId: string | null = patch.fixtures[0]?.id ?? null;
@@ -1878,3 +1885,7 @@ if (showFrameReady()) {
 }
 
 setShowPanelHidden(sessionStorage.getItem(SHOW_PANEL_STORAGE_KEY) === "1");
+
+// La page a appliqué le setup durable et l'état de session : les vérifications
+// navigateur peuvent lire le DOM sans courir contre l'hydratation.
+document.body.dataset.dmxReady = "true";

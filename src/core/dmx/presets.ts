@@ -12,6 +12,7 @@
  */
 
 import { UNIVERSE_SIZE } from "./patch";
+import { persistDmx } from "./persist";
 import type { ChannelFunction, ChannelSlot, Fixture, FixtureCategory, Patch } from "./types";
 
 /**
@@ -109,13 +110,14 @@ export function loadPresets(): Preset[] {
 /** Sauvegarde silencieuse : un quota plein ne casse pas la page de setup. */
 export function savePresets(presets: Preset[]): void {
   const storage = localStorageOrNull();
-  if (storage === null) return;
-
-  try {
-    storage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(presets, null, 2));
-  } catch {
-    // Quota dépassé ou stockage désactivé : les presets restent en mémoire.
+  if (storage !== null) {
+    try {
+      storage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(presets, null, 2));
+    } catch {
+      // Quota dépassé ou stockage désactivé : les presets restent en mémoire.
+    }
   }
+  persistDmx("presets", presets);
 }
 
 /** Preset déclenché, ou `null` quand rien n'est actif. */
@@ -146,17 +148,19 @@ export function loadActivePreset(): ActivePreset | null {
 /** Écrit le preset actif. `null` libère l'effet pour toutes les fenêtres. */
 export function saveActivePreset(active: ActivePreset | null): void {
   const storage = localStorageOrNull();
-  if (storage === null) return;
-
-  try {
-    if (active === null) {
-      storage.removeItem(ACTIVE_PRESET_STORAGE_KEY);
-      return;
+  if (storage !== null) {
+    try {
+      if (active === null) {
+        storage.removeItem(ACTIVE_PRESET_STORAGE_KEY);
+      } else {
+        storage.setItem(ACTIVE_PRESET_STORAGE_KEY, JSON.stringify(active));
+      }
+    } catch {
+      // Stockage indisponible : le déclenchement reste local à cette fenêtre.
     }
-    storage.setItem(ACTIVE_PRESET_STORAGE_KEY, JSON.stringify(active));
-  } catch {
-    // Stockage indisponible : le déclenchement reste local à cette fenêtre.
   }
+  // Le preset actif est un effet transitoire : il ne survit volontairement pas
+  // au lancement, sinon une soirée commencerait avec un effet resté actif.
 }
 
 /** Erreurs d'un preset, en français et cumulatives. Jamais d'exception. */

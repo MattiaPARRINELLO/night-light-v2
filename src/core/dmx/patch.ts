@@ -8,6 +8,7 @@
  * patch corrompu ne doit jamais empêcher l'application de démarrer.
  */
 
+import { persistDmx } from "./persist";
 import { defaultTrussHeight } from "./placement";
 import type {
   AimZone,
@@ -274,13 +275,15 @@ export function loadPatch(): Patch {
 /** Sauvegarde silencieuse : un stockage plein ou bloqué ne casse pas le setup. */
 export function savePatch(patch: Patch): void {
   const storage = localStorageOrNull();
-  if (storage === null) return;
-
-  try {
-    storage.setItem(PATCH_STORAGE_KEY, serializePatch(patch));
-  } catch {
-    // Quota dépassé ou stockage désactivé : le patch reste valide en mémoire.
+  if (storage !== null) {
+    try {
+      storage.setItem(PATCH_STORAGE_KEY, serializePatch(patch));
+    } catch {
+      // Quota dépassé ou stockage désactivé : le patch reste valide en mémoire.
+    }
   }
+  // Le serveur garde le setup même quand le stockage du navigateur est absent.
+  persistDmx("patch", patch);
 }
 
 /**
