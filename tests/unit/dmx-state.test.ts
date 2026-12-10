@@ -263,8 +263,12 @@ describe("setup DMX durable", () => {
     const body = new Promise<unknown>((resolve) => {
       releaseBody = resolve;
     });
+    const puts: unknown[] = [];
     globalThis.fetch = ((_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") return Promise.resolve(new Response("{}", { status: 200 }));
+      if (init?.method === "PUT") {
+        puts.push(JSON.parse(String(init.body)));
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }
       return headers;
     }) as typeof fetch;
 
@@ -291,6 +295,42 @@ describe("setup DMX durable", () => {
     expect(JSON.parse(storage.getItem(PATCH_STORAGE_KEY) ?? "null")).toEqual(
       expect.objectContaining({ room: expect.objectContaining({ width: 12 }) }),
     );
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual(
+      expect.objectContaining({ patch: expect.objectContaining({ room: expect.objectContaining({ width: 12 }) }) }),
+    );
+  });
+
+  test("l'hydratation applique le GET quand aucune écriture ne concourt", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return Promise.resolve(new Response("{}", { status: 200 }));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            patch: { version: 3, room: { width: 9 }, marque: "serveur" },
+            presets: [{ id: "serveur" }],
+            updatedAt: 5,
+          }),
+          { status: 200 },
+        ),
+      );
+    }) as typeof fetch;
+
+    try {
+      await hydrateDmxState();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(JSON.parse(storage.getItem(PATCH_STORAGE_KEY) ?? "null")).toEqual(
+      expect.objectContaining({ marque: "serveur" }),
+    );
+    expect(JSON.parse(storage.getItem(PRESETS_STORAGE_KEY) ?? "null")).toEqual([
+      { id: "serveur" },
+    ]);
   });
 
   test("une écriture locale horodate le cache partagé", () => {
