@@ -82,14 +82,30 @@ describe("setup DMX durable", () => {
     expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).toBeNull();
   });
 
-  test("le démarrage oublie un preset actif resté en local", () => {
+  test("le démarrage oublie un preset actif d'un lancement précédent", () => {
     const storage = new MemoryStorage();
     useStorage(storage);
-    storage.setItem(ACTIVE_PRESET_STORAGE_KEY, JSON.stringify({ id: "rejeu" }));
+    storage.setItem(
+      ACTIVE_PRESET_STORAGE_KEY,
+      JSON.stringify({ id: "rejeu", serial: 1, at: Date.now() - 60_000 }),
+    );
 
     installDmxPersistence();
 
     expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).toBeNull();
+  });
+
+  test("une autre page de la même session garde son preset actif", () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    storage.setItem(
+      ACTIVE_PRESET_STORAGE_KEY,
+      JSON.stringify({ id: "encours", serial: 2, at: Date.now() - 1000 }),
+    );
+
+    installDmxPersistence();
+
+    expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).not.toBeNull();
   });
 
   test("un état sans champ ne touche pas au stockage local", () => {

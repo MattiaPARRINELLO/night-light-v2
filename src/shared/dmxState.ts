@@ -25,6 +25,8 @@ const FLUSH_DELAY_MS = 250;
 const FLUSH_RETRY_MS = 1500;
 /** Marque du dernier état serveur appliqué ou écrit, pour refuser un état périmé. */
 const UPDATED_AT_KEY = "night-light-dmx-updated-at";
+/** Au-delà, un preset actif vient d'un lancement précédent, pas d'une autre page. */
+const ACTIVE_PRESET_MAX_AGE_MS = 30_000;
 
 interface DmxStatePayload {
   patch?: unknown;
@@ -251,15 +253,41 @@ function watchExit(): void {
  */
 export function installDmxPersistence(): void {
   setDmxPersistSink((part, value) => schedule(part, value));
-  // Le preset actif est transitoire : un effet resté actif avant la fermeture
-  // ne doit pas rallumer la salle au démarrage suivant. On l'oublie au boot,
-  // tout en gardant l'entrée `localStorage` pour la session en cours.
+  forgetReplayedActivePreset();
+  watchExit();
+}
+
+/**
+ * Oublie un preset actif qui date d'un lancement précédent.
+ *
+ * Un effet déclenché dans une autre page de la même session porte un `at`
+ * récent : le garder permet au show et à `/dmx` de partager l'effet en cours.
+ * Au-delà de quelques dizaines de secondes, il vient forcément d'avant la
+ * fermeture, et le rejouer rallumerait la salle sans que personne l'ait demandé.
+ */
+function forgetReplayedActivePreset(): void {
+  const store = storage();
+  if (store === null) return;
+  let raw: string | null;
   try {
-    storage()?.removeItem(ACTIVE_PRESET_STORAGE_KEY);
+    raw = store.getItem(ACTIVE_PRESET_STORAGE_KEY);
+  } catch {
+    return;
+  }
+  if (raw === null) return;
+  let at = 0;
+  try {
+    const parsed = JSON.parse(raw) as { at?: unknown };
+    if (typeof parsed.at === "number" && Number.isFinite(parsed.at)) at = parsed.at;
+  } catch {
+    at = 0;
+  }
+  if (Date.now() - at <= ACTIVE_PRESET_MAX_AGE_MS) return;
+  try {
+    store.removeItem(ACTIVE_PRESET_STORAGE_KEY);
   } catch {
     // Stockage indisponible : rien à oublier.
   }
-  watchExit();
 }
 
 /** Renvoie immédiatement les écritures en attente (tests, fin de session). */
