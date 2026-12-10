@@ -165,7 +165,12 @@ function render(view: DiagnosticView): void {
   }
 
   if (report === null) {
-    els.meta.textContent = "Serveur injoignable : le rapport copiable n'est pas disponible.";
+    // Tant que la requête n'a pas échoué, on ne parle pas de panne : le
+    // rapport est simplement en cours de lecture.
+    els.meta.textContent =
+      view.tone === "pending"
+        ? "Lecture du diagnostic en cours…"
+        : "Serveur injoignable : le rapport copiable n'est pas disponible.";
     els.copy.disabled = true;
     return;
   }
