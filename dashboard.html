@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/src/dashboard/dashboard.css" />
   </head>
   <body class="dashboard">
+    <a class="skip-link" href="#main">Aller au contenu</a>
     <!-- Barre unique : le produit et son périmètre à gauche, les trois profils
          que l'on bascule en scène à droite. Aucune décoration. -->
     <header class="topbar">
@@ -23,6 +24,7 @@
       </a>
       <nav class="topbar-links" aria-label="Accès rapides">
         <a href="/effets.html">Studio d'effets</a>
+        <a href="/dmx">Setup DMX</a>
       </nav>
       <div class="profiles" role="group" aria-label="Profils du show">
         <button class="toggle" id="hard-toggle" type="button" aria-pressed="false" title="Mode rave, raccourci H">
@@ -43,12 +45,12 @@
       </div>
     </header>
 
-    <main class="canvas">
+    <main class="canvas" id="main" tabindex="-1">
       <!-- Ce que l'écran répond d'abord : le show suit-il le son, et où en est
            le morceau ? Le titre, la phrase de constat, puis le geste courant. -->
       <div class="title-row">
         <div class="title-copy">
-          <h1>Contrôle du show</h1>
+          <h1>Le spectacle</h1>
           <p class="title-finding" id="title-summary">En attente du premier signe de l'écran de show…</p>
         </div>
         <div class="title-actions">
@@ -77,27 +79,27 @@
            au panneau qui le détaille. -->
       <section class="strip" aria-label="État du spectacle">
         <button class="stat" id="sb-link" type="button" data-jump="panel-sync">
-          <span class="stat-label">Liaison</span>
+          <span class="stat-label">Écran du spectacle</span>
           <b class="stat-value" id="link-pill">Show hors ligne</b>
           <span class="stat-note" id="sb-link-note">aucun signe</span>
         </button>
         <button class="stat" id="sb-mode" type="button" data-jump="panel-pipeline">
-          <span class="stat-label">Mode</span>
+          <span class="stat-label">Ce qui joue</span>
           <b class="stat-value" id="kpi-mode">—</b>
           <span class="stat-note" id="kpi-screen">écran : —</span>
         </button>
         <button class="stat" id="sb-drift" type="button" data-jump="panel-sync">
-          <span class="stat-label">Écart show/son</span>
+          <span class="stat-label">Synchronisation</span>
           <b class="stat-value" id="sb-drift-value">—</b>
           <span class="stat-note" id="sb-drift-note">tolérance 150 ms</span>
         </button>
         <button class="stat" id="sb-capture" type="button" data-jump="panel-audio">
-          <span class="stat-label">Capture audio</span>
+          <span class="stat-label">Son du PC</span>
           <b class="stat-value" id="sb-capture-value">—</b>
           <span class="stat-note" id="sb-capture-note">—</span>
         </button>
         <button class="stat" id="sb-render" type="button" data-jump="panel-render">
-          <span class="stat-label">Rendu</span>
+          <span class="stat-label">Fluidité</span>
           <b class="stat-value" id="sb-render-value">—</b>
           <span class="stat-note" id="sb-render-note">—</span>
         </button>
@@ -109,12 +111,24 @@
       </section>
 
       <!-- Ce qui demande une action : erreur du show, repli, liaison perdue. -->
-      <div class="alerts" id="alerts" hidden>
+      <div class="alerts" id="alerts" role="status" aria-live="polite" hidden>
         <p class="alert is-error" id="alert-error" hidden><b class="alert-tag">Erreur</b><span id="prog-error">—</span></p>
         <p class="alert is-stale" id="alert-stale" hidden><b class="alert-tag">Figé</b><span id="stale-text">—</span></p>
         <p class="alert is-notice" id="alert-notice" hidden><b class="alert-tag">Info</b><span id="notice-text">—</span></p>
         <p class="alert is-notice" id="alert-resolve" hidden><b class="alert-tag">Auto</b><span id="resolve-text">—</span></p>
       </div>
+
+      <!-- Cinq onglets : la scène, le morceau, l'audio, le DMX et le système.
+           Une seule famille d'informations à l'écran à la fois. -->
+      <nav class="tabs" role="tablist" aria-label="Sections du tableau de bord">
+        <button class="tab is-active" id="tab-scene-btn" type="button" role="tab" data-tab="scene" aria-selected="true" aria-controls="tab-scene">Scène</button>
+        <button class="tab" id="tab-track-btn" type="button" role="tab" data-tab="track" aria-selected="false" aria-controls="tab-track">Morceau</button>
+        <button class="tab" id="tab-audio-btn" type="button" role="tab" data-tab="audio" aria-selected="false" aria-controls="tab-audio">Audio</button>
+        <button class="tab" id="tab-dmx-btn" type="button" role="tab" data-tab="dmx" aria-selected="false" aria-controls="tab-dmx">DMX</button>
+        <button class="tab" id="tab-system-btn" type="button" role="tab" data-tab="system" aria-selected="false" aria-controls="tab-system">Système</button>
+      </nav>
+
+      <section class="tab-panel" id="tab-scene" role="tabpanel" aria-labelledby="tab-scene-btn" tabindex="0">
 
       <!-- La prise en main : choisir un morceau à gauche, comprendre l'état du
            système à droite. Tout ce qui est technique passe après. -->
@@ -228,6 +242,83 @@
         </section>
       </div>
 
+      <!-- ================= Bibliothèque locale ================= -->
+      <section class="band" id="zone-library" aria-labelledby="library-heading">
+        <div class="band-head">
+          <h2 id="library-heading">Bibliothèque</h2>
+          <p>tes morceaux locaux</p>
+        </div>
+        <div class="row-2">
+          <section class="card" id="panel-library" aria-labelledby="library-list-heading">
+            <header class="card-head">
+              <h2 id="library-list-heading">Morceaux</h2>
+              <span class="tag" id="library-status">—</span>
+            </header>
+            <div class="library-search">
+              <input id="library-search" type="search" placeholder="Titre, artiste, album" aria-label="Rechercher un morceau" />
+              <button id="library-refresh" class="btn" type="button">Rechercher</button>
+            </div>
+            <p class="note library-message" id="library-message" role="status"></p>
+            <ul class="library-list" id="library-results">
+              <li class="library-empty">Chargement…</li>
+            </ul>
+          </section>
+
+          <section class="card" id="panel-queue-local" aria-labelledby="queue-local-heading">
+            <header class="card-head">
+              <h2 id="queue-local-heading">File d'attente</h2>
+              <span class="tag" id="queue-local-count">0</span>
+            </header>
+            <ul class="library-list" id="library-queue"></ul>
+            <div class="actions-row">
+              <button id="queue-local-clear" class="btn" type="button">Vider la file</button>
+            </div>
+          </section>
+        </div>
+        <div class="row-2">
+          <section class="card" id="panel-history" aria-labelledby="history-heading">
+            <header class="card-head">
+              <h2 id="history-heading">Déjà joués</h2>
+            </header>
+            <ul class="library-list" id="library-history"></ul>
+            <div class="actions-row">
+              <button id="history-clear" class="btn" type="button">Effacer l'historique</button>
+            </div>
+          </section>
+
+          <section class="card" id="panel-cache" aria-labelledby="cache-heading">
+            <header class="card-head">
+              <h2 id="cache-heading">Fichiers enregistrés</h2>
+              <span class="tag" id="cache-total">—</span>
+            </header>
+            <ul class="library-list" id="cache-list"></ul>
+            <div class="actions-row">
+              <button id="cache-purge-all" class="btn" type="button">Tout supprimer</button>
+            </div>
+          </section>
+        </div>
+
+        <dialog class="library-edit" id="library-edit" aria-labelledby="library-edit-heading">
+          <form id="library-edit-form">
+            <h2 id="library-edit-heading">Corriger les métadonnées</h2>
+            <p class="note" id="library-edit-path"></p>
+            <label for="library-edit-title">Titre</label>
+            <input id="library-edit-title" name="title" type="text" maxlength="200" required />
+            <label for="library-edit-artist">Artiste</label>
+            <input id="library-edit-artist" name="artist" type="text" maxlength="200" />
+            <label for="library-edit-album">Album</label>
+            <input id="library-edit-album" name="album" type="text" maxlength="200" />
+            <p class="note is-bad" id="library-edit-error" role="alert" hidden></p>
+            <div class="actions-row">
+              <button id="library-edit-cancel" class="btn" type="button">Annuler</button>
+              <button id="library-edit-save" class="btn btn-primary" type="button">Enregistrer</button>
+            </div>
+          </form>
+        </dialog>
+      </section>
+      </section>
+
+      <section class="tab-panel" id="tab-track" role="tabpanel" aria-labelledby="tab-track-btn" tabindex="0" hidden>
       <!-- Le bloc qui répond à la question : le morceau, son énergie, sa
            structure, le curseur du show. -->
       <section class="card card-track" id="panel-track" aria-labelledby="track-heading">
@@ -286,7 +377,10 @@
         </details>
       </section>
 
-      <div class="row-2">
+      </section>
+
+      <section class="tab-panel" id="tab-audio" role="tabpanel" aria-labelledby="tab-audio-btn" tabindex="0" hidden>
+        <div class="row-2">
         <!-- Audio en direct -->
         <section class="card" id="panel-audio" aria-labelledby="audio-heading">
           <header class="card-head">
@@ -294,38 +388,17 @@
             <span class="tag" id="audio-rate">—</span>
           </header>
           <p class="verdict" id="audio-verdict">—</p>
-          <canvas id="audio-canvas" width="640" height="150" aria-label="Spectre audio en direct"></canvas>
+          <canvas id="audio-canvas" role="img" width="640" height="150" aria-label="Spectre audio en direct"></canvas>
           <div class="meters" role="group" aria-label="Jauges du son capté">
             <div class="meter"><span>Volume (RMS)</span><i><b id="meter-rms"></b></i></div>
             <div class="meter"><span>Énergie</span><i><b id="meter-energy"></b></i></div>
             <div class="meter"><span>Basses</span><i><b id="meter-bass"></b></i></div>
             <div class="meter"><span>Médiums</span><i><b id="meter-mid"></b></i></div>
             <div class="meter"><span>Aigus</span><i><b id="meter-high"></b></i></div>
-            <div class="meter"><span>Frappe (transitoire)</span><i><b id="meter-transient"></b></i></div>
+            <div class="meter"><span>Attaques</span><i><b id="meter-transient"></b></i></div>
           </div>
-          <canvas id="rms-canvas" width="640" height="130" aria-label="Historique audio multi-courbes"></canvas>
-          <p class="note">Spectre du moment, puis volume, énergie et bandes sur les 60 dernières secondes. Tout est normalisé de 0 (rien) à 1 (plein).</p>
-          <div class="spark-grid">
-            <div class="spark-card"><span>Volume</span><canvas id="spark-rms" width="240" height="64"></canvas></div>
-            <div class="spark-card"><span>Énergie</span><canvas id="spark-energy" width="240" height="64"></canvas></div>
-            <div class="spark-card"><span>Basses</span><canvas id="spark-bass" width="240" height="64"></canvas></div>
-            <div class="spark-card"><span>Médiums</span><canvas id="spark-mid" width="240" height="64"></canvas></div>
-            <div class="spark-card"><span>Aigus</span><canvas id="spark-high" width="240" height="64"></canvas></div>
-            <div class="spark-card"><span>Frappe</span><canvas id="spark-transient" width="240" height="64"></canvas></div>
-          </div>
-          <details class="sub">
-            <summary>Valeurs instantanées</summary>
-            <dl class="kv kv-compact">
-              <div><dt>Volume (RMS)</dt><dd id="val-rms">—</dd></div>
-              <div><dt>Énergie</dt><dd id="val-energy">—</dd></div>
-              <div><dt>Basses (30–150 Hz)</dt><dd id="val-bass">—</dd></div>
-              <div><dt>Médiums (150–2 000 Hz)</dt><dd id="val-mid">—</dd></div>
-              <div><dt>Aigus (2–10 kHz)</dt><dd id="val-high">—</dd></div>
-              <div><dt>Frappe (transitoire)</dt><dd id="val-transient">—</dd></div>
-              <div><dt>Volume lissé</dt><dd id="val-rms-smooth">—</dd></div>
-              <div><dt>Énergie lissée</dt><dd id="val-energy-smooth">—</dd></div>
-            </dl>
-          </details>
+          <canvas id="rms-canvas" role="img" width="640" height="130" aria-label="Historique audio multi-courbes"></canvas>
+          <p class="note">Le son du moment, puis son volume, son énergie et ses graves, médiums et aigus sur les 60 dernières secondes. Chaque barre va de 0 (rien) à 1 (plein).</p>
         </section>
 
         <!-- Synchronisation -->
@@ -335,29 +408,55 @@
             <span class="tag" id="sync-source">aucune source</span>
           </header>
           <p class="verdict" id="sync-verdict">—</p>
-          <canvas id="drift-canvas" width="640" height="120" aria-label="Écart de synchronisation sur la dernière minute"></canvas>
+          <canvas id="drift-canvas" role="img" width="640" height="120" aria-label="Écart de synchronisation sur la dernière minute"></canvas>
           <div class="spark-grid">
-            <div class="spark-card"><span>Écart absolu</span><canvas id="spark-drift" width="240" height="64"></canvas></div>
-            <div class="spark-card"><span>Ressemblance</span><canvas id="spark-corr" width="240" height="64"></canvas></div>
+            <div class="spark-card"><span>Écart absolu</span><canvas id="spark-drift" role="img" width="240" height="64" aria-label="Écart absolu de synchronisation sur la dernière minute"></canvas></div>
+            <div class="spark-card"><span>Ressemblance</span><canvas id="spark-corr" role="img" width="240" height="64" aria-label="Ressemblance entre le son capté et le show sur la dernière minute"></canvas></div>
           </div>
-          <p class="note">Écart entre le show et le lecteur, sur la dernière minute. La zone grise du graphe est la tolérance acceptée.</p>
-          <dl class="kv">
-            <div><dt>Position du lecteur</dt><dd id="sync-player">—</dd></div>
-            <div><dt>Position du show</dt><dd id="sync-show">—</dd></div>
-            <div><dt>Écart show/son</dt><dd id="sync-drift">—</dd></div>
-            <div><dt>Ressemblance des morceaux</dt><dd id="sync-correlation">—</dd></div>
-            <div><dt>Décalage audio mesuré</dt><dd id="sync-audio-offset">—</dd></div>
-            <div><dt>Morceau attendu</dt><dd id="sync-expected">—</dd></div>
-            <div><dt>Morceau lu par le lecteur</dt><dd id="sync-read">—</dd></div>
-            <div><dt>Latence appliquée</dt><dd id="sync-latency">—</dd></div>
-            <div><dt>Tentatives de calage</dt><dd id="sync-attempts">—</dd></div>
-          </dl>
-          <p class="note">Ressemblance : corrélation entre le son capturé et l'énergie dessinée, 1 = même musique, 0 = rien à voir. Décalage audio : positif = le show est en retard sur le son. Latence : avance du show sur le son, pour compenser une sortie Bluetooth ou HDMI.</p>
+          <p class="note">Écart entre le show et le lecteur sur la dernière minute. La zone grise du graphe est la marge acceptée.</p>
+          <details class="sub">
+            <summary>Détails de la synchronisation</summary>
+            <dl class="kv kv-compact">
+              <div><dt>Position du lecteur</dt><dd id="sync-player">—</dd></div>
+              <div><dt>Position du show</dt><dd id="sync-show">—</dd></div>
+              <div><dt>Écart show/son</dt><dd id="sync-drift">—</dd></div>
+              <div><dt>Ressemblance des morceaux</dt><dd id="sync-correlation">—</dd></div>
+              <div><dt>Décalage mesuré</dt><dd id="sync-audio-offset">—</dd></div>
+              <div><dt>Morceau attendu</dt><dd id="sync-expected">—</dd></div>
+              <div><dt>Morceau lu par le lecteur</dt><dd id="sync-read">—</dd></div>
+              <div><dt>Latence appliquée</dt><dd id="sync-latency">—</dd></div>
+              <div><dt>Nombre de calages</dt><dd id="sync-attempts">—</dd></div>
+            </dl>
+            <p class="note">Ressemblance : à quel point le son capté et l'énergie dessinée se ressemblent, 1 = même musique, 0 = rien à voir. Décalage positif = le show est en retard sur le son. Latence : avance du show sur le son, pour compenser une sortie Bluetooth ou HDMI.</p>
+          </details>
         </section>
       </div>
 
-      <!-- ================= Détail technique ================= -->
-      <details class="band advanced" id="zone-detail">
+      </section>
+
+      <section class="tab-panel" id="tab-dmx" role="tabpanel" aria-labelledby="tab-dmx-btn" tabindex="0" hidden>
+        <section class="card" aria-labelledby="dmx-tab-heading">
+          <header class="card-head">
+            <h2 id="dmx-tab-heading">Lumières DMX</h2>
+            <span class="tag">page dédiée</span>
+          </header>
+          <p class="verdict">Le patch, le câble et le moniteur se règlent sur la page DMX.</p>
+          <p class="note">
+            Le show calcule son univers DMX à partir de l'image projetée et l'envoie tout seul
+            pendant la musique. La page DMX sert à décrire la salle et les appareils, à brancher
+            le câble USB, à tester canal par canal et à lancer un effet manuel.
+          </p>
+          <div class="actions-row">
+            <a class="btn btn-primary" href="/dmx">Ouvrir la page DMX</a>
+          </div>
+        </section>
+      </section>
+
+      <section class="tab-panel" id="tab-system" role="tabpanel" aria-labelledby="tab-system-btn" tabindex="0" hidden>
+        <p class="note">Rien à régler ici au quotidien. Ouvre un bloc seulement si quelque chose cloche.</p>
+
+        <!-- ================= Détail technique ================= -->
+        <details class="band advanced" id="zone-detail">
         <summary class="band-head">
           <span class="summary-title" id="detail-heading">Détail technique</span>
           <span class="summary-hint">chaîne, capture et rendu · à ouvrir quand quelque chose cloche</span>
@@ -403,9 +502,9 @@
               <h2 id="render-heading">Rendu visuel</h2>
               <span class="tag" id="render-verdict">—</span>
             </header>
-            <canvas id="render-canvas" width="640" height="110" aria-label="Images par seconde du show sur la dernière minute"></canvas>
+            <canvas id="render-canvas" role="img" width="640" height="110" aria-label="Images par seconde du show sur la dernière minute"></canvas>
             <p class="note">Images par seconde du show sur la dernière minute. Le trait pointillé marque 40 images/s : en dessous, le spectacle peut saccader.</p>
-            <canvas id="render-spark" width="640" height="60" aria-label="Qualité appliquée sur la même période"></canvas>
+            <canvas id="render-spark" role="img" width="640" height="60" aria-label="Qualité appliquée sur la même période"></canvas>
             <p class="note">Qualité choisie automatiquement sur la même période (1 = pleine qualité).</p>
             <dl class="kv kv-compact">
               <div><dt>Images par seconde (live)</dt><dd id="render-live-fps">—</dd></div>
@@ -419,83 +518,8 @@
         </div>
       </details>
 
-      <!-- ================= Bibliothèque locale ================= -->
-      <section class="band" id="zone-library" aria-labelledby="library-heading">
-        <div class="band-head">
-          <h2 id="library-heading">Bibliothèque</h2>
-          <p>tes morceaux locaux</p>
-        </div>
-        <div class="row-2">
-          <section class="card" id="panel-library" aria-labelledby="library-list-heading">
-            <header class="card-head">
-              <h2 id="library-list-heading">Morceaux</h2>
-              <span class="tag" id="library-status">—</span>
-            </header>
-            <div class="library-search">
-              <input id="library-search" type="search" placeholder="Titre, artiste, album" aria-label="Rechercher un morceau" />
-              <button id="library-refresh" class="btn" type="button">Rechercher</button>
-            </div>
-            <p class="note library-message" id="library-message" role="status"></p>
-            <ul class="library-list" id="library-results">
-              <li class="library-empty">Chargement…</li>
-            </ul>
-          </section>
-
-          <section class="card" id="panel-queue-local" aria-labelledby="queue-local-heading">
-            <header class="card-head">
-              <h2 id="queue-local-heading">File d'attente</h2>
-              <span class="tag" id="queue-local-count">0</span>
-            </header>
-            <ul class="library-list" id="library-queue"></ul>
-            <div class="actions-row">
-              <button id="queue-local-clear" class="btn" type="button">Vider la file</button>
-            </div>
-          </section>
-        </div>
-        <div class="row-2">
-          <section class="card" id="panel-history" aria-labelledby="history-heading">
-            <header class="card-head">
-              <h2 id="history-heading">Déjà joués</h2>
-            </header>
-            <ul class="library-list" id="library-history"></ul>
-            <div class="actions-row">
-              <button id="history-clear" class="btn" type="button">Effacer l'historique</button>
-            </div>
-          </section>
-
-          <section class="card" id="panel-cache" aria-labelledby="cache-heading">
-            <header class="card-head">
-              <h2 id="cache-heading">Cache</h2>
-              <span class="tag" id="cache-total">—</span>
-            </header>
-            <ul class="library-list" id="cache-list"></ul>
-            <div class="actions-row">
-              <button id="cache-purge-all" class="btn" type="button">Tout purger</button>
-            </div>
-          </section>
-        </div>
-
-        <dialog class="library-edit" id="library-edit" aria-labelledby="library-edit-heading">
-          <form id="library-edit-form">
-            <h2 id="library-edit-heading">Corriger les métadonnées</h2>
-            <p class="note" id="library-edit-path"></p>
-            <label for="library-edit-title">Titre</label>
-            <input id="library-edit-title" name="title" type="text" maxlength="200" required />
-            <label for="library-edit-artist">Artiste</label>
-            <input id="library-edit-artist" name="artist" type="text" maxlength="200" />
-            <label for="library-edit-album">Album</label>
-            <input id="library-edit-album" name="album" type="text" maxlength="200" />
-            <p class="note is-bad" id="library-edit-error" role="alert" hidden></p>
-            <div class="actions-row">
-              <button id="library-edit-cancel" class="btn" type="button">Annuler</button>
-              <button id="library-edit-save" class="btn btn-primary" type="button">Enregistrer</button>
-            </div>
-          </form>
-        </dialog>
-      </section>
-
-      <!-- ================= Réglages avancés ================= -->
-      <details class="band advanced" id="advanced-settings">
+        <!-- ================= Réglages avancés ================= -->
+        <details class="band advanced" id="advanced-settings">
         <summary class="band-head">
           <span class="summary-title" id="tools-heading">Réglages avancés</span>
           <span class="summary-hint">profils, latence, actions et file d'attente</span>
@@ -615,6 +639,8 @@
         </summary>
         <pre id="log" class="log" tabindex="0">En attente de l'écran de show…</pre>
       </details>
+      </section>
+
     </main>
 
     <script type="module" src="/src/dashboard/main.ts"></script>

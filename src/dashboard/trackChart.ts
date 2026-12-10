@@ -610,7 +610,7 @@ export class TrackChart {
     if (this.frame.analysis === null) {
       ctx.fillStyle = "rgba(148, 148, 148, 0.95)";
       ctx.font = "600 16px system-ui, sans-serif";
-      ctx.fillText("Aucune analyse chargée — dépose un morceau ou lance une recherche.", 24, h / 2);
+      ctx.fillText("Aucune analyse chargée : dépose un morceau ou lance une recherche.", 24, h / 2);
       this.hideTooltip();
       return;
     }

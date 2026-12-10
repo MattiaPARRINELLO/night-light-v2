@@ -475,6 +475,56 @@ dd,
   background: var(--raised);
 }
 
+/* ------------------------------------------------------------------ onglets */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border-radius: 999px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  flex: 1 0 auto;
+  height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.tab:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.tab.is-active {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tab-panel {
+  display: grid;
+  gap: var(--gap);
+  outline: none;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
 /* ------------------------------------------------------------------ alertes */
 
 .alerts {
@@ -1059,7 +1109,7 @@ details.sub {
 details.sub > summary {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   padding: 8px 0;
   font-size: 13px;
@@ -1939,4 +1989,22 @@ input[type="range"]::-moz-range-thumb {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+/* Lien d'évitement : il n'apparaît qu'au clavier, pour sauter la navigation. */
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 10;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: #fff;
+  color: #000;
+  font-size: 14px;
+  transition: top 0.12s ease;
+}
+
+.skip-link:focus-visible {
+  top: 12px;
 }

@@ -199,6 +199,31 @@ try {
   }
   if (!actions.assistant) failures.push("la relance de l'assistant n'est plus accessible");
 
+  // ---- les onglets regroupent la page, et le DMX reste joignable
+  const onglets = await dash.evaluate(() => {
+    const nav = Array.from(document.querySelectorAll(".tab[data-tab]"));
+    const scene = document.getElementById("tab-scene");
+    const autres = Array.from(document.querySelectorAll(".tab-panel")).filter(
+      (panel) => panel.id !== "tab-scene",
+    );
+    return {
+      libelles: nav.map((node) => (node.textContent ?? "").trim()),
+      sceneVisible: scene !== null && scene.getBoundingClientRect().height > 1,
+      autresMasques: autres.every((panel) => panel.hidden),
+      lienDmx:
+        document.querySelector('.topbar-links a[href="/dmx"]') !== null ||
+        document.querySelector('#tab-dmx a[href="/dmx"]') !== null,
+    };
+  });
+  if (JSON.stringify(onglets.libelles) !== JSON.stringify(["Scène", "Morceau", "Audio", "DMX", "Système"])) {
+    failures.push(`les onglets sont faux (${onglets.libelles.join(" / ")})`);
+  }
+  if (!onglets.sceneVisible || !onglets.autresMasques) {
+    failures.push("seul l'onglet Scène devrait être visible au démarrage");
+  }
+  if (!onglets.lienDmx) failures.push("aucun lien vers la page DMX");
+  console.log(`onglets : ${onglets.libelles.join(" · ")}`);
+
   // ---- les réglages avancés restent accessibles en un clic, mais repliés
   const replie = await dash.evaluate(() => {
     const box = document.getElementById("advanced-settings");
@@ -207,6 +232,8 @@ try {
   if (replie.tag !== "DETAILS" || replie.ouvert) {
     failures.push("les réglages avancés ne sont pas derrière un panneau replié");
   }
+  // La page est découpée en onglets : les réglages vivent dans « Système ».
+  await dash.click("#tab-system-btn");
   await dash.click("#advanced-settings > summary");
   const deplie = await dash.evaluate(() => {
     const visible = (id) => {
@@ -249,7 +276,7 @@ try {
   const lien = Date.now() + 15000;
   let connecte = false;
   while (Date.now() < lien) {
-    if ((await text(dash, "link-pill")) === "Show connecté") {
+    if ((await text(dash, "link-pill")) === "Écran connecté") {
       connecte = true;
       break;
     }
