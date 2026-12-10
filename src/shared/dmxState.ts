@@ -15,7 +15,7 @@
 
 import { PATCH_STORAGE_KEY } from "../core/dmx/patch";
 import { setDmxPersistSink, type DmxPart } from "../core/dmx/persist";
-import { PRESETS_STORAGE_KEY } from "../core/dmx/presets";
+import { ACTIVE_PRESET_STORAGE_KEY, PRESETS_STORAGE_KEY } from "../core/dmx/presets";
 
 /** Au-delà, le show démarre sans attendre : le setup arrivera à la prochaine visite. */
 const HYDRATE_TIMEOUT_MS = 1500;
@@ -251,6 +251,14 @@ function watchExit(): void {
  */
 export function installDmxPersistence(): void {
   setDmxPersistSink((part, value) => schedule(part, value));
+  // Le preset actif est transitoire : un effet resté actif avant la fermeture
+  // ne doit pas rallumer la salle au démarrage suivant. On l'oublie au boot,
+  // tout en gardant l'entrée `localStorage` pour la session en cours.
+  try {
+    storage()?.removeItem(ACTIVE_PRESET_STORAGE_KEY);
+  } catch {
+    // Stockage indisponible : rien à oublier.
+  }
   watchExit();
 }
 
