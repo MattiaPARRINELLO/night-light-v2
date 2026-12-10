@@ -16,7 +16,7 @@ import {
 } from "../core/playback";
 import { detectedTrackKey } from "../core/nowPlaying";
 import { renderFrame } from "../core/render";
-import { sceneAt } from "../core/show";
+import { sceneAt, trackColorKey } from "../core/show";
 import {
   CACHED_CHAIN_TIMEOUT_MS,
   canChainFromCache,
@@ -36,6 +36,7 @@ declare module "./app" {
       initialMs: number,
       title: string,
       state?: PlaybackPositionResponse,
+      colorKey?: string,
     ): Promise<void>;
     abandonSyncedShowForTrackChange(playerTitle: string): boolean;
     updateSyncedAnalysis(analysis: Analysis): boolean;
@@ -60,6 +61,10 @@ export function installSync(Target: { prototype: App }): void {
     analysis: Analysis,
   ): Promise<void> {
     const startedAt = performance.now();
+    // La clé de couleur est figée ici, avant toute attente : une résolution
+    // manuelle lancée pendant la recherche de position ne doit pas donner sa
+    // palette au morceau en cours de calage.
+    const colorKey = trackColorKey(title, artist);
     const attemptSeq = (this.syncAttemptSeq += 1);
     const finish = (verdict: string): void => {
       this.debug("sync", "tryAutoSynced terminé", {
@@ -150,7 +155,7 @@ export function installSync(Target: { prototype: App }): void {
             },
             Date.now(),
           );
-          await this.startSyncedShow(analysis, initialMs, title, state);
+          await this.startSyncedShow(analysis, initialMs, title, state, colorKey);
           return finish("calé");
         }
       } catch (error) {
@@ -169,6 +174,7 @@ export function installSync(Target: { prototype: App }): void {
     initialMs: number,
     title: string,
     state?: PlaybackPositionResponse,
+    colorKey?: string,
   ): Promise<void> {
     // Un show déjà en cours (calé ou local) doit s'arrêter net : sinon son
     // minuteur et sa boucle de rendu survivent au nouveau show.
@@ -211,7 +217,7 @@ export function installSync(Target: { prototype: App }): void {
       this.watchLyricsAlignment(analysis.lyrics.recordId);
     }
     this.pendingPlanAt = null;
-    this.syncedPlan = this.buildPlan(analysis, undefined, this.pendingColorKey);
+    this.syncedPlan = this.buildPlan(analysis, undefined, colorKey ?? this.pendingColorKey);
     this.pendingSynced = null;
     // La fenêtre de mesure appartient au morceau précédent : on ne compare pas
     // son énergie au son du nouveau.
