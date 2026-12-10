@@ -112,6 +112,9 @@ try {
   page.on("pageerror", (error) => consoleErrors.push(String(error)));
 
   await page.goto(`${API}/`, { waitUntil: "domcontentloaded" });
+  // L'application hydratée n'est prête que lorsque ses gestionnaires sont
+  // posés : déposer un fichier avant ne déclenche aucune analyse.
+  await page.waitForSelector('body[data-app-ready="true"]', { timeout: 30000 });
 
   const dropTitle = await page.locator(".dropzone-title").innerText();
   if (!dropTitle.includes("Dépose ta musique ici")) failures.push(`texte de la zone inattendu : ${dropTitle}`);

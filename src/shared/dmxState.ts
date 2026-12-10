@@ -25,6 +25,13 @@ const FLUSH_DELAY_MS = 250;
 const FLUSH_RETRY_MS = 1500;
 /** Marque du dernier état serveur appliqué ou écrit, pour refuser un état périmé. */
 const UPDATED_AT_KEY = "night-light-dmx-updated-at";
+/**
+ * Horodatage de la dernière écriture locale, partagé par toutes les pages de
+ * l'origine. Une hydratation partie avant cette écriture ne doit pas l'écraser,
+ * même si l'écriture vient d'une autre fenêtre.
+ */
+const LOCAL_WRITE_KEY = "night-light-dmx-local-write-at";
+
 /** Au-delà, un preset actif vient d'un lancement précédent, pas d'une autre page. */
 const ACTIVE_PRESET_MAX_AGE_MS = 30_000;
 
@@ -39,8 +46,6 @@ const pending = new Map<DmxPart, unknown>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushPromise: Promise<void> | null = null;
 let exitWatched = false;
-/** Instant de la dernière écriture locale, pour refuser une hydratation dépassée. */
-let localWriteAt = 0;
 
 const STORAGE_KEYS: Record<DmxPart, string> = {
   patch: PATCH_STORAGE_KEY,
@@ -137,8 +142,17 @@ export async function hydrateDmxState(): Promise<void> {
       signal: controller.signal,
     });
     if (!response.ok) return;
-    if (localWriteAt > requestStartedAt) return;
     const payload = (await response.json()) as DmxStatePayload;
+    // La lecture du corps est elle aussi une attente : une autre fenêtre peut
+    // avoir écrit pendant ce temps. On contrôle donc après, juste avant
+    // d'appliquer.
+    let writtenAt = 0;
+    try {
+      writtenAt = numberAtLeastZero(Number(storage()?.getItem(LOCAL_WRITE_KEY) ?? 0));
+    } catch {
+      writtenAt = 0;
+    }
+    if (writtenAt >= requestStartedAt) return;
     applyDmxState(payload, { backfill: true });
   } catch {
     // Serveur absent ou lent : le stockage local, s'il existe, fait foi.
@@ -215,7 +229,12 @@ function flush(): Promise<void> {
 }
 
 function schedule(part: DmxPart, value: unknown): void {
-  localWriteAt = Date.now();
+  const now = Date.now();
+  try {
+    storage()?.setItem(LOCAL_WRITE_KEY, String(now));
+  } catch {
+    // Stockage indisponible : seule cette fenêtre verra l'écriture.
+  }
   pending.set(part, snapshot(value));
   scheduleFlush();
 }
@@ -253,7 +272,6 @@ function watchExit(): void {
  */
 export function installDmxPersistence(): void {
   setDmxPersistSink((part, value) => schedule(part, value));
-  forgetReplayedActivePreset();
   watchExit();
 }
 
@@ -265,7 +283,7 @@ export function installDmxPersistence(): void {
  * Au-delà de quelques dizaines de secondes, il vient forcément d'avant la
  * fermeture, et le rejouer rallumerait la salle sans que personne l'ait demandé.
  */
-function forgetReplayedActivePreset(): void {
+export function discardStaleActivePreset(): void {
   const store = storage();
   if (store === null) return;
   let raw: string | null;
