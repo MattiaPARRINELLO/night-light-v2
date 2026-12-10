@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/src/dashboard/dashboard.css" />
   </head>
   <body class="dashboard">
+    <a class="skip-link" href="#main">Aller au contenu</a>
     <!-- Barre unique : le produit et son périmètre à gauche, les trois profils
          que l'on bascule en scène à droite. Aucune décoration. -->
     <header class="topbar">
@@ -44,12 +45,12 @@
       </div>
     </header>
 
-    <main class="canvas">
+    <main class="canvas" id="main" tabindex="-1">
       <!-- Ce que l'écran répond d'abord : le show suit-il le son, et où en est
            le morceau ? Le titre, la phrase de constat, puis le geste courant. -->
       <div class="title-row">
         <div class="title-copy">
-          <h1>Contrôle du show</h1>
+          <h1>Le spectacle</h1>
           <p class="title-finding" id="title-summary">En attente du premier signe de l'écran de show…</p>
         </div>
         <div class="title-actions">
@@ -78,27 +79,27 @@
            au panneau qui le détaille. -->
       <section class="strip" aria-label="État du spectacle">
         <button class="stat" id="sb-link" type="button" data-jump="panel-sync">
-          <span class="stat-label">Liaison</span>
+          <span class="stat-label">Écran du spectacle</span>
           <b class="stat-value" id="link-pill">Show hors ligne</b>
           <span class="stat-note" id="sb-link-note">aucun signe</span>
         </button>
         <button class="stat" id="sb-mode" type="button" data-jump="panel-pipeline">
-          <span class="stat-label">Mode</span>
+          <span class="stat-label">Ce qui joue</span>
           <b class="stat-value" id="kpi-mode">—</b>
           <span class="stat-note" id="kpi-screen">écran : —</span>
         </button>
         <button class="stat" id="sb-drift" type="button" data-jump="panel-sync">
-          <span class="stat-label">Écart show/son</span>
+          <span class="stat-label">Synchronisation</span>
           <b class="stat-value" id="sb-drift-value">—</b>
           <span class="stat-note" id="sb-drift-note">tolérance 150 ms</span>
         </button>
         <button class="stat" id="sb-capture" type="button" data-jump="panel-audio">
-          <span class="stat-label">Capture audio</span>
+          <span class="stat-label">Son du PC</span>
           <b class="stat-value" id="sb-capture-value">—</b>
           <span class="stat-note" id="sb-capture-note">—</span>
         </button>
         <button class="stat" id="sb-render" type="button" data-jump="panel-render">
-          <span class="stat-label">Rendu</span>
+          <span class="stat-label">Fluidité</span>
           <b class="stat-value" id="sb-render-value">—</b>
           <span class="stat-note" id="sb-render-note">—</span>
         </button>
@@ -110,7 +111,7 @@
       </section>
 
       <!-- Ce qui demande une action : erreur du show, repli, liaison perdue. -->
-      <div class="alerts" id="alerts" hidden>
+      <div class="alerts" id="alerts" role="status" aria-live="polite" hidden>
         <p class="alert is-error" id="alert-error" hidden><b class="alert-tag">Erreur</b><span id="prog-error">—</span></p>
         <p class="alert is-stale" id="alert-stale" hidden><b class="alert-tag">Figé</b><span id="stale-text">—</span></p>
         <p class="alert is-notice" id="alert-notice" hidden><b class="alert-tag">Info</b><span id="notice-text">—</span></p>
@@ -287,12 +288,12 @@
 
           <section class="card" id="panel-cache" aria-labelledby="cache-heading">
             <header class="card-head">
-              <h2 id="cache-heading">Cache</h2>
+              <h2 id="cache-heading">Fichiers enregistrés</h2>
               <span class="tag" id="cache-total">—</span>
             </header>
             <ul class="library-list" id="cache-list"></ul>
             <div class="actions-row">
-              <button id="cache-purge-all" class="btn" type="button">Tout purger</button>
+              <button id="cache-purge-all" class="btn" type="button">Tout supprimer</button>
             </div>
           </section>
         </div>
@@ -387,17 +388,17 @@
             <span class="tag" id="audio-rate">—</span>
           </header>
           <p class="verdict" id="audio-verdict">—</p>
-          <canvas id="audio-canvas" width="640" height="150" aria-label="Spectre audio en direct"></canvas>
+          <canvas id="audio-canvas" role="img" width="640" height="150" aria-label="Spectre audio en direct"></canvas>
           <div class="meters" role="group" aria-label="Jauges du son capté">
             <div class="meter"><span>Volume (RMS)</span><i><b id="meter-rms"></b></i></div>
             <div class="meter"><span>Énergie</span><i><b id="meter-energy"></b></i></div>
             <div class="meter"><span>Basses</span><i><b id="meter-bass"></b></i></div>
             <div class="meter"><span>Médiums</span><i><b id="meter-mid"></b></i></div>
             <div class="meter"><span>Aigus</span><i><b id="meter-high"></b></i></div>
-            <div class="meter"><span>Frappe (transitoire)</span><i><b id="meter-transient"></b></i></div>
+            <div class="meter"><span>Attaques</span><i><b id="meter-transient"></b></i></div>
           </div>
-          <canvas id="rms-canvas" width="640" height="130" aria-label="Historique audio multi-courbes"></canvas>
-          <p class="note">Spectre du moment, puis volume, énergie et bandes sur les 60 dernières secondes. Tout est normalisé de 0 (rien) à 1 (plein).</p>
+          <canvas id="rms-canvas" role="img" width="640" height="130" aria-label="Historique audio multi-courbes"></canvas>
+          <p class="note">Le son du moment, puis son volume, son énergie et ses graves, médiums et aigus sur les 60 dernières secondes. Chaque barre va de 0 (rien) à 1 (plein).</p>
         </section>
 
         <!-- Synchronisation -->
@@ -407,24 +408,27 @@
             <span class="tag" id="sync-source">aucune source</span>
           </header>
           <p class="verdict" id="sync-verdict">—</p>
-          <canvas id="drift-canvas" width="640" height="120" aria-label="Écart de synchronisation sur la dernière minute"></canvas>
+          <canvas id="drift-canvas" role="img" width="640" height="120" aria-label="Écart de synchronisation sur la dernière minute"></canvas>
           <div class="spark-grid">
-            <div class="spark-card"><span>Écart absolu</span><canvas id="spark-drift" width="240" height="64"></canvas></div>
-            <div class="spark-card"><span>Ressemblance</span><canvas id="spark-corr" width="240" height="64"></canvas></div>
+            <div class="spark-card"><span>Écart absolu</span><canvas id="spark-drift" role="img" width="240" height="64" aria-label="Écart absolu de synchronisation sur la dernière minute"></canvas></div>
+            <div class="spark-card"><span>Ressemblance</span><canvas id="spark-corr" role="img" width="240" height="64" aria-label="Ressemblance entre le son capté et le show sur la dernière minute"></canvas></div>
           </div>
-          <p class="note">Écart entre le show et le lecteur, sur la dernière minute. La zone grise du graphe est la tolérance acceptée.</p>
-          <dl class="kv">
-            <div><dt>Position du lecteur</dt><dd id="sync-player">—</dd></div>
-            <div><dt>Position du show</dt><dd id="sync-show">—</dd></div>
-            <div><dt>Écart show/son</dt><dd id="sync-drift">—</dd></div>
-            <div><dt>Ressemblance des morceaux</dt><dd id="sync-correlation">—</dd></div>
-            <div><dt>Décalage audio mesuré</dt><dd id="sync-audio-offset">—</dd></div>
-            <div><dt>Morceau attendu</dt><dd id="sync-expected">—</dd></div>
-            <div><dt>Morceau lu par le lecteur</dt><dd id="sync-read">—</dd></div>
-            <div><dt>Latence appliquée</dt><dd id="sync-latency">—</dd></div>
-            <div><dt>Tentatives de calage</dt><dd id="sync-attempts">—</dd></div>
-          </dl>
-          <p class="note">Ressemblance : corrélation entre le son capturé et l'énergie dessinée, 1 = même musique, 0 = rien à voir. Décalage audio : positif = le show est en retard sur le son. Latence : avance du show sur le son, pour compenser une sortie Bluetooth ou HDMI.</p>
+          <p class="note">Écart entre le show et le lecteur sur la dernière minute. La zone grise du graphe est la marge acceptée.</p>
+          <details class="sub">
+            <summary>Détails de la synchronisation</summary>
+            <dl class="kv kv-compact">
+              <div><dt>Position du lecteur</dt><dd id="sync-player">—</dd></div>
+              <div><dt>Position du show</dt><dd id="sync-show">—</dd></div>
+              <div><dt>Écart show/son</dt><dd id="sync-drift">—</dd></div>
+              <div><dt>Ressemblance des morceaux</dt><dd id="sync-correlation">—</dd></div>
+              <div><dt>Décalage mesuré</dt><dd id="sync-audio-offset">—</dd></div>
+              <div><dt>Morceau attendu</dt><dd id="sync-expected">—</dd></div>
+              <div><dt>Morceau lu par le lecteur</dt><dd id="sync-read">—</dd></div>
+              <div><dt>Latence appliquée</dt><dd id="sync-latency">—</dd></div>
+              <div><dt>Nombre de calages</dt><dd id="sync-attempts">—</dd></div>
+            </dl>
+            <p class="note">Ressemblance : à quel point le son capté et l'énergie dessinée se ressemblent, 1 = même musique, 0 = rien à voir. Décalage positif = le show est en retard sur le son. Latence : avance du show sur le son, pour compenser une sortie Bluetooth ou HDMI.</p>
+          </details>
         </section>
       </div>
 
@@ -496,9 +500,9 @@
               <h2 id="render-heading">Rendu visuel</h2>
               <span class="tag" id="render-verdict">—</span>
             </header>
-            <canvas id="render-canvas" width="640" height="110" aria-label="Images par seconde du show sur la dernière minute"></canvas>
+            <canvas id="render-canvas" role="img" width="640" height="110" aria-label="Images par seconde du show sur la dernière minute"></canvas>
             <p class="note">Images par seconde du show sur la dernière minute. Le trait pointillé marque 40 images/s : en dessous, le spectacle peut saccader.</p>
-            <canvas id="render-spark" width="640" height="60" aria-label="Qualité appliquée sur la même période"></canvas>
+            <canvas id="render-spark" role="img" width="640" height="60" aria-label="Qualité appliquée sur la même période"></canvas>
             <p class="note">Qualité choisie automatiquement sur la même période (1 = pleine qualité).</p>
             <dl class="kv kv-compact">
               <div><dt>Images par seconde (live)</dt><dd id="render-live-fps">—</dd></div>

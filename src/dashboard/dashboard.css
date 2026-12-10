@@ -1990,3 +1990,21 @@ input[type="range"]::-moz-range-thumb {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Lien d'évitement : il n'apparaît qu'au clavier, pour sauter la navigation. */
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 10;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: #fff;
+  color: #000;
+  font-size: 14px;
+  transition: top 0.12s ease;
+}
+
+.skip-link:focus-visible {
+  top: 12px;
+}

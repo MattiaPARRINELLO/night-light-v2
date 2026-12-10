@@ -857,7 +857,7 @@ class Dashboard {
     const age = seen ? Date.now() - this.state.at : null;
     const alive = this.linkAlive();
 
-    setText(el<HTMLElement>("link-pill"), alive ? "Show connecté" : "Show hors ligne");
+    setText(el<HTMLElement>("link-pill"), alive ? "Écran connecté" : "Écran hors ligne");
     setText(
       el<HTMLElement>("sb-link-note"),
       !seen
@@ -979,16 +979,23 @@ class Dashboard {
 
     // ---- bande d'état : cinq faits ; le reste de la page ne fait que détailler
     setText(el<HTMLElement>("kpi-mode"), MODE_LABELS[state.mode]);
-    setText(el<HTMLElement>("kpi-screen"), `écran : ${SCREEN_LABELS[state.screen]}`);
+    setText(el<HTMLElement>("kpi-screen"), `à l'écran : ${SCREEN_LABELS[state.screen]}`);
     el<HTMLElement>("sb-mode").classList.toggle("is-mode-active", state.mode !== "live");
 
     const trackPositionSec = Math.max(0, sync.showMs / 1000);
     const live = state.mode === "live";
     const driftAbs = Math.abs(sync.driftMs);
-    setText(el<HTMLElement>("sb-drift-value"), live ? "—" : signed(sync.driftMs));
+    const driftLabel = live
+      ? "suit le direct"
+      : driftAbs <= 150
+        ? "calé"
+        : driftAbs < 1500
+          ? "décalé"
+          : "désynchronisé";
+    setText(el<HTMLElement>("sb-drift-value"), driftLabel);
     setText(
       el<HTMLElement>("sb-drift-note"),
-      live ? "rien à caler en Live" : `tolérance 150 ms · latence ${sync.latencyMs} ms`,
+      live ? "aucun morceau à caler" : `écart de ${signed(sync.driftMs)}`,
     );
     const sbDrift = el<HTMLElement>("sb-drift");
     sbDrift.classList.toggle("is-good", !live && driftAbs <= 150);
@@ -1000,20 +1007,26 @@ class Dashboard {
     const silence = state.capture.open && !captureStale && state.audio.rms < 0.004;
     /** Rien n'arrive du PC : les jauges et le spectre doivent le montrer. */
     const idle = !state.capture.open || silence;
-    setText(el<HTMLElement>("sb-capture-value"), state.capture.open ? "active" : "fermée");
+    setText(el<HTMLElement>("sb-capture-value"), state.capture.open ? "entendu" : "coupé");
     setText(
       el<HTMLElement>("sb-capture-note"),
       state.capture.open
         ? silence
           ? "silence : rien n'arrive du PC"
-          : `${state.capture.rate.toFixed(1)} messages/s`
+          : `${state.capture.rate.toFixed(0)} mesures par seconde`
         : "le show n'écoute pas le son du PC",
     );
     el<HTMLElement>("sb-capture").classList.toggle("is-good", state.capture.open && !captureStale && !silence);
 
     const showFpsBand = state.render.showFps;
-    setText(el<HTMLElement>("sb-render-value"), `${showFpsBand.toFixed(0)} i/s`);
-    setText(el<HTMLElement>("sb-render-note"), `qualité ${state.render.quality.toFixed(2)}`);
+    setText(
+      el<HTMLElement>("sb-render-value"),
+      showFpsBand >= 40 ? "fluide" : showFpsBand >= 24 ? "un peu juste" : "saccadé",
+    );
+    setText(
+      el<HTMLElement>("sb-render-note"),
+      `${showFpsBand.toFixed(0)} images par seconde`,
+    );
     const sbRender = el<HTMLElement>("sb-render");
     sbRender.classList.toggle("is-good", showFpsBand >= 40);
     sbRender.classList.toggle("is-warn", showFpsBand < 40 && showFpsBand >= 24);
@@ -1053,7 +1066,7 @@ class Dashboard {
     }
 
     // audio
-    setText(el<HTMLElement>("audio-rate"), state.capture.open ? `${state.capture.rate.toFixed(1)} messages/s` : "capture fermée");
+    setText(el<HTMLElement>("audio-rate"), state.capture.open ? `${state.capture.rate.toFixed(0)} par seconde` : "son coupé");
     el<HTMLElement>("audio-rate").classList.toggle("is-off", !state.capture.open);
     if (!state.capture.open) {
       setVerdict(
@@ -1072,7 +1085,7 @@ class Dashboard {
     } else {
       setVerdict(
         el<HTMLElement>("audio-verdict"),
-        `Le son du PC arrive, ${state.capture.rate.toFixed(1)} messages par seconde.`,
+        "Le son du PC arrive, les lumières peuvent suivre la musique.",
         "good",
       );
     }
@@ -1196,10 +1209,8 @@ class Dashboard {
       trackFacts.textContent = [
         fmtTime(this.analysis.duration),
         `${this.analysis.tempo.toFixed(1)} BPM`,
-        `période ${this.analysis.beatPeriod.toFixed(3)} s`,
         pluriel(this.analysis.sections.length, "section", "sections"),
         pluriel(this.analysis.beats.length, "temps fort", "temps forts"),
-        pluriel(this.analysis.onsets.length, "attaque", "attaques"),
         pluriel(this.analysis.builds.length, "montée", "montées"),
       ].join(" · ");
       sectionCount.textContent = pluriel(this.analysis.sections.length, "section", "sections");
