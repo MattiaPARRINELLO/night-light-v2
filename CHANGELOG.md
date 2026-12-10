@@ -4,6 +4,25 @@ Toutes les évolutions notables de ce projet sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère à [SemVer](https://semver.org/lang/fr/).
 
+## [2.1.1] - 2026-12-10
+
+### Corrigé
+
+- **Couleurs stables par morceau** : la palette d'un morceau ne dépend plus des
+  mesures d'analyse, qui bougeaient entre deux lectures (analyse rapide puis
+  finale, tempo estimé différemment). Elle est tirée de l'identité annoncée du
+  morceau (titre et artiste normalisés) et portée par le plan, donc un morceau
+  retrouve toujours les mêmes couleurs, y compris après un réglage ou une
+  bascule de profil en cours de lecture. Un fichier local déposé (`Song.mp3`)
+  et le même morceau résolu par Deezer restent deux identités distinctes : ils
+  peuvent recevoir des palettes différentes.
+- **Statut DMX sans état intermédiaire** : une commande en cours (`configure`,
+  `blackout`, étendue) ne laisse plus filtrer un statut partiel, y compris
+  lorsqu'un statut périodique attendait son tour derrière le verrou d'envoi.
+- **Diagnostic sans fausse panne** : la page affiche « Lecture du diagnostic en
+  cours… » tant que le premier rapport n'est pas arrivé, au lieu d'annoncer un
+  serveur injoignable avant même d'avoir essayé.
+
 ## [2.1.0] - 2026-12-09
 
 ### Ajouté
@@ -330,7 +349,8 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 - Le show est une fonction du temps musical (`audio.currentTime`) : aucune
   dérive, y compris après pause, reprise ou saut.
 
-[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.1.0...HEAD
+[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.1
 [2.1.0]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.0
 [2.0.3]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.3
 [2.0.2]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.0.2
