@@ -19,6 +19,7 @@ import logging
 import os
 import tempfile
 import threading
+import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -57,7 +58,11 @@ class DmxStateStore:
         if not isinstance(payload, dict):
             _LOGGER.warning("Setup DMX inattendu, objet JSON attendu · %s", self.path)
             return {}
-        return {key: payload[key] for key in _PARTS if key in payload}
+        state = {key: payload[key] for key in _PARTS if key in payload}
+        updated_at = payload.get("updatedAt")
+        if isinstance(updated_at, int) and updated_at > 0:
+            state["updatedAt"] = updated_at
+        return state
 
     def merge(self, partial: dict[str, Any]) -> dict[str, Any]:
         """Fusionne les champs fournis, puis écrit le tout de façon atomique."""
@@ -68,6 +73,12 @@ class DmxStateStore:
         with self._lock:
             current = self.read()
             current.update(updates)
+            previous = current.get("updatedAt")
+            stamp = max(
+                int(time.time() * 1000),
+                previous + 1 if isinstance(previous, int) else 0,
+            )
+            current["updatedAt"] = stamp
             _validate(current)
             self._write(current)
         return current
@@ -91,15 +102,19 @@ class DmxStateStore:
 
 
 def _validate(values: dict[str, Any]) -> None:
-    """Forme minimale : le contenu reste la propriété du client."""
-    patch = values.get("patch")
-    if patch is not None and not isinstance(patch, dict):
+    """Forme minimale : le contenu reste la propriété du client.
+
+    Un `null` explicite n'est accepté que pour `active`, le seul champ dont
+    l'absence a un sens (« plus d'effet en cours »). Effacer un patch ou une
+    liste de presets passe par une valeur vide, jamais par `null`.
+    """
+    if "patch" in values and not isinstance(values["patch"], dict):
         raise DmxStateError("patch doit être un objet JSON")
-    presets = values.get("presets")
-    if presets is not None and (
-        not isinstance(presets, list) or any(not isinstance(item, dict) for item in presets)
+    if "presets" in values and (
+        not isinstance(values["presets"], list)
+        or any(not isinstance(item, dict) for item in values["presets"])
     ):
         raise DmxStateError("presets doit être une liste d'objets JSON")
     active = values.get("active")
-    if active is not None and not isinstance(active, dict):
+    if "active" in values and active is not None and not isinstance(active, dict):
         raise DmxStateError("active doit être un objet JSON ou null")

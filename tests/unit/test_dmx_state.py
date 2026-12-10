@@ -34,6 +34,14 @@ def test_les_champs_se_fusionnent_sans_ecraser_les_autres(tmp_path: Path) -> Non
     assert depot.read() == etat
 
 
+def test_l_horodatage_avance_a_chaque_ecriture(tmp_path: Path) -> None:
+    depot = store(tmp_path)
+    premier = depot.merge({"patch": {"version": 3}})["updatedAt"]
+    second = depot.merge({"presets": []})["updatedAt"]
+    assert isinstance(premier, int) and isinstance(second, int)
+    assert second > premier
+
+
 def test_un_preset_actif_nul_est_une_valeur_valide(tmp_path: Path) -> None:
     depot = store(tmp_path)
     depot.merge({"active": {"id": "plein", "serial": 1, "at": 1}})
@@ -57,6 +65,8 @@ def test_une_requete_sans_champ_connu_est_refusee(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "payload",
     [
+        {"patch": None},
+        {"presets": None},
         {"patch": []},
         {"presets": "plein"},
         {"presets": [1]},
@@ -81,6 +91,8 @@ def test_l_ecriture_est_atomique_et_lisibile(tmp_path: Path) -> None:
     depot.merge({"patch": {"version": 3}})
     chemin = tmp_path / "dmx-state.json"
 
-    assert json.loads(chemin.read_text(encoding="utf-8")) == {"patch": {"version": 3}}
+    ecrit = json.loads(chemin.read_text(encoding="utf-8"))
+    assert ecrit["patch"] == {"version": 3}
+    assert isinstance(ecrit["updatedAt"], int) and ecrit["updatedAt"] > 0
     # Aucun fichier temporaire laissé derrière.
     assert sorted(entry.name for entry in tmp_path.iterdir()) == ["dmx-state.json"]

@@ -8,6 +8,9 @@
  * serveur sont réécrites dans `localStorage` avant que les modules ne les
  * lisent ; chaque écriture locale est renvoyée au serveur, regroupée pour ne pas
  * marteler l'API pendant un glissement de curseur.
+ *
+ * Les envois sont sérialisés et conservés jusqu'à un refus définitif : une
+ * coupure réseau ne doit pas perdre un patch déjà modifié à l'écran.
  */
 
 import { PATCH_STORAGE_KEY } from "../core/dmx/patch";
@@ -18,15 +21,29 @@ import { ACTIVE_PRESET_STORAGE_KEY, PRESETS_STORAGE_KEY } from "../core/dmx/pres
 const HYDRATE_TIMEOUT_MS = 1500;
 /** Regroupement des écritures : une salve de curseur ne fait qu'un envoi. */
 const FLUSH_DELAY_MS = 250;
+/** Nouvelle tentative après un échec réseau, sans marteler le serveur. */
+const FLUSH_RETRY_MS = 1500;
+/** Marque du dernier état serveur appliqué ou écrit, pour refuser un état périmé. */
+const UPDATED_AT_KEY = "night-light-dmx-updated-at";
 
 interface DmxStatePayload {
   patch?: unknown;
   presets?: unknown;
   active?: unknown;
+  /** Horodatage serveur, en millisecondes. */
+  updatedAt?: unknown;
 }
 
 const pending = new Map<DmxPart, unknown>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushPromise: Promise<void> | null = null;
+let exitWatched = false;
+
+const STORAGE_KEYS: Record<DmxPart, string> = {
+  patch: PATCH_STORAGE_KEY,
+  presets: PRESETS_STORAGE_KEY,
+  active: ACTIVE_PRESET_STORAGE_KEY,
+};
 
 function storage(): Storage | null {
   try {
@@ -36,10 +53,41 @@ function storage(): Storage | null {
   }
 }
 
+function numberAtLeastZero(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Copie figée d'une valeur au moment de sa programmation. */
+function snapshot(value: unknown): unknown {
+  try {
+    return structuredClone(value);
+  } catch {
+    try {
+      return JSON.parse(JSON.stringify(value));
+    } catch {
+      return value;
+    }
+  }
+}
+
 /** Réécrit dans `localStorage` ce que le serveur a conservé. */
-export function applyDmxState(state: DmxStatePayload): void {
+export function applyDmxState(
+  state: DmxStatePayload,
+  options: { backfill?: boolean } = {},
+): void {
   const store = storage();
   if (store === null || typeof state !== "object" || state === null) return;
+  const serverAt = numberAtLeastZero(state.updatedAt);
+  let localAt = 0;
+  try {
+    localAt = numberAtLeastZero(Number(store.getItem(UPDATED_AT_KEY)));
+  } catch {
+    localAt = 0;
+  }
+  // Un état local plus récent vient d'un autre onglet ou d'une écriture en
+  // cours : un GET parti avant ne doit pas l'écraser.
+  if (serverAt > 0 && localAt > serverAt) return;
+
   try {
     if ("patch" in state && state.patch !== null && state.patch !== undefined) {
       store.setItem(PATCH_STORAGE_KEY, JSON.stringify(state.patch));
@@ -51,8 +99,30 @@ export function applyDmxState(state: DmxStatePayload): void {
       if (state.active === null) store.removeItem(ACTIVE_PRESET_STORAGE_KEY);
       else store.setItem(ACTIVE_PRESET_STORAGE_KEY, JSON.stringify(state.active));
     }
+    if (serverAt > 0) store.setItem(UPDATED_AT_KEY, String(serverAt));
   } catch {
     // Stockage indisponible : le serveur reste la source, la page s'en passera.
+  }
+
+  if (options.backfill === true) backfillFromLocal(state, store);
+}
+
+/** Pousse vers le serveur ce qu'il ne connaît pas encore mais qui existe en local. */
+function backfillFromLocal(state: DmxStatePayload, store: Storage): void {
+  for (const part of ["patch", "presets"] as const) {
+    if (part in state) continue;
+    let raw: string | null;
+    try {
+      raw = store.getItem(STORAGE_KEYS[part]);
+    } catch {
+      return;
+    }
+    if (raw === null) continue;
+    try {
+      schedule(part, JSON.parse(raw));
+    } catch {
+      // Valeur locale illisible : le serveur n'a rien de mieux à garder.
+    }
   }
 }
 
@@ -67,7 +137,7 @@ export async function hydrateDmxState(): Promise<void> {
     });
     if (!response.ok) return;
     const payload = (await response.json()) as DmxStatePayload;
-    applyDmxState(payload);
+    applyDmxState(payload, { backfill: true });
   } catch {
     // Serveur absent ou lent : le stockage local, s'il existe, fait foi.
   } finally {
@@ -75,27 +145,98 @@ export async function hydrateDmxState(): Promise<void> {
   }
 }
 
-async function flush(): Promise<void> {
-  flushTimer = null;
-  if (pending.size === 0) return;
+function takePending(): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   for (const [part, value] of pending) body[part] = value;
   pending.clear();
+  return body;
+}
+
+function requeue(body: Record<string, unknown>): void {
+  for (const [part, value] of Object.entries(body)) {
+    const key = part as DmxPart;
+    // Une valeur plus récente déjà programmée gagne sur celle qui a échoué.
+    if (!pending.has(key)) pending.set(key, value);
+  }
+}
+
+async function send(body: Record<string, unknown>): Promise<boolean> {
   try {
-    await fetch("/api/dmx", {
+    const response = await fetch("/api/dmx", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+    if (!response.ok) return false;
+    const echoed = (await response.json().catch(() => null)) as DmxStatePayload | null;
+    const updatedAt = numberAtLeastZero(echoed?.updatedAt);
+    if (updatedAt > 0) storage()?.setItem(UPDATED_AT_KEY, String(updatedAt));
+    return true;
   } catch {
-    // Hors ligne : `localStorage` garde la valeur pour cette session.
+    return false;
   }
 }
 
-function schedule(part: DmxPart, value: unknown): void {
-  pending.set(part, value);
+function scheduleFlush(delay: number = FLUSH_DELAY_MS): void {
   if (flushTimer !== null) return;
-  flushTimer = globalThis.setTimeout(() => void flush(), FLUSH_DELAY_MS);
+  flushTimer = globalThis.setTimeout(() => {
+    flushTimer = null;
+    void flush();
+  }, delay);
+}
+
+function drain(): Promise<void> {
+  const run = async (): Promise<void> => {
+    try {
+      while (pending.size > 0) {
+        const body = takePending();
+        const accepted = await send(body);
+        if (!accepted) {
+          requeue(body);
+          scheduleFlush(FLUSH_RETRY_MS);
+          return;
+        }
+      }
+    } finally {
+      flushPromise = null;
+    }
+  };
+  return run();
+}
+
+function flush(): Promise<void> {
+  if (flushPromise === null) flushPromise = drain();
+  return flushPromise;
+}
+
+function schedule(part: DmxPart, value: unknown): void {
+  pending.set(part, snapshot(value));
+  scheduleFlush();
+}
+
+/** Renvoie les dernières écritures si la page se ferme avant le délai. */
+function flushOnExit(): void {
+  if (pending.size === 0) return;
+  const body = takePending();
+  try {
+    void fetch("/api/dmx", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      keepalive: true,
+    });
+  } catch {
+    // Dernier instant de vie de la page : rien d'autre à faire.
+  }
+}
+
+function watchExit(): void {
+  if (exitWatched || typeof window === "undefined") return;
+  exitWatched = true;
+  window.addEventListener("pagehide", flushOnExit);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushOnExit();
+  });
 }
 
 /**
@@ -106,6 +247,7 @@ function schedule(part: DmxPart, value: unknown): void {
  */
 export function installDmxPersistence(): void {
   setDmxPersistSink((part, value) => schedule(part, value));
+  watchExit();
 }
 
 /** Renvoie immédiatement les écritures en attente (tests, fin de session). */
@@ -117,12 +259,13 @@ export async function flushDmxPersistence(): Promise<void> {
   await flush();
 }
 
-/** Exposé pour les tests : vide le tampon sans toucher au réseau. */
+/** Remet le module à zéro entre deux tests. */
 export function resetDmxPersistenceForTests(): void {
   pending.clear();
   if (flushTimer !== null) {
     globalThis.clearTimeout(flushTimer);
     flushTimer = null;
   }
+  flushPromise = null;
   setDmxPersistSink(null);
 }

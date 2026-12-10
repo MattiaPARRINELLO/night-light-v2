@@ -40,6 +40,7 @@ class MemoryStorage {
 }
 
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+const UPDATED_AT_KEY = "night-light-dmx-updated-at";
 
 function useStorage(storage: Storage): void {
   Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
@@ -92,6 +93,95 @@ describe("setup DMX durable", () => {
     applyDmxState({});
 
     expect(storage.getItem(PATCH_STORAGE_KEY)).toBe("déjà là");
+  });
+
+  test("un état serveur plus ancien n'écrase pas une écriture locale récente", () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    storage.setItem(UPDATED_AT_KEY, "1000");
+    storage.setItem(PATCH_STORAGE_KEY, JSON.stringify({ version: 3, marque: "local" }));
+
+    applyDmxState({ patch: { version: 3, marque: "serveur" }, updatedAt: 500 });
+
+    expect(JSON.parse(storage.getItem(PATCH_STORAGE_KEY) ?? "null")).toEqual({
+      version: 3,
+      marque: "local",
+    });
+  });
+
+  test("ce que le serveur ignore encore est repris du stockage local", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    const patch = createEmptyPatch();
+    storage.setItem(PATCH_STORAGE_KEY, JSON.stringify(patch));
+    const bodies: unknown[] = [];
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }) as typeof fetch;
+
+    try {
+      installDmxPersistence();
+      applyDmxState({}, { backfill: true });
+      await flushDmxPersistence();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toHaveProperty("patch");
+  });
+
+  test("la valeur est figée au moment où elle est programmée", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    const body: { patch?: { room?: { width?: number } } } = {};
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      Object.assign(body, JSON.parse(String(init?.body)));
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }) as typeof fetch;
+
+    try {
+      installDmxPersistence();
+      const patch = createEmptyPatch();
+      patch.room.width = 10;
+      savePatch(patch);
+      patch.room.width = 99;
+      await flushDmxPersistence();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(body.patch?.room?.width).toBe(10);
+  });
+
+  test("un envoi refusé est conservé et renvoyé au coup suivant", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    let attempts = 0;
+    const bodies: unknown[] = [];
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new Error("réseau"));
+      bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }) as typeof fetch;
+
+    try {
+      installDmxPersistence();
+      savePatch(createEmptyPatch());
+      await flushDmxPersistence();
+      await flushDmxPersistence();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(attempts).toBe(2);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toHaveProperty("patch");
   });
 
   test("une écriture de patch part vers le serveur, regroupée", async () => {
