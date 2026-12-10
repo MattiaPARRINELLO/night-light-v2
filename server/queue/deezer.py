@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..retrieve.models import Candidate, TrackQuery
+from ..tls import ssl_context
 from .models import QueueSnapshot, QueueTrack
 
 DEEZER_API = "https://api.deezer.com"
@@ -24,7 +25,7 @@ class DeezerLookup:
 
 def _get_json(url: str, timeout: float = 8.0) -> dict[str, Any]:
     request = urllib.request.Request(url, headers={"User-Agent": "night-light/2"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with urllib.request.urlopen(request, timeout=timeout, context=ssl_context()) as response:
         payload = json.loads(response.read().decode("utf-8"))
     return payload if isinstance(payload, dict) else {}
 
