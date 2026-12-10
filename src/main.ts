@@ -38,7 +38,14 @@ async function boot(): Promise<void> {
     installDmxPersistence();
     // Les deux appels partent ensemble : un profil neuf et un serveur lent ne
     // doivent pas doubler le délai avant que les gestionnaires ne soient posés.
-    const [preferences] = await Promise.all([loadStartupPreferences(), hydrateDmxState()]);
+    // Une copie intégrée vit dans la page hôte, qui a déjà hydraté le setup :
+    // elle lit le `localStorage` partagé et n'a rien à réécrire depuis le
+    // serveur. Cela supprime la course entre le GET d'une iframe et le PUT de
+    // la page /dmx qui l'héberge.
+    const [preferences] = await Promise.all([
+      loadStartupPreferences(),
+      embed ? Promise.resolve() : hydrateDmxState(),
+    ]);
     if (!embed && preferences?.onboardingCompleted === false) {
       window.location.replace("/bienvenue");
       return;

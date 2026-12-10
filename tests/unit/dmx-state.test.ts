@@ -293,31 +293,6 @@ describe("setup DMX durable", () => {
     );
   });
 
-  test("une écriture pas encore acquittée empêche d'appliquer le GET", async () => {
-    const storage = new MemoryStorage();
-    useStorage(storage);
-    // Une autre page de la même origine a écrit il y a peu, sans acquittement.
-    storage.setItem("night-light-dmx-write-pending", String(Date.now()));
-    const previousFetch = globalThis.fetch;
-    globalThis.fetch = ((_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") return Promise.resolve(new Response("{}", { status: 200 }));
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({ patch: { version: 3, marque: "serveur" }, updatedAt: 1 }),
-          { status: 200 },
-        ),
-      );
-    }) as typeof fetch;
-
-    try {
-      await hydrateDmxState();
-    } finally {
-      globalThis.fetch = previousFetch;
-    }
-
-    expect(storage.getItem(PATCH_STORAGE_KEY)).toBeNull();
-  });
-
   test("une écriture locale horodate le cache partagé", () => {
     const storage = new MemoryStorage();
     useStorage(storage);

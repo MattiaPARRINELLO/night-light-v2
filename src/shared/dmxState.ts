@@ -31,13 +31,7 @@ const UPDATED_AT_KEY = "night-light-dmx-updated-at";
  * même si l'écriture vient d'une autre fenêtre.
  */
 const LOCAL_WRITE_KEY = "night-light-dmx-local-write-at";
-/**
- * Écriture locale pas encore acquittée par le serveur. Tant qu'elle existe,
- * un GET peut renvoyer l'état d'avant : l'appliquer ferait reculer le setup.
- */
-const PENDING_KEY = "night-light-dmx-write-pending";
-/** Au-delà, l'écriture vient d'une page morte : on ne bloque plus l'hydratation. */
-const PENDING_STALE_MS = 10_000;
+
 /** Au-delà, un preset actif vient d'un lancement précédent, pas d'une autre page. */
 const ACTIVE_PRESET_MAX_AGE_MS = 30_000;
 
@@ -52,8 +46,6 @@ const pending = new Map<DmxPart, unknown>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushPromise: Promise<void> | null = null;
 let exitWatched = false;
-/** Horodatage de la dernière écriture programmée par cette page. */
-let lastScheduledAt = 0;
 
 const STORAGE_KEYS: Record<DmxPart, string> = {
   patch: PATCH_STORAGE_KEY,
@@ -161,40 +153,11 @@ export async function hydrateDmxState(): Promise<void> {
       writtenAt = 0;
     }
     if (writtenAt >= requestStartedAt) return;
-    // Une écriture encore dans la file (venue de cette page ou d'une autre)
-    // rend le GET caduc : le serveur peut n'avoir pas encore reçu le PUT.
-    if (hasUnacknowledgedWrite()) return;
     applyDmxState(payload, { backfill: true });
   } catch {
     // Serveur absent ou lent : le stockage local, s'il existe, fait foi.
   } finally {
     globalThis.clearTimeout(timer);
-  }
-}
-
-function pendingWrittenAt(): number {
-  try {
-    return numberAtLeastZero(Number(storage()?.getItem(PENDING_KEY) ?? 0));
-  } catch {
-    return 0;
-  }
-}
-
-/** Une écriture part vers le serveur mais n'est pas encore acquittée. */
-function hasUnacknowledgedWrite(): boolean {
-  const at = pendingWrittenAt();
-  return at > 0 && Date.now() - at <= PENDING_STALE_MS;
-}
-
-/** Efface la marque d'écriture en attente si c'est bien la nôtre qui est partie. */
-function markAcknowledged(): void {
-  if (pending.size > 0) return;
-  const store = storage();
-  if (store === null) return;
-  try {
-    if (store.getItem(PENDING_KEY) === String(lastScheduledAt)) store.removeItem(PENDING_KEY);
-  } catch {
-    // Stockage indisponible : la marque disparaîtra avec la session.
   }
 }
 
@@ -248,7 +211,6 @@ function drain(): Promise<void> {
           return;
         }
       }
-      markAcknowledged();
     } finally {
       flushPromise = null;
     }
@@ -268,10 +230,8 @@ function flush(): Promise<void> {
 
 function schedule(part: DmxPart, value: unknown): void {
   const now = Date.now();
-  lastScheduledAt = now;
   try {
     storage()?.setItem(LOCAL_WRITE_KEY, String(now));
-    storage()?.setItem(PENDING_KEY, String(now));
   } catch {
     // Stockage indisponible : seule cette fenêtre verra l'écriture.
   }
