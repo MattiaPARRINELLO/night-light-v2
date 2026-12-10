@@ -18,6 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 from server.retrieve.models import normalize_text
+from server.tls import ssl_context
 
 from .models import Lyrics
 from .parsers import parse_lrc, parse_lyricsfile
@@ -64,7 +65,9 @@ def _http_get_json(url: str, *, user_agent: str, timeout_sec: float) -> Any:
         headers={"User-Agent": user_agent, "Accept": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout_sec) as response:
+        with urllib.request.urlopen(
+            request, timeout=timeout_sec, context=ssl_context()
+        ) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         if error.code == 404:

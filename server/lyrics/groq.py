@@ -13,6 +13,8 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from server.tls import ssl_context
+
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_MODEL = "openai/gpt-oss-120b"
 DEFAULT_TIMEOUT_SEC = 20.0
@@ -35,7 +37,8 @@ def _http_post_json(
 ) -> dict[str, Any]:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=timeout_sec) as response:
+        context = ssl_context()
+        with urllib.request.urlopen(request, timeout=timeout_sec, context=context) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", "ignore")[:200]
