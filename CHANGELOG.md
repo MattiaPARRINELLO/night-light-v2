@@ -4,6 +4,17 @@ Toutes les évolutions notables de ce projet sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère à [SemVer](https://semver.org/lang/fr/).
 
+## [2.1.3] - 2026-12-10
+
+### Ajouté
+
+- **Setup DMX persistant** : le patch, les presets et l'état de la salle sont
+  désormais enregistrés côté serveur dans le dossier de données, et plus
+  seulement dans le navigateur. Le lanceur ouvre un profil temporaire sur un
+  port aléatoire : le setup était donc vidé à chaque lancement. Il survit
+  maintenant aux lancements et aux mises à jour. Le preset actif reste
+  volontairement transitoire, pour qu'un effet oublié ne rallume pas la salle.
+
 ## [2.1.2] - 2026-12-10
 
 ### Corrigé
@@ -359,7 +370,8 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 - Le show est une fonction du temps musical (`audio.currentTime`) : aucune
   dérive, y compris après pause, reprise ou saut.
 
-[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.1.2...HEAD
+[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.1.3...HEAD
+[2.1.3]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.3
 [2.1.2]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.2
 [2.1.1]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.1
 [2.1.0]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.0
