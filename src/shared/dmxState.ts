@@ -141,14 +141,17 @@ export async function hydrateDmxState(): Promise<void> {
       signal: controller.signal,
     });
     if (!response.ok) return;
+    const payload = (await response.json()) as DmxStatePayload;
+    // La lecture du corps est elle aussi une attente : une autre fenêtre peut
+    // avoir écrit pendant ce temps. On contrôle donc après, juste avant
+    // d'appliquer.
     let writtenAt = 0;
     try {
       writtenAt = numberAtLeastZero(Number(storage()?.getItem(LOCAL_WRITE_KEY) ?? 0));
     } catch {
       writtenAt = 0;
     }
-    if (writtenAt > requestStartedAt) return;
-    const payload = (await response.json()) as DmxStatePayload;
+    if (writtenAt >= requestStartedAt) return;
     applyDmxState(payload, { backfill: true });
   } catch {
     // Serveur absent ou lent : le stockage local, s'il existe, fait foi.

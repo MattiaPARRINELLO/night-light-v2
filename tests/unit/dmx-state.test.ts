@@ -14,6 +14,7 @@ import {
   applyDmxState,
   discardStaleActivePreset,
   flushDmxPersistence,
+  hydrateDmxState,
   installDmxPersistence,
   resetDmxPersistenceForTests,
 } from "../../src/shared/dmxState";
@@ -248,6 +249,43 @@ describe("setup DMX durable", () => {
     }
 
     expect(storage.getItem(UPDATED_AT_KEY)).toBe("100");
+  });
+
+  test("une hydratation dépassée par une écriture locale est ignorée", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    const previousFetch = globalThis.fetch;
+    let release: (response: Response) => void = () => {};
+    const gate = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return Promise.resolve(new Response("{}", { status: 200 }));
+      return gate;
+    }) as typeof fetch;
+
+    try {
+      installDmxPersistence();
+      const hydrating = hydrateDmxState();
+      // Une autre fenêtre enregistre pendant que le GET est encore en vol.
+      const patch = createEmptyPatch();
+      patch.room.width = 12;
+      savePatch(patch);
+      release(
+        new Response(
+          JSON.stringify({ patch: { version: 3, marque: "serveur" }, updatedAt: 1 }),
+          { status: 200 },
+        ),
+      );
+      await hydrating;
+      await flushDmxPersistence();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(JSON.parse(storage.getItem(PATCH_STORAGE_KEY) ?? "null")).toEqual(
+      expect.objectContaining({ room: expect.objectContaining({ width: 12 }) }),
+    );
   });
 
   test("une écriture locale horodate le cache partagé", () => {
