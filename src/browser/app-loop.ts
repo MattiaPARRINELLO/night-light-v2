@@ -300,7 +300,7 @@ export function installLoop(Target: { prototype: App }): void {
     }
     el<HTMLElement>("time-current").textContent = formatTime(t);
     const section = view.sectionAt(t);
-    const scene = sceneAt(this.plan ?? this.buildPlan(view.analysis, undefined, this.pendingColorKey), t);
+    const scene = sceneAt(this.plan ?? this.buildPlan(view.analysis, undefined, this.pendingAnalysisKey), t);
     // Le rôle structurel (Couplet, Refrain…) est plus parlant que l'énergie
     // quand il est connu ; sinon on retombe sur l'étiquette d'énergie.
     const kind = section.kind !== undefined && section.kind !== "section" ? section.kind : undefined;

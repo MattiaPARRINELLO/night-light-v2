@@ -217,7 +217,7 @@ export function installSync(Target: { prototype: App }): void {
       this.watchLyricsAlignment(analysis.lyrics.recordId);
     }
     this.pendingPlanAt = null;
-    this.syncedPlan = this.buildPlan(analysis, undefined, colorKey ?? this.pendingColorKey);
+    this.syncedPlan = this.buildPlan(analysis, undefined, colorKey ?? this.pendingAnalysisKey);
     this.pendingSynced = null;
     // La fenêtre de mesure appartient au morceau précédent : on ne compare pas
     // son énergie au son du nouveau.

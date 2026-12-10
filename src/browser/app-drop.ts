@@ -94,9 +94,10 @@ export function installDrop(Target: { prototype: App }): void {
     }
 
     const title = file.name.replace(/\.[^.]+$/, "");
+    const colorKey = trackColorKey(title, "");
     this.pendingTitle = title;
-    this.pendingColorKey = trackColorKey(title, "");
     this.pendingAnalysis = null;
+    this.pendingAnalysisKey = "";
     el<HTMLElement>("dock-panel").classList.add("is-hidden");
     setUploadState({
       phase: "Envoi",
@@ -134,6 +135,7 @@ export function installDrop(Target: { prototype: App }): void {
       });
       this.jobId = jobId;
       this.pendingAnalysis = analysis;
+      this.pendingAnalysisKey = colorKey;
       document.body.dataset.analysisReady = "true";
       this.debug("analyse", `analyse prête · « ${title} »`, {
         duree: `${analysis.duration.toFixed(1)} s`,
@@ -225,6 +227,7 @@ export function installDrop(Target: { prototype: App }): void {
     this.view = null;
     this.plan = null;
     this.pendingAnalysis = null;
+    this.pendingAnalysisKey = "";
     if (session === null) return;
     try {
       await fetch(`/api/session/${encodeURIComponent(session.jobId)}`, { method: "DELETE" });

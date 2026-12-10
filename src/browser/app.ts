@@ -168,14 +168,14 @@ export class App {
   pendingSeekHandler: (() => void) | null = null;
   pendingTitle = "";
   /**
-   * Clé de palette du morceau en cours de détection (titre et artiste
-   * normalisés), indépendante de l'analyse.
+   * Clé de palette de l'analyse en attente (`pendingAnalysis`) : titre et
+   * artiste normalisés, indépendants de l'analyse.
    *
-   * Elle servira à construire le plan de ce morceau, puis c'est le plan lui-même
-   * qui la porte (`ShowPlan.colorKey`) : un morceau détecté entre-temps ne peut
-   * pas changer les couleurs d'un spectacle encore à l'écran.
+   * Elle est rangée avec l'analyse elle-même : une autre résolution peut
+   * démarrer entre-temps sans que le morceau affiché par un show local forcé
+   * hérite de sa palette.
    */
-  pendingColorKey = "";
+  pendingAnalysisKey = "";
   lastAutoTrackKey = "";
   /**
    * Dernier échec automatique (durée annoncée comprise). Si le lecteur corrige

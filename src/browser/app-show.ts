@@ -223,7 +223,7 @@ export function installShow(Target: { prototype: App }): void {
       this.watchLyricsAlignment(analysis.lyrics.recordId);
     }
     this.pendingPlanAt = null;
-    this.plan = this.buildPlan(analysis, undefined, this.pendingColorKey);
+    this.plan = this.buildPlan(analysis, undefined, this.pendingAnalysisKey);
     if (useCrossfade) this.startShowCrossfade();
     else this.beginTransition();
     // Un seek en attente appartient au morceau précédent : il ne doit pas

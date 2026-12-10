@@ -249,11 +249,12 @@ export function installResolve(Target: { prototype: App }): void {
     this.analysisController = controller;
     this.autoResolving = auto;
     this.pendingTitle = title;
-    // La palette suit le morceau, pas les mesures : la clé est posée dès la
-    // demande et ne bougera plus, même quand l'analyse rapide est remplacée par
-    // l'analyse finale.
-    this.pendingColorKey = trackColorKey(title, artist);
+    // La palette suit le morceau, pas les mesures. La clé est capturée ici et
+    // rangée avec chaque analyse déposée dans `pendingAnalysis` : elle ne bouge
+    // plus, même quand l'analyse rapide est remplacée par l'analyse finale.
+    const colorKey = trackColorKey(title, artist);
     this.pendingAnalysis = null;
+    this.pendingAnalysisKey = "";
     // Une nouvelle tentative efface l'échec précédent. Le dock ne se masque que
     // pour une action manuelle : une résolution automatique doit laisser
     // l'écran de dépôt intact si elle échoue.
@@ -295,6 +296,7 @@ export function installResolve(Target: { prototype: App }): void {
             if (seq !== this.resolveSeq) return;
             partialShown = true;
             this.pendingAnalysis = partial;
+            this.pendingAnalysisKey = colorKey;
             this.applyJobTimings(partialTimings);
             document.body.dataset.analysisReady = "true";
             this.debug("analyse", "analyse rapide prête · le show démarre", {
@@ -312,6 +314,7 @@ export function installResolve(Target: { prototype: App }): void {
       if (seq !== this.resolveSeq) return;
       this.jobId = jobId;
       this.pendingAnalysis = analysis;
+      this.pendingAnalysisKey = colorKey;
       this.applyJobTimings(timings);
       document.body.dataset.analysisReady = "true";
       this.debug(
