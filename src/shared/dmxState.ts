@@ -38,6 +38,8 @@ const pending = new Map<DmxPart, unknown>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushPromise: Promise<void> | null = null;
 let exitWatched = false;
+/** Instant de la dernière écriture locale, pour refuser une hydratation dépassée. */
+let localWriteAt = 0;
 
 const STORAGE_KEYS: Record<DmxPart, string> = {
   patch: PATCH_STORAGE_KEY,
@@ -128,6 +130,9 @@ function backfillFromLocal(state: DmxStatePayload, store: Storage): void {
 
 /** Lit le setup côté serveur et l'installe avant le démarrage des pages. */
 export async function hydrateDmxState(): Promise<void> {
+  // Une écriture locale pendant la requête rend le GET caduc : l'appliquer
+  // écraserait un réglage plus récent (cas d'un iframe show et du parent).
+  const requestStartedAt = Date.now();
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), HYDRATE_TIMEOUT_MS);
   try {
@@ -136,6 +141,7 @@ export async function hydrateDmxState(): Promise<void> {
       signal: controller.signal,
     });
     if (!response.ok) return;
+    if (localWriteAt > requestStartedAt) return;
     const payload = (await response.json()) as DmxStatePayload;
     applyDmxState(payload, { backfill: true });
   } catch {
@@ -210,6 +216,7 @@ function flush(): Promise<void> {
 }
 
 function schedule(part: DmxPart, value: unknown): void {
+  localWriteAt = Date.now();
   pending.set(part, snapshot(value));
   scheduleFlush();
 }
