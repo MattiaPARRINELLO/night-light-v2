@@ -82,7 +82,7 @@ export function installShow(Target: { prototype: App }): void {
     const plan = buildShowPlan(analysis, this.effectiveReduced(), seed, {
       dramaturgy: true,
       hard: this.settings.hard,
-      colorKey: colorKey ?? this.planColorKey,
+      colorKey,
     });
     const durationMs = performance.now() - startedAt;
     this.debug("show", "plan de spectacle construit", {
@@ -223,7 +223,7 @@ export function installShow(Target: { prototype: App }): void {
       this.watchLyricsAlignment(analysis.lyrics.recordId);
     }
     this.pendingPlanAt = null;
-    this.plan = this.buildPlan(analysis);
+    this.plan = this.buildPlan(analysis, undefined, this.pendingColorKey);
     if (useCrossfade) this.startShowCrossfade();
     else this.beginTransition();
     // Un seek en attente appartient au morceau précédent : il ne doit pas
@@ -350,10 +350,10 @@ export function installShow(Target: { prototype: App }): void {
     // dans `syncedPlan`. Les deux doivent être reconstruits, sinon un réglage
     // comme le mode rave ne change rien pendant un morceau synchronisé.
     const analysis = this.view?.analysis;
-    if (analysis !== undefined) this.plan = this.buildPlan(analysis, this.plan?.seed);
+    if (analysis !== undefined) this.plan = this.buildPlan(analysis, this.plan?.seed, this.plan?.colorKey);
     const syncedAnalysis = this.syncedView?.analysis;
     if (syncedAnalysis !== undefined) {
-      this.syncedPlan = this.buildPlan(syncedAnalysis, this.syncedPlan?.seed);
+      this.syncedPlan = this.buildPlan(syncedAnalysis, this.syncedPlan?.seed, this.syncedPlan?.colorKey);
     }
     // Direct : pas d'analyse pour détecter, mais un forçage manuel doit quand
     // même allumer la scène de rave sur le son en cours.

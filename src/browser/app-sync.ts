@@ -211,7 +211,7 @@ export function installSync(Target: { prototype: App }): void {
       this.watchLyricsAlignment(analysis.lyrics.recordId);
     }
     this.pendingPlanAt = null;
-    this.syncedPlan = this.buildPlan(analysis);
+    this.syncedPlan = this.buildPlan(analysis, undefined, this.pendingColorKey);
     this.pendingSynced = null;
     // La fenêtre de mesure appartient au morceau précédent : on ne compare pas
     // son énergie au son du nouveau.
@@ -259,7 +259,7 @@ export function installSync(Target: { prototype: App }): void {
   Target.prototype.updateSyncedAnalysis = function (this: App, analysis: Analysis): boolean {
     if (!this.syncedMode || this.syncedPlan === null) return false;
     const seed = this.syncedPlan.seed;
-    const plan = this.buildPlan(analysis, seed);
+    const plan = this.buildPlan(analysis, seed, this.syncedPlan.colorKey);
     const view = new TrackView(analysis);
     const nowSec = Math.max(0, this.showTimeMs(Date.now()) / 1000);
     const currentScene = sceneAt(this.syncedPlan, Math.min(nowSec, this.syncedPlan.duration));

@@ -252,7 +252,7 @@ export function installResolve(Target: { prototype: App }): void {
     // La palette suit le morceau, pas les mesures : la clé est posée dès la
     // demande et ne bougera plus, même quand l'analyse rapide est remplacée par
     // l'analyse finale.
-    this.planColorKey = trackColorKey(title, artist);
+    this.pendingColorKey = trackColorKey(title, artist);
     this.pendingAnalysis = null;
     // Une nouvelle tentative efface l'échec précédent. Le dock ne se masque que
     // pour une action manuelle : une résolution automatique doit laisser

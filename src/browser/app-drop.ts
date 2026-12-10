@@ -95,7 +95,7 @@ export function installDrop(Target: { prototype: App }): void {
 
     const title = file.name.replace(/\.[^.]+$/, "");
     this.pendingTitle = title;
-    this.planColorKey = trackColorKey(title, "");
+    this.pendingColorKey = trackColorKey(title, "");
     this.pendingAnalysis = null;
     el<HTMLElement>("dock-panel").classList.add("is-hidden");
     setUploadState({

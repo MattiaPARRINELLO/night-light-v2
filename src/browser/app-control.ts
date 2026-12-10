@@ -133,7 +133,7 @@ export function installControl(Target: { prototype: App }): void {
   ): void {
     this.jobId = command.jobId;
     this.pendingTitle = command.title;
-    this.planColorKey = trackColorKey(command.title, command.artist);
+    this.pendingColorKey = trackColorKey(command.title, command.artist);
     this.pendingAnalysis = command.analysis;
     this.lastError = null;
     this.clearNotice();

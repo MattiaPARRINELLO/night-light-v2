@@ -243,6 +243,15 @@ export interface Palette {
 export interface ShowPlan {
   duration: number;
   seed: number;
+  /**
+   * Clé de palette du morceau, quand elle a été fournie (voir
+   * `ShowPlanOptions.colorKey`).
+   *
+   * Elle vit avec le plan : une reconstruction (réglage, bascule de profil)
+   * réutilise la clé du plan reconstruit, jamais celle d'un morceau détecté
+   * entre-temps.
+   */
+  colorKey?: string;
   scenes: Scene[];
   /** Profil esthétique du morceau : standard, concert dynamique ou hard. */
   profile: ShowProfile;
@@ -2112,6 +2121,7 @@ export function buildShowPlan(
   return {
     duration,
     seed,
+    ...(colorKey === "" ? {} : { colorKey }),
     scenes,
     profile,
     barStarts: barStarts(analysis),

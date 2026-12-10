@@ -436,6 +436,17 @@ describe("palette du morceau", () => {
     expect(second.track.colors).toEqual(first.track.colors);
   });
 
+  test("le plan porte la clé de couleur qui l'a construit", () => {
+    const colorKey = trackColorKey("Titre", "Artiste");
+    const plan = buildShowPlan(morceau(), false, 5, { colorKey });
+    expect(plan.colorKey).toBe(colorKey);
+    // Une reconstruction réutilise la clé du plan, pas celle du morceau
+    // éventuellement détecté entre-temps.
+    const rebuilt = buildShowPlan(morceau(), false, plan.seed, { colorKey: plan.colorKey });
+    expect(rebuilt.track.colors).toEqual(plan.track.colors);
+    expect(buildShowPlan(morceau(), false, 5).colorKey).toBeUndefined();
+  });
+
   test("sans clé de couleur, la palette suit la graine du plan", () => {
     const a = buildShowPlan(morceau(), false, 1);
     const b = buildShowPlan(morceau(), false, 2);
