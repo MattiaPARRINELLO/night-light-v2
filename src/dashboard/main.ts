@@ -978,59 +978,78 @@ class Dashboard {
     this.renderSystem(this.linkAlive());
 
     // ---- bande d'état : cinq faits ; le reste de la page ne fait que détailler
-    setText(el<HTMLElement>("kpi-mode"), MODE_LABELS[state.mode]);
-    setText(el<HTMLElement>("kpi-screen"), `à l'écran : ${SCREEN_LABELS[state.screen]}`);
+    // Avant le premier signe de l'écran, aucun fait n'est mesuré : afficher les
+    // valeurs initiales ferait croire à un show cassé plutôt qu'à une attente.
+    const waiting = state.at === 0;
+    setText(el<HTMLElement>("kpi-mode"), waiting ? "—" : MODE_LABELS[state.mode]);
+    setText(
+      el<HTMLElement>("kpi-screen"),
+      waiting ? "aucun écran" : `à l'écran : ${SCREEN_LABELS[state.screen]}`,
+    );
     el<HTMLElement>("sb-mode").classList.toggle("is-mode-active", state.mode !== "live");
 
     const trackPositionSec = Math.max(0, sync.showMs / 1000);
     const live = state.mode === "live";
     const driftAbs = Math.abs(sync.driftMs);
-    const driftLabel = live
-      ? "suit le direct"
-      : driftAbs <= 150
-        ? "calé"
-        : driftAbs < 1500
-          ? "décalé"
-          : "désynchronisé";
+    const driftLabel = waiting
+      ? "—"
+      : live
+        ? "suit le direct"
+        : driftAbs <= 150
+          ? "calé"
+          : driftAbs < 1500
+            ? "décalé"
+            : "désynchronisé";
     setText(el<HTMLElement>("sb-drift-value"), driftLabel);
     setText(
       el<HTMLElement>("sb-drift-note"),
-      live ? "aucun morceau à caler" : `écart de ${signed(sync.driftMs)}`,
+      waiting ? "aucun signe" : live ? "aucun morceau à caler" : `écart de ${signed(sync.driftMs)}`,
     );
     const sbDrift = el<HTMLElement>("sb-drift");
-    sbDrift.classList.toggle("is-good", !live && driftAbs <= 150);
-    sbDrift.classList.toggle("is-warn", !live && driftAbs > 150 && driftAbs < 1500);
-    sbDrift.classList.toggle("is-bad", !live && driftAbs >= 1500);
+    sbDrift.classList.toggle("is-good", !waiting && !live && driftAbs <= 150);
+    sbDrift.classList.toggle("is-warn", !waiting && !live && driftAbs > 150 && driftAbs < 1500);
+    sbDrift.classList.toggle("is-bad", !waiting && !live && driftAbs >= 1500);
 
     const captureStale =
       state.capture.open && state.capture.lastAt > 0 && Date.now() - state.capture.lastAt > CAPTURE_STALE_MS;
     const silence = state.capture.open && !captureStale && state.audio.rms < 0.004;
     /** Rien n'arrive du PC : les jauges et le spectre doivent le montrer. */
     const idle = !state.capture.open || silence;
-    setText(el<HTMLElement>("sb-capture-value"), state.capture.open ? "entendu" : "coupé");
+    setText(
+      el<HTMLElement>("sb-capture-value"),
+      waiting ? "—" : state.capture.open ? "entendu" : "coupé",
+    );
     setText(
       el<HTMLElement>("sb-capture-note"),
-      state.capture.open
-        ? silence
-          ? "silence : rien n'arrive du PC"
-          : `${state.capture.rate.toFixed(0)} mesures par seconde`
-        : "le show n'écoute pas le son du PC",
+      waiting
+        ? "aucun signe"
+        : state.capture.open
+          ? silence
+            ? "silence : rien n'arrive du PC"
+            : `${state.capture.rate.toFixed(0)} mesures par seconde`
+          : "le show n'écoute pas le son du PC",
     );
     el<HTMLElement>("sb-capture").classList.toggle("is-good", state.capture.open && !captureStale && !silence);
 
     const showFpsBand = state.render.showFps;
     setText(
       el<HTMLElement>("sb-render-value"),
-      showFpsBand >= 40 ? "fluide" : showFpsBand >= 24 ? "un peu juste" : "saccadé",
+      waiting
+        ? "—"
+        : showFpsBand >= 40
+          ? "fluide"
+          : showFpsBand >= 24
+            ? "un peu juste"
+            : "saccadé",
     );
     setText(
       el<HTMLElement>("sb-render-note"),
-      `${showFpsBand.toFixed(0)} images par seconde`,
+      waiting ? "aucun écran" : `${showFpsBand.toFixed(0)} images par seconde`,
     );
     const sbRender = el<HTMLElement>("sb-render");
-    sbRender.classList.toggle("is-good", showFpsBand >= 40);
-    sbRender.classList.toggle("is-warn", showFpsBand < 40 && showFpsBand >= 24);
-    sbRender.classList.toggle("is-bad", showFpsBand < 24);
+    sbRender.classList.toggle("is-good", !waiting && showFpsBand >= 40);
+    sbRender.classList.toggle("is-warn", !waiting && showFpsBand < 40 && showFpsBand >= 24);
+    sbRender.classList.toggle("is-bad", !waiting && showFpsBand < 24);
 
     // Paroles : mot à mot (cyan), ligne à ligne (orange), ou introuvables (rouge).
     const sbLyrics = el<HTMLElement>("sb-lyrics");
