@@ -17,6 +17,7 @@ import {
 } from "../core/api";
 import { msText } from "../core/debug";
 import { detectedTrackKey, detectedTrackLabel, shouldAutoResolve, shouldFallbackToPolling, shouldRetryAfterDurationChange } from "../core/nowPlaying";
+import { trackColorKey } from "../core/show";
 import { el, setShowError, setUploadState, showScreen } from "./ui";
 
 declare module "./app" {
@@ -248,6 +249,10 @@ export function installResolve(Target: { prototype: App }): void {
     this.analysisController = controller;
     this.autoResolving = auto;
     this.pendingTitle = title;
+    // La palette suit le morceau, pas les mesures : la clé est posée dès la
+    // demande et ne bougera plus, même quand l'analyse rapide est remplacée par
+    // l'analyse finale.
+    this.planColorKey = trackColorKey(title, artist);
     this.pendingAnalysis = null;
     // Une nouvelle tentative efface l'échec précédent. Le dock ne se masque que
     // pour une action manuelle : une résolution automatique doit laisser

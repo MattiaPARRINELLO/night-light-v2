@@ -7,6 +7,7 @@ import type { App } from "./app";
 import { ApiError, uploadAndAnalyze } from "../core/api";
 import { dbgThrottled } from "../core/debug";
 import { el, setDropError, setShowError, setUploadState, showScreen } from "./ui";
+import { trackColorKey } from "../core/show";
 
 const AUDIO_EXTENSIONS = /\.(mp3|wav|ogg|oga|flac|m4a|aac|opus|weba|webm)$/i;
 
@@ -94,6 +95,7 @@ export function installDrop(Target: { prototype: App }): void {
 
     const title = file.name.replace(/\.[^.]+$/, "");
     this.pendingTitle = title;
+    this.planColorKey = trackColorKey(title, "");
     this.pendingAnalysis = null;
     el<HTMLElement>("dock-panel").classList.add("is-hidden");
     setUploadState({

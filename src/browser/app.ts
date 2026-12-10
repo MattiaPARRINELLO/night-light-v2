@@ -167,6 +167,13 @@ export class App {
   /** Écouteur de `loadedmetadata` qui replace la lecture à la position du lecteur. */
   pendingSeekHandler: (() => void) | null = null;
   pendingTitle = "";
+  /**
+   * Clé de palette du morceau affiché : titre et artiste normalisés, indépendants
+   * de l'analyse. Un même morceau retrouve ainsi toujours ses couleurs, même si
+   * ses mesures changent entre deux analyses (analyse rapide puis finale, tempo
+   * estimé différemment).
+   */
+  planColorKey = "";
   lastAutoTrackKey = "";
   /**
    * Dernier échec automatique (durée annoncée comprise). Si le lecteur corrige

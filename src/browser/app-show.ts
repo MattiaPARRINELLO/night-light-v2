@@ -35,7 +35,7 @@ declare module "./app" {
     currentStrobeBoost(now?: number): StrobeBoostState | null;
     startShow(analysis: Analysis, startAtZero?: boolean): Promise<void>;
     startShowCrossfade(): void;
-    buildPlan(analysis: Analysis, seed?: number): ShowPlan;
+    buildPlan(analysis: Analysis, seed?: number, colorKey?: string): ShowPlan;
     effectiveReduced(): boolean;
     rebuildPlan(transition: boolean): void;
     paintLyricsBadge(analysis: Analysis): void;
@@ -72,11 +72,17 @@ function nextRaveSwitchTime(view: TrackView, now: number): number {
 
 export function installShow(Target: { prototype: App }): void {
   /** Construit le plan en mesurant le temps réellement passé dans `buildShowPlan`. */
-  Target.prototype.buildPlan = function (this: App, analysis: Analysis, seed?: number): ShowPlan {
+  Target.prototype.buildPlan = function (
+    this: App,
+    analysis: Analysis,
+    seed?: number,
+    colorKey?: string,
+  ): ShowPlan {
     const startedAt = performance.now();
     const plan = buildShowPlan(analysis, this.effectiveReduced(), seed, {
       dramaturgy: true,
       hard: this.settings.hard,
+      colorKey: colorKey ?? this.planColorKey,
     });
     const durationMs = performance.now() - startedAt;
     this.debug("show", "plan de spectacle construit", {
