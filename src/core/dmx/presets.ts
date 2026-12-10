@@ -159,7 +159,8 @@ export function saveActivePreset(active: ActivePreset | null): void {
       // Stockage indisponible : le déclenchement reste local à cette fenêtre.
     }
   }
-  persistDmx("active", active);
+  // Le preset actif est un effet transitoire : il ne survit volontairement pas
+  // au lancement, sinon une soirée commencerait avec un effet resté actif.
 }
 
 /** Erreurs d'un preset, en français et cumulatives. Jamais d'exception. */

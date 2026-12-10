@@ -8,8 +8,7 @@ navigateur, du port et des mises à jour.
 
 Le fichier contient ce que le client a écrit, sans interprétation : le patch est
 validé côté navigateur (`validatePatch`). Le serveur garantit seulement la forme
-(un objet `patch`, une liste `presets`, un objet ou `null` `active`) et une
-taille bornée.
+(un objet `patch` et une liste `presets`) et une taille bornée.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ _LOGGER = logging.getLogger("night-light")
 STATE_FILE_NAME = "dmx-state.json"
 #: Un patch de salle tient largement sous cette taille ; au-delà, on refuse.
 MAX_BYTES = 256 * 1024
-_PARTS = ("patch", "presets", "active")
+_PARTS = ("patch", "presets")
 
 
 class DmxStateError(ValueError):
@@ -68,7 +67,7 @@ class DmxStateStore:
         """Fusionne les champs fournis, puis écrit le tout de façon atomique."""
         updates = {key: partial[key] for key in _PARTS if key in partial}
         if not updates:
-            raise DmxStateError("aucun champ DMX à enregistrer : patch, presets ou active")
+            raise DmxStateError("aucun champ DMX à enregistrer : patch ou presets")
         _validate(updates)
         with self._lock:
             current = self.read()
@@ -104,9 +103,9 @@ class DmxStateStore:
 def _validate(values: dict[str, Any]) -> None:
     """Forme minimale : le contenu reste la propriété du client.
 
-    Un `null` explicite n'est accepté que pour `active`, le seul champ dont
-    l'absence a un sens (« plus d'effet en cours »). Effacer un patch ou une
-    liste de presets passe par une valeur vide, jamais par `null`.
+    Le preset actif n'est pas persisté : c'est un effet transitoire, qui ne doit
+    pas rallumer la salle au lancement suivant. Seuls le patch et les presets
+    survivent, et jamais sous forme `null`.
     """
     if "patch" in values and not isinstance(values["patch"], dict):
         raise DmxStateError("patch doit être un objet JSON")
@@ -115,6 +114,3 @@ def _validate(values: dict[str, Any]) -> None:
         or any(not isinstance(item, dict) for item in values["presets"])
     ):
         raise DmxStateError("presets doit être une liste d'objets JSON")
-    active = values.get("active")
-    if "active" in values and active is not None and not isinstance(active, dict):
-        raise DmxStateError("active doit être un objet JSON ou null")

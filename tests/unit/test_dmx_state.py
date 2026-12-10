@@ -25,12 +25,11 @@ def test_un_setup_absent_donne_un_objet_vide(tmp_path: Path) -> None:
 def test_les_champs_se_fusionnent_sans_ecraser_les_autres(tmp_path: Path) -> None:
     depot = store(tmp_path)
     depot.merge({"patch": {"version": 3, "room": {"width": 10}}})
-    depot.merge({"presets": [{"id": "plein"}]})
-    etat = depot.merge({"active": {"id": "plein", "serial": 2, "at": 10}})
+    etat = depot.merge({"presets": [{"id": "plein"}]})
 
     assert etat["patch"] == {"version": 3, "room": {"width": 10}}
     assert etat["presets"] == [{"id": "plein"}]
-    assert etat["active"] == {"id": "plein", "serial": 2, "at": 10}
+    assert "active" not in etat
     assert depot.read() == etat
 
 
@@ -42,13 +41,12 @@ def test_l_horodatage_avance_a_chaque_ecriture(tmp_path: Path) -> None:
     assert second > premier
 
 
-def test_un_preset_actif_nul_est_une_valeur_valide(tmp_path: Path) -> None:
+def test_un_preset_actif_n_est_jamais_persiste(tmp_path: Path) -> None:
+    """Un effet resté actif ne doit pas rallumer la salle au lancement suivant."""
     depot = store(tmp_path)
-    depot.merge({"active": {"id": "plein", "serial": 1, "at": 1}})
-    etat = depot.merge({"active": None})
-
-    assert etat["active"] is None
-    assert depot.read()["active"] is None
+    with pytest.raises(DmxStateError):
+        depot.merge({"active": {"id": "plein", "serial": 1, "at": 1}})
+    assert depot.read() == {}
 
 
 def test_un_fichier_corrompu_est_ignore(tmp_path: Path) -> None:
@@ -70,7 +68,8 @@ def test_une_requete_sans_champ_connu_est_refusee(tmp_path: Path) -> None:
         {"patch": []},
         {"presets": "plein"},
         {"presets": [1]},
-        {"active": "plein"},
+        {"active": None},
+        {"active": {"id": "plein"}},
     ],
 )
 def test_les_formes_invalides_sont_refusees(tmp_path: Path, payload: dict[str, object]) -> None:

@@ -8,7 +8,7 @@
  * Aucun émetteur installé (tests, page sans serveur) ne change le comportement.
  */
 
-export type DmxPart = "patch" | "presets" | "active";
+export type DmxPart = "patch" | "presets";
 
 type DmxPersistSink = (part: DmxPart, value: unknown) => void;
 

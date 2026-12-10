@@ -15,7 +15,7 @@
 
 import { PATCH_STORAGE_KEY } from "../core/dmx/patch";
 import { setDmxPersistSink, type DmxPart } from "../core/dmx/persist";
-import { ACTIVE_PRESET_STORAGE_KEY, PRESETS_STORAGE_KEY } from "../core/dmx/presets";
+import { PRESETS_STORAGE_KEY } from "../core/dmx/presets";
 
 /** Au-delà, le show démarre sans attendre : le setup arrivera à la prochaine visite. */
 const HYDRATE_TIMEOUT_MS = 1500;
@@ -29,7 +29,6 @@ const UPDATED_AT_KEY = "night-light-dmx-updated-at";
 interface DmxStatePayload {
   patch?: unknown;
   presets?: unknown;
-  active?: unknown;
   /** Horodatage serveur, en millisecondes. */
   updatedAt?: unknown;
 }
@@ -44,7 +43,6 @@ let localWriteAt = 0;
 const STORAGE_KEYS: Record<DmxPart, string> = {
   patch: PATCH_STORAGE_KEY,
   presets: PRESETS_STORAGE_KEY,
-  active: ACTIVE_PRESET_STORAGE_KEY,
 };
 
 function storage(): Storage | null {
@@ -96,10 +94,6 @@ export function applyDmxState(
     }
     if ("presets" in state && Array.isArray(state.presets)) {
       store.setItem(PRESETS_STORAGE_KEY, JSON.stringify(state.presets));
-    }
-    if ("active" in state) {
-      if (state.active === null) store.removeItem(ACTIVE_PRESET_STORAGE_KEY);
-      else store.setItem(ACTIVE_PRESET_STORAGE_KEY, JSON.stringify(state.active));
     }
     if (serverAt > 0) store.setItem(UPDATED_AT_KEY, String(serverAt));
   } catch {

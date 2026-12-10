@@ -624,9 +624,9 @@ describe("persistance des presets", () => {
         setDmxPersistSink(null);
       }
 
-      expect(seen.map(([part]) => part)).toEqual(["presets", "active", "active"]);
+      // Le preset actif reste local : seul le catalogue part au serveur.
+      expect(seen.map(([part]) => part)).toEqual(["presets"]);
       expect(seen[0]?.[1]).toEqual(list);
-      expect(seen[2]?.[1]).toBeNull();
     });
   });
 

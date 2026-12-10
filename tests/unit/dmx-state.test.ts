@@ -60,7 +60,6 @@ describe("setup DMX durable", () => {
     applyDmxState({
       patch: { version: 3, room: { width: 10 } },
       presets: [{ id: "plein" }],
-      active: { id: "plein", serial: 2, at: 10 },
     });
 
     expect(JSON.parse(storage.getItem(PATCH_STORAGE_KEY) ?? "null")).toEqual({
@@ -68,19 +67,13 @@ describe("setup DMX durable", () => {
       room: { width: 10 },
     });
     expect(JSON.parse(storage.getItem(PRESETS_STORAGE_KEY) ?? "null")).toEqual([{ id: "plein" }]);
-    expect(JSON.parse(storage.getItem(ACTIVE_PRESET_STORAGE_KEY) ?? "null")).toEqual({
-      id: "plein",
-      serial: 2,
-      at: 10,
-    });
   });
 
-  test("un preset actif nul efface l'entrée locale", () => {
+  test("le preset actif n'est jamais hydraté du serveur", () => {
     const storage = new MemoryStorage();
     useStorage(storage);
-    storage.setItem(ACTIVE_PRESET_STORAGE_KEY, JSON.stringify({ id: "vieux" }));
 
-    applyDmxState({ active: null });
+    applyDmxState({ patch: { version: 3 } });
 
     expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).toBeNull();
   });
