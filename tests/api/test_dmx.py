@@ -72,16 +72,29 @@ def configure(
     source: str = "show",
     channels: int | None = None,
 ) -> dict[str, Any]:
+    protocol = "open-dmx"
     payload: dict[str, Any] = {
         "type": "configure",
-        "protocol": "open-dmx",
+        "protocol": protocol,
         "device": device,
         "source": source,
     }
     if channels is not None:
         payload["channels"] = channels
     socket.send_text(json.dumps(payload))
-    return socket.receive_json()
+
+    # Un statut périodique peut précéder la réponse du configure, et un statut
+    # intermédiaire a pu partir pendant l'ouverture du port. On attend l'état
+    # propre à la commande : l'étendue demandée, puis le protocole effectivement
+    # ouvert ou une erreur. L'aperçu, lui, ne publie ni sortie ni erreur.
+    def settled(entry: dict[str, Any]) -> bool:
+        if entry["channels"] != (channels if channels is not None else UNIVERSE_SIZE):
+            return False
+        if source == "preview":
+            return True
+        return entry["protocol"] == protocol or entry["error"] != ""
+
+    return receive_status_until(socket, settled)
 
 
 def wait_until(predicate: Any, timeout: float = 2.0) -> bool:
