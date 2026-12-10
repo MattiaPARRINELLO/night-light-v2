@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { barStarts, buildShowPlan, caractereAt, FAMILY_BRANCH_RESERVOIRS, FAMILY_LABELS, familyFor, RHYTHMIC_FAMILIES, sceneAt, sceneCadence, sceneWeight, type FamilyId, type ShowPlan } from "../../src/core/show";
+import { barStarts, buildShowPlan, caractereAt, FAMILY_BRANCH_RESERVOIRS, FAMILY_LABELS, familyFor, RHYTHMIC_FAMILIES, sceneAt, sceneCadence, sceneWeight, trackColorKey, type FamilyId, type ShowPlan } from "../../src/core/show";
 import { hslToRgb, shiftHue, shorthand } from "../../src/core/color";
 import { flashAlpha } from "../../src/core/render";
 import type { FrameState } from "../../src/core/render";
@@ -413,6 +413,40 @@ describe("palette du morceau", () => {
     }
     // Le tirage couvre les trois schémas : monochrome, duo et triade.
     expect(tailles).toEqual(new Set([1, 2, 3]));
+  });
+
+  test("la clé de couleur fixe la palette, quel que soit l'écart de mesures", () => {
+    // Même morceau (même clé) analysé deux fois différemment : la palette ne
+    // bouge pas, alors que la graine du plan, elle, change.
+    const colorKey = trackColorKey("Titre", "Artiste");
+    const first = buildShowPlan(morceau(), false, 11, { colorKey });
+    const second = buildShowPlan(
+      morceau({
+        duration: 241.5,
+        tempo: 127.4,
+        beatPeriod: 60 / 127.4,
+        beats: [0, 0.47, 0.94],
+      }),
+      false,
+      98765,
+      { colorKey },
+    );
+    expect(second.seed).not.toBe(first.seed);
+    expect(second.track.name).toBe(first.track.name);
+    expect(second.track.colors).toEqual(first.track.colors);
+  });
+
+  test("sans clé de couleur, la palette suit la graine du plan", () => {
+    const a = buildShowPlan(morceau(), false, 1);
+    const b = buildShowPlan(morceau(), false, 2);
+    expect([a.track.name, a.track.colors]).not.toEqual([b.track.name, b.track.colors]);
+  });
+
+  test("la clé de couleur ignore la casse et les espaces du lecteur", () => {
+    expect(trackColorKey("  The  Song ", "An Artist")).toBe(
+      trackColorKey("the song", " an  artist "),
+    );
+    expect(trackColorKey("", "Artiste")).toBe("");
   });
 
   test("chaque scene reste dans la palette du morceau", () => {

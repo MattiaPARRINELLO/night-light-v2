@@ -595,6 +595,20 @@ function hueGap(a: number, b: number): number {
   return Math.abs((((a - b + 540) % 360) - 180));
 }
 
+/**
+ * Clé stable d'un morceau pour la palette.
+ *
+ * Titre et artiste sont normalisés (casse, espaces) : le lecteur peut annoncer
+ * « The Song » puis « the song », c'est le même morceau et donc la même
+ * palette.
+ */
+export function trackColorKey(title: string, artist: string): string {
+  const normalise = (value: string): string => value.trim().toLowerCase().replace(/\s+/g, " ");
+  const titre = normalise(title);
+  if (titre === "") return "";
+  return `${titre}|${normalise(artist)}`;
+}
+
 /** Accent du morceau, choisi à partir de la graine et écarté de la dominante. */
 function pickTrackAccent(hue: number, seed: number): number {
   const candidats = ACCENT_HUES.filter((accent) => hueGap(accent, hue) >= 55);
@@ -1684,6 +1698,16 @@ export interface ShowPlanOptions {
    * `on` (rave forcé) ou `off` (standard). Par défaut `auto`.
    */
   hard?: HardMode;
+  /**
+   * Identité stable du morceau (`titre|artiste`), pour la palette seule.
+   *
+   * La graine du plan dépend de mesures d'analyse (durée, tempo, nombre de
+   * temps) : une analyse rapide puis finale, ou un tempo estimé différemment
+   * d'un téléchargement à l'autre, changeait la palette du même morceau. La
+   * clé de couleur, elle, ne dépend que du morceau : celui-ci retrouve ses
+   * couleurs à chaque lecture. Absente = la graine du plan fait foi.
+   */
+  colorKey?: string;
 }
 
 /**
@@ -1719,10 +1743,15 @@ export function buildShowPlan(
   // Identité du morceau : tirée du morceau lui-même, donc stable d'une lecture à
   // l'autre, et tenue du premier au dernier plan. Le profil ne change jamais la
   // palette : un même morceau garde ses couleurs en standard, concert ou rave.
+  // La clé de couleur, quand elle est fournie, vient du morceau (titre, artiste)
+  // et non de l'analyse : c'est elle qui garantit la même palette à chaque
+  // lecture, même si les mesures bougent entre deux analyses.
+  const colorKey = options.colorKey?.trim() ?? "";
+  const paletteSeed = colorKey === "" ? seed : hashString(colorKey);
   const baseTrack =
-    TRACK_PALETTES[Math.floor(hash01(seed * 13 + 5) * TRACK_PALETTES.length)] ??
+    TRACK_PALETTES[Math.floor(hash01(paletteSeed * 13 + 5) * TRACK_PALETTES.length)] ??
     TRACK_PALETTES[0]!;
-  const colors = pickTrackColors(baseTrack.hue, seed);
+  const colors = pickTrackColors(baseTrack.hue, paletteSeed);
   const track = {
     ...baseTrack,
     accent: colors[1] ?? colors[0]!,
