@@ -12,7 +12,9 @@ import { createEmptyPatch, PATCH_STORAGE_KEY, savePatch } from "../../src/core/d
 import { ACTIVE_PRESET_STORAGE_KEY, PRESETS_STORAGE_KEY } from "../../src/core/dmx/presets";
 import {
   applyDmxState,
+  discardStaleActivePreset,
   flushDmxPersistence,
+  hydrateDmxState,
   installDmxPersistence,
   resetDmxPersistenceForTests,
 } from "../../src/shared/dmxState";
@@ -90,7 +92,7 @@ describe("setup DMX durable", () => {
       JSON.stringify({ id: "rejeu", serial: 1, at: Date.now() - 60_000 }),
     );
 
-    installDmxPersistence();
+    discardStaleActivePreset();
 
     expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).toBeNull();
   });
@@ -103,7 +105,7 @@ describe("setup DMX durable", () => {
       JSON.stringify({ id: "encours", serial: 2, at: Date.now() - 1000 }),
     );
 
-    installDmxPersistence();
+    discardStaleActivePreset();
 
     expect(storage.getItem(ACTIVE_PRESET_STORAGE_KEY)).not.toBeNull();
   });
@@ -247,6 +249,99 @@ describe("setup DMX durable", () => {
     }
 
     expect(storage.getItem(UPDATED_AT_KEY)).toBe("100");
+  });
+
+  test("une écriture locale pendant la lecture du corps est protégée", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    const previousFetch = globalThis.fetch;
+    let releaseHeaders: (response: Response) => void = () => {};
+    let releaseBody: (payload: unknown) => void = () => {};
+    const headers = new Promise<Response>((resolve) => {
+      releaseHeaders = resolve;
+    });
+    const body = new Promise<unknown>((resolve) => {
+      releaseBody = resolve;
+    });
+    const puts: unknown[] = [];
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        puts.push(JSON.parse(String(init.body)));
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }
+      return headers;
+    }) as typeof fetch;
+
+    try {
+      installDmxPersistence();
+      const hydrating = hydrateDmxState();
+      // Les en-têtes arrivent, mais le corps reste en attente : c'est pendant
+      // cette attente qu'une autre fenêtre enregistre.
+      releaseHeaders({
+        ok: true,
+        json: () => body,
+      } as unknown as Response);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const patch = createEmptyPatch();
+      patch.room.width = 12;
+      savePatch(patch);
+      releaseBody({ patch: { version: 3, marque: "serveur" }, updatedAt: 1 });
+      await hydrating;
+      await flushDmxPersistence();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(JSON.parse(storage.getItem(PATCH_STORAGE_KEY) ?? "null")).toEqual(
+      expect.objectContaining({ room: expect.objectContaining({ width: 12 }) }),
+    );
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual(
+      expect.objectContaining({ patch: expect.objectContaining({ room: expect.objectContaining({ width: 12 }) }) }),
+    );
+  });
+
+  test("l'hydratation applique le GET quand aucune écriture ne concourt", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return Promise.resolve(new Response("{}", { status: 200 }));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            patch: { version: 3, room: { width: 9 }, marque: "serveur" },
+            presets: [{ id: "serveur" }],
+            updatedAt: 5,
+          }),
+          { status: 200 },
+        ),
+      );
+    }) as typeof fetch;
+
+    try {
+      await hydrateDmxState();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(JSON.parse(storage.getItem(PATCH_STORAGE_KEY) ?? "null")).toEqual(
+      expect.objectContaining({ marque: "serveur" }),
+    );
+    expect(JSON.parse(storage.getItem(PRESETS_STORAGE_KEY) ?? "null")).toEqual([
+      { id: "serveur" },
+    ]);
+  });
+
+  test("une écriture locale horodate le cache partagé", () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    installDmxPersistence();
+
+    savePatch(createEmptyPatch());
+
+    expect(Number(storage.getItem("night-light-dmx-local-write-at"))).toBeGreaterThan(0);
+    resetDmxPersistenceForTests();
   });
 
   test("une écriture de patch part vers le serveur, regroupée", async () => {

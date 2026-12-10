@@ -48,7 +48,7 @@ import {
   type PresetTarget,
 } from "../core/dmx/presets";
 import { TUNING } from "../core/dmx/tuning";
-import { hydrateDmxState, installDmxPersistence } from "../shared/dmxState";
+import { discardStaleActivePreset, hydrateDmxState, installDmxPersistence } from "../shared/dmxState";
 import {
   SIMULATOR_HEIGHT,
   SIMULATOR_WIDTH,
@@ -193,6 +193,7 @@ const presetErrors = byId("preset-errors");
 // L'attente est bornée dans `hydrateDmxState` et ne bloque pas indéfiniment.
 installDmxPersistence();
 await hydrateDmxState();
+discardStaleActivePreset();
 
 let patch: Patch = loadPatch();
 let selectedId: string | null = patch.fixtures[0]?.id ?? null;
