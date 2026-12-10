@@ -7,6 +7,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
 
 import { venvExecutable } from "../../scripts/python.mjs";
 
@@ -14,6 +15,22 @@ const HOST = "127.0.0.1";
 
 export function spawnApi(root, port, env = {}) {
   const local = venvExecutable(root, "uvicorn");
+  // Les vérifications écrivent maintenant un setup DMX persistant : sans
+  // dossier de données isolé, elles saliraient le `~/.local/share` de la
+  // personne qui les lance. Le workspace du test sert de racine.
+  const workspace = env.SESSION_DIR ? dirname(env.SESSION_DIR) : null;
+  const isolation = workspace
+    ? {
+        DATA_DIR: join(workspace, "night-light-data"),
+        CONFIG_DIR: join(workspace, "night-light-config"),
+      }
+    : {};
+  // Bun charge automatiquement le `.env` du dépôt : sans ce retrait, les
+  // vérifications héritaient de l'ARL Deezer réel et téléchargeaient pendant
+  // les tests. Un test explicite peut toujours passer ces variables.
+  const inherited = { ...process.env };
+  delete inherited.DEEZER_ARL;
+  delete inherited.GROQ_API_KEY;
   const useLocal = local !== null;
   const debug = Boolean(process.env.CHECK_DEBUG);
   const child = spawn(
@@ -32,10 +49,11 @@ export function spawnApi(root, port, env = {}) {
       // Les vérifications existantes démarrent directement sur le show : sans
       // ce réglage, le premier lancement les redirigerait vers /bienvenue.
       env: {
-        ...process.env,
+        ...inherited,
         PORT: String(port),
         PYTHONUNBUFFERED: "1",
         ONBOARDING_COMPLETED: "1",
+        ...isolation,
         ...env,
       },
       detached: true,

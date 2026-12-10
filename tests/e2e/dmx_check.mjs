@@ -81,6 +81,9 @@ try {
     failures.push(`/dmx ne répond pas 200 (${response?.status() ?? "aucune réponse"})`);
   }
   await page.waitForSelector("#universe-monitor");
+  // Le setup durable arrive du serveur avant l'initialisation : on attend le
+  // repère posé en fin de démarrage, pas seulement le DOM statique.
+  await page.waitForSelector('body[data-dmx-ready="true"]', { timeout: 15000 });
 
   // Le build remplace le script source par un asset haché : c'est la preuve que
   // la page vient bien de dist/, pas d'un serveur de développement.
@@ -218,6 +221,7 @@ try {
   }
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector("#universe-monitor");
+  await page.waitForSelector('body[data-dmx-ready="true"]', { timeout: 15000 });
   if (await page.locator("#show-panel-body").isVisible()) {
     failures.push("l'état masqué du panneau ne survit pas au rechargement");
   }
