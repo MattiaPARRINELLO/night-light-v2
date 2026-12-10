@@ -10,10 +10,12 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 
 - **Couleurs stables par morceau** : la palette d'un morceau ne dépend plus des
   mesures d'analyse, qui bougeaient entre deux lectures (analyse rapide puis
-  finale, tempo estimé différemment). Elle est tirée de l'identité du morceau
-  (titre et artiste normalisés) et portée par le plan, donc un morceau retrouve
-  toujours les mêmes couleurs, y compris après un réglage ou une bascule de
-  profil en cours de lecture.
+  finale, tempo estimé différemment). Elle est tirée de l'identité annoncée du
+  morceau (titre et artiste normalisés) et portée par le plan, donc un morceau
+  retrouve toujours les mêmes couleurs, y compris après un réglage ou une
+  bascule de profil en cours de lecture. Un fichier local déposé (`Song.mp3`)
+  et le même morceau résolu par Deezer restent deux identités distinctes : ils
+  peuvent recevoir des palettes différentes.
 - **Statut DMX sans état intermédiaire** : une commande en cours (`configure`,
   `blackout`, étendue) ne laisse plus filtrer un statut partiel, y compris
   lorsqu'un statut périodique attendait son tour derrière le verrou d'envoi.
