@@ -8,7 +8,7 @@
  * testable sans navigateur.
  */
 
-export type DiagnosticTone = "good" | "warn" | "bad";
+export type DiagnosticTone = "good" | "warn" | "bad" | "pending";
 
 export interface HealthCheck {
   id: string;
@@ -151,6 +151,23 @@ function serverRow(): DiagnosticRow {
   };
 }
 
+/**
+ * Ligne d'attente du premier rapport.
+ *
+ * Sans elle, l'écran affichait « Serveur injoignable » avant même d'avoir
+ * essayé : sur une machine lente, ce faux constat masquait le vrai diagnostic.
+ */
+function pendingRow(): DiagnosticRow {
+  return {
+    id: "serveur-en-cours",
+    label: "Serveur",
+    tone: "pending",
+    value: "Interrogation…",
+    cause: "Le diagnostic du serveur est en cours de lecture.",
+    action: null,
+  };
+}
+
 function decodingRow(report: HealthReport): DiagnosticRow {
   const ffmpeg = report.tools?.ffmpeg === true;
   const ffprobe = report.tools?.ffprobe === true;
@@ -261,6 +278,7 @@ function worst(rows: DiagnosticRow[]): DiagnosticTone {
 }
 
 function summaryFor(tone: DiagnosticTone, failures: number): string {
+  if (tone === "pending") return "Lecture du diagnostic en cours.";
   if (tone === "good") return "Tout est en ordre : le show peut jouer.";
   if (tone === "warn") return "Quelques points à vérifier, sans blocage.";
   const suffix = failures > 1 ? `${failures} points à corriger` : "un point à corriger";
@@ -277,8 +295,17 @@ function summaryFor(tone: DiagnosticTone, failures: number): string {
 export function diagnosticView(
   report: HealthReport | null,
   show: ShowFacts | null,
+  options: { loading?: boolean } = {},
 ): DiagnosticView {
   if (report === null) {
+    // Premier rapport pas encore arrivé : on annonce l'attente, pas une panne.
+    if (options.loading === true) {
+      return {
+        tone: "pending",
+        summary: summaryFor("pending", 0),
+        rows: [pendingRow()],
+      };
+    }
     const rows = [serverRow()];
     if (show !== null) rows.push(playerRow(show), captureRow({}, show));
     return {

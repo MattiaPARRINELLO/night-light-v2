@@ -7,6 +7,7 @@ maintien de l'univers à 40 Hz et la robustesse aux pannes, pas un câble USB.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import subprocess
 import sys
@@ -72,16 +73,29 @@ def configure(
     source: str = "show",
     channels: int | None = None,
 ) -> dict[str, Any]:
+    protocol = "open-dmx"
     payload: dict[str, Any] = {
         "type": "configure",
-        "protocol": "open-dmx",
+        "protocol": protocol,
         "device": device,
         "source": source,
     }
     if channels is not None:
         payload["channels"] = channels
     socket.send_text(json.dumps(payload))
-    return socket.receive_json()
+
+    # Un statut périodique peut précéder la réponse du configure, et un statut
+    # intermédiaire a pu partir pendant l'ouverture du port. On attend l'état
+    # propre à la commande : l'étendue demandée, puis le protocole effectivement
+    # ouvert ou une erreur. L'aperçu, lui, ne publie ni sortie ni erreur.
+    def settled(entry: dict[str, Any]) -> bool:
+        if entry["channels"] != (channels if channels is not None else UNIVERSE_SIZE):
+            return False
+        if source == "preview":
+            return True
+        return entry["protocol"] == protocol or entry["error"] != ""
+
+    return receive_status_until(socket, settled)
 
 
 def wait_until(predicate: Any, timeout: float = 2.0) -> bool:
@@ -568,6 +582,78 @@ def test_send_loop_runs_at_forty_frames_per_second(monkeypatch: pytest.MonkeyPat
     asyncio.run(scenario())
 
     assert len(output.frames) == 40
+
+
+def test_no_status_is_published_while_a_command_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Une commande en cours ne laisse jamais filtrer un statut intermédiaire."""
+    clock = FakeClock()
+    session, _output, socket = _prepare_session(monkeypatch, clock)
+    # L'intervalle de statut est écoulé : sans la garde, le tick publierait.
+    session._last_status_at = clock.value - 5
+
+    async def scenario() -> None:
+        session._busy = True
+        await session._tick()
+        await session._tick()
+
+        session._busy = False
+        await session._tick()
+
+    asyncio.run(scenario())
+
+    assert len(socket.sent) == 1
+
+
+def test_periodic_status_yields_to_a_command_started_while_it_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un statut périodique qui attend son tour renonce si une commande démarre.
+
+    Reproduction de la course : le statut périodique est bloqué sur le verrou
+    d'envoi, la commande prend la main entre-temps, puis le verrou se libère.
+    Sans la seconde vérification sous le verrou, l'état partiel de la commande
+    serait publié quand même.
+    """
+    clock = FakeClock()
+    session, _output, socket = _prepare_session(monkeypatch, clock)
+    session._last_status_at = clock.value - 5
+
+    async def scenario() -> None:
+        await session._send_lock.acquire()
+        task = asyncio.create_task(session.send_status(periodic=True))
+        await asyncio.sleep(0)
+        # La commande démarre pendant que le statut attend le verrou.
+        session._busy = True
+        session._send_lock.release()
+        await task
+
+    asyncio.run(scenario())
+
+    assert socket.sent == []
+
+
+def test_first_periodic_status_waits_for_a_full_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La boucle ne publie pas avant le premier intervalle après son démarrage.
+
+    Sans cette remise à zéro, un `_last_status_at` posé à la construction
+    laissait partir un statut périmé avant même que le client n'ait pu envoyer
+    sa configuration.
+    """
+    clock = FakeClock()
+    session, _output, socket = _prepare_session(monkeypatch, clock)
+    session._last_status_at = clock.value - 99
+
+    async def scenario() -> None:
+        task = asyncio.create_task(session._send_loop())
+        await asyncio.sleep(0.01)
+        assert socket.sent == []
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
 
 
 def test_hold_keeps_sending_the_last_frame_past_five_seconds(

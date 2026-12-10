@@ -93,6 +93,9 @@ class DmxSession:
         self._last_status_at = time.monotonic()
         self._closed = False
         self._stopping = False
+        # Une commande texte est en cours : la boucle périodique ne publie pas
+        # de statut intermédiaire (voir `handle_text`).
+        self._busy = False
         # Le show est prioritaire sur la page de test : seule une session
         # « show » alimente la prévisualisation et peut remplacer un pilote test.
         self._source = "show"
@@ -145,6 +148,22 @@ class DmxSession:
             self._error = ""
 
     async def handle_text(self, text: str) -> None:
+        """Traite une commande texte sans laisser de statut intermédiaire.
+
+        Une commande (configuration, étendue, blackout) a des effets partiels
+        pendant ses attentes. Si la boucle périodique publiait un statut à ce
+        moment-là, le client verrait un état qui n'est ni l'avant ni l'après :
+        le test Windows recevait ainsi `connected: false` avant que la sortie ne
+        soit réellement fermée. La commande est donc la seule à publier son
+        statut, une fois terminée.
+        """
+        self._busy = True
+        try:
+            await self._handle_text(text)
+        finally:
+            self._busy = False
+
+    async def _handle_text(self, text: str) -> None:
         try:
             payload = json.loads(text)
         except json.JSONDecodeError:
@@ -263,9 +282,18 @@ class DmxSession:
         self._output = output
         await self.send_status()
 
-    async def send_status(self) -> None:
-        """Publie l'état courant, sans jamais lever vers l'appelant."""
+    async def send_status(self, *, periodic: bool = False) -> None:
+        """Publie l'état courant, sans jamais lever vers l'appelant.
+
+        Un statut périodique peut attendre derrière un autre envoi. Une commande
+        peut démarrer pendant cette attente : l'état est donc relu sous le
+        verrou, et le statut périodique renonce si une commande est en cours.
+        Sans cette seconde vérification, il pourrait sérialiser l'état partiel
+        d'un blackout (sortie déjà détachée, pilote pas encore refermé).
+        """
         async with self._send_lock:
+            if periodic and self._busy:
+                return
             self._last_status_at = time.monotonic()
             try:
                 await self._websocket.send_text(json.dumps(self._status(), ensure_ascii=False))
@@ -288,6 +316,10 @@ class DmxSession:
 
     async def _send_loop(self) -> None:
         try:
+            # La première publication périodique attend un intervalle complet :
+            # sinon, sur une machine lente (Windows en CI), elle peut partir
+            # avant même que le client n'ait envoyé son `configure`.
+            self._last_status_at = time.monotonic()
             while not self._closed:
                 await self._tick()
                 if self._closed:
@@ -311,8 +343,8 @@ class DmxSession:
                     reported = getattr(output, "error", "")
                     if reported:
                         self._fail_output(reported)
-        if time.monotonic() - self._last_status_at >= STATUS_INTERVAL_SEC:
-            await self.send_status()
+        if not self._busy and time.monotonic() - self._last_status_at >= STATUS_INTERVAL_SEC:
+            await self.send_status(periodic=True)
 
     def _fail_output(self, message: str) -> None:
         self._error = message
