@@ -62,8 +62,15 @@ const ORBIT_DEG_PER_PX = 0.3;
 /** Un cran de molette (100 px) change la distance d'environ 16 %. */
 const ZOOM_PER_PX = 0.0015;
 
-/** Opacité maximale d'un faisceau à dimmer plein. */
-const BEAM_ALPHA = 0.6;
+/**
+ * Opacité maximale d'un faisceau à dimmer plein.
+ *
+ * Le faisceau se peint en trois couches additives (nappe, corps, cœur), soit
+ * environ 2,3 fois cette valeur. Au-delà de 0,4, un seul appareil atteint déjà
+ * l'opacité totale et paraît blanc avant même de croiser un autre faisceau :
+ * on garde donc de la marge pour que les croisements restent teintés.
+ */
+const BEAM_ALPHA = 0.38;
 /** Part du rayon occupée par le cœur brillant du cône. */
 const BEAM_CORE_RATIO = 0.38;
 /** Part de l'opacité du faisceau déposée sur la paroi d'impact. */

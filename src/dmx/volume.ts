@@ -446,6 +446,29 @@ float rayPointDistance(vec3 origin, vec3 direction, vec3 point) {
   return length(point - (origin + direction * t));
 }
 
+/**
+ * Compression des hautes lumières qui conserve la teinte.
+ *
+ * Une somme additive brute pousse chaque canal vers 1 : deux faisceaux colorés
+ * qui se croisent virent au blanc dès qu'ils se superposent. Ici la couleur est
+ * d'abord rapportée à son canal dominant, puis comprimée. Un croisement reste
+ * donc teinté même quand il devient très lumineux, au lieu de blanchir.
+ */
+vec3 toneMap(vec3 light) {
+  float peak = max(max(light.r, light.g), light.b);
+  if (peak <= 1e-4) return vec3(0.0);
+
+  // Sous le genou la lumière reste linéaire : les faisceaux faibles gardent
+  // leur intensité exacte. Au-delà, la courbe tend vers 1 sans la dépasser.
+  float knee = 0.7;
+  float mapped = peak;
+  if (peak > knee) {
+    float over = (peak - knee) / (1.0 - knee);
+    mapped = knee + (1.0 - knee) * (1.0 - exp(-over));
+  }
+  return light * (mapped / peak);
+}
+
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution) / uScale;
   vec3 direction = normalize(uForward + uRight * uv.x + uUp * uv.y);
@@ -481,7 +504,7 @@ void main() {
     light += uColor[i] * uIntensity[i] * spot * 0.85;
   }
 
-  outColor = vec4(light, 1.0);
+  outColor = vec4(toneMap(light), 1.0);
 }
 `;
 
