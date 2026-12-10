@@ -173,11 +173,9 @@ async function send(body: Record<string, unknown>): Promise<boolean> {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (!response.ok) return false;
-    const echoed = (await response.json().catch(() => null)) as DmxStatePayload | null;
-    const updatedAt = numberAtLeastZero(echoed?.updatedAt);
-    if (updatedAt > 0) storage()?.setItem(UPDATED_AT_KEY, String(updatedAt));
-    return true;
+    // L'acquittement ne dit rien des champs non envoyés : c'est l'hydratation
+    // seule qui marque ce qui a été synchronisé depuis le serveur.
+    return response.ok;
   } catch {
     return false;
   }
@@ -211,7 +209,12 @@ function drain(): Promise<void> {
 }
 
 function flush(): Promise<void> {
-  if (flushPromise === null) flushPromise = drain();
+  if (flushPromise !== null) return flushPromise;
+  // Une file vide ne crée pas de promesse : `drain` la résoudrait avant
+  // l'affectation, qui retiendrait ensuite une promesse déjà terminée et
+  // empêcherait toutes les écritures suivantes de partir.
+  if (pending.size === 0) return Promise.resolve();
+  flushPromise = drain();
   return flushPromise;
 }
 

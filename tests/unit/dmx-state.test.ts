@@ -184,6 +184,48 @@ describe("setup DMX durable", () => {
     expect(bodies[0]).toHaveProperty("patch");
   });
 
+  test("un envoi à vide ne bloque pas les écritures suivantes", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    const bodies: unknown[] = [];
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }) as typeof fetch;
+
+    try {
+      installDmxPersistence();
+      // File vide : le minuteur d'un envoi précédent peut arriver ici.
+      await flushDmxPersistence();
+      savePatch(createEmptyPatch());
+      await flushDmxPersistence();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(bodies).toHaveLength(1);
+  });
+
+  test("un acquittement ne marque pas les champs non envoyés comme synchronisés", async () => {
+    const storage = new MemoryStorage();
+    useStorage(storage);
+    storage.setItem(UPDATED_AT_KEY, "100");
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string, _init?: RequestInit) =>
+      Promise.resolve(new Response(JSON.stringify({ updatedAt: 200 }), { status: 200 }))) as typeof fetch;
+
+    try {
+      installDmxPersistence();
+      savePatch(createEmptyPatch());
+      await flushDmxPersistence();
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+
+    expect(storage.getItem(UPDATED_AT_KEY)).toBe("100");
+  });
+
   test("une écriture de patch part vers le serveur, regroupée", async () => {
     const storage = new MemoryStorage();
     useStorage(storage);
