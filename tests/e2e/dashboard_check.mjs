@@ -276,7 +276,7 @@ try {
   const lien = Date.now() + 15000;
   let connecte = false;
   while (Date.now() < lien) {
-    if ((await text(dash, "link-pill")) === "Show connecté") {
+    if ((await text(dash, "link-pill")) === "Écran connecté") {
       connecte = true;
       break;
     }
