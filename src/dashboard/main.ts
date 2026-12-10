@@ -41,6 +41,16 @@ const HISTORY_RENDER_MS = 250;
 /** Le journal affiché s'arrête aux dernières lignes : au-delà, il noie l'écran. */
 const LOG_LIMIT = 200;
 
+/** Les onglets du tableau de bord ; l'ordre suit la barre d'onglets. */
+const TAB_IDS = ["scene", "track", "audio", "dmx", "system"] as const;
+type TabId = (typeof TAB_IDS)[number];
+
+/** Onglet demandé par le fragment d'URL, « scène » par défaut. */
+function tabIdFromHash(): TabId {
+  const value = window.location.hash.replace("#", "");
+  return ((TAB_IDS as readonly string[]).find((id) => id === value) as TabId | undefined) ?? "scene";
+}
+
 interface Sample {
   at: number;
   rms: number;
@@ -397,6 +407,8 @@ class Dashboard {
   private dynamicActive = false;
   /** Dernier clic sur « Plein écran » : sert à afficher une consigne utile. */
   private fullscreenAt = 0;
+  /** Onglet affiché : lui seul peint ses panneaux, les autres restent à jour. */
+  private activeTab: TabId = "scene";
 
   constructor() {
     // Le tracé a sa propre boucle d'animation : la position lissée qu'il produit
@@ -439,6 +451,7 @@ class Dashboard {
     this.observeCharts();
     void this.loadLimits();
     this.bindControls();
+    this.bindTabs();
     this.checkLink();
     void this.refreshQueue();
     void this.bindRemoteTicket();
@@ -713,12 +726,6 @@ class Dashboard {
       "drift-canvas",
       "render-canvas",
       "render-spark",
-      "spark-rms",
-      "spark-energy",
-      "spark-bass",
-      "spark-mid",
-      "spark-high",
-      "spark-transient",
       "spark-drift",
       "spark-corr",
     ]) {
@@ -850,7 +857,7 @@ class Dashboard {
     const age = seen ? Date.now() - this.state.at : null;
     const alive = this.linkAlive();
 
-    setText(el<HTMLElement>("link-pill"), alive ? "Show connecté" : "Show hors ligne");
+    setText(el<HTMLElement>("link-pill"), alive ? "Écran connecté" : "Écran hors ligne");
     setText(
       el<HTMLElement>("sb-link-note"),
       !seen
@@ -971,46 +978,78 @@ class Dashboard {
     this.renderSystem(this.linkAlive());
 
     // ---- bande d'état : cinq faits ; le reste de la page ne fait que détailler
-    setText(el<HTMLElement>("kpi-mode"), MODE_LABELS[state.mode]);
-    setText(el<HTMLElement>("kpi-screen"), `écran : ${SCREEN_LABELS[state.screen]}`);
+    // Avant le premier signe de l'écran, aucun fait n'est mesuré : afficher les
+    // valeurs initiales ferait croire à un show cassé plutôt qu'à une attente.
+    const waiting = state.at === 0;
+    setText(el<HTMLElement>("kpi-mode"), waiting ? "—" : MODE_LABELS[state.mode]);
+    setText(
+      el<HTMLElement>("kpi-screen"),
+      waiting ? "aucun écran" : `à l'écran : ${SCREEN_LABELS[state.screen]}`,
+    );
     el<HTMLElement>("sb-mode").classList.toggle("is-mode-active", state.mode !== "live");
 
     const trackPositionSec = Math.max(0, sync.showMs / 1000);
     const live = state.mode === "live";
     const driftAbs = Math.abs(sync.driftMs);
-    setText(el<HTMLElement>("sb-drift-value"), live ? "—" : signed(sync.driftMs));
+    const driftLabel = waiting
+      ? "—"
+      : live
+        ? "suit le direct"
+        : driftAbs <= 150
+          ? "calé"
+          : driftAbs < 1500
+            ? "décalé"
+            : "désynchronisé";
+    setText(el<HTMLElement>("sb-drift-value"), driftLabel);
     setText(
       el<HTMLElement>("sb-drift-note"),
-      live ? "rien à caler en Live" : `tolérance 150 ms · latence ${sync.latencyMs} ms`,
+      waiting ? "aucun signe" : live ? "aucun morceau à caler" : `écart de ${signed(sync.driftMs)}`,
     );
     const sbDrift = el<HTMLElement>("sb-drift");
-    sbDrift.classList.toggle("is-good", !live && driftAbs <= 150);
-    sbDrift.classList.toggle("is-warn", !live && driftAbs > 150 && driftAbs < 1500);
-    sbDrift.classList.toggle("is-bad", !live && driftAbs >= 1500);
+    sbDrift.classList.toggle("is-good", !waiting && !live && driftAbs <= 150);
+    sbDrift.classList.toggle("is-warn", !waiting && !live && driftAbs > 150 && driftAbs < 1500);
+    sbDrift.classList.toggle("is-bad", !waiting && !live && driftAbs >= 1500);
 
     const captureStale =
       state.capture.open && state.capture.lastAt > 0 && Date.now() - state.capture.lastAt > CAPTURE_STALE_MS;
     const silence = state.capture.open && !captureStale && state.audio.rms < 0.004;
     /** Rien n'arrive du PC : les jauges et le spectre doivent le montrer. */
     const idle = !state.capture.open || silence;
-    setText(el<HTMLElement>("sb-capture-value"), state.capture.open ? "active" : "fermée");
+    setText(
+      el<HTMLElement>("sb-capture-value"),
+      waiting ? "—" : state.capture.open ? "entendu" : "coupé",
+    );
     setText(
       el<HTMLElement>("sb-capture-note"),
-      state.capture.open
-        ? silence
-          ? "silence : rien n'arrive du PC"
-          : `${state.capture.rate.toFixed(1)} messages/s`
-        : "le show n'écoute pas le son du PC",
+      waiting
+        ? "aucun signe"
+        : state.capture.open
+          ? silence
+            ? "silence : rien n'arrive du PC"
+            : `${state.capture.rate.toFixed(0)} mesures par seconde`
+          : "le show n'écoute pas le son du PC",
     );
     el<HTMLElement>("sb-capture").classList.toggle("is-good", state.capture.open && !captureStale && !silence);
 
     const showFpsBand = state.render.showFps;
-    setText(el<HTMLElement>("sb-render-value"), `${showFpsBand.toFixed(0)} i/s`);
-    setText(el<HTMLElement>("sb-render-note"), `qualité ${state.render.quality.toFixed(2)}`);
+    setText(
+      el<HTMLElement>("sb-render-value"),
+      waiting
+        ? "—"
+        : showFpsBand >= 40
+          ? "fluide"
+          : showFpsBand >= 24
+            ? "un peu juste"
+            : "saccadé",
+    );
+    setText(
+      el<HTMLElement>("sb-render-note"),
+      waiting ? "aucun écran" : `${showFpsBand.toFixed(0)} images par seconde`,
+    );
     const sbRender = el<HTMLElement>("sb-render");
-    sbRender.classList.toggle("is-good", showFpsBand >= 40);
-    sbRender.classList.toggle("is-warn", showFpsBand < 40 && showFpsBand >= 24);
-    sbRender.classList.toggle("is-bad", showFpsBand < 24);
+    sbRender.classList.toggle("is-good", !waiting && showFpsBand >= 40);
+    sbRender.classList.toggle("is-warn", !waiting && showFpsBand < 40 && showFpsBand >= 24);
+    sbRender.classList.toggle("is-bad", !waiting && showFpsBand < 24);
 
     // Paroles : mot à mot (cyan), ligne à ligne (orange), ou introuvables (rouge).
     const sbLyrics = el<HTMLElement>("sb-lyrics");
@@ -1046,7 +1085,7 @@ class Dashboard {
     }
 
     // audio
-    setText(el<HTMLElement>("audio-rate"), state.capture.open ? `${state.capture.rate.toFixed(1)} messages/s` : "capture fermée");
+    setText(el<HTMLElement>("audio-rate"), state.capture.open ? `${state.capture.rate.toFixed(0)} par seconde` : "son coupé");
     el<HTMLElement>("audio-rate").classList.toggle("is-off", !state.capture.open);
     if (!state.capture.open) {
       setVerdict(
@@ -1065,19 +1104,10 @@ class Dashboard {
     } else {
       setVerdict(
         el<HTMLElement>("audio-verdict"),
-        `Le son du PC arrive, ${state.capture.rate.toFixed(1)} messages par seconde.`,
+        "Le son du PC arrive, les lumières peuvent suivre la musique.",
         "good",
       );
     }
-
-    el<HTMLElement>("val-rms").textContent = state.audio.rms.toFixed(3);
-    el<HTMLElement>("val-energy").textContent = state.audio.energy.toFixed(3);
-    el<HTMLElement>("val-bass").textContent = state.audio.bass.toFixed(2);
-    el<HTMLElement>("val-mid").textContent = state.audio.mid.toFixed(2);
-    el<HTMLElement>("val-high").textContent = state.audio.high.toFixed(2);
-    el<HTMLElement>("val-transient").textContent = state.audio.transient.toFixed(3);
-    el<HTMLElement>("val-rms-smooth").textContent = state.smooth.rms.toFixed(3);
-    el<HTMLElement>("val-energy-smooth").textContent = state.smooth.energy.toFixed(3);
 
     const meter = (id: string, value: number): void => {
       const node = document.getElementById(id);
@@ -1167,14 +1197,13 @@ class Dashboard {
     // canvases
     // Sans signal, tous les relevés audio tombent à plat : un niveau de repos de
     // ⅓ affiché à côté de « silence » se lirait comme un son réel.
-    const level = (fn: (sample: Sample) => number) => (sample: Sample): number => (idle ? 0 : fn(sample));
     // Le spectre suit les messages (trois barres, rien de coûteux) ; l'historique
     // est peint quatre fois par seconde, et seulement pour les graphes à l'écran.
     drawSpectrum(el<HTMLCanvasElement>("audio-canvas"), state, idle);
     const now = Date.now();
     if (now - this.lastHistoryAt >= HISTORY_RENDER_MS && !document.hidden) {
       this.lastHistoryAt = now;
-      this.renderHistory(idle, level);
+      this.renderHistory(idle);
     }
 
     // morceau en cours : titre, artiste, puis la fiche technique en une ligne
@@ -1199,10 +1228,8 @@ class Dashboard {
       trackFacts.textContent = [
         fmtTime(this.analysis.duration),
         `${this.analysis.tempo.toFixed(1)} BPM`,
-        `période ${this.analysis.beatPeriod.toFixed(3)} s`,
         pluriel(this.analysis.sections.length, "section", "sections"),
         pluriel(this.analysis.beats.length, "temps fort", "temps forts"),
-        pluriel(this.analysis.onsets.length, "attaque", "attaques"),
         pluriel(this.analysis.builds.length, "montée", "montées"),
       ].join(" · ");
       sectionCount.textContent = pluriel(this.analysis.sections.length, "section", "sections");
@@ -1544,7 +1571,7 @@ class Dashboard {
    * peint que quatre fois par seconde, et seulement si le graphe est dans la
    * fenêtre (ou à moins de 200 px d'elle).
    */
-  private renderHistory(idle: boolean, level: (fn: (sample: Sample) => number) => (sample: Sample) => number): void {
+  private renderHistory(idle: boolean): void {
     const canDraw = (id: string): boolean => !this.offscreen.has(id);
     if (canDraw("rms-canvas")) drawHistory(el<HTMLCanvasElement>("rms-canvas"), this.samples, idle);
     if (canDraw("drift-canvas")) {
@@ -1554,24 +1581,6 @@ class Dashboard {
         zero: true,
         tolerance: 150,
       });
-    }
-    if (canDraw("spark-rms")) {
-      drawSeries(el<HTMLCanvasElement>("spark-rms"), this.samples, level((sample) => sample.rms), "#e6e6e6", { max: 1 });
-    }
-    if (canDraw("spark-energy")) {
-      drawSeries(el<HTMLCanvasElement>("spark-energy"), this.samples, level((sample) => sample.energy), "#6fc3ff", { max: 1 });
-    }
-    if (canDraw("spark-bass")) {
-      drawSeries(el<HTMLCanvasElement>("spark-bass"), this.samples, level((sample) => sample.bass), "#b4b4b4", { max: 1 });
-    }
-    if (canDraw("spark-mid")) {
-      drawSeries(el<HTMLCanvasElement>("spark-mid"), this.samples, level((sample) => sample.mid), "#8a8a8a", { max: 1 });
-    }
-    if (canDraw("spark-high")) {
-      drawSeries(el<HTMLCanvasElement>("spark-high"), this.samples, level((sample) => sample.high), "#6e6e6e", { max: 1 });
-    }
-    if (canDraw("spark-transient")) {
-      drawSeries(el<HTMLCanvasElement>("spark-transient"), this.samples, level((sample) => sample.transient), "#c9c9c9", { max: 1 });
     }
     if (canDraw("spark-drift")) {
       drawSeries(el<HTMLCanvasElement>("spark-drift"), this.samples, (sample) => Math.abs(sample.driftMs) / 1500, "#8a8a8a", { max: 1 });
@@ -1656,6 +1665,53 @@ class Dashboard {
     this.send({ type: "set-settings", patch: { blackout: next } });
   }
 
+  /**
+   * Barre d'onglets : une seule famille d'informations à l'écran.
+   *
+   * Le fragment d'URL porte l'onglet (`#track`, `#audio`…) : un rechargement
+   * retrouve la même vue et un lien peut viser directement un panneau.
+   */
+  private bindTabs(): void {
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab[data-tab]"));
+    for (const button of buttons) {
+      button.addEventListener("click", () => this.showTab(button.dataset.tab as TabId));
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        const index = buttons.indexOf(button);
+        const step = event.key === "ArrowRight" ? 1 : -1;
+        const next = buttons[(index + step + buttons.length) % buttons.length];
+        if (next === undefined) return;
+        next.focus();
+        this.showTab(next.dataset.tab as TabId);
+      });
+    }
+    window.addEventListener("hashchange", () => this.showTab(tabIdFromHash(), false));
+    this.showTab(tabIdFromHash(), false);
+  }
+
+  /** Affiche un onglet, masque les autres et repeint la vue qui arrive. */
+  private showTab(id: TabId, updateHash = true): void {
+    this.activeTab = TAB_IDS.includes(id) ? id : "scene";
+    for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>(".tab[data-tab]"))) {
+      const active = button.dataset.tab === this.activeTab;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    }
+    for (const panel of Array.from(document.querySelectorAll<HTMLElement>(".tab-panel"))) {
+      panel.hidden = panel.id !== `tab-${this.activeTab}`;
+    }
+    if (updateHash && window.location.hash !== `#${this.activeTab}`) {
+      window.history.replaceState(null, "", `#${this.activeTab}`);
+    }
+    // Les canvas cachés étaient sortis de l'observateur : on les repeint dès
+    // l'affichage au lieu d'attendre le prochain message du show.
+    this.offscreen.clear();
+    this.lastHistoryAt = 0;
+    this.render();
+  }
+
   private bindControls(): void {
     // La bande d'état sert de sommaire : cliquer un fait mène au panneau qui le
     // détaille, et le fait clignoter une fois pour qu'on voie où on a atterri.
@@ -1663,8 +1719,11 @@ class Dashboard {
       node.addEventListener("click", () => {
         const target = document.getElementById(node.dataset.jump ?? "");
         if (target === null) return;
-        // Le panneau visé peut vivre dans un bloc replié : on l'ouvre avant de
-        // défiler, sinon le clic ne montrerait rien.
+        // Le panneau visé peut vivre dans un autre onglet : on l'ouvre d'abord,
+        // sinon le défilement n'aurait rien à montrer.
+        const panel = target.closest<HTMLElement>(".tab-panel");
+        if (panel !== null) this.showTab((panel.id.replace("tab-", "") || "scene") as TabId);
+        // Le panneau visé peut aussi vivre dans un bloc replié.
         for (let parent = target.parentElement; parent !== null; parent = parent.parentElement) {
           if (parent instanceof HTMLDetailsElement) parent.open = true;
         }
@@ -1702,6 +1761,7 @@ class Dashboard {
         this.send({ type: "force-show" });
         return;
       }
+      this.showTab("scene");
       el<HTMLElement>("panel-source").scrollIntoView({ behavior: "smooth", block: "center" });
       window.setTimeout(() => el<HTMLElement>("btn-pick").focus({ preventScroll: true }), 320);
     });
