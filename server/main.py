@@ -56,6 +56,7 @@ from .config import (
     settings_view,
 )
 from .dmx import ws as dmx_ws
+from .dmx_state import STATE_FILE_NAME, DmxStateError, DmxStateStore
 from .library import (
     AUDIO_EXTENSIONS,
     analysis_key_for,
@@ -189,6 +190,10 @@ class AppState:
         )
         self.history = LibraryHistory(Path(settings.data_dir) / "library-history.json")
         self.overrides = LibraryOverrides(Path(settings.data_dir) / "library-overrides.json")
+        # Setup DMX de la salle : patch, presets et preset actif. Stocké avec les
+        # données de l'application, pas dans le navigateur, dont le profil est
+        # temporaire et le port aléatoire.
+        self.dmx = DmxStateStore(Path(settings.data_dir) / STATE_FILE_NAME)
         self.aligner = LyricsAlignment(
             Path(settings.cache_dir) / "lyrics-align",
             model_size=settings.whisper_model,
@@ -1194,6 +1199,21 @@ async def diagnostic() -> PlainTextResponse:
 async def read_settings() -> dict[str, Any]:
     """Réglages effectifs : chemins, valeurs modifiables et secrets configurés."""
     return settings_view(state.settings)
+
+
+@app.get("/api/dmx")
+async def read_dmx_state() -> dict[str, Any]:
+    """Setup DMX persistant : patch, presets et preset actif."""
+    return await asyncio.to_thread(state.dmx.read)
+
+
+@app.put("/api/dmx")
+async def write_dmx_state(payload: dict[str, Any]) -> dict[str, Any]:
+    """Enregistre un ou plusieurs champs du setup, sans écraser les autres."""
+    try:
+        return await asyncio.to_thread(state.dmx.merge, payload)
+    except DmxStateError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 def _library_view(
