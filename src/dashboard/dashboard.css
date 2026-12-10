@@ -1109,7 +1109,7 @@ details.sub {
 details.sub > summary {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   padding: 8px 0;
   font-size: 13px;
