@@ -66,7 +66,7 @@ try {
   const response = await page.goto(`${API}/diagnostic`, { waitUntil: "domcontentloaded" });
   if (response?.status() !== 200) failures.push(`/diagnostic répond ${response?.status()}`);
 
-  await page.waitForSelector(".diag-row:not(.is-pending)", { timeout: 15000 });
+  await page.waitForSelector(".diag-row:not(.is-pending)", { timeout: 30000 });
 
   const page_ = await page.evaluate(() => ({
     titre: document.querySelector("h1")?.textContent?.trim() ?? "",

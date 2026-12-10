@@ -23,12 +23,13 @@ const LOG_LIMIT = 200;
 /** Sans nouvel état du show depuis ce délai, la liaison est considérée perdue. */
 const LINK_TIMEOUT_MS = 4000;
 /** Un port occupé n'est visible qu'en constatant que l'API ne répond plus. */
-const HEALTH_TIMEOUT_MS = 6000;
+const HEALTH_TIMEOUT_MS = 12000;
 
 const TONE_LABELS: Record<DiagnosticTone, string> = {
   good: "Tout va bien",
   warn: "À vérifier",
   bad: "À corriger",
+  pending: "Chargement",
 };
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -55,6 +56,14 @@ const els = {
 
 const link = new ControlLink();
 let report: HealthReport | null = null;
+/**
+ * Vrai dès que le premier rapport a été tenté.
+ *
+ * Avant, l'écran affichait « Serveur injoignable » alors que la requête était
+ * encore en vol ; sur une machine lente, ce faux constat remplaçait le vrai
+ * diagnostic.
+ */
+let hasLoaded = false;
 let lastState: ShowState | null = null;
 let lastStateAt = 0;
 let linkStatus: ControlStatus = "connecting";
@@ -191,7 +200,7 @@ function renderLog(): void {
 }
 
 function renderAll(): void {
-  render(diagnosticView(report, showFacts()));
+  render(diagnosticView(report, showFacts(), { loading: !hasLoaded }));
   renderLog();
 }
 
@@ -202,6 +211,7 @@ async function load(): Promise<void> {
   els.copyNote.textContent = "";
   try {
     report = await fetchHealth();
+    hasLoaded = true;
     renderAll();
   } finally {
     loading = false;
@@ -211,7 +221,7 @@ async function load(): Promise<void> {
 
 /** Repeint seulement ce qui dépend du show, sans relancer le diagnostic disque. */
 function refreshShow(): void {
-  const view = diagnosticView(report, showFacts());
+  const view = diagnosticView(report, showFacts(), { loading: !hasLoaded });
   render(view);
 }
 

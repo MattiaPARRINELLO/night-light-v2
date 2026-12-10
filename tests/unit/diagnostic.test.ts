@@ -41,6 +41,17 @@ function row(view: ReturnType<typeof diagnosticView>, id: string) {
 }
 
 describe("diagnostic en français", () => {
+  test("le premier rapport en attente n'annonce pas une panne", () => {
+    const attente = diagnosticView(null, showReady, { loading: true });
+    expect(attente.tone).toBe("pending");
+    expect(attente.rows).toHaveLength(1);
+    expect(attente.rows[0]?.tone).toBe("pending");
+    // Un rapport réellement absent reste une panne, avec l'action de relance.
+    const absent = diagnosticView(null, showReady);
+    expect(absent.tone).toBe("bad");
+    expect(row(absent, "server").value).toBe("Injoignable");
+  });
+
   test("ffmpeg absent expose une cause et une action", () => {
     const view = diagnosticView(
       report([
