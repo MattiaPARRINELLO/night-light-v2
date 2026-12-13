@@ -14,8 +14,8 @@
 
 import {
   beamGeometry,
+  beamIntensity,
   channelValue,
-  emittedLevel,
   goboPattern,
   strobeGate,
   type UniverseBlend,
@@ -196,8 +196,8 @@ function collectBeams(
   for (const fixture of patch.fixtures) {
     if (count >= VOLUME_MAX_BEAMS) break;
 
-    const dimmer = emittedLevel(fixture, universe);
-    if (dimmer === null || dimmer === 0) continue;
+    const intensity = beamIntensity(fixture, universe);
+    if (intensity === null || intensity === 0) continue;
 
     const gate = strobeGate(fixture, universe, nowSec);
     if (gate <= 0) continue;
@@ -210,7 +210,7 @@ function collectBeams(
     if (goboPattern(fixture, universe) !== null) continue;
 
     const rgb = fixtureRgb(fixture, universe);
-    const power = (dimmer / 255) * gate * VOLUME_GAIN;
+    const power = intensity * gate * VOLUME_GAIN;
 
     const offset = count * 3;
     buffers.apex[offset] = geometry.origin.x;

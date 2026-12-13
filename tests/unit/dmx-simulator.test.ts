@@ -451,6 +451,33 @@ describe("dessin", () => {
     expect(stub.fills.filter((fill) => fill.composite === "lighter")).toHaveLength(0);
   });
 
+  test("un niveau partiel ne réduit pas deux fois l'opacité du faisceau", () => {
+    const fixture = mobileFixture();
+    fixture.channels = fixture.channels.filter((channel) => channel.fn !== "dimmer");
+
+    const drawAt = (level: number) => {
+      const stub = stubContext();
+      const universe = universeWith(0, 0);
+      universe[3] = level; // adresse 4, rouge
+      drawSimulator(
+        stub.ctx,
+        patchWith(fixture),
+        universe,
+        createSimulatorView(),
+        SIMULATOR_WIDTH,
+        SIMULATOR_HEIGHT,
+      );
+      return stub.fills.filter((fill) => fill.composite === "lighter").map((fill) => fill.alpha);
+    };
+
+    const partial = drawAt(128);
+    const full = drawAt(255);
+
+    // La couleur porte le niveau : seule la teinte change, pas l'opacité.
+    expect(partial.length).toBeGreaterThan(0);
+    expect(partial).toEqual(full);
+  });
+
   test("un appareil sans dimmer mais coloré dessine son faisceau", () => {
     const stub = stubContext();
     const fixture = mobileFixture();

@@ -97,26 +97,29 @@ export function channelValue(
 }
 
 /**
- * Niveau lumineux effectif d'un appareil, de 0 à 255, ou `null` s'il n'émet rien.
+ * Intensité d'émission d'un appareil, de 0 à 1, ou `null` s'il n'émet rien.
  *
- * Un master dimmer porte l'intensité quand il existe. Un appareil sans dimmer,
- * comme un PAR RGBW quatre canaux, tient la sienne de ses composantes de
- * couleur : la plus allumée donne le niveau perçu. Sans aucun canal lumineux,
- * l'appareil est muet et le simulateur ne doit rien dessiner.
+ * Un master dimmer porte l'intensité quand il existe : le directeur réduit
+ * déjà la couleur par ce même dimmer, donc le rendu multiplie les deux comme
+ * le ferait le matériel. Un appareil sans dimmer, comme un PAR RGBW quatre
+ * canaux, tient toute son intensité de ses composantes de couleur : celles-ci
+ * sont le niveau final, et l'intensité vaut 1 dès qu'une composante est
+ * allumée. La multiplier par la valeur du canal compterait le niveau deux fois.
  */
-export function emittedLevel(fixture: Fixture, universe: Uint8Array): number | null {
+export function beamIntensity(fixture: Fixture, universe: Uint8Array): number | null {
   const dimmer = channelValue(universe, fixture, "dimmer");
-  if (dimmer !== null) return dimmer;
+  if (dimmer !== null) return dimmer / 255;
 
-  let level = 0;
   let found = false;
+  let lit = false;
   for (const fn of ["rouge", "vert", "bleu", "blanc"] as const) {
     const value = channelValue(universe, fixture, fn);
     if (value === null) continue;
     found = true;
-    if (value > level) level = value;
+    if (value > 0) lit = true;
   }
-  return found ? level : null;
+  if (!found) return null;
+  return lit ? 1 : 0;
 }
 
 /**

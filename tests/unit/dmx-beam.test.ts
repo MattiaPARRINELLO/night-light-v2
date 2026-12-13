@@ -12,7 +12,7 @@ import {
   MIN_OPENING_DEG,
   beamDirection,
   beamGeometry,
-  emittedLevel,
+  beamIntensity,
   goboPattern,
   openingAngleDeg,
   strobeFrequencyHz,
@@ -228,15 +228,15 @@ describe("strobe", () => {  test("sans canal actif, le shutter reste ouvert", ()
   });
 });
 
-describe("niveau émis", () => {
-  test("le master dimmer porte le niveau quand il existe", () => {
+describe("intensité d'émission", () => {
+  test("le master dimmer porte l'intensité quand il existe", () => {
     const fixture = fixtureWith();
 
-    expect(emittedLevel(fixture, universe({ 3: 0 }))).toBe(0);
-    expect(emittedLevel(fixture, universe({ 3: 128 }))).toBe(128);
+    expect(beamIntensity(fixture, universe({ 3: 0 }))).toBe(0);
+    expect(beamIntensity(fixture, universe({ 3: 128 }))).toBeCloseTo(128 / 255, 5);
   });
 
-  test("sans dimmer, la composante la plus allumée donne le niveau", () => {
+  test("sans dimmer, la couleur est déjà le niveau final", () => {
     const fixture = fixtureWith({
       channels: [
         { address: 1, fn: "rouge" },
@@ -246,16 +246,27 @@ describe("niveau émis", () => {
       ],
     });
 
-    expect(emittedLevel(fixture, universe({ 1: 40, 2: 200, 3: 0, 4: 12 }))).toBe(200);
-    expect(emittedLevel(fixture, universe({ 4: 255 }))).toBe(255);
+    // Un rouge partiel émet à pleine intensité de faisceau : c'est la couleur
+    // qui porte le niveau, la multiplier ici le compterait deux fois.
+    expect(beamIntensity(fixture, universe({ 1: 40 }))).toBe(1);
+    expect(beamIntensity(fixture, universe({ 1: 128 }))).toBe(1);
+    expect(beamIntensity(fixture, universe({ 4: 255 }))).toBe(1);
   });
 
-  test("un appareil sans aucun canal lumineux n'émet rien", () => {
+  test("un appareil sans composante allumée n'émet rien", () => {
+    const fixture = fixtureWith({
+      channels: [{ address: 1, fn: "rouge" }],
+    });
+
+    expect(beamIntensity(fixture, universe({ 1: 0 }))).toBe(0);
+  });
+
+  test("un appareil sans aucun canal lumineux renvoie null", () => {
     const fixture = fixtureWith({
       channels: [{ address: 1, fn: "zoom" }],
     });
 
-    expect(emittedLevel(fixture, universe({ 1: 255 }))).toBeNull();
+    expect(beamIntensity(fixture, universe({ 1: 255 }))).toBeNull();
   });
 });
 
