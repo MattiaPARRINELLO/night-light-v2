@@ -19,6 +19,15 @@ export const TUNING = {
   dimmerGamma: 1.6,
   /** Gain du dimmer pendant un refrain chanté. */
   chorusBoost: 0.2,
+  /**
+   * Part du plancher d'ambiance gardée quand la salle n'a qu'un appareil.
+   *
+   * Une seule source ne peut pas remplir la salle : baisser son repos fait
+   * ressortir les frappes au lieu de laisser une lueur constante.
+   */
+  singleFloorScale: 0.55,
+  /** Gain des flashes d'accent quand la salle n'a qu'un appareil. */
+  singleFlashGain: 1.35,
   /** Luminosité de base de la couleur. */
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */

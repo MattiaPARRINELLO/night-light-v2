@@ -160,11 +160,12 @@ function decodedTarget(
 }
 
 /** Dimmer attendu, recalculé depuis la formule de la spécification. */
-function expectedDimmer01(f: FrameState): number {
+function expectedDimmer01(f: FrameState, singleFixture = true): number {
   const base = Math.min(1, Math.max(0, f.intensity / TUNING.intensityScale));
   const energy = Math.min(1, Math.max(0, f.energy));
   const chorus = Math.min(1, Math.max(0, f.chorus ?? 0));
-  const floor = ambientFloor(lightArc(f).excitement);
+  const floor =
+    ambientFloor(lightArc(f).excitement) * (singleFixture ? TUNING.singleFloorScale : 1);
   const raw = Math.min(
     1,
     base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
@@ -233,7 +234,7 @@ describe("direct : couleur et dimmer", () => {
       patch: patchWith(rgbwWash("a", 1), rgbwWash("b", 11)),
     });
 
-    const dimmer01 = expectedDimmer01(f);
+    const dimmer01 = expectedDimmer01(f, false);
     const primary = hslToRgbw(0, 1, TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale));
     const accent = hslToRgbw(120, 1, TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale));
 
@@ -276,7 +277,7 @@ describe("direct : couleur et dimmer", () => {
     right.placement = { ...right.placement, position: { x: 3, y: 3, z: -4 } };
 
     const univers = run({ frame: f, patch: patchWith(left, right) });
-    const dimmer01 = expectedDimmer01(f);
+    const dimmer01 = expectedDimmer01(f, false);
     const lightness = TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale);
     const primary = hslToRgbw(0, 1, lightness);
     const accent = hslToRgbw(120, 1, lightness);
