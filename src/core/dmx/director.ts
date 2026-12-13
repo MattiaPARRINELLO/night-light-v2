@@ -121,6 +121,9 @@ export function direct(input: DirectorInput): Uint8Array {
   const negativeFactor = clamp01(
     1 - (1 - negativeSpace.factor) * contrast.negative,
   );
+  // Une salle à un seul appareil n'a pas de voisin pour porter l'ambiance : son
+  // repos baisse et ses frappes montent, sinon la salle reste tiède.
+  const singleFixture = fixtures.length === 1;
   const soloRank = soloSourceRank(
     input.frame,
     soloArc(arc, contrast.solo),
@@ -141,10 +144,14 @@ export function direct(input: DirectorInput): Uint8Array {
       strobe.active && (strobe.side === 0 || side === 0 || side === strobe.side);
     const hardwareStrobe = canApply(fixture, "strobe");
     // Un appareil qui sait strober reçoit sa fréquence sur le canal dédié ; les
-    // autres sont hachés au dimmer, sinon ils ne pourraient pas claquer.
+    // autres sont hachés sur leur niveau, dimmer ou couleur, sinon ils ne
+    // pourraient pas claquer.
     const strobeLevel = strobe.blackout
       ? 0
       : strobe.intensity * (hardwareStrobe ? 1 : strobe.gate);
+    // Sans master dimmer, la couleur est la seule porte de sortie : le shutter
+    // logiciel doit la découper, sinon un PAR RGBW reste blanc en continu.
+    const dimmerSlot = findChannel(fixture, "dimmer");
 
     if (ambient) {
       if (onStrobe) {
@@ -154,11 +161,15 @@ export function direct(input: DirectorInput): Uint8Array {
           : strobe.side === -1
             ? input.frame.palette.hue
             : input.frame.palette.accent;
+        // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
+        // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
+        // du strobe pour que les extinctions soient réelles.
+        const colorLevel = dimmerSlot === undefined ? strobeLevel : 1;
         if (canApply(fixture, "couleur")) {
           if (white) {
             // Même règle que pour un accent : sans canal W, blanchir exige
             // d'allumer les trois composantes.
-            writeAccentColor(univers, fixture, 1);
+            writeAccentColor(univers, fixture, colorLevel);
           } else {
             writeColor(
               univers,
@@ -166,16 +177,17 @@ export function direct(input: DirectorInput): Uint8Array {
               hue,
               clamp01(input.frame.palette.saturation),
               0.72,
-              1,
+              colorLevel,
             );
           }
         }
-        writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * strobeLevel));
+        writeChannel(univers, dimmerSlot, Math.round(255 * strobeLevel));
       } else {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
         const chorus = clamp01(input.frame.chorus ?? 0);
-        const floor = ambientFloor(arc.excitement);
+        const floor =
+          ambientFloor(arc.excitement) * (singleFixture ? TUNING.singleFloorScale : 1);
         const positionRatio = clamp01(
           fixture.placement.position.x / input.patch.room.width + 0.5,
         );
@@ -255,18 +267,23 @@ export function direct(input: DirectorInput): Uint8Array {
           lightness = clamp01(lightness + TUNING.hatColdLightness * cold);
         }
 
+        // Le flash ne monte que le niveau, pas la couleur : éclaircir la teinte
+        // reviendrait à délaver la palette au lieu de faire clignoter
+        // l'appareil. Sans master dimmer, ce niveau passe par la couleur, sinon
+        // le flash d'accent serait perdu.
+        const flash = accents.flash * (singleFixture ? TUNING.singleFlashGain : 1);
+        const outputLevel = clamp01(dimmer01 + flash);
         if (canApply(fixture, "couleur")) {
-          writeColor(univers, fixture, hue, saturation, lightness, dimmer01);
+          writeColor(
+            univers,
+            fixture,
+            hue,
+            saturation,
+            lightness,
+            dimmerSlot === undefined ? outputLevel : dimmer01,
+          );
         }
-
-        // Le flash ne monte que le dimmer : éclaircir la couleur reviendrait à
-        // délaver la palette au lieu de faire clignoter l'appareil. Il s'ajoute
-        // après la courbe pour garder sa force d'accent.
-        writeChannel(
-          univers,
-          findChannel(fixture, "dimmer"),
-          Math.round(255 * clamp01(dimmer01 + accents.flash)),
-        );
+        writeChannel(univers, dimmerSlot, Math.round(255 * outputLevel));
       }
     } else {
       // Un appareil d'accent ne tient pas l'ambiance : il attend sa frappe.
@@ -274,14 +291,9 @@ export function direct(input: DirectorInput): Uint8Array {
       // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
       // sinon un appareil RGB sans canal blanc resterait noir.
       if (onStrobe) {
-        writeAccentColor(univers, fixture, 1);
-        writeChannel(
-          univers,
-          findChannel(fixture, "dimmer"),
-          Math.round(
-            255 * clamp01(Math.max(perceptualDimmer(accents.punch), strobeLevel)),
-          ),
-        );
+        const level = clamp01(Math.max(perceptualDimmer(accents.punch), strobeLevel));
+        writeAccentColor(univers, fixture, dimmerSlot === undefined ? level : 1);
+        writeChannel(univers, dimmerSlot, Math.round(255 * level));
       } else {
         let punch = clamp01(
           accents.punch * contrast.accentWhite +
@@ -297,14 +309,16 @@ export function direct(input: DirectorInput): Uint8Array {
           const beatSide = input.frame.beatIndex % 2 === 0 ? -1 : 1;
           if (side !== beatSide) punch *= 0.12;
         }
+        const level = perceptualDimmer(clamp01(punch));
         if (canApply(fixture, "couleur")) {
-          writeAccentColor(univers, fixture, punch > 0 ? 1 : 0);
+          // Sans master dimmer, l'enveloppe de la frappe passe par la couleur.
+          writeAccentColor(
+            univers,
+            fixture,
+            dimmerSlot === undefined ? level : punch > 0 ? 1 : 0,
+          );
         }
-        writeChannel(
-          univers,
-          findChannel(fixture, "dimmer"),
-          Math.round(255 * perceptualDimmer(clamp01(punch))),
-        );
+        writeChannel(univers, dimmerSlot, Math.round(255 * level));
       }
     }
 

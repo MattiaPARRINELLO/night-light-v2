@@ -128,7 +128,8 @@ function dimmerSansFlash01(f: FrameState): number {
   const base = Math.min(1, Math.max(0, f.intensity / TUNING.intensityScale));
   const energy = Math.min(1, Math.max(0, f.energy));
   const chorus = Math.min(1, Math.max(0, f.chorus ?? 0));
-  const floor = ambientFloor(lightArc(f).excitement);
+  // La lyre de test est seule dans la salle : son plancher baisse.
+  const floor = ambientFloor(lightArc(f).excitement) * TUNING.singleFloorScale;
   const raw = Math.min(
     1,
     base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
@@ -225,6 +226,70 @@ describe("direct : flash et mode réduit", () => {
     });
 
     expect(univers[0]).toBe(255);
+  });
+
+  test("un PAR RGBW sans dimmer clignote vraiment au strobe", () => {
+    const par = fixture("par", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+    ]);
+    // Impact maintenu : la porte logicielle alterne sur la durée de la fenêtre.
+    const frames = [0, 0.025, 0.05, 0.075, 0.1].map((dt) =>
+      run({
+        patch: patchWith(par),
+        frame: frame({ t: 10 + dt, drop: 1, dropAge: 0.25, intensity: 1.2, energy: 0.8 }),
+        settings: settings({ flashes: 1.5 }),
+      }),
+    );
+    const colors = frames.map((univers) => univers.slice(0, 4));
+
+    // Sans master dimmer, la couleur porte le shutter : elle doit s'éteindre.
+    expect(colors.some((values) => values.every((value) => value === 0))).toBe(true);
+    expect(colors.some((values) => values.some((value) => value > 0))).toBe(true);
+  });
+
+  test("une salle à un seul appareil s'éteint plus entre les frappes", () => {
+    const seul = fixture("par", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+    ]);
+    const voisin = fixture(
+      "zz-par",
+      "wash-fixe",
+      [
+        { address: 5, fn: "rouge" },
+        { address: 6, fn: "vert" },
+        { address: 7, fn: "bleu" },
+        { address: 8, fn: "blanc" },
+      ],
+      "accent",
+    );
+    const calme = frame({
+      t: 10,
+      beat: 0,
+      drop: 0,
+      beatAge: Infinity,
+      dropAge: Infinity,
+      energy: 0.2,
+      intensity: 0.5,
+      chorus: 0,
+      alpha: 1,
+      hat: 0,
+      snare: 0,
+      build: 0,
+    });
+    const niveau = (univers: Uint8Array) =>
+      univers.slice(0, 4).reduce((total, value) => total + value, 0);
+
+    const unSeul = niveau(run({ patch: patchWith(seul), frame: calme }));
+    const deux = niveau(run({ patch: patchWith(seul, voisin), frame: calme }));
+
+    // La source unique baisse son repos pour que les frappes ressortent.
+    expect(unSeul).toBeLessThan(deux);
   });
 
   test("le mode réduit éteint le strobe et n'ajoute aucun flash", () => {
