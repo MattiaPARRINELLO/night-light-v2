@@ -292,6 +292,51 @@ describe("direct : flash et mode réduit", () => {
     expect(unSeul).toBeLessThan(deux);
   });
 
+  test("une source unique bat avec le temps", () => {
+    const seul = fixture("par", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+    ]);
+    const voisin = fixture(
+      "zz-par",
+      "wash-fixe",
+      [
+        { address: 5, fn: "rouge" },
+        { address: 6, fn: "vert" },
+        { address: 7, fn: "bleu" },
+        { address: 8, fn: "blanc" },
+      ],
+      "accent",
+    );
+    const niveau = (univers: Uint8Array) =>
+      univers.slice(0, 4).reduce((total, value) => total + value, 0);
+    const auTemps = (beatAge: number) =>
+      frame({
+        t: 10,
+        beat: beatAge === 0 ? 1 : 0,
+        beatAge,
+        drop: 0,
+        dropAge: Infinity,
+        energy: 0.5,
+        intensity: 0.8,
+        chorus: 0,
+        alpha: 1,
+        hat: 0,
+        snare: 0,
+        build: 0,
+      });
+
+    const seulTemps = niveau(run({ patch: patchWith(seul), frame: auTemps(0) }));
+    const seulCreux = niveau(run({ patch: patchWith(seul), frame: auTemps(0.3) }));
+    const deuxTemps = niveau(run({ patch: patchWith(seul, voisin), frame: auTemps(0) }));
+    const deuxCreux = niveau(run({ patch: patchWith(seul, voisin), frame: auTemps(0.3) }));
+
+    // La source unique descend plus bas entre deux temps : le pouls se voit.
+    expect(seulCreux / seulTemps).toBeLessThan(deuxCreux / deuxTemps);
+  });
+
   test("le mode réduit éteint le strobe et n'ajoute aucun flash", () => {
     const f = frame({ drop: 1, dropAge: 0, beatAge: 0, beatIndex: 24, seed: 2 });
     const patch = patchWith(lyreWithStrobe());

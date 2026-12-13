@@ -28,6 +28,12 @@ export const TUNING = {
   singleFloorScale: 0.55,
   /** Gain des flashes d'accent quand la salle n'a qu'un appareil. */
   singleFlashGain: 1.35,
+  /** Gain du flash de kick quand la salle n'a qu'un appareil. */
+  singleKickGain: 0.62,
+  /** Profondeur du pouls de temps sur une source unique, 0..1. */
+  singlePumpDepth: 0.4,
+  /** Descente du pouls de temps sur une source unique, en secondes. */
+  singlePumpDecaySec: 0.18,
   /** Luminosité de base de la couleur. */
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */

@@ -243,9 +243,20 @@ export function direct(input: DirectorInput): Uint8Array {
         // reste dans son ambiance. Le côté gauche garde la teinte principale, le
         // droit prend l'accent, pour que les deux côtés se répondent.
         if (onKick) {
-          dimmer01 = clamp01(dimmer01 + kick.strength * TUNING.doubleKickColorGain);
+          const kickGain = singleFixture ? TUNING.singleKickGain : TUNING.doubleKickColorGain;
+          dimmer01 = clamp01(dimmer01 + kick.strength * kickGain);
           lightness = clamp01(lightness + kick.strength * TUNING.doubleKickLightness);
           hue = kick.side < 0 ? input.frame.palette.hue : input.frame.palette.accent;
+        }
+
+        // Une source unique doit battre avec le morceau : le niveau respire sur
+        // le temps au lieu de rester posé entre deux frappes.
+        if (singleFixture && Number.isFinite(input.frame.beatAge)) {
+          const pump = envelopeAt(input.frame.beatAge, {
+            attackSec: 0,
+            decaySec: TUNING.singlePumpDecaySec,
+          });
+          dimmer01 *= 1 - TUNING.singlePumpDepth * (1 - pump);
         }
 
         // Espace négatif : un creux court autour d'un impact ou d'une scène qui
