@@ -7,10 +7,12 @@ import { describe, expect, test } from "bun:test";
 
 import {
   addressRange,
+  appendChannelAddress,
   cloneFixture,
   conflictingAddresses,
   hasAddressConflict,
   slugify,
+  suggestChannelFunction,
   uniqueId,
   uniqueName,
 } from "../../src/core/dmx/fixtures";
@@ -114,6 +116,74 @@ describe("cloneFixture", () => {
     // Les offsets relatifs sont conservés : si le profil source a un trou, la
     // copie garde le même espacement plutôt que de tasser les canaux.
     expect(clone.channels.map((channel) => channel.address)).toEqual([30, 40]);
+  });
+});
+
+describe("appendChannelAddress", () => {
+  test("propose l'adresse qui suit la plage de l'appareil", () => {
+    const a = fixture("a", [1, 2, 3, 4]);
+
+    expect(appendChannelAddress(patchWith(a), a)).toBe(5);
+  });
+
+  test("refuse un trou qui appartient déjà à un autre appareil", () => {
+    const a = fixture("a", [1, 2, 3, 4]);
+    const b = fixture("b", [5, 6, 7, 8]);
+
+    expect(appendChannelAddress(patchWith(a, b), a)).toBeNull();
+  });
+
+  test("refuse au-delà du dernier canal de l'univers", () => {
+    const a = fixture("a", [511, 512]);
+
+    expect(appendChannelAddress(patchWith(a), a)).toBeNull();
+  });
+
+  test("remplit un appareil vide à la première adresse libre", () => {
+    const vide = fixture("vide", []);
+    const b = fixture("b", [1]);
+
+    expect(appendChannelAddress(patchWith(vide, b), vide)).toBe(2);
+  });
+});
+
+describe("suggestChannelFunction", () => {
+  test("propose le dimmer quand il manque", () => {
+    const rgbw = fixture("rgbw", [1, 2, 3, 4]);
+    rgbw.channels = [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+    ];
+
+    expect(suggestChannelFunction(rgbw)).toBe("dimmer");
+  });
+
+  test("propose la composante de couleur absente", () => {
+    const par = fixture("par", [1, 2, 3, 4]);
+    par.channels = [
+      { address: 1, fn: "dimmer" },
+      { address: 2, fn: "rouge" },
+      { address: 3, fn: "vert" },
+      { address: 4, fn: "bleu" },
+    ];
+
+    expect(suggestChannelFunction(par)).toBe("blanc");
+  });
+
+  test("retombe sur macro quand tout est déjà là", () => {
+    const complet = fixture("complet", [1, 2, 3, 4, 5, 6]);
+    complet.channels = [
+      { address: 1, fn: "dimmer" },
+      { address: 2, fn: "rouge" },
+      { address: 3, fn: "vert" },
+      { address: 4, fn: "bleu" },
+      { address: 5, fn: "blanc" },
+      { address: 6, fn: "strobe" },
+    ];
+
+    expect(suggestChannelFunction(complet)).toBe("macro");
   });
 });
 

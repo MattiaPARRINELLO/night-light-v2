@@ -497,6 +497,34 @@ body {
   accent-color: var(--accent);
 }
 
+.channel-remove {
+  padding: 4px 9px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.channel-remove:hover {
+  border-color: var(--negative);
+  color: var(--negative);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ------------------------------------------------------------- Moniteur */
 
 #universe-monitor {

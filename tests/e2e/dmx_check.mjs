@@ -114,6 +114,19 @@ try {
     failures.push("la liste de patch n'affiche pas les deux appareils");
   }
 
+  // ---- ajouter puis retirer un canal sur l'appareil sélectionné
+  await page.click("#fixture-channel-add");
+  const avecCanal = (await savedPatch(page))?.fixtures?.[1];
+  const dernierCanal = avecCanal?.channels?.[avecCanal.channels.length - 1];
+  console.log(`canal ajouté : ${dernierCanal?.fn} à ${dernierCanal?.address}`);
+  if (avecCanal?.channels?.length !== 5 || dernierCanal?.address !== 9) {
+    failures.push("l'ajout de canal n'a pas allongé la table DMX");
+  }
+  await page.click("#fixture-channels tr:last-child .channel-remove");
+  if ((await savedPatch(page))?.fixtures?.[1]?.channels?.length !== 4) {
+    failures.push("le retrait de canal n'est pas sauvegardé");
+  }
+
   // ---- un patch invalide s'affiche mais ne remplace pas la sauvegarde
   await page.fill("#room-width", "0");
   await page.waitForSelector("#patch-errors:not([hidden])");
