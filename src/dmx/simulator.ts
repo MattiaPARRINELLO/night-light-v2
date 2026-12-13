@@ -14,6 +14,7 @@ import { aimTarget } from "../core/dmx/aim";
 import {
   beamGeometry,
   channelValue,
+  emittedLevel,
   goboPattern,
   strobeGate,
   type BeamGeometry,
@@ -337,9 +338,10 @@ export function drawSimulator(
   // effacerait le corps d'un appareil plus proche.
   const bodies: { screen: ScreenPoint; fixture: Fixture; depth: number }[] = [];
   for (const fixture of patch.fixtures) {
-    // Un appareil sans dimmer ne peut rien émettre : on ne dessine même pas son
-    // corps, pour qu'un patch incomplet reste lisible au lieu de mentir.
-    if (channelValue(universe, fixture, "dimmer") === null) continue;
+    // Un appareil sans aucun canal lumineux ne peut rien émettre : on ne
+    // dessine même pas son corps, pour qu'un patch incomplet reste lisible au
+    // lieu de mentir. Un PAR RGBW sans master dimmer, lui, émet par sa couleur.
+    if (emittedLevel(fixture, universe) === null) continue;
     const screen = projectPoint(fixture.placement.position, patch.room, view, width, height);
     if (screen !== null) bodies.push({ screen, fixture, depth: screen.depth });
   }
@@ -672,9 +674,9 @@ function drawBeam(
   nowSec: number,
   blend: UniverseBlend | undefined,
 ): void {
-  const dimmer = channelValue(universe, fixture, "dimmer");
-  // Sans dimmer, l'appareil n'émet rien de représentable : le carré du corps
-  // suffit, et un cône à opacité nulle ne ferait que salir la toile.
+  const dimmer = emittedLevel(fixture, universe);
+  // Sans canal lumineux, l'appareil n'émet rien de représentable : le carré du
+  // corps suffit, et un cône à opacité nulle ne ferait que salir la toile.
   if (dimmer === null || dimmer === 0) return;
 
   // Le shutter matériel découpe le niveau : à 40 Hz de rendu, un strobe à 14 Hz

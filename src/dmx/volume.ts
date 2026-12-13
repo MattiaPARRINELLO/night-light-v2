@@ -12,7 +12,14 @@
  * additif. Sans WebGL2, il renvoie `null` et le rendu 2D garde la main.
  */
 
-import { beamGeometry, channelValue, goboPattern, strobeGate, type UniverseBlend } from "../core/dmx/beam";
+import {
+  beamGeometry,
+  channelValue,
+  emittedLevel,
+  goboPattern,
+  strobeGate,
+  type UniverseBlend,
+} from "../core/dmx/beam";
 import { hslToRgbw } from "../core/dmx/color";
 import { FIELD_OF_VIEW_DEG, cameraFor, type SceneView } from "../core/dmx/scene";
 import type { Fixture, Patch } from "../core/dmx/types";
@@ -173,7 +180,8 @@ export function createVolumeRenderer(): VolumeRenderer | null {
  * Remplit les tampons d'uniformes avec les faisceaux visibles.
  *
  * Renvoie le nombre de faisceaux réellement écrits, borné par la shader. Un
- * appareil éteint, sans dimmer ou masqué par son shutter n'occupe pas de place.
+ * appareil éteint, sans canal lumineux ou masqué par son shutter n'occupe pas
+ * de place.
  */
 function collectBeams(
   patch: Patch,
@@ -188,7 +196,7 @@ function collectBeams(
   for (const fixture of patch.fixtures) {
     if (count >= VOLUME_MAX_BEAMS) break;
 
-    const dimmer = channelValue(universe, fixture, "dimmer");
+    const dimmer = emittedLevel(fixture, universe);
     if (dimmer === null || dimmer === 0) continue;
 
     const gate = strobeGate(fixture, universe, nowSec);

@@ -430,10 +430,12 @@ describe("dessin", () => {
     expect(fills.filter((fill) => fill.composite === "lighter")).toHaveLength(0);
   });
 
-  test("un appareil sans dimmer n'est pas dessiné", () => {
+  test("un appareil sans aucun canal lumineux n'est pas dessiné", () => {
     const stub = stubContext();
     const fixture = mobileFixture();
-    fixture.channels = fixture.channels.filter((channel) => channel.fn !== "dimmer");
+    fixture.channels = fixture.channels.filter(
+      (channel) => channel.fn !== "dimmer" && !["rouge", "vert", "bleu"].includes(channel.fn),
+    );
 
     drawSimulator(
       stub.ctx,
@@ -447,6 +449,24 @@ describe("dessin", () => {
     // Seul le fond est rempli : ni corps, ni faisceau pour cet appareil.
     expect(stub.rects).toBe(1);
     expect(stub.fills.filter((fill) => fill.composite === "lighter")).toHaveLength(0);
+  });
+
+  test("un appareil sans dimmer mais coloré dessine son faisceau", () => {
+    const stub = stubContext();
+    const fixture = mobileFixture();
+    // Un PAR RGBW quatre canaux n'a pas de master dimmer : sa couleur éclaire.
+    fixture.channels = fixture.channels.filter((channel) => channel.fn !== "dimmer");
+
+    drawSimulator(
+      stub.ctx,
+      patchWith(fixture),
+      universeWith(0, 0),
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    expect(stub.fills.filter((fill) => fill.composite === "lighter").length).toBeGreaterThan(0);
   });
 
   test("un appareil allumé dessine un faisceau additif", () => {

@@ -12,6 +12,7 @@ import {
   MIN_OPENING_DEG,
   beamDirection,
   beamGeometry,
+  emittedLevel,
   goboPattern,
   openingAngleDeg,
   strobeFrequencyHz,
@@ -224,6 +225,37 @@ describe("strobe", () => {  test("sans canal actif, le shutter reste ouvert", ()
     const fast = strobeFrequencyHz(fixture, universe({ 5: 192 }));
 
     expect(fast).toBeGreaterThan(slow);
+  });
+});
+
+describe("niveau émis", () => {
+  test("le master dimmer porte le niveau quand il existe", () => {
+    const fixture = fixtureWith();
+
+    expect(emittedLevel(fixture, universe({ 3: 0 }))).toBe(0);
+    expect(emittedLevel(fixture, universe({ 3: 128 }))).toBe(128);
+  });
+
+  test("sans dimmer, la composante la plus allumée donne le niveau", () => {
+    const fixture = fixtureWith({
+      channels: [
+        { address: 1, fn: "rouge" },
+        { address: 2, fn: "vert" },
+        { address: 3, fn: "bleu" },
+        { address: 4, fn: "blanc" },
+      ],
+    });
+
+    expect(emittedLevel(fixture, universe({ 1: 40, 2: 200, 3: 0, 4: 12 }))).toBe(200);
+    expect(emittedLevel(fixture, universe({ 4: 255 }))).toBe(255);
+  });
+
+  test("un appareil sans aucun canal lumineux n'émet rien", () => {
+    const fixture = fixtureWith({
+      channels: [{ address: 1, fn: "zoom" }],
+    });
+
+    expect(emittedLevel(fixture, universe({ 1: 255 }))).toBeNull();
   });
 });
 
