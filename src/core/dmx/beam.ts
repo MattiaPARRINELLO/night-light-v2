@@ -97,6 +97,32 @@ export function channelValue(
 }
 
 /**
+ * Intensité d'émission d'un appareil, de 0 à 1, ou `null` s'il n'émet rien.
+ *
+ * Un master dimmer porte l'intensité quand il existe : le directeur réduit
+ * déjà la couleur par ce même dimmer, donc le rendu multiplie les deux comme
+ * le ferait le matériel. Un appareil sans dimmer, comme un PAR RGBW quatre
+ * canaux, tient toute son intensité de ses composantes de couleur : celles-ci
+ * sont le niveau final, et l'intensité vaut 1 dès qu'une composante est
+ * allumée. La multiplier par la valeur du canal compterait le niveau deux fois.
+ */
+export function beamIntensity(fixture: Fixture, universe: Uint8Array): number | null {
+  const dimmer = channelValue(universe, fixture, "dimmer");
+  if (dimmer !== null) return dimmer / 255;
+
+  let found = false;
+  let lit = false;
+  for (const fn of ["rouge", "vert", "bleu", "blanc"] as const) {
+    const value = channelValue(universe, fixture, fn);
+    if (value === null) continue;
+    found = true;
+    if (value > 0) lit = true;
+  }
+  if (!found) return null;
+  return lit ? 1 : 0;
+}
+
+/**
  * Ouverture du faisceau, en degrés.
  *
  * Le canal `zoom` va du plus serré au plus large. Sans lui, la catégorie donne

@@ -98,7 +98,10 @@ function stubContext(): {
     createLinearGradient() {
       const gradient = makeGradient("linear");
       gradients.push(gradient);
+      // Les arrêts restent lisibles depuis `fillStyle` : c'est là que le
+      // simulateur encode l'opacité réelle d'un faisceau, pas dans globalAlpha.
       return {
+        stops: gradient.stops,
         addColorStop(offset: number, color: string) {
           gradient.stops.push({ offset, color });
         },
@@ -108,6 +111,7 @@ function stubContext(): {
       const gradient = makeGradient("radial");
       gradients.push(gradient);
       return {
+        stops: gradient.stops,
         addColorStop(offset: number, color: string) {
           gradient.stops.push({ offset, color });
         },
@@ -430,10 +434,12 @@ describe("dessin", () => {
     expect(fills.filter((fill) => fill.composite === "lighter")).toHaveLength(0);
   });
 
-  test("un appareil sans dimmer n'est pas dessiné", () => {
+  test("un appareil sans aucun canal lumineux n'est pas dessiné", () => {
     const stub = stubContext();
     const fixture = mobileFixture();
-    fixture.channels = fixture.channels.filter((channel) => channel.fn !== "dimmer");
+    fixture.channels = fixture.channels.filter(
+      (channel) => channel.fn !== "dimmer" && !["rouge", "vert", "bleu"].includes(channel.fn),
+    );
 
     drawSimulator(
       stub.ctx,
@@ -447,6 +453,68 @@ describe("dessin", () => {
     // Seul le fond est rempli : ni corps, ni faisceau pour cet appareil.
     expect(stub.rects).toBe(1);
     expect(stub.fills.filter((fill) => fill.composite === "lighter")).toHaveLength(0);
+  });
+
+  test("un niveau partiel ne réduit pas deux fois l'opacité du faisceau", () => {
+    const fixture = mobileFixture();
+    fixture.channels = fixture.channels.filter((channel) => channel.fn !== "dimmer");
+
+    // L'opacité d'un faisceau vit dans le premier arrêt du dégradé, pas dans
+    // globalAlpha qui reste à 1 : c'est ce dégradé qu'il faut comparer.
+    const apexStops = (stub: ReturnType<typeof stubContext>) =>
+      stub.fills
+        .filter((fill) => fill.composite === "lighter")
+        .map((fill) => {
+          const gradient = fill.fillStyle as { stops?: { color: string }[] };
+          const color = gradient.stops?.[0]?.color ?? "";
+          const match = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/.exec(color);
+          return match === null
+            ? null
+            : { r: Number(match[1]), alpha: Number(match[4]) };
+        })
+        .filter((stop) => stop !== null);
+
+    const drawAt = (level: number) => {
+      const stub = stubContext();
+      const universe = universeWith(0, 0);
+      universe[3] = level; // adresse 4, rouge
+      drawSimulator(
+        stub.ctx,
+        patchWith(fixture),
+        universe,
+        createSimulatorView(),
+        SIMULATOR_WIDTH,
+        SIMULATOR_HEIGHT,
+      );
+      return apexStops(stub);
+    };
+
+    const partial = drawAt(128);
+    const full = drawAt(255);
+
+    // La couleur porte le niveau : seule la teinte change, pas l'opacité.
+    expect(partial.length).toBeGreaterThan(0);
+    expect(partial.map((stop) => stop?.alpha)).toEqual(full.map((stop) => stop?.alpha));
+    expect(partial[0]?.r).toBe(128);
+    expect(full[0]?.r).toBe(255);
+  });
+
+  test("un appareil sans dimmer mais coloré dessine son faisceau", () => {
+    const stub = stubContext();
+    const fixture = mobileFixture();
+    // Un PAR RGBW quatre canaux n'a pas de master dimmer : sa couleur éclaire.
+    fixture.channels = fixture.channels.filter((channel) => channel.fn !== "dimmer");
+
+    drawSimulator(
+      stub.ctx,
+      patchWith(fixture),
+      universeWith(0, 0),
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    expect(stub.fills.filter((fill) => fill.composite === "lighter").length).toBeGreaterThan(0);
   });
 
   test("un appareil allumé dessine un faisceau additif", () => {
