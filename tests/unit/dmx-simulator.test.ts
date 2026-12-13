@@ -98,7 +98,10 @@ function stubContext(): {
     createLinearGradient() {
       const gradient = makeGradient("linear");
       gradients.push(gradient);
+      // Les arrêts restent lisibles depuis `fillStyle` : c'est là que le
+      // simulateur encode l'opacité réelle d'un faisceau, pas dans globalAlpha.
       return {
+        stops: gradient.stops,
         addColorStop(offset: number, color: string) {
           gradient.stops.push({ offset, color });
         },
@@ -108,6 +111,7 @@ function stubContext(): {
       const gradient = makeGradient("radial");
       gradients.push(gradient);
       return {
+        stops: gradient.stops,
         addColorStop(offset: number, color: string) {
           gradient.stops.push({ offset, color });
         },
@@ -455,6 +459,21 @@ describe("dessin", () => {
     const fixture = mobileFixture();
     fixture.channels = fixture.channels.filter((channel) => channel.fn !== "dimmer");
 
+    // L'opacité d'un faisceau vit dans le premier arrêt du dégradé, pas dans
+    // globalAlpha qui reste à 1 : c'est ce dégradé qu'il faut comparer.
+    const apexStops = (stub: ReturnType<typeof stubContext>) =>
+      stub.fills
+        .filter((fill) => fill.composite === "lighter")
+        .map((fill) => {
+          const gradient = fill.fillStyle as { stops?: { color: string }[] };
+          const color = gradient.stops?.[0]?.color ?? "";
+          const match = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/.exec(color);
+          return match === null
+            ? null
+            : { r: Number(match[1]), alpha: Number(match[4]) };
+        })
+        .filter((stop) => stop !== null);
+
     const drawAt = (level: number) => {
       const stub = stubContext();
       const universe = universeWith(0, 0);
@@ -467,7 +486,7 @@ describe("dessin", () => {
         SIMULATOR_WIDTH,
         SIMULATOR_HEIGHT,
       );
-      return stub.fills.filter((fill) => fill.composite === "lighter").map((fill) => fill.alpha);
+      return apexStops(stub);
     };
 
     const partial = drawAt(128);
@@ -475,7 +494,9 @@ describe("dessin", () => {
 
     // La couleur porte le niveau : seule la teinte change, pas l'opacité.
     expect(partial.length).toBeGreaterThan(0);
-    expect(partial).toEqual(full);
+    expect(partial.map((stop) => stop?.alpha)).toEqual(full.map((stop) => stop?.alpha));
+    expect(partial[0]?.r).toBe(128);
+    expect(full[0]?.r).toBe(255);
   });
 
   test("un appareil sans dimmer mais coloré dessine son faisceau", () => {
