@@ -33,7 +33,9 @@ export const TEMPLATES: readonly FixtureTemplate[] = [
     id: "par-rgbw-4ch",
     name: "PAR RGBW 4 canaux",
     category: "wash-fixe",
-    channels: [{ fn: "dimmer" }, { fn: "rouge" }, { fn: "vert" }, { fn: "bleu" }],
+    // Quatre canaux, c'est rouge, vert, bleu, blanc : ce PAR n'a pas de master
+    // dimmer, l'intensité passe par les composantes.
+    channels: [{ fn: "rouge" }, { fn: "vert" }, { fn: "bleu" }, { fn: "blanc" }],
   },
   {
     id: "wash-rgbw-9ch",

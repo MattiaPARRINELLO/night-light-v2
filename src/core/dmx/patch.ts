@@ -640,10 +640,9 @@ function validateCategoryRules(
   label: string,
   errors: string[],
 ): void {
-  if (!functions.has("dimmer")) {
-    errors.push(`${label} : canal dimmer obligatoire`);
-  }
-
+  // Le master dimmer reste facultatif : un PAR RGBW quatre canaux n'a que ses
+  // composantes, et le directeur porte déjà l'intensité sur la couleur. Exiger
+  // un dimmer obligerait à inventer un canal que l'appareil n'a pas.
   const directions = DIRECTION_FUNCTIONS.filter((fn) => functions.has(fn));
   const fixed = category === "wash-fixe" || category === "strobe";
   const mobile = category === "lyre" || category === "wash-mobile";

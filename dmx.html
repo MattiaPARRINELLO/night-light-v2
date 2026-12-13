@@ -313,6 +313,7 @@
                 <th>Min</th>
                 <th>Max</th>
                 <th>Inverser</th>
+                <th><span class="sr-only">Supprimer</span></th>
               </tr>
             </thead>
             <tbody id="fixture-channels"></tbody>
@@ -320,10 +321,13 @@
         </div>
         <p class="note">
           Le gabarit donne déjà l'ordre et la fonction des canaux. Min et Max bornent la
-          plage utile (0 et 255 par défaut), Inverser retourne le sens du canal.
+          plage utile (0 et 255 par défaut), Inverser retourne le sens du canal. Un appareil
+          absent des gabarits s'ajuste ici : ajoute ou retire des canaux pour coller à sa
+          table DMX.
         </p>
 
         <div class="actions-row">
+          <button id="fixture-channel-add" class="btn" type="button">Ajouter un canal</button>
           <button id="fixture-address-auto" class="btn" type="button">Adresse automatique</button>
           <button id="fixture-duplicate" class="btn" type="button">Dupliquer l'appareil</button>
           <button id="fixture-delete" class="btn btn-danger" type="button">Supprimer l'appareil</button>

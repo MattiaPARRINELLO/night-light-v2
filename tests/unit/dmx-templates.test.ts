@@ -119,6 +119,19 @@ describe("instantiateTemplate", () => {
   });
 });
 
+describe("PAR RGBW 4 canaux", () => {
+  test("décrit les quatre composantes dans l'ordre du matériel", () => {
+    const par = TEMPLATES.find((template) => template.id === "par-rgbw-4ch");
+
+    expect(par?.channels.map((channel) => channel.fn)).toEqual([
+      "rouge",
+      "vert",
+      "bleu",
+      "blanc",
+    ]);
+  });
+});
+
 describe("lyre spot 13 canaux", () => {
   test("contient 13 canaux et une roue de sept crans", () => {
     const lyre = TEMPLATES.find((template) => template.id === "lyre-spot-13ch");

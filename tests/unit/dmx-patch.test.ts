@@ -653,9 +653,16 @@ describe("validatePatch : structures défensives", () => {
     expect(orientation).toContain("invert.pan");
   });
 
-  test("exige un dimmer et refuse une roue sans canal couleur", () => {
-    const sansDimmer = fixture("sans-dimmer", "wash-fixe", [{ address: 1, fn: "rouge" }]);
-    expect(errorsOf(patchWith(sansDimmer))).toContain("dimmer obligatoire");
+  test("accepte un appareil sans master dimmer et refuse une roue sans canal couleur", () => {
+    // Un PAR RGBW quatre canaux n'a pas de master dimmer : le patch doit
+    // accepter ses quatre composantes telles quelles.
+    const rgbw = fixture("rgbw", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+    ]);
+    expect(validatePatch(patchWith(rgbw)).ok).toBe(true);
 
     const roueSansCanal = fixture("roue-sans-canal", "wash-fixe", [
       { address: 1, fn: "dimmer" },

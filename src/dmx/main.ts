@@ -21,9 +21,11 @@ import { defaultScreen } from "../core/dmx/screen";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import {
   addressRange,
+  appendChannelAddress,
   cloneFixture,
   hasAddressConflict,
   slugify,
+  suggestChannelFunction,
   uniqueId,
   uniqueName,
 } from "../core/dmx/fixtures";
@@ -171,6 +173,7 @@ const tiltRange = byId<HTMLInputElement>("fixture-tilt-range");
 const panInvert = byId<HTMLInputElement>("fixture-pan-invert");
 const tiltInvert = byId<HTMLInputElement>("fixture-tilt-invert");
 const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
+const fixtureChannelAdd = byId<HTMLButtonElement>("fixture-channel-add");
 const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
 const fixtureDuplicate = byId<HTMLButtonElement>("fixture-duplicate");
 const fixtureDelete = byId<HTMLButtonElement>("fixture-delete");
@@ -345,6 +348,7 @@ function renderFixtureDetail(): void {
   fixtureDelete.disabled = !hasFixture;
   fixtureAddressAuto.disabled = !hasFixture;
   fixtureDuplicate.disabled = !hasFixture;
+  fixtureChannelAdd.disabled = !hasFixture;
 
   // Le choix des cibles d'un effet suit le patch : un appareil renommé ou
   // supprimé doit disparaître de l'éditeur sans recharger la page.
@@ -488,7 +492,26 @@ function channelRow(fixture: Fixture, index: number): HTMLTableRowElement {
   });
   invertCell.append(invertInput);
 
-  row.append(offset, fnCell, minCell, maxCell, invertCell);
+  const removeCell = document.createElement("td");
+  const removeButton = document.createElement("button");
+  removeButton.type = "button";
+  removeButton.className = "channel-remove";
+  removeButton.textContent = "✕";
+  removeButton.title = "Supprimer le canal";
+  removeButton.setAttribute("aria-label", `Supprimer le canal ${index + 1}`);
+  removeButton.addEventListener("click", () => {
+    const target = fixture.channels[index];
+    if (target === undefined) return;
+    commit(() => {
+      const position = fixture.channels.indexOf(target);
+      if (position >= 0) fixture.channels.splice(position, 1);
+    });
+    renderFixtureList();
+    renderFixtureDetail();
+  });
+  removeCell.append(removeButton);
+
+  row.append(offset, fnCell, minCell, maxCell, invertCell, removeCell);
   return row;
 }
 
@@ -553,6 +576,27 @@ fixtureDelete.addEventListener("click", () => {
     patch.fixtures = patch.fixtures.filter((entry) => entry.id !== fixture.id);
   });
   selectedId = patch.fixtures[0]?.id ?? null;
+  renderFixtureList();
+  renderFixtureDetail();
+});
+
+fixtureChannelAdd.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+
+  // Un appareil réel occupe des adresses consécutives : on refuse plutôt que
+  // d'aller chercher un trou plus loin, sinon la table DMX ne correspond plus.
+  const address = appendChannelAddress(patch, fixture);
+  if (address === null) {
+    renderErrors([
+      "ajout impossible : le canal suivant est hors univers ou déjà utilisé",
+    ]);
+    return;
+  }
+
+  commit(() => {
+    fixture.channels.push({ address, fn: suggestChannelFunction(fixture) });
+  });
   renderFixtureList();
   renderFixtureDetail();
 });

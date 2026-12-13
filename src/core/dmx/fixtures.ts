@@ -8,7 +8,7 @@
  */
 
 import { UNIVERSE_SIZE } from "./patch";
-import type { Fixture, Patch } from "./types";
+import type { ChannelFunction, Fixture, Patch } from "./types";
 
 export interface AddressRange {
   first: number;
@@ -60,6 +60,59 @@ export function hasAddressConflict(patch: Patch, fixtureId: string): boolean {
     if (ids.includes(fixtureId)) return true;
   }
   return false;
+}
+
+/**
+ * Adresse du prochain canal d'un appareil, ou `null` si elle est occupée.
+ *
+ * Un appareil réel occupe des adresses consécutives : le nouveau canal prend
+ * donc la suivante, jamais un trou plus loin. Quand elle appartient déjà à un
+ * autre appareil, l'ajout est refusé : décaler l'appareil ou libérer la place
+ * reste une décision de l'utilisateur, pas un effet de bord silencieux.
+ */
+export function appendChannelAddress(patch: Patch, fixture: Fixture): number | null {
+  const occupied = new Set<number>();
+  for (const entry of patch.fixtures) {
+    for (const channel of entry.channels) occupied.add(channel.address);
+  }
+
+  const range = addressRange(fixture);
+  if (range === null) {
+    for (let address = 1; address <= UNIVERSE_SIZE; address += 1) {
+      if (!occupied.has(address)) return address;
+    }
+    return null;
+  }
+
+  const next = range.last + 1;
+  if (next > UNIVERSE_SIZE || occupied.has(next)) return null;
+  return next;
+}
+
+/** Ordre de proposition d'un canal ajouté à la main. */
+const NEW_CHANNEL_ORDER: readonly ChannelFunction[] = [
+  "dimmer",
+  "rouge",
+  "vert",
+  "bleu",
+  "blanc",
+  "strobe",
+  "macro",
+];
+
+/**
+ * Fonction proposée pour un canal ajouté à la main.
+ *
+ * Le premier canal manquant est le plus probable : un master dimmer sur un
+ * appareil qui n'en a pas, puis la composante de couleur absente, puis le
+ * strobe. Au-delà, `macro` sert de valeur neutre que l'utilisateur corrige.
+ */
+export function suggestChannelFunction(fixture: Fixture): ChannelFunction {
+  const present = new Set(fixture.channels.map((channel) => channel.fn));
+  for (const fn of NEW_CHANNEL_ORDER) {
+    if (!present.has(fn)) return fn;
+  }
+  return "macro";
 }
 
 /**
