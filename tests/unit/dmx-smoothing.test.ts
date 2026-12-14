@@ -89,8 +89,35 @@ function wash(id: string, address: number): Fixture {
   };
 }
 
+/** Wash RGBW à cinq canaux, pour lire la teinte écrite par le directeur. */
+function rgbwWash(id: string, address: number): Fixture {
+  return {
+    ...wash(id, address),
+    channels: [
+      { address, fn: "rouge" },
+      { address: address + 1, fn: "vert" },
+      { address: address + 2, fn: "bleu" },
+      { address: address + 3, fn: "blanc" },
+      { address: address + 4, fn: "dimmer" },
+    ],
+  };
+}
+
 function patchWith(...fixtures: Fixture[]): Patch {
   return { ...createEmptyPatch(), fixtures };
+}
+
+/** Teinte lue sur les canaux RVB d'un univers, en degrés. */
+function hueOf(univers: Uint8Array, offset: number): number {
+  const r = univers[offset] ?? 0;
+  const g = univers[offset + 1] ?? 0;
+  const b = univers[offset + 2] ?? 0;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === min) return -1;
+  const d = max - min;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
 }
 
 /**
@@ -99,7 +126,11 @@ function patchWith(...fixtures: Fixture[]): Patch {
  * `send` copie l'univers : le directeur réutilise le même tampon d'une image à
  * l'autre, le garder tel quel ne raconterait rien de la transition.
  */
-function startApp(patch: Patch, settings: RenderSettings) {
+function startApp(
+  patch: Patch,
+  settings: RenderSettings,
+  screenHue: () => number | null = () => null,
+) {
   let observer: ((frame: FrameState) => void) | null = null;
   let now = 0;
   const sent: Uint8Array[] = [];
@@ -120,6 +151,7 @@ function startApp(patch: Patch, settings: RenderSettings) {
       loadPatch: () => patch,
       loadPresets: () => [],
       loadActivePreset: () => null,
+      screenHue,
     },
   );
   app.start();
@@ -195,6 +227,64 @@ describe("lissage du niveau", () => {
     emit(impact);
 
     expect(sent[1]?.[0]).toBe(direct({ frame: impact, settings, patch })[0] ?? 0);
+
+    app.stop();
+  });
+});
+
+/** Écart le plus court entre deux teintes, de 0 à 180 degrés. */
+function hueGap(a: number, b: number): number {
+  return Math.abs(((a - b + 540) % 360) - 180);
+}
+
+describe("lissage de la teinte du mur", () => {
+  // Phrase 1, graine 2 : look poursuite, l'accent ne s'applique pas. Seule la
+  // teinte mesurée sur le mur décide de la couleur.
+  const image = frame({ beatIndex: 16, seed: 2 });
+
+  test("la teinte mesurée est lissée avant d'entrer dans le directeur", () => {
+    const patch = patchWith(rgbwWash("par", 1));
+    const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 0 };
+    let measured = 270;
+    const { app, sent, emit } = startApp(patch, settings, () => measured);
+
+    for (let index = 0; index < 10; index += 1) emit(image);
+    measured = 240;
+    emit(image);
+
+    // La teinte du mur a changé de 30°, la lampe n'a pas encore suivi.
+    const apresUnPas = hueOf(sent.at(-1) ?? new Uint8Array(0), 0);
+    expect(hueGap(apresUnPas, 240)).toBeGreaterThan(10);
+
+    for (let index = 0; index < 80; index += 1) emit(image);
+    const stabilisee = hueOf(sent.at(-1) ?? new Uint8Array(0), 0);
+
+    // Une fois le filtre posé, la salle suit quand même le mur.
+    expect(hueGap(stabilisee, 240)).toBeLessThan(6);
+
+    app.stop();
+  });
+
+  test("un mur à deux couleurs dominantes ne fait pas sauter la lampe", () => {
+    const patch = patchWith(rgbwWash("par", 1));
+    const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 0 };
+    let measured = 270;
+    const { app, sent, emit } = startApp(patch, settings, () => measured);
+
+    emit(image);
+    for (let index = 0; index < 60; index += 1) {
+      measured = index % 2 === 0 ? 30 : 270;
+      emit(image);
+    }
+
+    // Sans filtre de teinte, la lampe sauterait de 240° d'une image à l'autre.
+    let pire = 0;
+    for (let index = 1; index < sent.length; index += 1) {
+      const avant = hueOf(sent[index - 1] ?? new Uint8Array(0), 0);
+      const apres = hueOf(sent[index] ?? new Uint8Array(0), 0);
+      pire = Math.max(pire, hueGap(avant, apres));
+    }
+    expect(pire).toBeLessThan(20);
 
     app.stop();
   });

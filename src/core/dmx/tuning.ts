@@ -22,11 +22,13 @@ export const TUNING = {
   /**
    * Multiplicateur du plancher d'ambiance quand la salle n'a qu'un appareil.
    *
-   * Une seule source est toute la lumière de la salle : elle doit tenir un vrai
-   * fond, pas s'éteindre entre deux frappes. On relève donc son repos au lieu de
-   * le baisser, sinon la salle paraît noire et seuls les flashes se voient.
+   * Une seule source est toute la lumière de la salle : elle doit tenir un fond
+   * visible, pas s'éteindre entre deux frappes. Mais un plancher trop haut
+   * écrase l'arc : intro, refrain et drop finissent à moins du double les uns
+   * des autres et la lampe ne raconte plus la musique. On garde donc un repos
+   * mesuré, c'est l'énergie et les frappes qui creusent l'écart.
    */
-  singleFloorScale: 3.4,
+  singleFloorScale: 1.8,
   /**
    * Gain des flashes d'accent quand la salle n'a qu'un appareil.
    *
@@ -43,9 +45,29 @@ export const TUNING = {
    * Une respiration légère, pas une coupure : la source est la seule lumière,
    * un creux trop profond se lit comme un clignotement.
    */
-  singlePumpDepth: 0.12,
+  singlePumpDepth: 0.1,
   /** Descente du pouls de temps sur une source unique, en secondes. */
   singlePumpDecaySec: 0.18,
+  /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
+  soloPulseFloor: 0.42,
+  /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */
+  soloPulseDecay: 1.8,
+  /** Durée d'une alternance de la bascule solo, en temps forts. */
+  soloFlipBeats: 4,
+  /** Durée maximale du fondu de bascule en énergie calme, en temps forts. */
+  soloFlipCalmBlendBeats: 1.5,
+  /** Énergie à partir de laquelle la bascule coupe franchement, 0..1. */
+  soloFlipEnergyThreshold: 0.65,
+  /** Période de la dérive lente de teinte solo, en temps forts. */
+  soloDriftBeats: 16,
+  /** Amplitude de la dérive lente de teinte solo, en degrés. */
+  soloDriftHueDeg: 45,
+  /** Période de la respiration solo, en temps forts. */
+  soloBreathBeats: 16,
+  /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
+  soloBreathFloor: 0.55,
+  /** Gain de luminosité de la respiration solo avec l'énergie. */
+  soloBreathLightness: 0.08,
   /** Luminosité de base de la couleur. */
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */
@@ -145,6 +167,16 @@ export const TUNING = {
    * pour que les flashes claquent, la descente glisse pour poser la teinte.
    */
   colorSmoothTauSec: 0.06,
+  /**
+   * Constante de temps du lissage de la teinte mesurée sur le mur, en secondes.
+   *
+   * Le mur peut afficher deux couleurs dominantes et faire basculer la mesure
+   * d'un bord à l'autre plus vite que le filtre des canaux (60 ms). On lisse
+   * donc la teinte elle-même, en circulant sur le cercle, pour que la lampe
+   * glisse au lieu de sauter. Les frappes blanches et le strobe ne passent pas
+   * par cette mesure : ils ne sont pas retardés.
+   */
+  screenHueSmoothTauSec: 0.35,
   /** Vitesse maximale du pan, en degrés par seconde. */
   panMaxSpeedDegPerSec: 180,
   /** Vitesse maximale du tilt, en degrés par seconde. */

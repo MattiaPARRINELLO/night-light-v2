@@ -295,6 +295,51 @@ describe("direct : flash et mode réduit", () => {
     expect(unSeul).toBeGreaterThan(0);
   });
 
+  test("une lampe seule creuse l'écart entre calme et impact", () => {
+    const seul = fixture("par", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+    ]);
+    const patch = patchWith(seul);
+    const niveau = (univers: Uint8Array) =>
+      univers.slice(0, 4).reduce((total, value) => total + value, 0);
+
+    // Graine 2, phrase 0 : le look nappe garde un dimmer d'ambiance neutre, donc
+    // l'écart mesuré vient bien du plancher et de l'arc, pas d'une figure.
+    const calme = frame({
+      seed: 2,
+      beatIndex: 0,
+      scene: { ...frame().scene, role: "intro", mood: "calme" },
+      energy: 0.25,
+      intensity: 0.7,
+      chorus: 0,
+      beat: 0,
+      beatAge: Infinity,
+      dropAge: Infinity,
+    });
+    const impact = frame({
+      seed: 2,
+      beatIndex: 0,
+      scene: { ...frame().scene, role: "drop", mood: "explosif", reason: "drop" },
+      energy: 0.95,
+      intensity: 1.2,
+      drop: 1,
+      beat: 0,
+      beatAge: Infinity,
+      dropAge: Infinity,
+    });
+
+    const repos = niveau(run({ patch, frame: calme }));
+    const frappe = niveau(run({ patch, frame: impact }));
+
+    // La salle n'est jamais noire entre deux frappes, mais le drop éclate
+    // franchement au-dessus du calme : c'est l'arc qui doit se voir.
+    expect(repos).toBeGreaterThan(20);
+    expect(frappe).toBeGreaterThan(repos * 5);
+  });
+
   test("une source unique respire sur le temps sans s'éteindre", () => {
     const seul = fixture("par", "wash-fixe", [
       { address: 1, fn: "rouge" },
