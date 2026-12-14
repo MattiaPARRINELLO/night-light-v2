@@ -155,6 +155,27 @@ describe("overlayPreset", () => {
     expect([...base]).toEqual([10, 20, 30]);
   });
 
+  test("une cible réservée n'écrit jamais sur un canal réservé", () => {
+    const base = Uint8Array.from([10, 20, 30]);
+    const univers = overlayPreset(
+      base,
+      preset([
+        {
+          fixtureId: "a",
+          values: { dimmer: 150, reserve: 200 },
+        },
+      ]),
+      patchWith(
+        fixture("a", "wash-fixe", [
+          { address: 1, fn: "dimmer" },
+          { address: 2, fn: "reserve" },
+        ]),
+      ),
+    );
+
+    expect([...univers]).toEqual([150, 20, 30]);
+  });
+
   test("le mode add ajoute et borne à 255", () => {
     const target = fixture("a", "wash-fixe", [{ address: 1, fn: "dimmer" }]);
     const patch = patchWith(target);
