@@ -55,10 +55,21 @@ Chaque morceau contient :
 | `sides.gauche` / `centre` / `droite` | dimmer moyen, noir et strobe par côté |
 | `fixtures[]` | les mêmes indicateurs appareil par appareil |
 | `windows[]` | découpage temporel (`windowSec`, 10 s par défaut) |
+| `cues[]` | mêmes métriques réduites par fenêtre de cue : scènes, repos et retraits |
 
-La racine ajoute `label`, `harness`, `fps`, le patch utilisé, le nombre de
-morceaux et un agrégat (`meanDimmer`, `meanStrobeShare`,
-`meanStrobeEventsPerMinute`, `meanRestStrobeShare`, etc.).
+Chaque entrée de `cues[]` porte `cue`, `role`, `startSec`, `endSec` et les
+mêmes champs que la racine du morceau. Les fenêtres sont demi-ouvertes
+`[startSec, endSec)` : les scènes portent leur rôle (`intro`, `couplet`,
+`refrain`, `montee`, `drop`, `finale`), les repos le rôle `repos` et les
+retraits le rôle `retrait`. Un cue vide rend des zéros lisibles.
+
+La racine ajoute aussi `mono`, le même rapport complet obtenu avec un patch à un
+seul wash fixe RGBW : `tracks.<morceau>[...]` reste le patch multi-appareils,
+`mono.<morceau>` porte la variante mono avec ses propres `cues[]`. L'agrégat
+`aggregate` garde les champs historiques (`meanDimmer`, `meanStrobeShare`,
+`meanStrobeEventsPerMinute`, `meanRestStrobeShare`, plus `meanRestShare`), et
+ajoute `aggregate.cues` et `aggregate.mono.cues`, résumés par rôle de cue :
+nombre de cues, dimmer moyen, part de strobe et part de noir.
 
 ## Définitions
 
@@ -85,6 +96,10 @@ morceaux et un agrégat (`meanDimmer`, `meanStrobeShare`,
 - **Repos** : image où le garde-fou de cadence du directeur impose une fenêtre
   de repos, hors fenêtre de drop autorisée. `rest.strobeShare` doit rester
   proche de zéro ; toute valeur franche signale une violation de la cadence.
+- **Cue** : fenêtre de lecture d'un moment du plan. Le rapport multi et le
+  rapport mono sont découpés de la même façon, ce qui permet de comparer un
+  même moment à un appareil ou à la salle complète, avant et après un chantier
+  de dramaturgie.
 
 ## Comparaison avant / après les looks
 

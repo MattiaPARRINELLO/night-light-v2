@@ -12,6 +12,11 @@ Deux sources :
   128 BPM faible niveau, piste « riche »). Généré au premier lancement dans
   `/tmp/night-light-plan-corpus`, puis réutilisé. C'est le corpus des snapshots
   et du rapport « avant ».
+- corpus long de dramaturgie (`--corpus drama`), décrit par le manifeste
+  versionné `tests/support/drama_corpus.json` : quatre pistes de 3 à 6 minutes
+  (deux structures contrastées, une linéaire, un instrumental), générées hors
+  git dans `tests/fixtures/drama-corpus/` par
+  `tests/support/make_drama_corpus.py`. Jamais lancé en CI standard.
 - morceaux réels, **optionnels**, via `--real <fichier|répertoire>` (ou
   `NIGHTLIGHT_REAL_CORPUS=/chemin1:/chemin2`). Leur audio n'étant pas dans le
   dépôt, ils ne sont jamais inclus dans les snapshots versionnés.
@@ -42,8 +47,11 @@ bun tools/plan-report.ts --diff ancien.json nouveau.json
 Sortie : rôles, humeurs, familles, raisons de frontière, branches de
 `familyFor` / `moodFor`, durées de scène (min, p10, p25, médiane, p75, p90,
 max), drops par morceau, distributions brutes énergie / densité / brillance,
-branches mortes, incohérences humeur ↔ réservoir, et diff entre deux rapports.
-Percentiles par interpolation linéaire.
+branches mortes, incohérences humeur ↔ réservoir, métriques de dramaturgie
+(contraste entre rôles, part de repos et de retraits, répétition à distance,
+identité de thème, alignement des frontières), et diff entre deux rapports.
+Percentiles par interpolation linéaire. `bun tools/plan-report.ts --corpus
+drama` mesure le corpus long de dramaturgie.
 
 ## Timeline visuelle
 

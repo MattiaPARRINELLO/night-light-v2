@@ -87,6 +87,29 @@ niveau saturé. Le manifeste `manifest.json` décrit ce que chaque piste doit
 provoquer. Les tests de propriété consomment des analyses **réelles** de ce
 corpus (cache dans `tests/fixtures/analyses/`, régénéré automatiquement).
 
+### Corpus long de dramaturgie (hors CI)
+
+Pour mesurer la dramaturgie sur des morceaux de 3 à 6 minutes, le manifeste
+versionné `tests/support/drama_corpus.json` décrit quatre pistes déterministes :
+`couplet-refrain`, `montees-drops`, `lineaire` et un `instrumental`. L'audio et
+les analyses sont générés hors git par `tests/support/make_drama_corpus.py`
+dans `tests/fixtures/drama-corpus/` (ignoré). Aucune étape de CI standard ne
+génère ni n'analyse ce corpus lourd : seuls le manifeste et les réducteurs purs
+(`tests/support/dramaturgy_metrics.ts`, `src/core/dmx/metrics.ts`,
+`src/core/dmx/monolight.ts`) sont testés unitairement.
+
+```bash
+bun scripts/measure.ts --corpus drama --label drama-baseline
+bun tools/plan-report.ts --corpus drama
+bun run measure:dmx --label drama-dmx
+```
+
+Les champs de dramaturgie mesurés (contraste entre rôles, part de repos,
+répétition à distance, identité de thème, alignement des frontières,
+luminosité par section) et le rapport DMX mono/multi par cue sont documentés
+dans [`metrics/README.md`](metrics/README.md) et
+[`metrics/dmx.md`](metrics/dmx.md).
+
 ## Harnais de métriques
 
 Point d'entrée unique pour comparer avant/après avec les mêmes chiffres :
