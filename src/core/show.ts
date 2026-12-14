@@ -1,4 +1,5 @@
-import type { Analysis, HardMode, Point, Section } from "../types";
+import type { Analysis, HardMode, PhraseMeasures, Point, Section } from "../types";
+import { GRID_CONFIDENCE_THRESHOLD, gridPhraseStarts, snapToGrid, usableGrid } from "./grid";
 import { buildEndingPlan, chorusRanges, type EndingPlan } from "./lyrics";
 import { clamp01, hash01, hashString, lowerBoundNumbers, sampleAt } from "./series";
 
@@ -926,6 +927,11 @@ export const MAX_SCENE_SPAN = 12;
  * pourra accrocher ses changements.
  */
 export function barStarts(analysis: Analysis): number[] {
+  // Grille fiable : les débuts de phrase de 4 mesures sont déjà calés sur le
+  // downbeat estimé (et non sur le premier temps fort détecté, qui peut être
+  // une levée).
+  const phraseStarts = gridPhraseStarts(analysis, "4");
+  if (phraseStarts.length > 0) return phraseStarts;
   const beats = analysis.beats;
   const beatPeriod = analysis.beatPeriod > 0 ? analysis.beatPeriod : 0.5;
   const cycle = cycleBeats(analysis);
@@ -944,6 +950,33 @@ export function barStarts(analysis: Analysis): number[] {
   }
   return out.length > 0 ? out : beats.filter((_, index) => index % cycle === 0);
 }
+
+/**
+ * Débuts de phrases de `measures` mesures (4, 8 ou 16) sur la grille estimée.
+ *
+ * Sans grille fiable, on retombe proprement sur l'ancienne grille : ses
+ * repères sont déjà des phrases de 4 mesures, dont on ne garde qu'un sur deux
+ * pour les phrases de 8 et un sur quatre pour celles de 16.
+ */
+export function phraseStarts(analysis: Analysis, measures: PhraseMeasures = "4"): number[] {
+  const fromGrid = gridPhraseStarts(analysis, measures);
+  if (fromGrid.length > 0) return fromGrid;
+  const bars = barStarts(analysis);
+  const level = measures === "16" ? 4 : measures === "8" ? 2 : 1;
+  return bars.filter((_, index) => index % level === 0);
+}
+
+/** Confiance de la grille pour un niveau de phrase, 0 sans grille fiable. */
+export function phraseConfidence(analysis: Analysis, measures: PhraseMeasures = "4"): number {
+  const grid = usableGrid(analysis);
+  if (grid === null) return 0;
+  const value = grid.phraseConfidence?.[measures];
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(1, value))
+    : grid.confidence;
+}
+
+export { GRID_CONFIDENCE_THRESHOLD };
 
 /**
  * Position d'un instant dans la grille musicale : mesure, temps et phrase.
@@ -1667,20 +1700,39 @@ function cycleChangesCharacter(analysis: Analysis, time: number, lastKept: numbe
  */
 function sceneBoundaries(analysis: Analysis): Array<{ time: number; reason: SceneReason; weight: number }> {
   const duration = Math.max(analysis.duration, 0.001);
+  const grid = usableGrid(analysis);
+  const barPeriod = grid !== null && grid.barPeriod > 0 ? grid.barPeriod : 0;
+  const snapSection = (time: number): number => {
+    if (grid === null || barPeriod <= 0 || time <= 0.01 || time >= duration - 0.01) return time;
+    return snapToGrid(time, grid.bars, barPeriod * 0.5);
+  };
+  const snapCue = (time: number): number => {
+    if (grid === null || barPeriod <= 0 || time <= 0.01 || time >= duration - 0.01) return time;
+    // Un impact tombe sur une mesure s'il en est proche, sinon sur le temps
+    // fort le plus proche : on ne déplace jamais un cue d'une mesure entière.
+    const barSnapped = snapToGrid(time, grid.bars, barPeriod * 0.25);
+    if (barSnapped !== time) return barSnapped;
+    const beatPeriod = analysis.beatPeriod > 0 ? analysis.beatPeriod : barPeriod / grid.meter;
+    return snapToGrid(time, analysis.beats, beatPeriod * 0.5);
+  };
   const fixed: Array<{ time: number; reason: SceneReason; weight: number }> = [
     { time: 0, reason: "ouverture", weight: 1 },
     { time: duration, reason: "finale", weight: 0 },
   ];
 
   for (const section of analysis.sections) {
-    fixed.push({ time: section.start, reason: "section", weight: section.label === "silence" ? 0.4 : 1 });
+    fixed.push({
+      time: snapSection(section.start),
+      reason: "section",
+      weight: section.label === "silence" ? 0.4 : 1,
+    });
   }
 
   // Reprises de production détectées par l'analyseur (creux puis retour qui
   // tient). Elles passent avant les fins de montée : sur le rap, la montée se
   // termine souvent un ou deux temps avant la vraie reprise.
   for (const drop of analysis.drops ?? []) {
-    fixed.push({ time: drop.time, reason: "drop", weight: drop.strength });
+    fixed.push({ time: snapCue(drop.time), reason: "drop", weight: drop.strength });
   }
 
   // Les montées ne servent d'impact que si l'analyseur ne fournit pas de
@@ -1688,7 +1740,7 @@ function sceneBoundaries(analysis: Analysis): Array<{ time: number; reason: Scen
   // montée, ou 1,5 à 2 s après la reprise (constat R1).
   if ((analysis.drops?.length ?? 0) === 0) {
     for (const build of analysis.builds) {
-      fixed.push({ time: build.end, reason: "build", weight: build.strength });
+      fixed.push({ time: snapCue(build.end), reason: "build", weight: build.strength });
     }
   }
 
@@ -1874,8 +1926,19 @@ export function buildShowPlan(
     hashString(`${analysis.duration.toFixed(2)}|${analysis.tempo.toFixed(3)}|${analysis.beats.length}`);
   const duration = Math.max(analysis.duration, 0.001);
   const beatPeriod = analysis.beatPeriod > 0 ? analysis.beatPeriod : 0.5;
+  const grid = usableGrid(analysis);
   /** Une mesure, pour les fondus du voile calme (au moins une mesure). */
-  const measureSec = Math.max(1, (analysis.meter ?? 4) * beatPeriod);
+  const measureSec = Math.max(
+    1,
+    grid !== null && grid.barPeriod > 0 ? grid.barPeriod : (analysis.meter ?? 4) * beatPeriod,
+  );
+  const gridFade = (seconds: number): number => {
+    if (grid === null) return seconds;
+    // Sur une grille fiable, un fondu se compte en croches de la mesure : il
+    // reste calé sur les temps au lieu de tomber au milieu d'un temps.
+    const step = Math.max(measureSec / 8, 0.05);
+    return Math.min(measureSec, Math.max(step, Math.round(seconds / step) * step));
+  };
   const events = sceneBoundaries(analysis);
   // Identité du morceau : tirée du morceau lui-même, donc stable d'une lecture à
   // l'autre, et tenue du premier au dernier plan. Le profil ne change jamais la
@@ -2313,12 +2376,14 @@ export function buildShowPlan(
       fadeIn:
         event.reason === "drop"
           ? 0.05
-          : index === 0
-            ? hard ? 0.45 : dynamic ? 0.6 : 0.7
-            : event.weight >= 1
-              ? hard ? 0.5 : dynamic ? 0.9 : 1.2
-              : hard ? 0.35 : dynamic ? 0.55 : 0.7,
-      fadeOut: hard ? 0.45 : dynamic ? 0.7 : 0.9,
+          : gridFade(
+              index === 0
+                ? hard ? 0.45 : dynamic ? 0.6 : 0.7
+                : event.weight >= 1
+                  ? hard ? 0.5 : dynamic ? 0.9 : 1.2
+                  : hard ? 0.35 : dynamic ? 0.55 : 0.7,
+            ),
+      fadeOut: gridFade(hard ? 0.45 : dynamic ? 0.7 : 0.9),
       mood,
       role,
       reason: event.reason,
