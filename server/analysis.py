@@ -670,13 +670,13 @@ def estimate_grid(
         for index in range(downbeat_index, count, meter)
         if 0.0 <= float(beat_times[index]) <= fallback_duration + 0.05
     ]
-    hertz = [level for level in (4, 8, 16)]
+    phrase_levels = (4, 8, 16)
     phrases = {
         str(level): bars[::level]
-        for level in hertz
+        for level in phrase_levels
     }
     phrase_confidence: dict[str, float] = {}
-    for level in hertz:
+    for level in phrase_levels:
         starts = phrases[str(level)]
         if not starts or not section_starts:
             agreement = 0.5
