@@ -96,6 +96,8 @@ export interface AppDmxOptions {
   loadActivePreset?: () => ActivePreset | null;
   /** Libération injectable, pour les tests. */
   releaseActivePreset?: () => void;
+  /** Teinte mesurée sur le canvas de projection, ou `null` si illisible. */
+  screenHue?: () => number | null;
 }
 
 export class AppDmx {
@@ -107,6 +109,7 @@ export class AppDmx {
   private readonly loadPresetList: () => Preset[];
   private readonly readActivePreset: () => ActivePreset | null;
   private readonly releasePreset: () => void;
+  private readonly screenHue: () => number | null;
   private patch: Patch | null = null;
   private lastComputeAt = -Infinity;
   /** Dernier angle lissé de chaque axe, par appareil. */
@@ -137,6 +140,7 @@ export class AppDmx {
     this.loadPresetList = options.loadPresets ?? loadPresets;
     this.readActivePreset = options.loadActivePreset ?? loadActivePreset;
     this.releasePreset = options.releaseActivePreset ?? (() => saveActivePreset(null));
+    this.screenHue = options.screenHue ?? (() => null);
   }
 
   /** Charge le patch, ouvre le transport et branche l'observateur d'image. */
@@ -189,7 +193,12 @@ export class AppDmx {
       const settings = this.readSettings();
       // Le directeur produit la salle vivante, puis l'effet manuel s'y
       // superpose : un pad n'éteint plus les appareils qu'il ne vise pas.
-      const base = direct({ frame, settings, patch });
+      const base = direct({
+        frame,
+        settings,
+        patch,
+        screenHue: this.screenHue(),
+      });
       const univers = this.applyPresetLayer(base, now, patch, settings.blackout);
       this.smoothMovement(univers, patch, dt);
       // Le strobe découpe le niveau à la cadence du transport : le lisser le
