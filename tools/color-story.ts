@@ -142,12 +142,14 @@ function main(): number {
 
   console.log("\n=== Show monolight : voyage de teinte et part de blanc par section ===");
   const mono = measureMonolight({ seed: 7 });
-  console.log("section     voyage° part de blanc");
+  console.log("section     voyage° part de blanc  blanc ponctuel");
   for (const section of mono.sections) {
     const spec = MONOLIGHT_SECTIONS.find((candidate) => candidate.name === section.name);
     console.log(
       `${section.name.padEnd(11)} ${section.hue.travelDeg.toFixed(1).padStart(7)} ` +
-        `${(section.whiteShare * 100).toFixed(1).padStart(12)} % (dominante ${spec?.palette.hue ?? 0}°)`,
+        `${(section.whiteShare * 100).toFixed(1).padStart(12)} % ` +
+        `${(section.whitePunctuationShare * 100).toFixed(1).padStart(13)} % ` +
+        `(dominante ${spec?.palette.hue ?? 0}°)`,
     );
   }
   return 0;
