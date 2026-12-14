@@ -245,6 +245,32 @@ describe("P9 — palette déterministe de une à trois couleurs par morceau", ()
   });
 });
 
+describe("P11 — identité de couleur des groupes et thèmes (#274)", () => {
+  for (const { name, analysis } of tracks) {
+    test(`un groupe garde teinte et accent d'une occurrence à l'autre : ${name}`, () => {
+      const plan = buildShowPlan(analysis, false, undefined, { dramaturgy: true });
+      const keys = new Map<string, Scene[]>();
+      for (const scene of plan.scenes) {
+        const key =
+          scene.refrain !== undefined
+            ? `thème:${scene.refrain.key}`
+            : scene.group !== undefined
+              ? `groupe:${scene.group}`
+              : null;
+        if (key === null) continue;
+        const list = keys.get(key) ?? [];
+        list.push(scene);
+        keys.set(key, list);
+      }
+      for (const [key, list] of keys) {
+        if (list.length < 2) continue;
+        expect(new Set(list.map((scene) => scene.palette.hue)).size, `${name} ${key}`).toBe(1);
+        expect(new Set(list.map((scene) => scene.palette.accent)).size, `${name} ${key}`).toBe(1);
+      }
+    });
+  }
+});
+
 describe("P10 — mode réduit : aucun élément interdit", () => {
   // Le vocabulaire du cahier (« flare », « prisme », « variation », « wash »)
   // ne correspond à AUCUNE famille de ce dépôt. Les éléments interdits en mode
