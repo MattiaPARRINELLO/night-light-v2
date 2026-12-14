@@ -7,6 +7,7 @@
 import type { App } from "./app";
 import type { HazeLayer, HazeTarget } from "../core/families";
 import { drawTransition, renderFrame, sceneHue, variationStrength } from "../core/render";
+import { cueAt } from "../core/score";
 import { clamp, formatTime, quantizeQuality } from "../core/series";
 import { FAMILY_LABELS, MOOD_LABELS, SCENE_REASON_LABELS, sceneAt, type ShowPlan } from "../core/show";
 import { renderIntervalMs, shouldRenderFrame } from "../core/frameGate";
@@ -312,7 +313,10 @@ export function installLoop(Target: { prototype: App }): void {
     // entrées) : avant, le HUD recalculait sa propre dérive et annonçait une
     // couleur qui n'était pas à l'écran.
     const drop = view.buildIntensity(t);
-    const variation = this.effectiveReduced() ? 0 : variationStrength(scene, t);
+    const scoreCue = this.plan?.score !== undefined ? cueAt(this.plan.score, t) : undefined;
+    const variation = this.effectiveReduced()
+      ? 0
+      : variationStrength(scene, t, scoreCue !== undefined ? scoreCue.variation : undefined);
     const hue = sceneHue(scene, t, drop, variation, this.effectiveReduced());
     const moment = drop > 0.5 ? "impact" : variation > 0.4 ? "variation" : MOOD_LABELS[scene.mood];
     el<HTMLElement>("section-label").textContent =
