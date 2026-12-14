@@ -15,6 +15,7 @@
 
 import type { FamilyId, Mood, Scene, SceneRole, ShowPlan } from "./show";
 import { CONCERT_FAMILIES, DROP_PLATEAU_FAMILIES, HARD_FAMILIES, dropSignature } from "./show";
+import { buildShowScore } from "./score";
 import { hash01 } from "./series";
 
 /**
@@ -220,7 +221,7 @@ export function buildLivePlan(seedOverride?: number): ShowPlan {
     index += 1;
   }
 
-  return {
+  const plan: ShowPlan = {
     duration,
     seed,
     scenes,
@@ -239,4 +240,7 @@ export function buildLivePlan(seedOverride?: number): ShowPlan {
     },
     backdrop: "waves",
   };
+  // Le direct n'a pas d'analyse : sa partition retombe sur un cue par scène,
+  // avec un geste unique, pour que l'écran et le DMX gardent la même lecture.
+  return { ...plan, score: buildShowScore(plan, null) };
 }

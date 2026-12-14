@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { buildLivePlan } from "../../src/core/livePlan";
+import { cueAt } from "../../src/core/score";
 import { DROP_PLATEAU_FAMILIES } from "../../src/core/show";
 
 describe("plan du mode direct", () => {
@@ -54,5 +55,21 @@ describe("plan du mode direct", () => {
     const a = buildLivePlan(1);
     const b = buildLivePlan(2);
     expect(a.scenes[1]).not.toEqual(b.scenes[1]);
+  });
+
+  it("porte une partition continue même sans analyse", () => {
+    const plan = buildLivePlan(42);
+    const score = plan.score;
+    expect(score).toBeDefined();
+    expect(score!.cues).toHaveLength(plan.scenes.length);
+    expect(score!.phraseLevel).toBe("4");
+    expect(score!.cues[0]!.start).toBe(0);
+    expect(score!.cues.at(-1)!.end).toBeCloseTo(plan.duration, 3);
+    for (const cue of score!.cues) {
+      expect(cue.gestures.length).toBeGreaterThan(0);
+    }
+    const time = 100;
+    const scene = plan.scenes.find((candidate) => time >= candidate.start && time < candidate.end)!;
+    expect(cueAt(score!, time).role).toBe(scene.role);
   });
 });
