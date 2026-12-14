@@ -21,6 +21,7 @@ import {
   visibleEnergy,
 } from "../../src/core/render";
 import { buildShowPlan, FAMILY_LABELS, type FamilyId } from "../../src/core/show";
+import { cueAt } from "../../src/core/score";
 import {
   beamLayers,
   beatSwing,
@@ -2116,5 +2117,51 @@ describe("observateur d'image (issue #149)", () => {
     expect(() => renderAt(4)).not.toThrow();
     expect(appels).toBe(1);
     setFrameObserver(null);
+  });
+});
+
+describe("cue de partition dans la frame (issue #270)", () => {
+  function renderWithObserver(data: Analysis, plan: ReturnType<typeof buildShowPlan>, time: number): FrameState | null {
+    const { ctx } = fakeContext();
+    let vue: FrameState | null = null;
+    setFrameObserver((frame) => {
+      vue = frame;
+    });
+    try {
+      renderFrame({
+        ctx,
+        width: 1280,
+        height: 720,
+        dpr: 1,
+        time,
+        view: new TrackView(data),
+        plan,
+        settings: DEFAULT_SETTINGS,
+        reducedMotion: false,
+        quality: 1,
+        frame: Math.round(time * 60),
+      });
+    } finally {
+      setFrameObserver(null);
+    }
+    return vue;
+  }
+
+  test("expose le cue courant sans changer le dessin", () => {
+    const data = analysis();
+    const plan = buildShowPlan(data, false);
+    const vue = renderWithObserver(data, plan, 10);
+    expect(vue).not.toBeNull();
+    expect(vue!.cue).toEqual(cueAt(plan.score!, 10));
+    expect(vue!.cue?.role).toBe(vue!.scene.role);
+  });
+
+  test("un plan sans partition laisse le cue absent", () => {
+    const data = analysis();
+    const plan = { ...buildShowPlan(data, false) };
+    delete plan.score;
+    const vue = renderWithObserver(data, plan, 10);
+    expect(vue).not.toBeNull();
+    expect(vue!.cue).toBeUndefined();
   });
 });

@@ -1,3 +1,4 @@
+import type { ScoreCue } from "../score";
 import type { Palette, Scene } from "../show";
 import type { TrackView } from "../view";
 
@@ -89,6 +90,11 @@ export interface FrameState {
   rest?: number;
   /** Retrait planifié avant un grand moment, 0..1 (0 hors retrait). */
   withdrawal?: number;
+  /**
+   * Cue de partition actif à cet instant (#270).
+   * Absent sans partition : mode direct ou plan construit hors analyse.
+   */
+  cue?: ScoreCue;
   /** Rendu du mode direct : couches d'impact autorisées hors profil hard. */
   live?: boolean;
   /** Qualité adaptative 0..1 : pilote le nombre d'éléments dessinés. */

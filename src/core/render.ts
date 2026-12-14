@@ -20,6 +20,7 @@ import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
 import { gridPhraseStarts, usableGrid } from "./grid";
 import { restCueAt } from "./rests";
+import { cueAt } from "./score";
 import {
   HAT_DECAY_SEC,
   SNARE_DECAY_SEC,
@@ -1586,7 +1587,9 @@ export function renderFrame(input: RenderInput): void {
   // le plan et le temps musical.
   const grid = musicalGridAt(plan, view.analysis, featureTime);
   // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
-  const cue = restCueAt(plan, featureTime);
+  const restCue = restCueAt(plan, featureTime);
+  // Cue courant de la partition (#270), absent des plans sans score.
+  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
   const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
   const snareHit = transientAt(plan.midAttacks ?? [], featureTime, SNARE_DECAY_SEC);
 
@@ -1616,8 +1619,9 @@ export function renderFrame(input: RenderInput): void {
     beatGap,
     beatGapAverage,
     ...grid,
-    rest: cue.rest,
-    withdrawal: cue.withdrawal,
+    rest: restCue.rest,
+    withdrawal: restCue.withdrawal,
+    ...(scoreCue !== undefined ? { cue: scoreCue } : {}),
     hat: hatHit.envelope,
     hatAge: hatHit.age,
     snare: snareHit.envelope,
