@@ -24,12 +24,33 @@ import {
 } from "./console";
 import { CATEGORY_LABELS, FUNCTION_LABELS } from "./labels";
 import { hydrateDmxState } from "../shared/dmxState";
+import type { ChannelFunction } from "../core/dmx/types";
 
 /** Le statut du transport est relu deux fois par seconde, comme au setup. */
 const STATUS_INTERVAL_MS = 500;
 const ROLE_LABELS: Record<string, string> = {
   ambiance: "ambiance",
   accent: "accent",
+};
+
+/** Couleur de chaque fonction, reprise à l'identique par le CSS des faders. */
+const FADER_COLORS: Record<ChannelFunction, string> = {
+  pan: "#8a8f96",
+  "pan-fin": "#8a8f96",
+  tilt: "#8a8f96",
+  "tilt-fin": "#8a8f96",
+  dimmer: "#e8e8e8",
+  strobe: "#f5a524",
+  vitesse: "#f5a524",
+  rouge: "#ff4d5e",
+  vert: "#3fc07a",
+  bleu: "#4aa8ff",
+  blanc: "#f2f2f2",
+  couleur: "#b06fdc",
+  gobo: "#b06fdc",
+  prisme: "#b06fdc",
+  zoom: "#6fc3ff",
+  macro: "#b06fdc",
 };
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -43,6 +64,7 @@ const fixturesEl = byId("fixtures");
 const emptyEl = byId("console-empty");
 const masterInput = byId<HTMLInputElement>("master");
 const masterReadout = byId("master-readout");
+const masterFill = byId("master-fill");
 const takeButton = byId<HTMLButtonElement>("take");
 const releaseButton = byId<HTMLButtonElement>("release");
 const blackoutButton = byId<HTMLButtonElement>("blackout");
@@ -50,6 +72,9 @@ const resetButton = byId<HTMLButtonElement>("reset");
 const reloadButton = byId<HTMLButtonElement>("reload");
 const monitor = byId<HTMLCanvasElement>("universe-monitor");
 const extentTag = byId("extent-tag");
+const lcdOutput = byId("lcd-output");
+const lcdChannels = byId("lcd-channels");
+const lcdBanks = byId("lcd-banks");
 
 // Le setup durable arrive du serveur avant la première lecture du patch : le
 // profil du navigateur est temporaire, donc `localStorage` est vide au départ.
@@ -69,8 +94,11 @@ let dirty = true;
 /** Entrées par `${appareil}:${adresse}`, pour resynchroniser sans reconstruire. */
 const channelInputs = new Map<string, HTMLInputElement>();
 const channelOutputs = new Map<string, HTMLOutputElement>();
+const channelFills = new Map<string, HTMLElement>();
 const levelInputs = new Map<string, HTMLInputElement>();
 const levelOutputs = new Map<string, HTMLOutputElement>();
+/** Couleur du canal par adresse, pour que le moniteur parle le même langage. */
+const channelColors = new Map<number, string>();
 
 /* --------------------------------------------------------------- Transport */
 
@@ -114,6 +142,13 @@ function updateStatus(): void {
   const text = statusText();
   statusEl.textContent = text;
   statusEl.title = text;
+  const status = transport.status;
+  // LED du pupitre : repose, en ligne, ou quelque chose à comprendre.
+  statusEl.dataset.state = !owning
+    ? "idle"
+    : status.error !== "" || !status.connected
+      ? "warn"
+      : "ok";
 }
 
 setInterval(updateStatus, STATUS_INTERVAL_MS);
@@ -124,39 +159,67 @@ setInterval(updateStatus, STATUS_INTERVAL_MS);
 function renderFixtures(): void {
   channelInputs.clear();
   channelOutputs.clear();
+  channelFills.clear();
   levelInputs.clear();
   levelOutputs.clear();
+  channelColors.clear();
   fixturesEl.replaceChildren();
   emptyEl.hidden = patch.fixtures.length > 0;
 
-  for (const fixture of patch.fixtures) {
+  for (const [index, fixture] of patch.fixtures.entries()) {
+    for (const channel of fixture.channels) {
+      channelColors.set(channel.address, FADER_COLORS[channel.fn]);
+    }
     const consoleFixture = state.fixtures.find((entry) => entry.id === fixture.id);
     if (consoleFixture === undefined) continue;
-    fixturesEl.append(renderFixture(fixture, consoleFixture.channels));
+    fixturesEl.append(renderFixture(fixture, consoleFixture.channels, index));
   }
 
   masterInput.value = String(Math.round(state.master * 100));
   masterReadout.textContent = `${Math.round(state.master * 100)} %`;
+  setFill(masterFill, state.master * 100);
   const extent = universeExtent(patch);
   extentTag.textContent = `${extent} ${extent > 1 ? "canaux" : "canal"}`;
+  lcdOutput.textContent = patch.transport.protocol === "udmx" ? "uDMX" : "Open DMX";
+  lcdChannels.textContent = String(extent);
+  lcdBanks.textContent = String(patch.fixtures.length);
 }
 
-function renderFixture(fixture: Fixture, channels: readonly ConsoleChannel[]): HTMLElement {
+/** Hauteur du remplissage d'un fader, en pourcentage de sa course. */
+function setFill(fill: HTMLElement, percent: number): void {
+  fill.style.height = `${Math.min(100, Math.max(0, percent))}%`;
+}
+
+/** Position d'un canal dans sa course, 0 à 100. */
+function channelPercent(channel: ConsoleChannel): number {
+  const span = channel.max - channel.min;
+  return span <= 0 ? 0 : ((channel.value - channel.min) / span) * 100;
+}
+
+function renderFixture(
+  fixture: Fixture,
+  channels: readonly ConsoleChannel[],
+  index: number,
+): HTMLElement {
   const card = document.createElement("article");
-  card.className = "fixture";
+  card.className = "bank";
   card.dataset.fixtureId = fixture.id;
+  card.dataset.role = fixture.role ?? "ambiance";
 
   const head = document.createElement("header");
-  head.className = "fixture-head";
+  head.className = "bank-head";
 
   const title = document.createElement("div");
-  title.className = "fixture-title";
+  title.className = "bank-title";
+  const bankIndex = document.createElement("span");
+  bankIndex.className = "bank-index";
+  bankIndex.textContent = `Bank ${String(index + 1).padStart(2, "0")}`;
   const heading = document.createElement("h2");
   heading.textContent = fixture.name;
   const meta = document.createElement("span");
-  meta.className = "fixture-meta";
+  meta.className = "bank-meta";
   meta.textContent = `${CATEGORY_LABELS[fixture.category]} · ${ROLE_LABELS[fixture.role ?? "ambiance"] ?? "ambiance"} · ${addressRangeText(fixture)}`;
-  title.append(heading, meta);
+  title.append(bankIndex, heading, meta);
 
   head.append(title, renderLevel(fixture.id));
 
@@ -207,12 +270,22 @@ function renderFader(fixtureId: string, channel: ConsoleChannel): HTMLElement {
   label.dataset.fn = channel.fn;
 
   const head = document.createElement("span");
-  head.className = "fader-head";
-  const name = document.createElement("b");
-  name.textContent = FUNCTION_LABELS[channel.fn];
+  head.className = "fader-name";
+  head.textContent = FUNCTION_LABELS[channel.fn];
   const address = document.createElement("span");
-  address.textContent = `canal ${channel.address}`;
-  head.append(name, address);
+  address.className = "fader-address";
+  address.textContent = `CH ${channel.address}`;
+  head.append(address);
+
+  const body = document.createElement("span");
+  body.className = "fader-body";
+  const rail = document.createElement("span");
+  rail.className = "fader-rail";
+  rail.setAttribute("aria-hidden", "true");
+  const fill = document.createElement("span");
+  fill.className = "fader-fill";
+  fill.setAttribute("aria-hidden", "true");
+  setFill(fill, channelPercent(channel));
 
   const input = document.createElement("input");
   input.type = "range";
@@ -221,6 +294,7 @@ function renderFader(fixtureId: string, channel: ConsoleChannel): HTMLElement {
   input.step = "1";
   input.value = String(channel.value);
   input.setAttribute("aria-label", `${FUNCTION_LABELS[channel.fn]}, canal ${channel.address}`);
+  body.append(rail, fill, input);
 
   const output = document.createElement("output");
   output.textContent = String(channel.value);
@@ -229,6 +303,7 @@ function renderFader(fixtureId: string, channel: ConsoleChannel): HTMLElement {
   input.addEventListener("input", () => {
     output.textContent = input.value;
     if (setChannel(state, fixtureId, channel.address, Number(input.value))) {
+      setFill(fill, channelPercent(channel));
       dirty = true;
       ensureControl();
     }
@@ -236,7 +311,8 @@ function renderFader(fixtureId: string, channel: ConsoleChannel): HTMLElement {
 
   channelInputs.set(key, input);
   channelOutputs.set(key, output);
-  label.append(head, input, output);
+  channelFills.set(key, fill);
+  label.append(head, body, output);
   return label;
 }
 
@@ -244,6 +320,7 @@ function renderFader(fixtureId: string, channel: ConsoleChannel): HTMLElement {
 function syncInputs(): void {
   masterInput.value = String(Math.round(state.master * 100));
   masterReadout.textContent = `${Math.round(state.master * 100)} %`;
+  setFill(masterFill, state.master * 100);
 
   for (const fixture of state.fixtures) {
     const level = levelInputs.get(fixture.id);
@@ -258,6 +335,8 @@ function syncInputs(): void {
       if (input !== undefined) input.value = String(channel.value);
       const output = channelOutputs.get(key);
       if (output !== undefined) output.textContent = String(channel.value);
+      const fill = channelFills.get(key);
+      if (fill !== undefined) setFill(fill, channelPercent(channel));
     }
   }
 }
@@ -279,16 +358,17 @@ const monitorContext = monitor.getContext("2d");
 function drawMonitor(): void {
   if (monitorContext === null) return;
   const { width, height } = monitor;
-  monitorContext.fillStyle = "#171717";
+  monitorContext.fillStyle = "#05070a";
   monitorContext.fillRect(0, 0, width, height);
 
   const extent = Math.min(UNIVERSE_SIZE, Math.max(1, universeExtent(patch)));
   const barWidth = width / extent;
-  monitorContext.fillStyle = "#6fc3ff";
   for (let index = 0; index < extent; index += 1) {
     const value = universe[index] ?? 0;
     if (value === 0) continue;
-    const barHeight = (value / 255) * (height - 2);
+    // Chaque barre reprend la couleur de son fader : rouge reste rouge.
+    monitorContext.fillStyle = channelColors.get(index + 1) ?? "#6fc3ff";
+    const barHeight = (value / 255) * (height - 3);
     monitorContext.fillRect(
       index * barWidth,
       height - barHeight,
@@ -296,6 +376,10 @@ function drawMonitor(): void {
       barHeight,
     );
   }
+
+  // Ligne de sol : sans elle, un canal à zéro se confond avec le fond.
+  monitorContext.fillStyle = "#23282e";
+  monitorContext.fillRect(0, height - 1, width, 1);
 }
 
 /* ------------------------------------------------------------------ Boucle */
@@ -326,6 +410,7 @@ function loop(): void {
 masterInput.addEventListener("input", () => {
   masterReadout.textContent = `${masterInput.value} %`;
   if (setMaster(state, Number(masterInput.value) / 100)) {
+    setFill(masterFill, state.master * 100);
     dirty = true;
     ensureControl();
   }

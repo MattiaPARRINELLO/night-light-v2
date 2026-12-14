@@ -100,10 +100,10 @@ try {
   console.log(`page servie : ${scriptSrc}`);
   if (!scriptSrc.startsWith("/assets/")) failures.push(`page non servie depuis dist (${scriptSrc})`);
 
-  const cartes = await page.locator(".fixture").count();
+  const cartes = await page.locator(".bank").count();
   const faders = await page.locator(".fader").count();
   console.log(`cartes : ${cartes} · faders : ${faders}`);
-  if (cartes !== 2) failures.push(`deux cartes attendues, ${cartes} trouvée(s)`);
+  if (cartes !== 2) failures.push(`deux bancs attendus, ${cartes} trouvée(s)`);
   if (faders !== 13) failures.push(`treize faders attendus, ${faders} trouvé(s)`);
 
   const etendue = (await page.textContent("#extent-tag"))?.trim() ?? "";

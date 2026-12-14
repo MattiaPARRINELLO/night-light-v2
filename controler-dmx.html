@@ -46,37 +46,47 @@
         </div>
       </div>
 
-      <section class="card" id="panel-deck" aria-labelledby="deck-heading">
+      <section class="card console" id="panel-deck" aria-labelledby="deck-heading">
         <header class="card-head">
           <h2 id="deck-heading">Console</h2>
-          <span class="tag" id="console-status">en veille</span>
+          <span class="tag" id="console-status" data-state="idle">en veille</span>
         </header>
 
         <div class="deck-row">
-          <div class="master">
-            <span class="master-head">
-              <span>Master général</span>
-              <b id="master-readout">100 %</b>
-            </span>
-            <input
-              id="master"
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value="100"
-              aria-label="Master général"
-            />
-          </div>
-
-          <div class="deck-actions">
-            <button id="take" class="btn btn-primary" type="button">Prendre la main</button>
-            <button id="release" class="btn" type="button" hidden>Rendre la main</button>
-            <button id="blackout" class="btn btn-danger" type="button" aria-pressed="false">
+          <div class="deck-pads">
+            <button id="take" class="pad pad-go" type="button">Prendre la main</button>
+            <button id="release" class="pad" type="button" hidden>Rendre la main</button>
+            <button id="blackout" class="pad pad-noir" type="button" aria-pressed="false">
               Noir
             </button>
-            <button id="reset" class="btn" type="button">Tout à zéro</button>
-            <button id="reload" class="btn" type="button">Recharger le patch</button>
+            <button id="reset" class="pad" type="button">Tout à zéro</button>
+            <button id="reload" class="pad" type="button">Recharger le patch</button>
+          </div>
+
+          <div class="lcd" aria-hidden="true">
+            <span class="lcd-line"><span>Sortie</span><b id="lcd-output">Open DMX</b></span>
+            <span class="lcd-line"><span>Canaux</span><b id="lcd-channels">1</b></span>
+            <span class="lcd-line"><span>Bancs</span><b id="lcd-banks">0</b></span>
+          </div>
+
+          <div class="master">
+            <span class="master-label">
+              Master
+              <b id="master-readout">100 %</b>
+            </span>
+            <span class="fader-body">
+              <span class="fader-rail" aria-hidden="true"></span>
+              <span class="fader-fill" id="master-fill" aria-hidden="true"></span>
+              <input
+                id="master"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value="100"
+                aria-label="Master général"
+              />
+            </span>
           </div>
         </div>
 
@@ -96,7 +106,7 @@
 
       <div id="fixtures" class="fixtures" aria-label="Appareils du patch"></div>
 
-      <section class="card" id="panel-monitor" aria-labelledby="monitor-heading">
+      <section class="card console" id="panel-monitor" aria-labelledby="monitor-heading">
         <header class="card-head">
           <h2 id="monitor-heading">Univers</h2>
           <span class="tag" id="extent-tag">1 canal</span>
