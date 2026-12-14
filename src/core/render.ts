@@ -1430,7 +1430,7 @@ export function renderFrame(input: RenderInput): void {
   // toute la scène pendant la descente, pas seulement poser un voile noir
   // par-dessus des effets qui continuent de sauter.
   const lyrics = view.analysis.lyrics;
-  const outro = isLive ? null : outroStateAt(lyrics, t, plan.duration);
+  const outro = isLive ? null : outroStateAt(lyrics, t, plan.duration, plan.ending);
   const sortie = outro === null ? 1 : outro.fade;
 
   const sceneTime =
