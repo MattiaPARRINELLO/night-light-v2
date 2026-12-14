@@ -19,15 +19,28 @@ import {
   usableSpanDeg,
   type Point3,
 } from "./aim";
-import { ambientFloor, ambientLook, mixAmbientLook, mixHue } from "./ambient";
+import {
+  ambientFloor,
+  ambientLook,
+  mixAmbientLook,
+  mixHue,
+  soloAmbientLook,
+} from "./ambient";
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { dropChoreography, type DropChoreography } from "./drop";
 import { negativeSpaceFor, soloSourceRank } from "./duck";
 import { envelopeAt } from "./envelope";
+import { hash01 } from "./hash";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
-import { blendContrast, lookAtFrame, type LookColorPolicy, type LookState } from "./looks";
+import {
+  blendContrast,
+  lookAtFrame,
+  soloLookAtFrame,
+  type LookColorPolicy,
+  type LookState,
+} from "./looks";
 import { movementPoint, planMovement, type MovementLimits } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
 import { isMobile, rigProfile, type RigMode } from "./rig";
@@ -143,6 +156,7 @@ export function direct(input: DirectorInput): Uint8Array {
   // la figure de mouvement, pour que la salle ne dérive pas sur deux rythmes
   // différents. Le fondu d'entrée mélange le look précédent et le courant.
   const look = lookAtFrame(input.frame);
+  const soloLook = singleFixture ? soloLookAtFrame(input.frame) : null;
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
@@ -185,6 +199,7 @@ export function direct(input: DirectorInput): Uint8Array {
     // autres accents se taisent pendant ces deux phases, sinon deux effets se
     // disputeraient la même frame.
     const dropSilence = dropChoreo.phase === "noir" || dropChoreo.phase === "blanc";
+    const whiteSlot = findChannel(fixture, "blanc");
 
     if (ambient) {
       if (dropSilence) {
@@ -242,15 +257,39 @@ export function direct(input: DirectorInput): Uint8Array {
           frame: input.frame,
           hue: screenHue,
           positionRatio,
+          solo: singleFixture,
         };
+        // Un seul appareil joue le vocabulaire solo : les motifs multi-appareils
+        // (chenillard décalé, opposition de côtés) n'ont plus de sens et
+        // dégénéreraient en variations de dimmer.
         const ambient =
-          look.mix >= 1 || look.previous.ambient === look.current.ambient
-            ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
-            : mixAmbientLook(
-                ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
-                ambientLook({ ...ambientInput, pattern: look.current.ambient }),
-                look.mix,
-              );
+          soloLook !== null
+            ? soloLook.mix >= 1 || soloLook.previous.name === soloLook.current.name
+              ? soloAmbientLook({
+                  frame: input.frame,
+                  hue: screenHue,
+                  pattern: soloLook.current.name,
+                })
+              : mixAmbientLook(
+                  soloAmbientLook({
+                    frame: input.frame,
+                    hue: screenHue,
+                    pattern: soloLook.previous.name,
+                  }),
+                  soloAmbientLook({
+                    frame: input.frame,
+                    hue: screenHue,
+                    pattern: soloLook.current.name,
+                  }),
+                  soloLook.mix,
+                )
+            : look.mix >= 1 || look.previous.ambient === look.current.ambient
+              ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
+              : mixAmbientLook(
+                  ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
+                  ambientLook({ ...ambientInput, pattern: look.current.ambient }),
+                  look.mix,
+                );
 
         // Même à faible énergie l'appareil reste visible, puis l'énergie prend
         // le relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
@@ -334,6 +373,15 @@ export function direct(input: DirectorInput): Uint8Array {
         // le flash d'accent serait perdu.
         const flash = accents.flash * (singleFixture ? TUNING.singleFlashGain : 1);
         const outputLevel = clamp01(dimmer01 + flash);
+
+        // Le canal W sert enfin au-delà des strobes : une montée délave la
+        // teinte vers un blanc froid, et certains temps forts ou kicks doublés
+        // font une frappe blanche brève. Sans canal blanc, la teinte reste
+        // intacte : on ne délave pas un appareil qui n'a que du RVB.
+        const wash = whiteSlot === undefined ? 0 : buildWhiteWash(input.frame, input.settings);
+        const beatWhite = singleFixture ? accents.white : 0;
+        const kickWhite = onKick ? accents.kickWhite : 0;
+        const whiteMix = whiteSlot === undefined ? 0 : clamp01(Math.max(wash, beatWhite, kickWhite));
         if (canApply(fixture, "couleur")) {
           writeColor(
             univers,
@@ -342,6 +390,7 @@ export function direct(input: DirectorInput): Uint8Array {
             saturation,
             lightness,
             dimmerSlot === undefined ? outputLevel : dimmer01,
+            whiteMix,
           );
         }
         writeChannel(univers, dimmerSlot, Math.round(255 * outputLevel));
@@ -553,7 +602,10 @@ function accentSideFor(
 
 /** Poids de l'accent pour un appareil, fondu entre les deux looks. */
 function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): number {
+  // Une lampe seule ne reçoit pas d'accent de côté : son vocabulaire solo
+  // (bascule) prend déjà l'accent de la palette quand la scène en joue deux.
   if (single) return 0;
+
   const side = fixtureSide(fixture.placement.position.x);
   if (side === 0) return 0;
 
@@ -642,6 +694,10 @@ interface Accents {
   cold: number;
   /** Enveloppe de corps d'une caisse claire, 0..1. */
   body: number;
+  /** Part de blanc d'une frappe de temps fort, 0..1. */
+  white: number;
+  /** Part de blanc d'une frappe de kick doublé, 0..1. */
+  kickWhite: number;
 }
 
 /**
@@ -657,7 +713,9 @@ interface Accents {
  * doit pas rendre l'appareil muet, seulement calmer le strobe.
  */
 function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolean): Accents {
-  if (settings.reduced) return { strobeDmx: 0, flash: 0, punch: 0, cold: 0, body: 0 };
+  if (settings.reduced) {
+    return { strobeDmx: 0, flash: 0, punch: 0, white: 0, kickWhite: 0, cold: 0, body: 0 };
+  }
 
   // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
   const budget = clamp01(settings.flashes / 1.5);
@@ -685,6 +743,21 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     attackSec: TUNING.envelopeAttackSec,
     decaySec: TUNING.accentDropDecaySec,
   });
+  // Frappe blanche brève sur le canal W : elle ne sort qu'à certains temps
+  // forts, tirés par la graine, pour ne pas blanchir la salle à chaque
+  // pulsation. Un kick doublé est retenu par nature : c'est un coup, pas un
+  // temps ordinaire. Sans ce canal, l'appareil ne peut pas blanchir.
+  const beatWhite = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.whiteBeatWindowSec,
+  });
+  const chosenBeat =
+    hash01(frame.seed, frame.scene.index, frame.beatIndex + 811) < TUNING.whiteBeatChance;
+  const white = chosenBeat
+    ? clamp01(frame.beat) * beatWhite * TUNING.whiteBeatGain * budget
+    : 0;
+  const doublé = doubleKickFor(frame);
+  const kickWhite = clamp01(doublé.strength * beatWhite * TUNING.whiteKickGain * budget);
 
   if (!ambient) {
     const punch = clamp01(
@@ -699,6 +772,8 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
       strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
       flash: 0,
       punch,
+      white: 0,
+      kickWhite: 0,
       cold: 0,
       body: clamp01(snareBody * budget),
     };
@@ -718,6 +793,8 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
           TUNING.snareBodyGain * snareBody),
     ),
     punch: 0,
+    white: clamp01(white),
+    kickWhite,
     cold: clamp01(hatTick * budget * TUNING.hatColdGain),
     body: clamp01(snareBody * budget),
   };
@@ -738,6 +815,30 @@ function transientValue(
   const level = clamp01(envelope);
   if (age === undefined || !Number.isFinite(age)) return level;
   return level * envelopeAt(age, { attackSec: 0, decaySec });
+}
+
+/**
+ * Part de blanc continue pendant une montée, 0..1.
+ *
+ * La teinte ne saute pas au blanc : elle se délave à mesure que la salle monte,
+ * puis retrouve sa saturation quand la montée retombe. Le mode réduit l'annule,
+ * comme les autres flashes.
+ */
+function buildWhiteWash(frame: FrameState, settings: RenderSettings): number {
+  if (settings.reduced) return 0;
+  // Le budget de flashs règle aussi le délavage : à zéro, la salle garde sa
+  // teinte et seule la palette bouge.
+  const budget = clamp01(settings.flashes / 1.5);
+  if (budget <= 0) return 0;
+  return TUNING.buildWhiteDepth * budget * smoothstep(TUNING.buildWhiteStart, 1, frame.build);
+}
+
+/** Interpolation douce entre deux bornes, pour éviter un seuil visible. */
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  if (edge1 <= edge0) return value >= edge1 ? 1 : 0;
+  const ratio = clamp01((value - edge0) / (edge1 - edge0));
+  return ratio * ratio * (3 - 2 * ratio);
 }
 
 /**
@@ -785,6 +886,7 @@ function writeColor(
   saturation: number,
   lightness: number,
   dimmer01: number,
+  whiteness = 0,
 ): void {
   const rouge = findChannel(fixture, "rouge");
   const vert = findChannel(fixture, "vert");
@@ -796,7 +898,14 @@ function writeColor(
   // mélange, jamais une couleur saturée, donc une lyre à roue et segment blanc
   // garde sa roue tant qu'elle n'a pas de canaux RVB.
   if (rouge !== undefined || vert !== undefined || bleu !== undefined) {
-    const color = hslToRgbw(hue, clamp01(saturation), lightness);
+    // Seul un appareil à canal W peut être délavé : ailleurs la part blanche
+    // retirerait de la lumière au lieu de blanchir.
+    const color = hslToRgbw(
+      hue,
+      clamp01(saturation),
+      lightness,
+      blanc === undefined ? 0 : whiteness,
+    );
     writeChannel(univers, rouge, Math.round(color.r * dimmer01));
     writeChannel(univers, vert, Math.round(color.g * dimmer01));
     writeChannel(univers, bleu, Math.round(color.b * dimmer01));
