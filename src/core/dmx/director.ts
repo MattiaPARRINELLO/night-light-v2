@@ -93,6 +93,10 @@ export function direct(input: DirectorInput): Uint8Array {
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
   const singleFixture = fixtures.length === 1;
+  // Un accent n'a de sens que s'il y a une ambiance autour : un appareil seul
+  // tient le fond de la salle, même si le patch le déclare en accent.
+  const isAmbient = (fixture: Fixture): boolean =>
+    fixture.role !== "accent" || singleFixture;
 
   // Les appareils mobiles se répartissent dans la figure : leur rang ne dépend
   // que du patch trié, jamais de l'ordre d'insertion.
@@ -105,7 +109,7 @@ export function direct(input: DirectorInput): Uint8Array {
       mobileRank.set(fixture.id, mobileCount);
       mobileCount += 1;
     }
-    if (fixture.role !== "accent") {
+    if (isAmbient(fixture)) {
       ambientRank.set(fixture.id, ambientCount);
       ambientCount += 1;
     }
@@ -133,7 +137,7 @@ export function direct(input: DirectorInput): Uint8Array {
   );
 
   fixtures.forEach((fixture) => {
-    const ambient = fixture.role !== "accent";
+    const ambient = isAmbient(fixture);
     // Chaque appareil reçoit ses accents : un appareil d'accent n'a pas le même
     // budget qu'un appareil d'ambiance, même si la frame est commune.
     const accents = accentsFor(input.frame, input.settings, ambient);
