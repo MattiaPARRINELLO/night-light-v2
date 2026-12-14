@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { LightArc } from "../../src/core/dmx/arc";
-import { negativeSpaceFor, soloSourceRank } from "../../src/core/dmx/duck";
+import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "../../src/core/dmx/duck";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
 import type { Palette, Scene } from "../../src/core/show";
@@ -142,6 +142,24 @@ describe("negativeSpaceFor", () => {
     const f = frame({ drop: 1, dropAge: 0.03, t: 0.4 });
 
     expect(negativeSpaceFor(f, false)).toEqual(negativeSpaceFor(f, false));
+  });
+
+  test("un repos ou un retrait planifié creuse le dimmer", () => {
+    const repos = negativeSpaceFor(frame({ rest: 0.9 }), false);
+    const retrait = negativeSpaceFor(frame({ withdrawal: 0.9 }), false);
+
+    expect(repos.active).toBe(true);
+    expect(repos.factor).toBeLessThanOrEqual(1 - TUNING.duckRestDepth * 0.9 + 0.001);
+    expect(retrait.active).toBe(true);
+    expect(retrait.factor).toBeLessThanOrEqual(1 - TUNING.duckWithdrawalDepth * 0.9 + 0.001);
+  });
+
+  test("le mode réduit annule aussi les cues planifiés", () => {
+    const f = frame({ rest: 1, withdrawal: 1 });
+
+    expect(plannedDuckDepth(f, true)).toBe(0);
+    expect(negativeSpaceFor(f, true)).toEqual({ factor: 1, active: false });
+    expect(plannedDuckDepth(f, false)).toBeGreaterThan(0);
   });
 });
 

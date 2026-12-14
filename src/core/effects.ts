@@ -296,6 +296,8 @@ export function buildEffectTimeline(params: EffectTimelineParams): EffectTimelin
     scenes: [],
     profile: "standard",
     barStarts,
+    rests: [],
+    withdrawals: [],
     track,
     backdrop: "particles",
   };

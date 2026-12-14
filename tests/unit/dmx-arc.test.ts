@@ -103,4 +103,24 @@ describe("lightArc", () => {
     expect(dynamic.excitement).toBeGreaterThan(standard.excitement);
     expect(dynamic.motion).toBeGreaterThan(standard.motion);
   });
+
+  test("un repos ou un retrait planifié calme l'arc sans l'éteindre", () => {
+    const normal = lightArc(frame());
+    const repose = lightArc(frame({ rest: 0.9 }));
+    const retrait = lightArc(frame({ withdrawal: 0.9 }));
+
+    expect(repose.excitement).toBeLessThan(normal.excitement);
+    expect(repose.motion).toBeLessThan(normal.motion);
+    expect(retrait.excitement).toBeLessThan(normal.excitement);
+    expect(repose.motion).toBeGreaterThan(0);
+  });
+
+  test("l'arc d'un drop et le mode réduit ignorent le cue planifié", () => {
+    const drop = lightArc(frame({ scene: scene({ role: "drop" }), withdrawal: 1 }));
+    const reduced = lightArc(frame({ rest: 1, reduced: true }));
+    const plain = lightArc(frame({ reduced: true }));
+
+    expect(drop.excitement).toBe(1);
+    expect(reduced).toEqual(plain);
+  });
 });

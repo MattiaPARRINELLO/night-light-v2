@@ -30,7 +30,7 @@ import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { dropChoreography, type DropChoreography } from "./drop";
-import { negativeSpaceFor, soloSourceRank } from "./duck";
+import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "./duck";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
@@ -180,12 +180,16 @@ export function direct(input: DirectorInput): Uint8Array {
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
   const rig = rigProfile(input.patch);
-  const arc = lightArc(input.frame);
+  const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
   const negativeSpace = negativeSpaceFor(input.frame, input.settings.reduced);
   const negativeFactor = clamp01(
     1 - (1 - negativeSpace.factor) * contrast.negative,
   );
+  // Le retrait planifié garde une part du dimmer, mais éteint les accents et
+  // les flashs ordinaires : l'impact qui suit n'en ressort que mieux.
+  const cueKeep =
+    1 - plannedDuckDepth(input.frame, input.settings.reduced);
   const soloRank = soloSourceRank(
     input.frame,
     soloArc(arc, contrast.solo),
@@ -413,7 +417,8 @@ export function direct(input: DirectorInput): Uint8Array {
         // reviendrait à délaver la palette au lieu de faire clignoter
         // l'appareil. Sans master dimmer, ce niveau passe par la couleur, sinon
         // le flash d'accent serait perdu.
-        const flash = accents.flash * (singleFixture ? TUNING.singleFlashGain : 1);
+        const flash =
+          accents.flash * (singleFixture ? TUNING.singleFlashGain : 1) * cueKeep;
         const outputLevel = clamp01(dimmer01 + flash) * sortie;
 
         // Le canal W sert enfin au-delà des strobes : une montée délave la
@@ -421,8 +426,8 @@ export function direct(input: DirectorInput): Uint8Array {
         // font une frappe blanche brève. Sans canal blanc, la teinte reste
         // intacte : on ne délave pas un appareil qui n'a que du RVB.
         const wash = whiteSlot === undefined ? 0 : buildWhiteWash(input.frame, input.settings);
-        const beatWhite = singleFixture ? accents.white : 0;
-        const kickWhite = onKick ? accents.kickWhite : 0;
+        const beatWhite = singleFixture ? accents.white * cueKeep : 0;
+        const kickWhite = onKick ? accents.kickWhite * cueKeep : 0;
         const whiteMix = whiteSlot === undefined ? 0 : clamp01(Math.max(wash, beatWhite, kickWhite));
         if (canApply(fixture, "couleur")) {
           writeColor(
@@ -443,7 +448,8 @@ export function direct(input: DirectorInput): Uint8Array {
       // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
       // sinon un appareil RGB sans canal blanc resterait noir.
       if (onStrobe) {
-        const level = clamp01(Math.max(perceptualDimmer(accents.punch), strobeLevel)) * sortie;
+        const level =
+          clamp01(Math.max(perceptualDimmer(accents.punch * cueKeep), strobeLevel)) * sortie;
         writeAccentColor(
           univers,
           fixture,
@@ -452,8 +458,9 @@ export function direct(input: DirectorInput): Uint8Array {
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
       } else {
         let punch = clamp01(
-          accents.punch * contrast.accentWhite +
-            accents.body * TUNING.snareAccentPunchGain,
+          (accents.punch * contrast.accentWhite +
+            accents.body * TUNING.snareAccentPunchGain) *
+            cueKeep,
         );
         if (kick.active) {
           // Le côté choisi claque en blanc, l'autre s'efface pour laisser passer

@@ -48,6 +48,7 @@ export function negativeSpaceFor(frame: FrameState, reduced: boolean): NegativeS
     TUNING.duckDropDepth * impact,
     TUNING.duckSceneDepth * scene,
     buildDuck(frame),
+    plannedDuckDepth(frame, false),
   );
   if (depth <= 0) return OPEN;
 
@@ -68,6 +69,24 @@ function buildDuck(frame: FrameState): number {
 
   const tension = smoothstep(TUNING.duckBuildStart, 1, frame.build);
   return TUNING.duckBuildDepth * tension;
+}
+
+/**
+ * Creux planifié : repos et retrait lus dans la frame, 0..1.
+ *
+ * Le plan de spectacle a déjà décidé quand retirer de la lumière ; le DMX ne
+ * fait qu'appliquer une profondeur propre à la salle. Le mode réduit annule le
+ * creux, comme les autres garde-fous : on ne retire pas de lumière à qui a
+ * demandé la sobriété.
+ */
+export function plannedDuckDepth(frame: FrameState, reduced: boolean): number {
+  if (reduced) return 0;
+  const rest = clamp01(frame.rest ?? 0);
+  const withdrawal = clamp01(frame.withdrawal ?? 0);
+  return Math.max(
+    TUNING.duckRestDepth * rest,
+    TUNING.duckWithdrawalDepth * withdrawal,
+  );
 }
 
 /** Interpolation douce entre deux bornes, pour éviter un seuil visible. */
@@ -95,4 +114,9 @@ export function soloSourceRank(
   if (arc.focus !== "sol" || arc.excitement >= TUNING.soloSourceExcitement) return -1;
   const index = Math.floor(hash01(frame.seed, frame.scene.index, 5) * ambientCount);
   return Math.min(ambientCount - 1, Math.max(0, index));
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
 }

@@ -109,10 +109,12 @@ export function strobeFor(
   // groove : le grand moment ne doit pas tomber dans un trou de cadence. Le
   // groove a déjà ses propres creux entre les temps. Le repos est tiré du temps
   // et de la graine, donc deux frames identiques se reposent ensemble.
+  const plannedCalm = Math.max(clamp01(frame.rest ?? 0), clamp01(frame.withdrawal ?? 0));
   if (
     drop === null &&
     groove === null &&
-    strobeRestWindow(frame.t, frame.seed, frame.scene.index)
+    (strobeRestWindow(frame.t, frame.seed, frame.scene.index) ||
+      plannedCalm >= TUNING.strobePlannedRestCut)
   ) {
     return INACTIVE;
   }

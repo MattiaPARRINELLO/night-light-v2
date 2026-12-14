@@ -561,4 +561,29 @@ describe("strobeFor : aigus, montée et cadence", () => {
     const impact = drop({ t: repos, seed: 1 });
     expect(strobeFor(impact, settings({ flashes: 1.5 })).active).toBe(true);
   });
+
+  test("un repos planifié coupe le strobe ordinaire mais jamais un drop", () => {
+    let repos = 0;
+    for (let t = 0; t < 20; t += 0.05) {
+      if (strobeRestWindow(t, 1, 0)) {
+        repos = t;
+        break;
+      }
+    }
+    expect(strobeRestWindow(repos, 1, 0)).toBe(true);
+    const continu = frame({
+      t: repos,
+      rest: 1,
+      chorus: 1,
+      beat: 1,
+      beatAge: 0,
+      high: 0.95,
+      dropAge: Infinity,
+      beatIndex: 4,
+      seed: 1,
+    });
+    expect(strobeFor(continu, settings({ flashes: 1.5 })).active).toBe(false);
+    const impact = drop({ t: repos, seed: 1, rest: 1 });
+    expect(strobeFor(impact, settings({ flashes: 1.5 })).active).toBe(true);
+  });
 });
