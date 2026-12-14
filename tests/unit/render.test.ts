@@ -16,6 +16,7 @@ import {
   renderFrame,
   sceneAnchor,
   sceneHue,
+  screenCueWhite,
   setFrameObserver,
   transitionAlpha,
   visibleEnergy,
@@ -2171,6 +2172,25 @@ describe("cue de partition dans la frame (issue #270)", () => {
 
     expect(pendant.palette.hue).toBeCloseTo(scene.palette.accent, 6);
     expect(apres.palette.hue).toBeCloseTo(scene.palette.hue, 6);
+  });
+
+  test("le rôle blanc du cue produit un lavage bref, borné et coupé en mode réduit", () => {
+    const data = analysis();
+    const plan = buildShowPlan(data, false);
+    const score = plan.score!;
+    const cue = [...score.cues].sort((a, b) => b.end - b.start - (a.end - a.start))[0]!;
+    cue.colors = [
+      { start: cue.start, end: cue.start + 0.4, role: "blanc" },
+      { start: cue.start + 0.4, end: cue.end, role: "dominante" },
+    ];
+
+    const debut = screenCueWhite(cue, cue.start + 0.05, DEFAULT_SETTINGS, false);
+    const fin = screenCueWhite(cue, cue.start + 0.35, DEFAULT_SETTINGS, false);
+    expect(debut).toBeGreaterThan(0);
+    expect(fin).toBeLessThan(debut);
+    expect(screenCueWhite(cue, cue.start + 0.5, DEFAULT_SETTINGS, false)).toBe(0);
+    expect(screenCueWhite(cue, cue.start + 0.05, DEFAULT_SETTINGS, true)).toBe(0);
+    expect(screenCueWhite(cue, cue.start + 0.05, { ...DEFAULT_SETTINGS, flashes: 0 }, false)).toBe(0);
   });
 
   test("un plan sans partition laisse le cue absent", () => {

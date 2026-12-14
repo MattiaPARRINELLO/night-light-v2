@@ -20,7 +20,7 @@ import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
 import { gridPhraseStarts, usableGrid } from "./grid";
 import { restCueAt } from "./rests";
-import { cueAt, cueColorAt } from "./score";
+import { cueAt, cueColorAt, type ScoreCue } from "./score";
 import {
   HAT_DECAY_SEC,
   SNARE_DECAY_SEC,
@@ -945,6 +945,31 @@ export function sceneHue(
 }
 
 /**
+ * Lavage blanc d'impact porté par le rôle `blanc` d'un cue (#274).
+ *
+ * Le cue ne donne ce rôle que sur une ouverture brève d'un impact majeur. Le
+ * lavage décroît quadratiquement sur cette ouverture, reste borné par le budget
+ * de flashs et s'éteint en mode réduit. Sans cue ou hors rôle blanc, il vaut 0.
+ */
+export function screenCueWhite(
+  cue: ScoreCue | undefined,
+  t: number,
+  settings: RenderSettings,
+  reduced: boolean,
+): number {
+  if (reduced || settings.flashes <= 0 || cue === undefined) return 0;
+  if (cueColorAt(cue, t) !== "blanc") return 0;
+  const step = cue.colors.find(
+    (candidate) => candidate.role === "blanc" && t >= candidate.start && t < candidate.end,
+  );
+  if (step === undefined) return 0;
+  const span = Math.max(step.end - step.start, 1e-6);
+  const progress = clamp01((t - step.start) / span);
+  const envelope = (1 - progress) * (1 - progress);
+  return FLASH_CEILING * Math.min(settings.flashes, 1.5) * 0.5 * envelope;
+}
+
+/**
  * Un flash est-il admissible à l'instant `t` ?
  *
  * Fonction pure du temps musical, donc déterministe : mêmes entrées ⇒ même
@@ -1832,6 +1857,7 @@ export function renderFrame(input: RenderInput): void {
   // qui s'allumait en bas à chaque montée faisait « vu-mètre » et jurait avec le
   // reste ; l'impact se lit désormais par le lavage, le wash et la lumière de la
   // scène, qui porte déjà la couleur du morceau.
+  let whiteWashAlpha = 0;
   if (drop > 0.02 && !reduced) {
     const ceiling = FLASH_CEILING * Math.min(settings.flashes, 1.5);
     // Seul un vrai drop de l'analyse, ou un impact réel du direct, ouvre le
@@ -1853,6 +1879,7 @@ export function renderFrame(input: RenderInput): void {
       // peut demander un blanc franc ou un dégradé entre les deux pôles.
       const washHue = dynamic ? base.scene.drop?.hue : undefined;
       if (washHue === "blanc") {
+        whiteWashAlpha = washAlpha;
         ctx.fillStyle = `rgba(255,255,255,${washAlpha.toFixed(3)})`;
       } else if (washHue === "bicolore") {
         const gradient = ctx.createLinearGradient(0, 0, width, 0);
@@ -1860,13 +1887,26 @@ export function renderFrame(input: RenderInput): void {
         gradient.addColorStop(1, paint(base.palette.accent, 1, 0.62, washAlpha));
         ctx.fillStyle = gradient;
       } else {
-        ctx.fillStyle =
-          hard || dynamic
-            ? paint(contrastHue(base), 1, 0.62, washAlpha)
-            : `rgba(255,255,255,${washAlpha.toFixed(3)})`;
+        if (hard || dynamic) {
+          ctx.fillStyle = paint(contrastHue(base), 1, 0.62, washAlpha);
+        } else {
+          whiteWashAlpha = washAlpha;
+          ctx.fillStyle = `rgba(255,255,255,${washAlpha.toFixed(3)})`;
+        }
       }
       ctx.fillRect(0, 0, width, height);
     }
+  }
+  // Rôle blanc du cue : un impact majeur blanchit brièvement l'écran même en
+  // profil coloré ou quand l'enveloppe de drop seule ne suffit pas. On retire
+  // ce que le lavage blanc ordinaire a déjà posé pour ne pas cumuler deux voiles.
+  const cueWhite = Math.max(
+    0,
+    screenCueWhite(scoreCue, featureTime, settings, reduced) * sortie - whiteWashAlpha,
+  );
+  if (cueWhite > 0.002) {
+    ctx.fillStyle = `rgba(255,255,255,${cueWhite.toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
   }
 
   const previous = scene.index > 0 ? plan.scenes[scene.index - 1] : undefined;
