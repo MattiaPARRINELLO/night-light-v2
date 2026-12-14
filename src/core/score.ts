@@ -1088,6 +1088,9 @@ export function buildShowScore(
   const phraseLevel = scorePhraseLevel(analysis);
   const starts = phraseStartsFor(plan, analysis, phraseLevel);
   const duration = Math.max(plan.duration, 0.001);
+  // Les looks sont des motifs : ils suivent la graine de soirée quand le plan
+  // en porte une, sinon la graine du morceau comme avant.
+  const lookSeed = plan.motifSeed ?? plan.seed;
   interface Draft {
     scene: Scene | null;
     start: number;
@@ -1186,7 +1189,7 @@ export function buildShowScore(
           starts,
           intent.energy,
         ),
-        looks: cueLooksFor(draft.scene, plan.seed, index, bounds, starts),
+        looks: cueLooksFor(draft.scene, lookSeed, index, bounds, starts),
         safety: safetyFor(draft.scene, reduced, capabilities),
       };
     }
@@ -1194,7 +1197,7 @@ export function buildShowScore(
     const fallbackChoice = {
       role: "intro" as const,
       mood: "pulse" as const,
-      seed: plan.seed,
+      seed: lookSeed,
       cueIndex: 0,
       phraseIndex: 0,
     };

@@ -807,4 +807,22 @@ describe("partition de show : looks et mouvements par cue", () => {
     expect(ROLE_LOOKBOOKS.intro).toContain(cue.looks[0]!.look);
     expect(ROLE_MOVEMENTS.intro).toContain(cue.looks[0]!.movement);
   });
+
+  test("la graine de soirée change les looks sans toucher à la partition", () => {
+    const data = griddedAnalysis();
+    const first = buildShowPlan(data, false, 5, { eveningSeed: 11 });
+    const again = buildShowPlan(data, false, 5, { eveningSeed: 11 });
+    const second = buildShowPlan(data, false, 5, { eveningSeed: 29 });
+    expect(first.score!.seed).toBe(first.seed);
+    expect(again.score).toEqual(first.score);
+    expect(second.score!.cues.map((cue) => cue.looks)).not.toEqual(
+      first.score!.cues.map((cue) => cue.looks),
+    );
+    expect(second.score!.cues.map((cue) => [cue.start, cue.end, cue.role, cue.intent])).toEqual(
+      first.score!.cues.map((cue) => [cue.start, cue.end, cue.role, cue.intent]),
+    );
+    expect(second.score!.cues.map((cue) => cue.colors)).toEqual(
+      first.score!.cues.map((cue) => cue.colors),
+    );
+  });
 });
