@@ -9,7 +9,10 @@ dans le statut.
 from __future__ import annotations
 
 import contextlib
+import os
+import struct
 import time
+from collections.abc import Iterable
 from typing import Any, Protocol
 
 # Open DMX : 250 kbaud, 8 bits, sans parité, 2 bits de stop. Le break de
@@ -17,6 +20,16 @@ from typing import Any, Protocol
 DMX_BAUDRATE = 250000
 DMX_BREAK_SEC = 0.00011
 START_CODE = b"\x00"
+
+# Repli direct quand pyserial n'arrive pas à régler 250 000 bauds : glibc
+# refuse la vitesse dans `tcsetattr` (EINVAL, BOTHER inconnu de sa table) alors
+# que le pilote FTDI l'accepte. L'ioctl TCSETS2 passe, lui, à condition de
+# sélectionner BOTHER dans les bits de débit.
+TCSETS2 = 0x402C542B
+BOTHER = 0x1000
+CBAUD = 0x100F
+TIOCSBRK = 0x5427
+TIOCCBRK = 0x5428
 
 FTDI_VID = 0x0403
 CH340_VID = 0x1A86
@@ -52,6 +65,111 @@ def _load_serial() -> Any:
     return serial
 
 
+class Writer(Protocol):
+    """Écriture d'une trame complète (octet de départ inclus)."""
+
+    def send(self, payload: bytes) -> None: ...
+
+    def close(self) -> None: ...
+
+
+class SerialWriter:
+    """Écriture par pyserial, avec le break matériel de l'interface."""
+
+    def __init__(self, port: Any) -> None:
+        self._port = port
+
+    def send(self, payload: bytes) -> None:
+        port = self._port
+        port.break_condition = True
+        time.sleep(DMX_BREAK_SEC)
+        port.break_condition = False
+        port.write(payload)
+
+    def close(self) -> None:
+        with contextlib.suppress(Exception):
+            self._port.close()
+
+
+class DirectWriter:
+    """Écriture directe sur un descripteur, quand pyserial échoue sur le débit."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+
+    def send(self, payload: bytes) -> None:
+        import fcntl
+
+        fcntl.ioctl(self._fd, TIOCSBRK)
+        time.sleep(DMX_BREAK_SEC)
+        fcntl.ioctl(self._fd, TIOCCBRK)
+        os.write(self._fd, payload)
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            os.close(self._fd)
+
+
+def _control_bytes(cc: Iterable[Any]) -> bytes:
+    """Ramène `c_cc` à 19 octets.
+
+    Selon le build de Python, `tcgetattr` rend une suite d'entiers ou une suite
+    d'octets d'un seul caractère : on accepte les deux formes.
+    """
+    return bytes(item if isinstance(item, int) else item[0] for item in list(cc)[:19])
+
+
+def _configure_direct(fd: int) -> None:
+    """Applique 250 000 bauds, 8 bits, sans parité, 2 bits de stop, sans écho."""
+    import fcntl
+    import termios
+
+    _, _, cflag, _, _, _, cc = termios.tcgetattr(fd)
+    cflag &= ~(termios.CSIZE | termios.PARENB | termios.PARODD | termios.CSTOPB)
+    cflag |= termios.CS8 | termios.CSTOPB | termios.CLOCAL | termios.CREAD
+    cflag = (cflag & ~CBAUD) | BOTHER
+    # iflag et oflag à zéro : mode brut, ni traduction de fin de ligne ni
+    # contrôle de flux, sinon les octets DMX seraient altérés en sortie.
+    packed = (
+        struct.pack("IIII", 0, 0, cflag, 0)
+        + struct.pack("B", 0)
+        + _control_bytes(cc)
+        + struct.pack("II", DMX_BAUDRATE, DMX_BAUDRATE)
+    )
+    fcntl.ioctl(fd, TCSETS2, packed)
+
+
+def open_direct(device: str, cause: Exception) -> Writer:
+    """Ouvre le port sans pyserial, ou explique pourquoi les deux voies échouent."""
+    message = f"ouverture de {device} impossible : {cause}"
+    fd: int | None = None
+    try:
+        fd = os.open(device, os.O_RDWR | os.O_NOCTTY)
+        _configure_direct(fd)
+    except Exception as exc:  # noqa: BLE001 - import, ioctl ou noyau trop vieux
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        raise DmxUnavailable(f"{message} ; réglage direct refusé : {exc}") from cause
+    return DirectWriter(fd)
+
+
+def open_serial(serial: Any, device: str) -> Writer:
+    """Ouvre via pyserial, en se rabattant sur le réglage direct si besoin."""
+    try:
+        port = serial.Serial(
+            device,
+            baudrate=DMX_BAUDRATE,
+            bytesize=8,
+            parity="N",
+            stopbits=2,
+            timeout=0.1,
+        )
+    except Exception as exc:  # noqa: BLE001 - pyserial lève des types variés
+        return open_direct(device, exc)
+    return SerialWriter(port)
+
+
 class OpenDmxOutput:
     """Interface Open DMX (FTDI), qui ne rafraîchit pas toute seule."""
 
@@ -60,50 +178,37 @@ class OpenDmxOutput:
     def __init__(self, device: str) -> None:
         self.device = device
         self.error = ""
-        self._serial: Any | None = None
+        self._writer: Writer | None = None
 
     @property
     def is_open(self) -> bool:
-        return self._serial is not None
+        return self._writer is not None
 
     def open(self) -> None:
         serial = _load_serial()
-        try:
-            self._serial = serial.Serial(
-                self.device,
-                baudrate=DMX_BAUDRATE,
-                bytesize=8,
-                parity="N",
-                stopbits=2,
-                timeout=0.1,
-            )
-        except Exception as exc:  # noqa: BLE001 - pyserial lève des types variés
-            raise DmxUnavailable(f"ouverture de {self.device} impossible : {exc}") from exc
         self.error = ""
+        self._writer = open_serial(serial, self.device)
 
     def send(self, frame: bytes) -> None:
         # Ne jamais lever : une erreur d'écriture ferme la sortie et laisse la
         # boucle serveur vivante, qui constatera l'échec via `error`.
-        serial = self._serial
-        if serial is None:
+        writer = self._writer
+        if writer is None:
             return
         try:
-            serial.break_condition = True
-            time.sleep(DMX_BREAK_SEC)
-            serial.break_condition = False
-            serial.write(START_CODE + frame)
-        except Exception as exc:  # noqa: BLE001 - voir commentaire ci-dessus
+            writer.send(START_CODE + frame)
+        except Exception as exc:  # noqa: BLE001 - types variés côté port
             self.error = f"écriture impossible : {exc}"
             self.close()
 
     def close(self) -> None:
-        serial = self._serial
-        self._serial = None
-        if serial is None:
+        writer = self._writer
+        self._writer = None
+        if writer is None:
             return
         # Fermer ne doit jamais bloquer l'arrêt, même si le port a disparu.
         with contextlib.suppress(Exception):
-            serial.close()
+            writer.close()
 
 
 class UdmxOutput:
