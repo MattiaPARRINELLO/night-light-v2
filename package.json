@@ -44,6 +44,7 @@
     "check:a11y": "bun tests/e2e/a11y_check.mjs",
     "check:library": "bun tests/e2e/library_check.mjs",
     "check:dmx": "bun tests/e2e/dmx_check.mjs",
+    "check:console": "bun tests/e2e/console_check.mjs",
     "check:fallback": "bun tests/e2e/fallback_check.mjs",
     "check:crossfade": "bun tests/e2e/crossfade_check.mjs",
     "check:partial": "bun tests/e2e/partial_check.mjs",

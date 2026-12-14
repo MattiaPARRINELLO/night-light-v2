@@ -35,6 +35,10 @@ BLACKOUT_FRAMES = 3
 # Code de fermeture propriétaire : `WebSocket` réserve 4000-4999 aux
 # applications, et le client sait ainsi qu'il ne doit pas se reconnecter.
 REPLACED_CLOSE_CODE = 4001
+# Variante pour un show délogé par une console manuelle : la lumière appartient
+# au contrôleur, mais le show peut revenir dès qu'il rend la main. Un code
+# distinct évite d'attendre un rechargement de page pour rallumer la salle.
+MANUAL_TAKEOVER_CLOSE_CODE = 4002
 
 # Le simulateur n'a pas besoin de la cadence matérielle : 20 Hz suffisent pour
 # l'œil et divisent par deux le trafic quand plusieurs pages observent le show.
@@ -96,14 +100,21 @@ class DmxSession:
         # Une commande texte est en cours : la boucle périodique ne publie pas
         # de statut intermédiaire (voir `handle_text`).
         self._busy = False
-        # Le show est prioritaire sur la page de test : seule une session
-        # « show » alimente la prévisualisation et peut remplacer un pilote test.
+        # Priorité des pilotes : une console manuelle passe devant tout le
+        # monde, le show devant la page de test. Seuls le show et l'aperçu
+        # alimentent la prévisualisation.
         self._source = "show"
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._send_loop())
 
-    async def stop(self, *, close_socket: bool = False, replaced: bool = False) -> None:
+    async def stop(
+        self,
+        *,
+        close_socket: bool = False,
+        replaced: bool = False,
+        code: int | None = None,
+    ) -> None:
         """Arrête la boucle, éteint la sortie puis ferme éventuellement le socket."""
         if self._stopping:
             return
@@ -121,9 +132,16 @@ class DmxSession:
                 if replaced:
                     # Un client remplacé doit cesser de se reconnecter : sans ce
                     # code, les deux pilotes se renverraient la main en boucle.
+                    # Le show délogé par une console reçoit un code qui lui
+                    # permet de tenter un retour, la console non.
+                    manual = code == MANUAL_TAKEOVER_CLOSE_CODE
                     await self._websocket.close(
-                        code=REPLACED_CLOSE_CODE,
-                        reason="remplacé par un autre pilote",
+                        code=REPLACED_CLOSE_CODE if code is None else code,
+                        reason=(
+                            "un contrôleur manuel a pris la main"
+                            if manual
+                            else "remplacé par un autre pilote"
+                        ),
                     )
                 else:
                     await self._websocket.close()
@@ -183,8 +201,8 @@ class DmxSession:
                 await self.send_status()
                 return
             source = payload.get("source", "show")
-            if source not in ("show", "test", "preview"):
-                self._error = "source inconnue : show, test ou preview attendu"
+            if source not in ("show", "test", "preview", "manual"):
+                self._error = "source inconnue : show, test, preview ou manual attendu"
                 await self.send_status()
                 return
             try:
@@ -240,24 +258,45 @@ class DmxSession:
 
         # Le show est la source de vérité de la salle. Une page de test ne doit
         # jamais le déloger : sinon les deux clients se remplacent en boucle et
-        # le simulateur alterne entre deux univers.
+        # le simulateur alterne entre deux univers. La console manuelle, elle,
+        # est faite pour prendre la main : elle passe devant tout le monde.
         active = _active
-        if (
-            source == "test"
-            and active is not None
-            and active is not self
-            and active._source == "show"
-        ):
-            self._error = "le show pilote déjà le câble DMX"
-            await self.send_status()
-            return
+        if active is not None and active is not self:
+            if source == "test":
+                self._error = (
+                    "un contrôleur manuel pilote le câble DMX"
+                    if active._source == "manual"
+                    else "le show pilote déjà le câble DMX"
+                )
+                await self.send_status()
+                return
+            if source == "show" and active._source == "manual":
+                # La salle reste à la console tant qu'elle tient le câble. Le
+                # code de fermeture dit au show de revenir plus tard : sans lui,
+                # l'écran de show resterait muet jusqu'au rechargement.
+                self._error = "un contrôleur manuel pilote le câble DMX"
+                await self.send_status()
+                await self.stop(
+                    close_socket=True,
+                    replaced=True,
+                    code=MANUAL_TAKEOVER_CLOSE_CODE,
+                )
+                return
 
         # Prendre la main ferme l'ancien pilote avant d'ouvrir le port : deux
         # ouvertures simultanées du même câble échoueraient.
         self._source = source
         _active = self
         if active is not None and active is not self:
-            await active.stop(close_socket=True, replaced=True)
+            # Un show délogé par la console reçoit un code récupérable ; tout
+            # autre remplacement reste définitif pour éviter une guerre de
+            # pilotes entre deux pages identiques.
+            code = (
+                MANUAL_TAKEOVER_CLOSE_CODE
+                if source == "manual" and active._source == "show"
+                else None
+            )
+            await active.stop(close_socket=True, replaced=True, code=code)
 
         self._error = ""
         self._frame_error = False

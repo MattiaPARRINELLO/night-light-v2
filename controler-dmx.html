@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <meta
+      name="description"
+      content="Console DMX manuelle de Night Light : un fader par canal du patch, un niveau par appareil et un master général."
+    />
+    <title>Night Light, console DMX</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%94%8C%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/src/dmx/dmx.css" />
+    <link rel="stylesheet" href="/src/dmx/controler.css" />
+  </head>
+  <body data-page="controler-dmx">
+    <!-- Console manuelle : elle prend le câble au show, comme une vraie
+         console de salle. Le patch reste la seule source de vérité. -->
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Night Light, accueil">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text">
+          <b>Night Light</b>
+          <span>console DMX</span>
+        </span>
+      </a>
+      <nav class="topbar-links" aria-label="Accès rapides">
+        <a href="/dmx">Setup DMX</a>
+        <a href="/dashboard">Tableau de bord</a>
+      </nav>
+    </header>
+
+    <main class="canvas">
+      <div class="title-row">
+        <div>
+          <h1>Console DMX</h1>
+          <p class="lede">
+            Un fader par canal du patch, un niveau par appareil et un master. Le premier geste
+            prend la main sur la salle : le show s'efface et reprend tout seul quand tu rends la
+            main.
+          </p>
+        </div>
+      </div>
+
+      <section class="card console" id="panel-deck" aria-labelledby="deck-heading">
+        <header class="card-head">
+          <h2 id="deck-heading">Console</h2>
+          <span class="tag" id="console-status" data-state="idle">en veille</span>
+        </header>
+
+        <div class="deck-row">
+          <div class="deck-pads">
+            <button id="take" class="pad pad-go" type="button">Prendre la main</button>
+            <button id="release" class="pad" type="button" hidden>Rendre la main</button>
+            <button id="blackout" class="pad pad-noir" type="button" aria-pressed="false">
+              Noir
+            </button>
+            <button id="reset" class="pad" type="button">Tout à zéro</button>
+            <button id="reload" class="pad" type="button">Recharger le patch</button>
+          </div>
+
+          <div class="lcd" aria-hidden="true">
+            <span class="lcd-line"><span>Sortie</span><b id="lcd-output">Open DMX</b></span>
+            <span class="lcd-line"><span>Canaux</span><b id="lcd-channels">1</b></span>
+            <span class="lcd-line"><span>Bancs</span><b id="lcd-banks">0</b></span>
+          </div>
+
+          <div class="master">
+            <span class="master-label">
+              Master
+              <b id="master-readout">100 %</b>
+            </span>
+            <span class="fader-body">
+              <span class="fader-rail" aria-hidden="true"></span>
+              <span class="fader-fill" id="master-fill" aria-hidden="true"></span>
+              <input
+                id="master"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value="100"
+                aria-label="Master général"
+              />
+            </span>
+          </div>
+        </div>
+
+        <p class="note">
+          Le master et les niveaux n'atténuent que la lumière : ils ne font jamais pivoter une
+          tête. « Rendre la main » éteint la salle puis laisse le show reprendre, en quelques
+          secondes. Sans câble connecté dans le setup DMX, la console écrit dans le vide.
+        </p>
+      </section>
+
+      <section class="card empty" id="console-empty" aria-live="polite" hidden>
+        <p>
+          Aucun appareil dans le patch. Ajoute-en un dans le
+          <a href="/dmx">setup DMX</a> pour obtenir ses faders.
+        </p>
+      </section>
+
+      <div id="fixtures" class="fixtures" aria-label="Appareils du patch"></div>
+
+      <section class="card console" id="panel-monitor" aria-labelledby="monitor-heading">
+        <header class="card-head">
+          <h2 id="monitor-heading">Univers</h2>
+          <span class="tag" id="extent-tag">1 canal</span>
+        </header>
+        <canvas
+          id="universe-monitor"
+          width="1024"
+          height="240"
+          aria-label="Barres des canaux DMX envoyés par la console"
+        ></canvas>
+        <p class="note">
+          Une barre par canal, de la première adresse du patch à la dernière. C'est exactement
+          l'univers envoyé sur le câble, niveaux et noir compris.
+        </p>
+      </section>
+    </main>
+
+    <script type="module" src="/src/dmx/controler.ts"></script>
+  </body>
+</html>

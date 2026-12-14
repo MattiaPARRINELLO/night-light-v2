@@ -65,6 +65,7 @@ import {
   type ZoneHandleKind,
 } from "./simulator";
 import { DmxPreviewClient, PREVIEW_STATE_LABELS, type PreviewState } from "./preview";
+import { CATEGORY_LABELS, FUNCTION_LABELS } from "./labels";
 import { asShowCanvas } from "./show-source";
 import { createVolumeRenderer } from "./volume";
 import type {
@@ -77,33 +78,6 @@ import type {
   Patch,
   TransportConfig,
 } from "../core/dmx/types";
-
-const CATEGORY_LABELS: Record<FixtureCategory, string> = {
-  "wash-fixe": "Wash fixe",
-  "wash-mobile": "Wash mobile",
-  lyre: "Lyre",
-  strobe: "Strobe",
-  barre: "Barre",
-};
-
-const FUNCTION_LABELS: Record<ChannelFunction, string> = {
-  pan: "Pan",
-  "pan-fin": "Pan fin",
-  tilt: "Tilt",
-  "tilt-fin": "Tilt fin",
-  dimmer: "Dimmer",
-  strobe: "Strobe",
-  vitesse: "Vitesse",
-  rouge: "Rouge",
-  vert: "Vert",
-  bleu: "Bleu",
-  blanc: "Blanc",
-  couleur: "Roue de couleurs",
-  gobo: "Gobo",
-  prisme: "Prisme",
-  zoom: "Zoom",
-  macro: "Macro",
-};
 
 const PRESET_MODE_LABELS: Record<PresetBlendMode, string> = {
   replace: "Remplacer",

@@ -468,6 +468,75 @@ def test_the_show_displaces_a_test_session(
             assert wait_until(lambda: fresh_preview_hub.snapshot() == frame)
 
 
+def test_a_manual_console_displaces_the_show(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """La console prend la main : le show s'éteint proprement, sans lutter."""
+    outputs: list[FakeOutput] = []
+
+    def factory(_protocol: str, _device: str) -> FakeOutput:
+        output = FakeOutput()
+        outputs.append(output)
+        return output
+
+    monkeypatch.setattr(protocols, "make_output", factory)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as show:
+        configure(show, source="show")
+        with client.websocket_connect("/ws/dmx") as manual:
+            status = configure(manual, source="manual")
+            assert status["connected"] is True
+
+            # L'ancienne sortie du show est fermée après trois trames noires.
+            assert wait_until(lambda: outputs[0].closed)
+            assert outputs[0].frames[-3:] == [ZERO_FRAME] * 3
+
+
+def test_a_show_cannot_take_the_cable_back_from_a_console(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """Tant que la console tient la salle, le show est refusé, avec une erreur claire."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as manual:
+        configure(manual, source="manual")
+        with client.websocket_connect("/ws/dmx") as show:
+            status = configure(show, source="show")
+            assert status["connected"] is False
+            assert "contrôleur manuel" in status["error"]
+
+
+def test_a_test_page_cannot_displace_a_console(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """La page de setup reste derrière : elle ne déloge ni le show ni la console."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as manual:
+        configure(manual, source="manual")
+        with client.websocket_connect("/ws/dmx") as test:
+            status = configure(test, source="test")
+            assert status["connected"] is False
+            assert "contrôleur manuel" in status["error"]
+
+
+def test_manual_frames_never_reach_the_preview(
+    monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
+) -> None:
+    """Une console ne parle pas au nom du show : le simulateur l'ignore."""
+    output = FakeOutput()
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as manual:
+        configure(manual, source="manual")
+        manual.send_bytes(bytes([37]) * UNIVERSE_SIZE)
+        time.sleep(0.05)
+
+    assert fresh_preview_hub.snapshot() is None
+
+
 def test_test_frames_never_reach_the_preview(
     monkeypatch: pytest.MonkeyPatch, fresh_preview_hub: PreviewHub
 ) -> None:
@@ -491,6 +560,25 @@ def test_a_replaced_session_closes_with_a_terminal_code() -> None:
     asyncio.run(session.stop(close_socket=True, replaced=True))
 
     assert socket.close_args == (ws.REPLACED_CLOSE_CODE, "remplacé par un autre pilote")
+
+
+def test_a_show_closed_by_a_console_gets_a_recoverable_code() -> None:
+    """4002 dit au show de revenir : il n'a pas à attendre un rechargement."""
+    socket = RecordingSocket()
+    session = ws.DmxSession(socket)
+
+    asyncio.run(
+        session.stop(
+            close_socket=True,
+            replaced=True,
+            code=ws.MANUAL_TAKEOVER_CLOSE_CODE,
+        )
+    )
+
+    assert socket.close_args == (
+        ws.MANUAL_TAKEOVER_CLOSE_CODE,
+        "un contrôleur manuel a pris la main",
+    )
 
 
 def test_import_server_main_without_pyserial() -> None:

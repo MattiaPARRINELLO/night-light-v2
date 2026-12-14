@@ -24,6 +24,15 @@ const SOCKET_OPEN = 1;
  * Se reconnecter relancerait une guerre de remplacements entre les deux clients.
  */
 export const REPLACED_CLOSE_CODE = 4001;
+/**
+ * Variante : une console manuelle a pris la salle.
+ *
+ * Le show doit revenir dès que la console rend la main, mais pas au point de
+ * lutter avec elle. Il retente donc à intervalle lent au lieu de s'arrêter.
+ */
+export const MANUAL_TAKEOVER_CLOSE_CODE = 4002;
+/** Délai minimal avant de retenter la main pendant qu'une console pilote. */
+const MANUAL_RETRY_MIN_MS = 2000;
 
 export interface TransportStatus {
   connected: boolean;
@@ -57,8 +66,10 @@ export class DmxTransport {
    *
    * `preview` publie les trames pour les simulateurs sans ouvrir le câble :
    * c'est le mode d'une copie du show intégrée dans la page de setup.
+   * `manual` vient de la console : le serveur la laisse prendre la main sur le
+   * show, qui revient ensuite tout seul.
    */
-  private readonly source: "show" | "test" | "preview";
+  private readonly source: "show" | "test" | "preview" | "manual";
   private socket: WebSocket | null = null;
   private config: TransportConfig | null = null;
   private lastFrame: Uint8Array<ArrayBuffer> | null = null;
@@ -78,7 +89,11 @@ export class DmxTransport {
   };
 
   constructor(
-    options: { now?: () => number; url?: string; source?: "show" | "test" | "preview" } = {},
+    options: {
+      now?: () => number;
+      url?: string;
+      source?: "show" | "test" | "preview" | "manual";
+    } = {},
   ) {
     this.now = options.now ?? (() => performance.now());
     this.url = options.url;
@@ -244,6 +259,16 @@ export class DmxTransport {
       this.closed = true;
       this.clearReconnect();
       this.state.error = "remplacé par un autre pilote";
+      return;
+    }
+
+    if (code === MANUAL_TAKEOVER_CLOSE_CODE) {
+      // Une console manuelle tient la salle. Le show garde sa volonté de
+      // reprendre, mais à cadence lente : il reviendra de lui-même quand la
+      // console rendra la main, sans jamais la déloger pendant la soirée.
+      this.state.error = "contrôleur manuel aux commandes";
+      this.reconnectDelayMs = Math.max(this.reconnectDelayMs, MANUAL_RETRY_MIN_MS);
+      this.scheduleReconnect();
       return;
     }
 

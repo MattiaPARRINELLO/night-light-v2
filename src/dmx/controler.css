@@ -1,0 +1,541 @@
+/* ============================================================================
+   Night Light, console DMX manuelle.
+
+   Direction : une vraie console de salle. Châssis sombre, faders verticaux à
+   capuchon, une couleur par fonction de canal. La couleur ne décore pas : elle
+   dit ce que le fader pilote (rouge, vert, bleu, strobe, pointage), ce qui
+   reste lisible d'un coup d'œil sous la lumière de la soirée.
+   ========================================================================== */
+
+/* --------------------------------------------------------------- Châssis */
+
+.console {
+  position: relative;
+  background: linear-gradient(180deg, #1b1e22 0%, #121417 100%);
+  border: 1px solid #2b3036;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 6%),
+    0 18px 40px rgb(0 0 0 / 55%);
+}
+
+/* Deux vis dans les coins hauts : le détail qui fait lire un pupitre. */
+.console::before,
+.console::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #4a5058, #14161a 70%);
+  box-shadow: inset 0 0 0 1px #000;
+}
+
+.console::before {
+  left: 12px;
+}
+
+.console::after {
+  right: 12px;
+}
+
+/* ------------------------------------------------------------------- Deck */
+
+.deck-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: start;
+  gap: 16px;
+}
+
+.deck-pads {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 420px;
+  max-width: 100%;
+}
+
+/* Boutons type pad : larges, plats, une couleur qui dit l'action. */
+.pad {
+  min-height: 62px;
+  padding: 12px 16px;
+  border: 1px solid #363c43;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #262b31, #1a1e22);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 2px 0 #050607;
+}
+
+.pad:hover {
+  border-color: #4c545e;
+}
+
+.pad:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #050607;
+}
+
+.pad-go {
+  border-color: #2c7a52;
+  background: linear-gradient(180deg, #3fc07a, #2b8a57);
+  color: #04140b;
+}
+
+.pad-go:hover {
+  border-color: #5cdb98;
+}
+
+.pad-noir {
+  border-color: #7c2434;
+  background: linear-gradient(180deg, #e5566f, #a92a40);
+  color: #1b0407;
+}
+
+.pad-noir:hover {
+  border-color: #ff7d93;
+}
+
+.pad-noir[aria-pressed="true"] {
+  background: #ffd7de;
+  color: #6b0716;
+  box-shadow: 0 0 0 2px #e5566f, 0 0 24px #e5566f88;
+}
+
+/* ------------------------------------------------------------------- LCD */
+
+/* Le petit écran de la console : trois lectures, en vert phosphore. */
+.lcd {
+  display: grid;
+  gap: 5px;
+  min-width: 200px;
+  padding: 12px 16px;
+  border: 1px solid #2c3a28;
+  border-radius: 8px;
+  background: radial-gradient(120% 100% at 50% 0%, #1b2a18, #090d08 70%);
+  box-shadow: inset 0 0 26px #7dff5a10;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lcd-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lcd-line span {
+  color: #5a8f44;
+}
+
+.lcd-line b {
+  color: #b6ff8a;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* ------------------------------------------------------------------ Master */
+
+.master {
+  grid-column: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px 8px;
+  border: 1px solid #2f353c;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #15181c, #0d0f12);
+}
+
+.master-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: var(--faint);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.master-label b {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- Appareils */
+
+.fixtures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 16px;
+}
+
+.bank {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* Sans ça, la grille de faders impose sa largeur mini à la carte et déborde
+     sur petit écran : le défilement horizontal doit rester dans le banc. */
+  min-width: 0;
+  padding: 18px 18px 14px;
+  border-radius: var(--radius-card);
+  /* Liseré de rôle : cyan pour l'ambiance, ambre pour les accents. */
+  border-top: 2px solid var(--bank-accent, var(--accent));
+  background: linear-gradient(180deg, #1a1d21 0%, #101215 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 5%),
+    0 14px 30px rgb(0 0 0 / 45%);
+}
+
+.bank[data-role="accent"] {
+  --bank-accent: #f5a524;
+}
+
+.bank-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.bank-title {
+  min-width: 0;
+}
+
+.bank-index {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #24292f;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.bank-title h2 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bank-meta {
+  display: block;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+/* --------------------------------------------------------------- Niveaux */
+
+.level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border: 1px solid #2b3036;
+  border-radius: 8px;
+  background: #0e1013;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.level input[type="range"] {
+  width: 88px;
+  accent-color: var(--accent);
+}
+
+.level output {
+  min-width: 4ch;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0;
+  text-align: right;
+}
+
+/* ---------------------------------------------------------------- Faders */
+
+.faders {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(46px, 1fr);
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 6px 2px 2px;
+  scrollbar-width: thin;
+}
+
+.fader {
+  --fader-color: #9aa0a8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 46px;
+  padding: 6px 0;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #14171b, #0c0e11);
+  border: 1px solid #23282e;
+  cursor: pointer;
+}
+
+.fader:hover {
+  border-color: #3a424b;
+}
+
+/* Une couleur par fonction : c'est la lecture immédiate du pupitre. */
+.fader[data-fn="dimmer"] {
+  --fader-color: #e8e8e8;
+}
+
+.fader[data-fn="strobe"],
+.fader[data-fn="vitesse"] {
+  --fader-color: #f5a524;
+}
+
+.fader[data-fn="rouge"] {
+  --fader-color: #ff4d5e;
+}
+
+.fader[data-fn="vert"] {
+  --fader-color: #3fc07a;
+}
+
+.fader[data-fn="bleu"] {
+  --fader-color: #4aa8ff;
+}
+
+.fader[data-fn="blanc"] {
+  --fader-color: #f2f2f2;
+}
+
+.fader[data-fn="pan"],
+.fader[data-fn="pan-fin"],
+.fader[data-fn="tilt"],
+.fader[data-fn="tilt-fin"] {
+  --fader-color: #8a8f96;
+}
+
+.fader[data-fn="couleur"],
+.fader[data-fn="gobo"],
+.fader[data-fn="prisme"],
+.fader[data-fn="macro"] {
+  --fader-color: #b06fdc;
+}
+
+.fader-name {
+  color: var(--fader-color);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.fader-address {
+  display: block;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+/* Piste verticale dessinée par le CSS, curseur natif tourné à la verticale. */
+.fader-body {
+  position: relative;
+  width: 34px;
+  height: var(--fader-length, 176px);
+}
+
+.fader-rail {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 50%;
+  width: 8px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: #05070a;
+  box-shadow: inset 0 0 0 1px #23282e;
+}
+
+.fader-fill {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 8px;
+  height: 0;
+  max-height: calc(100% - 8px);
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: linear-gradient(0deg, color-mix(in srgb, var(--fader-color) 55%, #000), var(--fader-color));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--fader-color) 45%, transparent);
+}
+
+.fader-body input[type="range"] {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--fader-length, 176px);
+  height: 34px;
+  margin: 0;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fader-body input[type="range"]:focus-visible {
+  outline: 2px solid var(--fader-color);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.fader-body input[type="range"]::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.fader-body input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 30px;
+  height: 16px;
+  margin-top: -4px;
+  border: 1px solid #6c757f;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #f7f7f7, #b9bfc7);
+  box-shadow: 0 2px 0 rgb(0 0 0 / 70%);
+}
+
+.fader-body input[type="range"]::-moz-range-track {
+  height: 8px;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.fader-body input[type="range"]::-moz-range-thumb {
+  width: 28px;
+  height: 14px;
+  border: 1px solid #6c757f;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #f7f7f7, #b9bfc7);
+  box-shadow: 0 2px 0 rgb(0 0 0 / 70%);
+}
+
+.fader output {
+  min-width: 3ch;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-align: center;
+}
+
+/* Étiquette « MASTER » sous le grand fader : même corps que les canaux. */
+.master .fader-body {
+  --fader-length: 132px;
+}
+
+@media (max-width: 900px) {
+  .deck-row {
+    grid-template-columns: 1fr;
+    justify-items: stretch;
+  }
+
+  .deck-pads {
+    width: auto;
+  }
+
+  .master {
+    grid-column: auto;
+    justify-self: stretch;
+  }
+}
+
+/* ---------------------------------------------------------------- Moniteur */
+
+#universe-monitor {
+  display: block;
+  width: 100%;
+  height: 120px;
+  border-radius: var(--radius-inner);
+  background: #05070a;
+  box-shadow: inset 0 0 0 1px #23282e;
+}
+
+/* ------------------------------------------------------------------- Vide */
+
+.empty {
+  text-align: center;
+  color: var(--muted);
+}
+
+.empty a {
+  color: var(--accent);
+}
+
+/* ---------------------------------------------- État de la liaison (LED) */
+
+#console-status {
+  gap: 7px;
+}
+
+#console-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4a5058;
+}
+
+#console-status[data-state="ok"]::before {
+  background: #3fc07a;
+  box-shadow: 0 0 8px #3fc07a;
+}
+
+#console-status[data-state="warn"]::before {
+  background: #f5a524;
+  box-shadow: 0 0 8px #f5a524;
+}
+
+@media (max-width: 640px) {
+  .fixtures {
+    grid-template-columns: 1fr;
+  }
+
+  .bank-head {
+    flex-wrap: wrap;
+  }
+
+  .level input[type="range"] {
+    width: 72px;
+  }
+}
