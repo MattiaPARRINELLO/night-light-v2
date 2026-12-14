@@ -289,6 +289,42 @@ describe("strobeFor : aigus, montée et cadence", () => {
     ).toBe(false);
   });
 
+  test("une montée frappe d'abord un temps par mesure, puis tous les temps", () => {
+    const montee = scene({ role: "montee", reason: "build" });
+    const t = (() => {
+      for (let essai = 0; essai < 24; essai += 1) {
+        const candidat = essai / 4;
+        if (!strobeRestWindow(candidat, 1, montee.index)) return candidat;
+      }
+      throw new Error("aucun instant hors repos trouvé");
+    })();
+    const base = frame({
+      t,
+      beat: 0,
+      beatAge: Infinity,
+      high: 0.5,
+      scene: montee,
+      seed: 1,
+    });
+    const debut = (beatInBar: number) =>
+      strobeFor({ ...base, build: 0.5, beatIndex: beatInBar, beatInBar }, settings({ flashes: 1.5 }));
+    const fin = (beatInBar: number) =>
+      strobeFor({ ...base, build: 0.95, beatIndex: beatInBar, beatInBar }, settings({ flashes: 1.5 }));
+
+    // Début de montée : seul le dernier temps de la mesure claque.
+    expect(debut(0).active).toBe(false);
+    expect(debut(1).active).toBe(false);
+    expect(debut(2).active).toBe(false);
+    expect(debut(3).active).toBe(true);
+
+    // Fin de montée : chaque temps claque, plus fort qu'au début.
+    for (let beat = 0; beat < 4; beat += 1) {
+      expect(fin(beat).active).toBe(true);
+    }
+    expect(fin(3).intensity).toBeGreaterThan(debut(3).intensity);
+    expect(fin(3).frequencyHz).toBeGreaterThan(debut(3).frequencyHz);
+  });
+
   test("une montée du signal accélère le riser", () => {
     const base = frame({
       build: 0.55,
