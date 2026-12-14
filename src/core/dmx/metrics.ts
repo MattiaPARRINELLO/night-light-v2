@@ -103,6 +103,25 @@ export interface DmxRestMetrics {
   strobeShare: number;
 }
 
+/** Fenêtre de cue dramaturgique (scène, repos ou retrait) à mesurer. */
+export interface DmxCueWindow {
+  /** Nom stable du cue dans le morceau. */
+  cue: string;
+  /** Rôle du cue (rôle de scène, `repos`, `retrait`…). */
+  role?: string;
+  /** Début inclus, en secondes. */
+  startSec: number;
+  /** Fin exclue, en secondes. */
+  endSec: number;
+}
+
+export interface DmxCueMetrics extends DmxMetrics {
+  cue: string;
+  role: string | null;
+  startSec: number;
+  endSec: number;
+}
+
 export interface DmxMetrics {
   sampledFrames: number;
   durationSec: number;
@@ -343,6 +362,44 @@ export function computeDmxMetrics(
     fixtures: fixtureMetrics,
     windows: windowMetrics(windows, firstTime, windowSec),
   };
+}
+
+/**
+ * Réduit chaque fenêtre de cue séparément, dans l'ordre chronologique.
+ *
+ * Une fenêtre est demi-ouverte `[startSec, endSec)` : une image posée pile sur
+ * une frontière appartient au cue qui commence. Un cue sans image produit des
+ * zéros lisibles, jamais un NaN.
+ */
+export function computeDmxMetricsByCue(
+  samples: readonly DmxSample[],
+  cues: readonly DmxCueWindow[],
+  options: DmxMetricsOptions = {},
+): DmxCueMetrics[] {
+  return [...cues]
+    .map((cue, index) => ({ cue, index }))
+    .sort(
+      (left, right) =>
+        left.cue.startSec - right.cue.startSec ||
+        left.cue.endSec - right.cue.endSec ||
+        compareIds(left.cue.cue, right.cue.cue) ||
+        left.index - right.index,
+    )
+    .map(({ cue }) => {
+      const startSec = Number.isFinite(cue.startSec) ? cue.startSec : 0;
+      const endSec = Number.isFinite(cue.endSec) ? Math.max(startSec, cue.endSec) : startSec;
+      const sliced = samples.filter(
+        (sample) =>
+          Number.isFinite(sample.time) && sample.time >= startSec && sample.time < endSec,
+      );
+      return {
+        cue: cue.cue,
+        role: cue.role ?? null,
+        startSec,
+        endSec,
+        ...computeDmxMetrics(sliced, options),
+      };
+    });
 }
 
 const SIDES: readonly DmxSide[] = ["gauche", "centre", "droite"];

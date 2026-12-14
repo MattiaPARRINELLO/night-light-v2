@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   computeDmxMetrics,
+  computeDmxMetricsByCue,
   type DmxFixtureReading,
   type DmxMetrics,
   type DmxSample,
@@ -338,5 +339,52 @@ describe("valeurs non finies", () => {
     expect(metrics.strobeEventCount).toBe(1);
     expect(metrics.strobeEventsPerMinute).toBe(0);
     expectFinite(metrics);
+  });
+});
+
+describe("cues", () => {
+  test("découpe les échantillons par fenêtre demi-ouverte et conserve le rôle", () => {
+    const samples = [0, 1, 2, 3].map((time) =>
+      sample(time, [reading({ fixtureId: "wash-1", dimmer: time / 10 })]),
+    );
+
+    const cues = computeDmxMetricsByCue(samples, [
+      { cue: "couplet", role: "couplet", startSec: 0, endSec: 2 },
+      { cue: "refrain", role: "refrain", startSec: 2, endSec: 4 },
+    ]);
+
+    expect(cues.map((cue) => cue.cue)).toEqual(["couplet", "refrain"]);
+    expect(cues[0]).toMatchObject({ role: "couplet", startSec: 0, endSec: 2, sampledFrames: 2 });
+    expect(cues[0]?.dimmerMean).toBeCloseTo(0.05, 6);
+    expect(cues[1]).toMatchObject({ role: "refrain", startSec: 2, endSec: 4, sampledFrames: 2 });
+    expect(cues[1]?.dimmerMean).toBeCloseTo(0.25, 6);
+    expectFinite(cues[0]!);
+    expectFinite(cues[1]!);
+  });
+
+  test("trie les cues et rend des zéros lisibles pour un cue vide", () => {
+    const samples = [sample(1, [reading({ fixtureId: "par-1", dimmer: 0.4 })])];
+    const cues = computeDmxMetricsByCue(samples, [
+      { cue: "b", startSec: 5, endSec: 6 },
+      { cue: "a", role: "intro", startSec: 0, endSec: 2 },
+    ]);
+
+    expect(cues.map((cue) => cue.cue)).toEqual(["a", "b"]);
+    expect(cues[0]?.sampledFrames).toBe(1);
+    expect(cues[1]?.sampledFrames).toBe(0);
+    expect(cues[1]?.dimmerMean).toBe(0);
+    expect(cues[1]?.windows).toEqual([]);
+    expectFinite(cues[1]!);
+  });
+
+  test("neutralise une fenêtre aux bornes non finies", () => {
+    const samples = [sample(0, [reading({ fixtureId: "par-1", dimmer: 0.5 })])];
+    const cues = computeDmxMetricsByCue(samples, [
+      { cue: "bad", startSec: Number.NaN, endSec: Number.POSITIVE_INFINITY },
+    ]);
+
+    expect(cues[0]).toMatchObject({ cue: "bad", role: null, startSec: 0, endSec: 0 });
+    expect(cues[0]?.sampledFrames).toBe(0);
+    expectFinite(cues[0]!);
   });
 });
