@@ -15,6 +15,7 @@ import {
   createMonolightPatch,
   measureMonolight,
   monolightFrames,
+  monolightObservations,
   reduceMonolightMetrics,
   type MonolightObservation,
 } from "../../src/core/dmx/monolight";
@@ -232,8 +233,24 @@ describe("show monolight mesuré", () => {
       const report = normal.sections.find((section) => section.name === spec.name);
       expect(report).toBeDefined();
       expect(report!.hue.meanDeg).not.toBeNull();
-      expect(circularDistance(report!.hue.meanDeg!, spec.palette.hue)).toBeLessThan(5);
+      // Le drop commence par la chorégraphie d'accent : comme les frames
+      // blanches du groove ne comptent pas dans la teinte moyenne, la phase
+      // d'accent pèse plus lourd sans que la lampe quitte la palette.
+      const tolerance = spec.name === "drop" ? 15 : 5;
+      expect(circularDistance(report!.hue.meanDeg!, spec.palette.hue)).toBeLessThan(tolerance);
     }
+  });
+
+  test("le drop garde un strobe soutenu jusqu'à la fin de la section", () => {
+    const drop = MONOLIGHT_SECTIONS.find((section) => section.name === "drop")!;
+    const debut = drop.startSec + 2;
+    const observations = monolightObservations({ seed: 7 }).filter(
+      (sample) => sample.section === "drop" && sample.time >= debut && sample.time < drop.endSec,
+    );
+
+    expect(observations.length).toBeGreaterThan(0);
+    const part = observations.filter((sample) => sample.strobe).length / observations.length;
+    expect(part).toBeGreaterThan(0.4);
   });
 
   test("la teinte parcourt les palettes et change aux transitions", () => {

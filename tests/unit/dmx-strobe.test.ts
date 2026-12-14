@@ -325,6 +325,69 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(fin(3).frequencyHz).toBeGreaterThan(debut(3).frequencyHz);
   });
 
+  test("un drop long garde des salves de strobe après l'éclat initial", () => {
+    const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
+    const base = frame({
+      t: 5,
+      beat: 0,
+      beatAge: Infinity,
+      high: 0.5,
+      drop: 0,
+      dropAge: 5,
+      scene: sceneDrop,
+      seed: 7,
+    });
+    const etats = Array.from({ length: 8 }, (_, beatIndex) =>
+      strobeFor({ ...base, beatIndex, beatInBar: beatIndex % 4 }, settings({ flashes: 1.5 })),
+    );
+
+    expect(etats.some((state) => state.active)).toBe(true);
+    expect(etats.filter((state) => state.active).length).toBeGreaterThanOrEqual(3);
+    // Deux appels identiques donnent le même groove.
+    const meme = strobeFor({ ...base, beatIndex: 0, beatInBar: 0 }, settings({ flashes: 1.5 }));
+    expect(meme).toEqual(etats[0]!);
+
+    // Sorti de la scène de drop, les mêmes temps ne claquent plus.
+    const horsDrop = strobeFor(
+      { ...base, scene: scene({ role: "couplet" }), beatIndex: 3, beatInBar: 3 },
+      settings({ flashes: 1.5 }),
+    );
+    expect(horsDrop.active).toBe(false);
+  });
+
+  test("le groove de drop ne tombe pas dans la fenêtre de repos", () => {
+    const repos = (() => {
+      for (let essai = 0; essai < 240; essai += 1) {
+        const t = essai / TUNING.dmxRefreshHz;
+        if (strobeRestWindow(t, 1, 0)) return t;
+      }
+      throw new Error("aucune fenêtre de repos trouvée");
+    })();
+    const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
+    let actifs = 0;
+
+    for (let beatIndex = 0; beatIndex < 8; beatIndex += 1) {
+      const state = strobeFor(
+        frame({
+          t: repos,
+          beat: 0,
+          beatAge: Infinity,
+          high: 0.5,
+          drop: 0,
+          dropAge: 5,
+          beatIndex,
+          beatInBar: beatIndex % 4,
+          scene: sceneDrop,
+          seed: 1,
+        }),
+        settings({ flashes: 1.5 }),
+      );
+      if (state.active) actifs += 1;
+    }
+
+    expect(actifs).toBeGreaterThan(0);
+  });
+
   test("une montée du signal accélère le riser", () => {
     const base = frame({
       build: 0.55,

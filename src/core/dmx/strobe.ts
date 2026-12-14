@@ -67,8 +67,10 @@ export function strobeFor(
   // ce plancher, un curseur à 30 % rendait les drops totalement muets.
   const force = TUNING.strobeBudgetFloor + (1 - TUNING.strobeBudgetFloor) * budget;
   const drop = dropStrobe(frame, force);
+  const groove = dropGrooveStrobe(frame, force);
   const candidates: StrobeState[] = [];
   if (drop !== null) candidates.push(drop);
+  if (groove !== null) candidates.push(groove);
   const build = buildStrobe(frame, force);
   if (build !== null) candidates.push(build);
   const chorus = chorusStrobe(frame, force);
@@ -84,10 +86,15 @@ export function strobeFor(
   candidates.sort((left, right) => right.intensity - left.intensity);
   const best = candidates[0]!;
 
-  // Une fenêtre de repos coupe les sources continues, jamais un drop : le grand
-  // moment ne doit pas tomber dans un trou de cadence. Le repos est tiré du
-  // temps et de la graine, donc deux frames identiques se reposent ensemble.
-  if (drop === null && strobeRestWindow(frame.t, frame.seed, frame.scene.index)) {
+  // Une fenêtre de repos coupe les sources continues, jamais un drop ni son
+  // groove : le grand moment ne doit pas tomber dans un trou de cadence. Le
+  // groove a déjà ses propres creux entre les temps. Le repos est tiré du temps
+  // et de la graine, donc deux frames identiques se reposent ensemble.
+  if (
+    drop === null &&
+    groove === null &&
+    strobeRestWindow(frame.t, frame.seed, frame.scene.index)
+  ) {
     return INACTIVE;
   }
 
@@ -160,6 +167,55 @@ function dropStrobe(frame: FrameState, force: number): StrobeState | null {
   const intensity = clamp01((0.35 + 0.65 * drop) * (0.5 + 0.5 * fade)) * force;
   const style = dropStyle(variant);
   return stateOf(frame, style, intensity, TUNING.dropStrobeBaseHz + variant * TUNING.dropStrobeHzSpan);
+}
+
+/**
+ * Groove de drop : le strobe continue par salves pendant toute la scène.
+ *
+ * L'éclat initial de `dropStrobe` ne dure qu'une à deux secondes. Un drop de
+ * plusieurs mesures retombait ensuite dans les sources ordinaires. Ici, chaque
+ * mesure de drop choisit une figure (contretemps, seconde moitié, tous les
+ * temps) et le groove tient jusqu'à la sortie de la scène.
+ */
+function dropGrooveStrobe(frame: FrameState, force: number): StrobeState | null {
+  const inDrop = frame.scene.role === "drop" || frame.scene.reason === "drop";
+  if (!inDrop) return null;
+  // Il faut un vrai impact déjà tombé, puis l'éclat initial garde la main
+  // pendant sa durée minimale.
+  if (!Number.isFinite(frame.dropAge) || frame.dropAge < TUNING.dropStrobeMinSec) return null;
+
+  const beats = frame.meterBeats === 3 ? 3 : 4;
+  const rawBeat =
+    frame.beatInBar !== undefined && Number.isFinite(frame.beatInBar)
+      ? frame.beatInBar
+      : frame.beatIndex % beats;
+  const beatInBar = ((Math.floor(rawBeat) % beats) + beats) % beats;
+  const barIndex =
+    frame.barIndex !== undefined && Number.isFinite(frame.barIndex)
+      ? Math.max(0, Math.floor(frame.barIndex))
+      : Math.max(0, Math.floor(frame.beatIndex / beats));
+  const roll = hash01(frame.seed, frame.scene.index, barIndex + 701);
+  const figure = roll < 0.45 ? 0 : roll < 0.8 ? 1 : 2;
+  const active =
+    figure === 2
+      ? true
+      : figure === 0
+        ? beatInBar === 1 || beatInBar === beats - 1
+        : beatInBar >= beats - 2;
+  if (!active) return null;
+
+  const energy = clamp01(frame.energy);
+  const level = clamp01(
+    TUNING.dropGrooveLevel * (0.72 + 0.28 * energy) * (0.8 + 0.2 * clamp01(frame.beat)),
+  );
+  const style: StrobeStyle =
+    hash01(frame.seed, frame.scene.index, barIndex + 811) < TUNING.dropGrooveWhiteShare
+      ? "blanc"
+      : "couleur";
+  const frequency =
+    TUNING.dropGrooveBaseHz +
+    hash01(frame.seed, frame.scene.index, barIndex + 907) * TUNING.dropGrooveHzSpan;
+  return stateOf(frame, style, level * force, frequency);
 }
 
 /** Strobe de montée : il accélère à mesure que la salle monte. */
