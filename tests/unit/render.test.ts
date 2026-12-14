@@ -2224,3 +2224,54 @@ describe("cue de partition dans la frame (issue #270)", () => {
     expect(haut!.intensity / bas!.intensity).toBeCloseTo(0.9 / 0.25, 3);
   });
 });
+
+describe("graine de soirée dans la frame (issue #281)", () => {
+  function renderPlan(data: Analysis, plan: ReturnType<typeof buildShowPlan>, time: number) {
+    const { ctx, operations } = fakeContext();
+    let vue: FrameState | null = null;
+    setFrameObserver((frame) => {
+      vue = frame;
+    });
+    try {
+      renderFrame({
+        ctx,
+        width: 640,
+        height: 360,
+        dpr: 1,
+        time,
+        view: new TrackView(data),
+        plan,
+        settings: DEFAULT_SETTINGS,
+        reducedMotion: false,
+        quality: 1,
+        frame: Math.round(time * 60),
+      });
+    } finally {
+      setFrameObserver(null);
+    }
+    return { trace: operations.join("|"), frame: vue! };
+  }
+
+  test("la frame lit la graine des motifs, la palette reste celle du morceau", () => {
+    const data = analysis();
+    const base = buildShowPlan(data, false, 5);
+    const first = buildShowPlan(data, false, 5, { eveningSeed: 11 });
+    const again = buildShowPlan(data, false, 5, { eveningSeed: 11 });
+    const second = buildShowPlan(data, false, 5, { eveningSeed: 29 });
+    const temps = 25.5;
+
+    const renduBase = renderPlan(data, base, temps);
+    const renduUn = renderPlan(data, first, temps);
+    const renduEncore = renderPlan(data, again, temps);
+    const renduDeux = renderPlan(data, second, temps);
+
+    expect(renduBase.frame.seed).toBe(base.seed);
+    expect(renduUn.frame.seed).toBe(first.motifSeed!);
+    expect(renduEncore.frame.seed).toBe(renduUn.frame.seed);
+    expect(renduDeux.frame.seed).toBe(second.motifSeed!);
+    expect(renduEncore.trace).toBe(renduUn.trace);
+    expect(renduDeux.frame.palette).toEqual(renduUn.frame.palette);
+    // Les motifs et variations d'écran diffèrent avec la graine de soirée.
+    expect(renduDeux.trace).not.toBe(renduUn.trace);
+  });
+});
