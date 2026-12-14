@@ -105,8 +105,34 @@ describe("negativeSpaceFor", () => {
     expect(space.factor).toBeGreaterThanOrEqual(1 - TUNING.duckSceneDepth);
   });
 
-  test("le mode réduit n'éteint rien", () => {
-    const space = negativeSpaceFor(frame({ drop: 1, dropAge: 0 }), true);
+  test("un riser éteint la salle avant l'impact", () => {
+    const bas = negativeSpaceFor(frame({ build: TUNING.duckBuildStart }), false);
+    const haut = negativeSpaceFor(frame({ build: 1 }), false);
+
+    expect(bas.active).toBe(false);
+    expect(haut.active).toBe(true);
+    expect(haut.factor).toBeLessThanOrEqual(1 - TUNING.duckBuildDepth + 0.001);
+  });
+
+  test("le creux de montée suit la tension sans sauter", () => {
+    const tiede = negativeSpaceFor(
+      frame({ build: (TUNING.duckBuildStart + 1) / 2 }),
+      false,
+    );
+    const chaud = negativeSpaceFor(frame({ build: 1 }), false);
+
+    expect(tiede.factor).toBeLessThan(1);
+    expect(chaud.factor).toBeLessThan(tiede.factor);
+  });
+
+  test("un build sans valeur finie n'éteint rien", () => {
+    const space = negativeSpaceFor(frame({ build: Number.NaN }), false);
+
+    expect(space.factor).toBe(1);
+    expect(space.active).toBe(false);
+  });
+
+  test("le mode réduit n'éteint rien", () => {    const space = negativeSpaceFor(frame({ drop: 1, dropAge: 0 }), true);
 
     expect(space.active).toBe(false);
     expect(space.factor).toBe(1);
