@@ -105,15 +105,9 @@ describe("negativeSpaceFor", () => {
     expect(space.factor).toBeGreaterThanOrEqual(1 - TUNING.duckSceneDepth);
   });
 
-  test("une montée éteint la salle avant l'impact", () => {
-    const bas = negativeSpaceFor(
-      frame({ build: TUNING.duckBuildStart, scene: scene({ role: "montee" }) }),
-      false,
-    );
-    const haut = negativeSpaceFor(
-      frame({ build: 1, scene: scene({ role: "montee" }) }),
-      false,
-    );
+  test("un riser éteint la salle avant l'impact", () => {
+    const bas = negativeSpaceFor(frame({ build: TUNING.duckBuildStart }), false);
+    const haut = negativeSpaceFor(frame({ build: 1 }), false);
 
     expect(bas.active).toBe(false);
     expect(haut.active).toBe(true);
@@ -121,24 +115,21 @@ describe("negativeSpaceFor", () => {
   });
 
   test("le creux de montée suit la tension sans sauter", () => {
-    const tiède = negativeSpaceFor(
-      frame({ build: (TUNING.duckBuildStart + 1) / 2, scene: scene({ role: "montee" }) }),
+    const tiede = negativeSpaceFor(
+      frame({ build: (TUNING.duckBuildStart + 1) / 2 }),
       false,
     );
-    const chaud = negativeSpaceFor(
-      frame({ build: 1, scene: scene({ role: "montee" }) }),
-      false,
-    );
+    const chaud = negativeSpaceFor(frame({ build: 1 }), false);
 
-    expect(tiède.factor).toBeLessThan(1);
-    expect(chaud.factor).toBeLessThan(tiède.factor);
+    expect(tiede.factor).toBeLessThan(1);
+    expect(chaud.factor).toBeLessThan(tiede.factor);
   });
 
-  test("une montée de signal hors d'une scène de montée n'éteint rien", () => {
-    const space = negativeSpaceFor(frame({ build: 1 }), false);
+  test("un build sans valeur finie n'éteint rien", () => {
+    const space = negativeSpaceFor(frame({ build: Number.NaN }), false);
 
-    expect(space.active).toBe(false);
     expect(space.factor).toBe(1);
+    expect(space.active).toBe(false);
   });
 
   test("le mode réduit n'éteint rien", () => {    const space = negativeSpaceFor(frame({ drop: 1, dropAge: 0 }), true);
