@@ -28,6 +28,17 @@ import { buildShowPlan, type ShowPlan } from "../../src/core/show";
 import type { Analysis, AnalysisGrid } from "../../src/types";
 import { corpusAnalyses, longTrackAnalysis } from "../support/corpus";
 
+// Les analyses du corpus sont générées à froid par des scripts Python : on les
+// charge une seule fois hors du chrono des tests, comme les autres suites qui
+// utilisent ces fixtures. Sans cela, la première génération (plusieurs
+// secondes en CI) était imputée au timeout de 5 s du test.
+const corpusTracks = corpusAnalyses();
+const longTrack = longTrackAnalysis();
+const analysisTracks = [
+  ...corpusTracks.map((track) => ({ name: track.name, analysis: track.analysis })),
+  { name: "long", analysis: longTrack },
+];
+
 function analysis(overrides: Partial<Analysis> = {}): Analysis {
   return {
     schema: 2,
@@ -166,21 +177,21 @@ describe("partition de show : projection du plan", () => {
     expectContinuous(score, plan.duration);
   });
 
-  test("couverture, bornes et déterminisme sur le corpus et la piste longue", () => {
-    const tracks = [
-      ...corpusAnalyses().map((track) => ({ name: track.name, analysis: track.analysis })),
-      { name: "long", analysis: longTrackAnalysis() },
-    ];
-    for (const track of tracks) {
-      const plan = buildShowPlan(track.analysis, false);
-      const first = plan.score!;
-      const second = buildShowScore(plan, track.analysis, { reduced: false });
-      expect(first, track.name).toBeDefined();
-      expectContinuous(first, plan.duration);
-      expect(second.cues).toEqual(first.cues);
-      expect(buildShowPlan(track.analysis, false).score).toEqual(first);
-    }
-  });
+  test(
+    "couverture, bornes et déterminisme sur le corpus et la piste longue",
+    () => {
+      for (const track of analysisTracks) {
+        const plan = buildShowPlan(track.analysis, false);
+        const first = plan.score!;
+        const second = buildShowScore(plan, track.analysis, { reduced: false });
+        expect(first, track.name).toBeDefined();
+        expectContinuous(first, plan.duration);
+        expect(second.cues).toEqual(first.cues);
+        expect(buildShowPlan(track.analysis, false).score).toEqual(first);
+      }
+    },
+    30_000,
+  );
 
   test("un plan manuel troué ou qui se chevauche est recalé sans trou ni recouvrement", () => {
     const data = griddedAnalysis();
@@ -417,13 +428,27 @@ describe("partition de show : lecture du cue courant", () => {
     expect(() => cueAt({ ...score, cues: [] }, 0)).toThrow();
   });
 
-  test("la construction des cues d'un morceau long reste rapide", () => {
-    const data = longTrackAnalysis();
-    const plan = buildShowPlan(data, false);
-    const start = performance.now();
-    const score = buildShowScore(plan, data);
-    const elapsed = performance.now() - start;
-    expect(score.cues.length).toBe(plan.scenes.length);
-    expect(elapsed).toBeLessThan(250);
-  });
+  test(
+    "la construction des cues d'un morceau long reste rapide",
+    () => {
+      const plan = buildShowPlan(longTrack, false);
+      // Chauffe le JIT et les structures avant de mesurer : on veut le coût
+      // réel de construction, pas le premier appel à froid.
+      for (let warmup = 0; warmup < 3; warmup += 1) {
+        buildShowScore(plan, longTrack);
+      }
+      const durations: number[] = [];
+      let score = buildShowScore(plan, longTrack);
+      for (let run = 0; run < 7; run += 1) {
+        const start = performance.now();
+        score = buildShowScore(plan, longTrack);
+        durations.push(performance.now() - start);
+      }
+      durations.sort((left, right) => left - right);
+      const median = durations[Math.floor(durations.length / 2)]!;
+      expect(score.cues.length).toBe(plan.scenes.length);
+      expect(median, `construction médiane ${median.toFixed(2)} ms`).toBeLessThan(100);
+    },
+    30_000,
+  );
 });
