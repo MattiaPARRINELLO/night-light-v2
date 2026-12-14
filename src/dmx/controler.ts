@@ -385,18 +385,20 @@ function drawMonitor(): void {
 /* ------------------------------------------------------------------ Boucle */
 
 /**
- * Compose l'univers à chaque changement.
+ * Compose l'univers à chaque changement, et le rafraîchit en continu.
  *
- * Le transport se charge du rythme : il n'accepte qu'une trame toutes les
- * 25 ms. Inutile de renvoyer un univers identique, le serveur maintient le
- * dernier reçu à 40 Hz.
+ * Le transport n'accepte qu'une trame toutes les 25 ms : une valeur arrivée
+ * juste après un envoi serait perdue si on ne renvoyait que sur changement. On
+ * réémet donc l'univers courant à chaque image, le transport se charge du
+ * rythme. Le serveur, lui, maintient de toute façon le dernier univers reçu.
  */
 function pump(): void {
-  if (!dirty) return;
-  dirty = false;
-  writeUniverse(state, universe);
-  if (blackout) universe.fill(0);
-  drawMonitor();
+  if (dirty) {
+    dirty = false;
+    writeUniverse(state, universe);
+    if (blackout) universe.fill(0);
+    drawMonitor();
+  }
   if (owning) transport.send(universe);
 }
 
