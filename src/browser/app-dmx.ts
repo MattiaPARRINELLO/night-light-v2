@@ -118,6 +118,8 @@ export class AppDmx {
   private readonly lastTarget = new Map<string, number>();
   /** Dernier niveau écrit par adresse, pour le lissage de lumière. */
   private readonly levels = new Map<number, number>();
+  /** Dernière teinte mesurée sur le mur, lissée, en degrés. */
+  private smoothedScreenHue: number | null = null;
   /** Dernier numéro de déclenchement vu, pour ne pas reconstruire la couche. */
   private activeSerial = -1;
   private activePreset: Preset | null = null;
@@ -163,6 +165,7 @@ export class AppDmx {
     this.smoothed.clear();
     this.lastTarget.clear();
     this.levels.clear();
+    this.smoothedScreenHue = null;
     this.lastComputeAt = -Infinity;
     this.activeSerial = -1;
     this.activePreset = null;
@@ -197,7 +200,7 @@ export class AppDmx {
         frame,
         settings,
         patch,
-        screenHue: this.screenHue(),
+        screenHue: this.smoothScreenHue(this.screenHue(), dt),
       });
       const univers = this.applyPresetLayer(base, now, patch, settings.blackout);
       this.smoothMovement(univers, patch, dt);
@@ -284,6 +287,36 @@ export class AppDmx {
     this.activeSerial = -1;
     this.activePreset = null;
     this.releaseStartedAt = null;
+  }
+
+  /**
+   * Lisse la teinte mesurée sur le mur avant de la donner au directeur.
+   *
+   * Un mur qui affiche deux couleurs dominantes fait basculer la mesure d'un
+   * bord à l'autre à chaque image. Le filtre des canaux (60 ms) est trop court
+   * pour absorber ce saut : on lisse donc la teinte elle-même, sur le cercle.
+   * Les frappes blanches et le strobe ne passent pas par cette mesure, ils ne
+   * sont pas retardés.
+   *
+   * Une mesure absente ou aberrante laisse la main à la palette de la scène.
+   * La première mesure valide est adoptée telle quelle, pour ne pas partir d'une
+   * teinte arbitraire au démarrage.
+   */
+  private smoothScreenHue(raw: number | null, dt: number): number | null {
+    if (raw === null || !Number.isFinite(raw)) return null;
+
+    const hue = wrapHue(raw);
+    const previous = this.smoothedScreenHue;
+    if (previous === null) {
+      this.smoothedScreenHue = hue;
+      return hue;
+    }
+
+    const delta = shortestHueDelta(previous, hue);
+    const ratio = 1 - Math.exp(-dt / Math.max(TUNING.screenHueSmoothTauSec, 0.001));
+    const next = wrapHue(previous + delta * ratio);
+    this.smoothedScreenHue = next;
+    return next;
   }
 
   /**
@@ -440,6 +473,16 @@ export class AppDmx {
 
 function clampByte(value: number): number {
   return Math.min(255, Math.max(0, value));
+}
+
+/** Ramène une teinte dans [0, 360). */
+function wrapHue(hue: number): number {
+  return ((hue % 360) + 360) % 360;
+}
+
+/** Écart le plus court entre deux teintes, de -180 à 180 degrés. */
+function shortestHueDelta(from: number, to: number): number {
+  return ((((to - from) % 360) + 540) % 360) - 180;
 }
 
 function clamp01(value: number): number {

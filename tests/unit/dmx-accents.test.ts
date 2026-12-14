@@ -208,7 +208,9 @@ describe("direct : strobes et impacts", () => {
 
 describe("direct : flash et mode réduit", () => {
   test("un impact déclenche un strobe sur une tête d'ambiance", () => {
-    const f = frame({ drop: 1, dropAge: 0, intensity: 1.2, energy: 0.8 });
+    // Âge choisi dans la phase d'accent : le noir et le blanc du drop sont
+    // passés, le strobe de drop a repris la main.
+    const f = frame({ drop: 1, dropAge: 0.3, intensity: 1.2, energy: 0.8 });
     const patch = patchWith(lyreWithStrobe());
 
     const sansFlash = run({ patch, frame: f, settings: settings({ flashes: 0 }) });
@@ -221,7 +223,14 @@ describe("direct : flash et mode réduit", () => {
   test("le dimmer ne dépasse jamais 255 malgré le flash", () => {
     const univers = run({
       patch: patchWith(lyreWithStrobe()),
-      frame: frame({ intensity: 1.5, energy: 1, chorus: 1, drop: 1, dropAge: 0, beatAge: 0 }),
+      frame: frame({
+        intensity: 1.5,
+        energy: 1,
+        chorus: 1,
+        drop: 1,
+        dropAge: TUNING.dropBlackoutSec + TUNING.dropWhiteSec / 2,
+        beatAge: 0,
+      }),
       settings: settings({ flashes: 1.5 }),
     });
 
@@ -239,7 +248,13 @@ describe("direct : flash et mode réduit", () => {
     const frames = [0, 0.025, 0.05, 0.075, 0.1].map((dt) =>
       run({
         patch: patchWith(par),
-        frame: frame({ t: 10 + dt, drop: 1, dropAge: 0.25, intensity: 1.2, energy: 0.8 }),
+        frame: frame({
+          t: 10 + dt,
+          drop: 1,
+          dropAge: TUNING.dropBlackoutSec + TUNING.dropWhiteSec + 0.05,
+          intensity: 1.2,
+          energy: 0.8,
+        }),
         settings: settings({ flashes: 1.5 }),
       }),
     );
@@ -293,6 +308,51 @@ describe("direct : flash et mode réduit", () => {
     // frappes et seuls les flashes se voient.
     expect(unSeul).toBeGreaterThan(deux);
     expect(unSeul).toBeGreaterThan(0);
+  });
+
+  test("une lampe seule creuse l'écart entre calme et impact", () => {
+    const seul = fixture("par", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+    ]);
+    const patch = patchWith(seul);
+    const niveau = (univers: Uint8Array) =>
+      univers.slice(0, 4).reduce((total, value) => total + value, 0);
+
+    // Graine 2, phrase 0 : le look nappe garde un dimmer d'ambiance neutre, donc
+    // l'écart mesuré vient bien du plancher et de l'arc, pas d'une figure.
+    const calme = frame({
+      seed: 2,
+      beatIndex: 0,
+      scene: { ...frame().scene, role: "intro", mood: "calme" },
+      energy: 0.25,
+      intensity: 0.7,
+      chorus: 0,
+      beat: 0,
+      beatAge: Infinity,
+      dropAge: Infinity,
+    });
+    const impact = frame({
+      seed: 2,
+      beatIndex: 0,
+      scene: { ...frame().scene, role: "drop", mood: "explosif", reason: "drop" },
+      energy: 0.95,
+      intensity: 1.2,
+      drop: 1,
+      beat: 0,
+      beatAge: Infinity,
+      dropAge: Infinity,
+    });
+
+    const repos = niveau(run({ patch, frame: calme }));
+    const frappe = niveau(run({ patch, frame: impact }));
+
+    // La salle n'est jamais noire entre deux frappes, mais le drop éclate
+    // franchement au-dessus du calme : c'est l'arc qui doit se voir.
+    expect(repos).toBeGreaterThan(20);
+    expect(frappe).toBeGreaterThan(repos * 5);
   });
 
   test("une source unique respire sur le temps sans s'éteindre", () => {

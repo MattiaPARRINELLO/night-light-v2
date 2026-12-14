@@ -154,6 +154,35 @@ describe("ambientLook", () => {
     }
   });
 
+  test("un appareil seul pulse sur le temps, quel que soit son emplacement", () => {
+    for (const positionRatio of [0, 0.2, 0.5, 0.8, 1]) {
+      const auTemps = look("chenillard", {
+        frame: frame({ beatPhase: 0 }),
+        positionRatio,
+        solo: true,
+      });
+      const aContretemps = look("chenillard", {
+        frame: frame({ beatPhase: 0.5 }),
+        positionRatio,
+        solo: true,
+      });
+
+      expect(auTemps.dimmerScale).toBeCloseTo(1, 6);
+      expect(aContretemps.dimmerScale).toBeLessThan(auTemps.dimmerScale);
+    }
+  });
+
+  test("le chenillard à plusieurs appareils garde son onde par position", () => {
+    // Sans le drapeau solo, la crête garde son décalage : à mi-temps, l'appareil
+    // de gauche est au sommet, celui du centre au creux.
+    const gauche = look("chenillard", { frame: frame({ beatPhase: 0.5 }), positionRatio: 0 });
+    const centre = look("chenillard", { frame: frame({ beatPhase: 0.5 }), positionRatio: 0.5 });
+
+    expect(gauche.dimmerScale).toBeCloseTo(1, 6);
+    expect(centre.dimmerScale).toBeCloseTo(TUNING.chaseFloor, 6);
+  });
+
+
   test("la respiration reste douce et bornée", () => {
     for (let beatIndex = 0; beatIndex < 16; beatIndex += 1) {
       const result = look("respiration", { frame: frame({ beatIndex, beatPhase: 0.5 }) });

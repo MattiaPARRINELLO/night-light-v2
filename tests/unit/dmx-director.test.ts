@@ -20,6 +20,7 @@ import {
 import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
+import { lookForPhrase } from "../../src/core/dmx/looks";
 import { strobeFor, quantizeSoftwareFrequency } from "../../src/core/dmx/strobe";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
@@ -337,6 +338,21 @@ describe("direct : couleur et dimmer", () => {
     // Même sur une phrase qui poserait l'accent à gauche, un appareil seul
     // garde la teinte de l'écran : une deuxième couleur n'aurait rien à quoi
     // répondre.
+    expect(hueOf(run({ frame: f, patch: patchWith(seule) }), 0)).toBeCloseTo(0, 0);
+  });
+
+  test("une lampe seule garde la teinte principale hors de son look bascule", () => {
+    // Graine 1, phrase 0 : le look multi-appareils oppose deux couleurs, mais
+    // la lampe seule joue son propre vocabulaire et garde la teinte principale.
+    // C'est le look solo bascule qui emprunte l'accent à la palette.
+    const f = frame({
+      beatIndex: 3,
+      seed: 1,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const seule = rgbwWash("seule", 1);
+    seule.placement = { ...seule.placement, position: { x: -3, y: 3, z: -4 } };
+
     expect(hueOf(run({ frame: f, patch: patchWith(seule) }), 0)).toBeCloseTo(0, 0);
   });
 
@@ -712,6 +728,26 @@ describe("direct : effets d'ambiance", () => {
     expect(univers[4]).not.toBe(univers[23]);
   });
 
+  test("une seule tête hors du centre pulse sur le temps, pas à contretemps", () => {
+    // Appareil placé à gauche de la salle : sans correction, la crête du
+    // chenillard tomberait entre deux temps.
+    const patch = patchWith(staticWash("seule", 1, -3));
+    const seed = Array.from({ length: 64 }, (_, value) => value).find(
+      (value) => lookForPhrase(value, 0, 0).ambient === "chenillard",
+    );
+    expect(seed).toBeDefined();
+
+    const niveau = (beatPhase: number): number => {
+      const univers = run({
+        patch,
+        frame: frame({ beatIndex: 0, beatPhase, seed: seed!, beatAge: Infinity }),
+      });
+      return univers[4] ?? 0;
+    };
+
+    expect(niveau(0)).toBeGreaterThan(niveau(0.5));
+  });
+
   test("une seule tête fixe garde la teinte de l'écran au fil du temps", () => {
     const patch = patchWith(staticWash("seule", 1, 0));
     const early = run({ patch, frame: frame({ t: 10, beatIndex: 2, seed: 4 }) });
@@ -923,7 +959,9 @@ describe("direct : strobe de drop", () => {
 
   test("un appareil sans canal strobe est haché au dimmer", () => {
     const patch = patchWith(strobeWash());
-    const base = dropFrame(0);
+    // Phase d'accent : le noir et le blanc du drop sont passés, le strobe bat.
+    const age = TUNING.dropBlackoutSec + TUNING.dropWhiteSec + 0.05;
+    const base = { ...dropFrame(0), dropAge: age };
     const state = strobeFor(base, settings({ flashes: 1.5 }));
     const open = run({ patch, frame: base, settings: settings({ flashes: 1.5 }) });
     expect(state.blackout).toBe(false);
@@ -931,9 +969,10 @@ describe("direct : strobe de drop", () => {
     const softwareHz = quantizeSoftwareFrequency(
       Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz),
     );
+    // L'âge avance avec le temps pour garder le même style de drop.
     const closed = run({
       patch,
-      frame: { ...base, t: 0.5 / softwareHz },
+      frame: { ...base, t: 0.5 / softwareHz, dropAge: age + 0.5 / softwareHz },
       settings: settings({ flashes: 1.5 }),
     });
     expect(closed[4]).toBe(0);
@@ -948,7 +987,7 @@ describe("direct : strobe de drop", () => {
     ]);
     const univers = run({
       patch: patchWith(rgb),
-      frame: dropFrame(0),
+      frame: { ...dropFrame(0), dropAge: TUNING.dropBlackoutSec + 0.05 },
       settings: settings({ flashes: 1.5 }),
     });
 
@@ -964,7 +1003,10 @@ describe("direct : strobe de drop", () => {
     ]);
     const univers = run({
       patch: patchWith(lyre),
-      frame: dropFrame(0),
+      frame: {
+        ...dropFrame(0),
+        dropAge: TUNING.dropBlackoutSec + TUNING.dropWhiteSec + 0.05,
+      },
       settings: settings({ flashes: 1.5 }),
     });
 
