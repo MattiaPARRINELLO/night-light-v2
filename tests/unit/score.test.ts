@@ -18,6 +18,7 @@ import {
 } from "../../src/core/dmx/looks";
 import { CALM_MOVEMENTS, ROLE_MOVEMENTS } from "../../src/core/dmx/movements";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { gridPositionAt } from "../../src/core/grid";
 import { TEMPLATES, instantiateTemplate } from "../../src/core/dmx/templates";
 import type { Patch } from "../../src/core/dmx/types";
 import { buildLivePlan } from "../../src/core/livePlan";
@@ -301,6 +302,90 @@ describe("partition de show : repli et mode direct", () => {
     expect(score.cues.length).toBeGreaterThan(0);
     for (const cue of score.cues) {
       expect(cue.safety).toEqual({ flash: 0, strobe: 0, white: false, motion: false });
+    }
+  });
+});
+
+describe("partition de show : motifs et repos planifiés (#272)", () => {
+  test("chaque cue porte un thème et un motif par mesure, déterministes", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    const score = plan.score!;
+    const themes = new Set(["montee", "drop", "refrain", "couplet", "repos"]);
+    const motifs = new Set(["kick", "contretemps", "croches", "silence"]);
+    const roundedRests = plan.rests.map((window) => ({
+      ...window,
+      start: Math.round(window.start * 1000) / 1000,
+      end: Math.round(window.end * 1000) / 1000,
+    }));
+    expect(score.rests).toEqual(roundedRests);
+    expect(score.withdrawals).toEqual(plan.withdrawals);
+    for (const cue of score.cues) {
+      expect(themes.has(cue.rhythm.theme)).toBe(true);
+      expect(cue.rhythm.motifs.length).toBeGreaterThan(0);
+      expect(cue.rhythm.motifs.every((motif) => motifs.has(motif))).toBe(true);
+      if (cue.role === "drop") expect(cue.rhythm.theme).toBe("drop");
+      if (cue.role === "montee") expect(cue.rhythm.theme).toBe("montee");
+      if (cue.role === "refrain") expect(cue.rhythm.theme).toBe("refrain");
+      expect(cue.rhythm.startBar).toBe(gridPositionAt(plan.barStarts, data, cue.start).barIndex);
+      expect(cue.safety.strobe).toBeGreaterThan(0);
+      for (const window of cue.rests) {
+        expect(
+          score.rests.some(
+            (rest) =>
+              rest.start === window.start &&
+              rest.end === window.end &&
+              rest.source === window.source,
+          ),
+        ).toBe(true);
+        expect(window.start).toBe(Math.round(window.start * 1000) / 1000);
+        expect(window.end).toBe(Math.round(window.end * 1000) / 1000);
+        expect(window.start).toBeLessThan(cue.end);
+        expect(window.end).toBeGreaterThan(cue.start);
+      }
+    }
+    expect(score.cues.some((cue) => cue.role === "couplet" && cue.rhythm.theme === "couplet")).toBe(
+      true,
+    );
+    const rebuilt = buildShowScore(plan, data);
+    expect(rebuilt.rests).toEqual(score.rests);
+    expect(rebuilt.cues.map((cue) => cue.rhythm)).toEqual(
+      score.cues.map((cue) => cue.rhythm),
+    );
+  });
+
+  test("les fenêtres de repos du plan sont reprises dans la partition", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    const rests = plan.rests.map((window) => ({
+      ...window,
+      start: Math.round(window.start * 1000) / 1000,
+      end: Math.round(window.end * 1000) / 1000,
+    }));
+    const score = plan.score!;
+    expect(score.rests).toEqual(rests);
+    const covered = score.cues.flatMap((cue) => cue.rests);
+    for (const window of rests) {
+      expect(
+        covered.some(
+          (rest) =>
+            rest.start === window.start &&
+            rest.end === window.end &&
+            rest.source === window.source,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test("les couplets gardent un budget de strobe non nul", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    for (const cue of plan.score!.cues) {
+      expect(cue.safety.strobe).toBeGreaterThan(0);
+    }
+    const reduced = buildShowPlan(data, true).score!;
+    for (const cue of reduced.cues) {
+      expect(cue.safety.strobe).toBe(0);
     }
   });
 });

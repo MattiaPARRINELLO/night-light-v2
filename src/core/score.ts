@@ -19,16 +19,23 @@ import {
   type CueLookStep,
 } from "./dmx/looks";
 import { movementForRole } from "./dmx/movements";
+import {
+  planRhythm,
+  rhythmThemeFor,
+  type CueRhythm,
+  type RhythmTheme,
+} from "./dmx/patterns";
 import { rigProfile, type RigMode } from "./dmx/rig";
 import type { Patch } from "./dmx/types";
 import {
   GRID_CONFIDENCE_THRESHOLD,
   gridPhraseConfidence,
   gridPhraseStarts,
+  gridPositionAt,
   usableGrid,
 } from "./grid";
 import { clamp01 } from "./series";
-import { measureBoundaries } from "./rests";
+import { measureBoundaries, type RestWindow, type WithdrawalCue } from "./rests";
 import type {
   Mood,
   Scene,
@@ -41,10 +48,10 @@ import type {
 /**
  * Version du format de partition. À incrémenter si la forme change.
  *
- * Version 4 : arc dramatique (#273) et histoire de couleur, looks et
- * mouvements par cue (#271, #274) fusionnés dans la même partition.
+ * Version 5 : motifs rythmiques et repos planifiés (#272) ajoutés à l'arc
+ * dramatique (#273), l'histoire de couleur et les looks par cue (#271, #274).
  */
-export const SCORE_VERSION = 4;
+export const SCORE_VERSION = 5;
 
 /** Seuil d'écart brut en dessous duquel un morceau est traité comme linéaire. */
 export const LINEAR_SPREAD_MAX = 0.16;
@@ -256,6 +263,10 @@ export interface ShowCue {
   /** Séquence de looks et de mouvements par phrase du cue (#271). */
   looks: CueLookStep[];
   safety: CueSafety;
+  /** Motifs rythmiques planifiés mesure par mesure pour ce cue (#272). */
+  rhythm: CueRhythm;
+  /** Fenêtres de repos planifiées qui traversent ce cue (#272). */
+  rests: RestWindow[];
   /** Scène du plan projetée par ce cue (équivalence fonctionnelle). */
   sceneIndex: number;
   /** Rang du cue dans les sommets, absent hors climax ou sommet secondaire. */
@@ -278,6 +289,10 @@ export interface ShowScore {
   /** Niveau de phrase retenu pour les gestes. */
   phraseLevel: PhraseMeasures;
   cues: ShowCue[];
+  /** Fenêtres de repos planifiées, reprises du plan (#272). */
+  rests: RestWindow[];
+  /** Retraits planifiés avant les grands moments (#272). */
+  withdrawals: WithdrawalCue[];
   capabilities: ScoreCapabilities;
   /** Arc global du morceau (#273). */
   arc: ScoreArc;
@@ -440,6 +455,8 @@ function safetyFor(
   const roleFactor =
     scene.role === "drop" ? 1 : scene.role === "refrain" ? 0.85 : scene.role === "montee" ? 0.7 : 1;
   const flash = round3(clamp01(base * roleFactor));
+  // Les couplets gardent la présence de base historique (pouls, hats, coups
+  // isolés) : un budget nul rendrait leurs motifs inopérants.
   const strobeBase =
     scene.role === "drop" || scene.role === "refrain"
       ? 1
@@ -447,11 +464,19 @@ function safetyFor(
         ? 0.7
         : scene.mood === "explosif"
           ? 0.6
-          : 0;
+          : scene.mood === "pulse"
+            ? 0.5
+            : scene.mood === "aerien"
+              ? 0.35
+              : 0.2;
   // Sans canal de strobe matériel, la salle peut encore hachurer son dimmer :
   // le budget reste ouvert, mais plafonné plus bas.
   const strobe = round3(clamp01(strobeBase * (capabilities.strobe ? 1 : 0.75)));
-  const white = scene.mood === "explosif" || scene.role === "drop" || scene.role === "refrain";
+  const white =
+    scene.mood === "explosif" ||
+    scene.role === "drop" ||
+    scene.role === "refrain" ||
+    scene.role === "finale";
   const motion =
     capabilities.movement && scene.mood !== "calme" && scene.mood !== "sombre";
   return { flash, strobe, white, motion };
@@ -1068,6 +1093,94 @@ function computeArc(
   return { energies: targets, arc, peaks, transitions, moments, momentsByCue };
 }
 
+/** Débuts de mesure du morceau, ou grille régulière de repli sans analyse. */
+function scoreBarBoundaries(plan: ShowPlan, analysis: Analysis | null | undefined): number[] {
+  const duration = Math.max(plan.duration, 0.001);
+  let step = duration;
+  const bars = plan.barStarts;
+  if (bars.length >= 2) {
+    const delta = (bars[1] ?? 0) - (bars[0] ?? 0);
+    // `barStarts` du plan marque un début de phrase de quatre mesures.
+    if (delta > 0.001) step = delta / 4;
+  } else if (analysis?.beatPeriod !== undefined && analysis.beatPeriod > 0) {
+    const meter = analysis.meter === 3 ? 3 : 4;
+    step = analysis.beatPeriod * meter;
+  }
+  const clamped = Math.max(0.1, Math.min(step, duration));
+  const boundaries: number[] = [];
+  for (let time = 0; time < duration - 1e-4 && boundaries.length < 4096; time += clamped) {
+    boundaries.push(Number(time.toFixed(6)));
+  }
+  if (boundaries.length === 0 || boundaries[0]! > 1e-3) boundaries.unshift(0);
+  const last = boundaries[boundaries.length - 1] ?? 0;
+  if (duration > last + 1e-4) boundaries.push(duration);
+  return boundaries;
+}
+
+/** Mesures couvertes par un cue sur la grille réelle du rendu. */
+function cueGridBarSpan(
+  plan: ShowPlan,
+  analysis: Analysis,
+  start: number,
+  end: number,
+): { startBar: number; bars: number } {
+  const startBar = gridPositionAt(plan.barStarts, analysis, start).barIndex;
+  const lastBar = gridPositionAt(
+    plan.barStarts,
+    analysis,
+    Math.max(start, end - 1e-4),
+  ).barIndex;
+  return { startBar, bars: Math.max(1, lastBar - startBar + 1) };
+}
+
+/** Mesures couvertes par un cue : première mesure et nombre de mesures. */
+function cueBarSpan(
+  boundaries: readonly number[],
+  start: number,
+  end: number,
+): { startBar: number; bars: number } {
+  if (boundaries.length < 2) return { startBar: 0, bars: 1 };
+  let index = 0;
+  while (index < boundaries.length - 2 && (boundaries[index + 1] ?? 0) <= start + 1e-6) {
+    index += 1;
+  }
+  let bars = 0;
+  for (let cursor = index; cursor < boundaries.length - 1; cursor += 1) {
+    if ((boundaries[cursor] ?? 0) >= end - 1e-6) break;
+    bars += 1;
+  }
+  return { startBar: index, bars: Math.max(1, bars) };
+}
+
+/** Motifs planifiés d'un cue selon son thème. */
+function rhythmFor(
+  theme: RhythmTheme,
+  seed: number,
+  sceneIndex: number,
+  startBar: number,
+  bars: number,
+): CueRhythm {
+  return {
+    theme,
+    motifs: planRhythm(theme, seed, sceneIndex, bars),
+    startBar,
+  };
+}
+
+function roundRest(window: RestWindow): RestWindow {
+  return { ...window, start: round3(window.start), end: round3(window.end) };
+}
+
+function restsForCue(
+  rests: readonly RestWindow[],
+  start: number,
+  end: number,
+): RestWindow[] {
+  return rests
+    .filter((window) => window.start < end - 1e-6 && window.end > start + 1e-6)
+    .map((window) => ({ ...window }));
+}
+
 /**
  * Projette un plan en partition : un cue par scène, aux mêmes bornes.
  *
@@ -1087,6 +1200,10 @@ export function buildShowScore(
     options.capabilities ?? scoreCapabilities(options.patch ?? null);
   const phraseLevel = scorePhraseLevel(analysis);
   const starts = phraseStartsFor(plan, analysis, phraseLevel);
+  const hasGrid = analysis !== undefined && analysis !== null;
+  const barBoundaries = hasGrid ? [] : scoreBarBoundaries(plan, analysis);
+  const allRests = (plan.rests ?? []).map(roundRest);
+  const allWithdrawals = [...(plan.withdrawals ?? [])];
   const duration = Math.max(plan.duration, 0.001);
   interface Draft {
     scene: Scene | null;
@@ -1174,6 +1291,11 @@ export function buildShowScore(
     if (draft.scene !== null) {
       const intent = { ...intentFor(draft.scene, plan.profile), energy: targetEnergy };
       const bounds = phraseBoundsFor(draft.start, draft.end, starts);
+      const theme = rhythmThemeFor(draft.scene);
+      const span =
+        analysis !== undefined && analysis !== null
+          ? cueGridBarSpan(plan, analysis, draft.start, draft.end)
+          : cueBarSpan(barBoundaries, draft.start, draft.end);
       return {
         ...baseFields,
         intent,
@@ -1188,6 +1310,8 @@ export function buildShowScore(
         ),
         looks: cueLooksFor(draft.scene, plan.seed, index, bounds, starts),
         safety: safetyFor(draft.scene, reduced, capabilities),
+        rhythm: rhythmFor(theme, plan.seed, draft.scene.index, span.startBar, span.bars),
+        rests: restsForCue(allRests, draft.start, draft.end),
       };
     }
     const fallbackEnd = draft.end;
@@ -1235,6 +1359,8 @@ export function buildShowScore(
         },
       ],
       safety: fallbackSafety,
+      rhythm: rhythmFor("repos", plan.seed, 0, 0, 1),
+      rests: restsForCue(allRests, draft.start, draft.end),
     };
   });
 
@@ -1245,6 +1371,8 @@ export function buildShowScore(
     seed: plan.seed,
     phraseLevel,
     cues,
+    rests: allRests,
+    withdrawals: allWithdrawals,
     capabilities,
     arc: arcResult.arc,
   };

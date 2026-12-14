@@ -190,6 +190,8 @@ function cueWithLook(look: CueLookStep["look"]): ShowCue {
     gestures: [],
     looks: [step],
     safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "refrain", motifs: ["kick"], startBar: 0 },
+    rests: [],
     sceneIndex: 0,
   };
 }

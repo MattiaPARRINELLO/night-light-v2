@@ -31,6 +31,12 @@ import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { dropChoreography, type DropChoreography } from "./drop";
 import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "./duck";
+import {
+  cueFlashCap,
+  cueStrobeCap,
+  cueWhiteAllowed,
+  rhythmHitAt,
+} from "./patterns";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
@@ -873,6 +879,11 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
 
   // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
   const budget = clamp01(settings.flashes / 1.5);
+  // Plafonds du cue courant (#272) : la partition peut calmer les flashs et le
+  // strobe sans toucher au reste de l'univers.
+  const flashCap = cueFlashCap(frame);
+  const strobeCap = cueStrobeCap(frame);
+  const whiteAllowed = cueWhiteAllowed(frame);
   // Les transitoires fournis par la frame sont plus précis que l'ancien niveau
   // de bande : un hat est une attaque, pas une moyenne d'aigus.
   const hatTick = transientValue(frame.hat, frame.hatAge, TUNING.hatTickDecaySec);
@@ -905,13 +916,19 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     attackSec: 0,
     decaySec: TUNING.whiteBeatWindowSec,
   });
+  const rhythm = rhythmHitAt(frame);
   const chosenBeat =
-    hash01(frame.seed, frame.scene.index, frame.beatIndex + 811) < TUNING.whiteBeatChance;
-  const white = chosenBeat
-    ? clamp01(frame.beat) * beatWhite * TUNING.whiteBeatGain * budget
-    : 0;
+    rhythm !== null
+      ? rhythm.active
+      : hash01(frame.seed, frame.scene.index, frame.beatIndex + 811) < TUNING.whiteBeatChance;
+  const white =
+    chosenBeat && whiteAllowed
+      ? clamp01(frame.beat) * beatWhite * TUNING.whiteBeatGain * budget * flashCap
+      : 0;
   const doublé = doubleKickFor(frame);
-  const kickWhite = clamp01(doublé.strength * beatWhite * TUNING.whiteKickGain * budget);
+  const kickWhite = whiteAllowed
+    ? clamp01(doublé.strength * beatWhite * TUNING.whiteKickGain * budget * flashCap)
+    : 0;
 
   if (!ambient) {
     const punch = clamp01(
@@ -923,7 +940,9 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
       TUNING.accentBeatStrobeHz * tempsFort,
     );
     return {
-      strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
+      strobeDmx: Math.round(
+        clamp01(frequence / TUNING.strobeMaxHz) * budget * strobeCap * 255,
+      ),
       flash: 0,
       punch,
       white: 0,
@@ -938,9 +957,12 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     TUNING.beatStrobeHz * tempsFort,
   );
   return {
-    strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
+    strobeDmx: Math.round(
+      clamp01(frequence / TUNING.strobeMaxHz) * budget * strobeCap * 255,
+    ),
     flash: clamp01(
       budget *
+        flashCap *
         (TUNING.dropFlashGain * flashImpact +
           TUNING.beatFlashGain * flashBeat +
           TUNING.hatTickGain * hatTick +
@@ -984,13 +1006,14 @@ function buildWhiteWash(frame: FrameState, settings: RenderSettings): number {
   // teinte et seule la palette bouge.
   const budget = clamp01(settings.flashes / 1.5);
   if (budget <= 0) return 0;
+  if (!cueWhiteAllowed(frame)) return 0;
   const rise = smoothstep(TUNING.buildWhiteStart, 1, frame.build);
   if (rise <= 0 || !Number.isFinite(frame.beatAge)) return 0;
   const pulse = envelopeAt(frame.beatAge, {
     attackSec: 0,
     decaySec: TUNING.buildWhiteBeatSec,
   });
-  return TUNING.buildWhiteDepth * budget * rise * pulse;
+  return TUNING.buildWhiteDepth * budget * cueFlashCap(frame) * rise * pulse;
 }
 
 /**
@@ -1004,6 +1027,9 @@ function cueWhitePulse(frame: FrameState, settings: RenderSettings): number {
   if (settings.reduced) return 0;
   const cue = frame.cue;
   if (cue === undefined || cue.colors === undefined) return 0;
+  if (!cueWhiteAllowed(frame)) return 0;
+  const flashCap = cueFlashCap(frame);
+  if (flashCap <= 0) return 0;
   const step = cue.colors.find(
     (candidate) => candidate.role === "blanc" && frame.t >= candidate.start && frame.t < candidate.end,
   );
@@ -1014,6 +1040,7 @@ function cueWhitePulse(frame: FrameState, settings: RenderSettings): number {
   return (
     TUNING.cueWhiteGain *
     budget *
+    flashCap *
     envelopeAt(age, { attackSec: 0, decaySec: TUNING.cueWhiteDecaySec })
   );
 }

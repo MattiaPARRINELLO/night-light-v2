@@ -29,6 +29,8 @@ function scoreCue(overrides: Partial<ScoreCue> = {}): ScoreCue {
     gestures: [],
     looks: [],
     safety: { flash: 0.5, strobe: 0, white: false, motion: true },
+    rhythm: { theme: "couplet", motifs: ["kick"], startBar: 0 },
+    rests: [],
     sceneIndex: 0,
     transition: null,
     moments: [],
