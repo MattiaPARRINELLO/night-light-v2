@@ -36,7 +36,14 @@ export type ChannelFunction =
   | "gobo"
   | "prisme"
   | "zoom"
-  | "macro";
+  | "macro"
+  /**
+   * Canal physique présent sur l'appareil mais que le logiciel ne pilote pas
+   * (preset intégré, réglage réservé à un usage futur). Il occupe son adresse
+   * dans le patch pour éviter tout chevauchement, mais le show, la console et
+   * les presets n'écrivent jamais dedans.
+   */
+  | "reserve";
 
 /** Un canal physique d'un appareil. */
 export interface ChannelSlot {
