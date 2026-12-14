@@ -102,12 +102,17 @@ const channelColors = new Map<number, string>();
 
 /* --------------------------------------------------------------- Transport */
 
-/** Prend la main sur la salle, en déclarant l'étendue du patch. */
+/**
+ * Prend la main sur la salle.
+ *
+ * La console envoie l'univers complet, comme la page de setup : certains
+ * appareils ne réagissent pas correctement à une trame courte, et c'est le
+ * chemin qui est vérifié au câble. Le serveur, lui, n'écrit que ce qu'il reçoit.
+ */
 function takeControl(): void {
   if (owning) return;
   owning = true;
   dirty = true;
-  transport.setExtent(universeExtent(patch));
   transport.connect(patch.transport);
   takeButton.hidden = true;
   releaseButton.hidden = false;
@@ -385,18 +390,20 @@ function drawMonitor(): void {
 /* ------------------------------------------------------------------ Boucle */
 
 /**
- * Compose l'univers à chaque changement.
+ * Compose l'univers à chaque changement, et le rafraîchit en continu.
  *
- * Le transport se charge du rythme : il n'accepte qu'une trame toutes les
- * 25 ms. Inutile de renvoyer un univers identique, le serveur maintient le
- * dernier reçu à 40 Hz.
+ * Le transport n'accepte qu'une trame toutes les 25 ms : une valeur arrivée
+ * juste après un envoi serait perdue si on ne renvoyait que sur changement. On
+ * réémet donc l'univers courant à chaque image, le transport se charge du
+ * rythme. Le serveur, lui, maintient de toute façon le dernier univers reçu.
  */
 function pump(): void {
-  if (!dirty) return;
-  dirty = false;
-  writeUniverse(state, universe);
-  if (blackout) universe.fill(0);
-  drawMonitor();
+  if (dirty) {
+    dirty = false;
+    writeUniverse(state, universe);
+    if (blackout) universe.fill(0);
+    drawMonitor();
+  }
   if (owning) transport.send(universe);
 }
 
@@ -447,7 +454,6 @@ function loadPatchIntoConsole(): void {
   blackoutButton.textContent = "Noir";
   renderFixtures();
   dirty = true;
-  if (owning) transport.setExtent(universeExtent(patch));
 }
 
 window.addEventListener("storage", (event) => {

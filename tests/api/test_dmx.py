@@ -71,7 +71,6 @@ def configure(
     socket: Any,
     device: str = "/dev/ttyUSB0",
     source: str = "show",
-    channels: int | None = None,
 ) -> dict[str, Any]:
     protocol = "open-dmx"
     payload: dict[str, Any] = {
@@ -80,8 +79,6 @@ def configure(
         "device": device,
         "source": source,
     }
-    if channels is not None:
-        payload["channels"] = channels
     socket.send_text(json.dumps(payload))
 
     # Un statut périodique peut précéder la réponse du configure, et un statut
@@ -89,8 +86,6 @@ def configure(
     # propre à la commande : l'étendue demandée, puis le protocole effectivement
     # ouvert ou une erreur. L'aperçu, lui, ne publie ni sortie ni erreur.
     def settled(entry: dict[str, Any]) -> bool:
-        if entry["channels"] != (channels if channels is not None else UNIVERSE_SIZE):
-            return False
         if source == "preview":
             return True
         return entry["protocol"] == protocol or entry["error"] != ""
@@ -183,74 +178,22 @@ def test_configure_opens_the_output(monkeypatch: pytest.MonkeyPatch) -> None:
     assert output.opened is True
 
 
-def test_configure_declares_the_patch_extent(
+def test_every_frame_is_written_full_length(
     monkeypatch: pytest.MonkeyPatch, fast_loop: None
 ) -> None:
-    """Une salle de 60 canaux n'écrit que 60 slots sur la ligne."""
-    output = FakeOutput()
-    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    """L'univers complet part toujours sur la ligne : pas d'étendue déclarée.
 
-    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
-        status = configure(socket, channels=60)
-        socket.send_bytes(bytes([9]) * UNIVERSE_SIZE)
-        # La dernière trame avant fermeture : le blackout de sortie ajoute
-        # ensuite trois trames noires, qu'on ne veut pas mesurer ici.
-        assert wait_until(lambda: bytes([9]) * 60 in output.frames)
-        assert status["channels"] == 60
-        assert all(len(frame) == 60 for frame in output.frames if any(frame))
-
-
-def test_configure_without_extent_keeps_the_full_universe(
-    monkeypatch: pytest.MonkeyPatch, fast_loop: None
-) -> None:
-    """La page de test peut explorer les 512 canaux : l'absence de champ garde tout."""
-    output = FakeOutput()
-    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
-
-    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
-        status = configure(socket)
-        socket.send_bytes(bytes([3]) * UNIVERSE_SIZE)
-        assert wait_until(lambda: bytes([3]) * UNIVERSE_SIZE in output.frames)
-        assert status["channels"] == UNIVERSE_SIZE
-        assert len(output.frames[-1]) == UNIVERSE_SIZE
-
-
-def test_extent_message_shortens_the_following_frames(
-    monkeypatch: pytest.MonkeyPatch, fast_loop: None
-) -> None:
-    """Un patch qui change ajuste l'étendue sans rouvrir le port."""
+    Certains appareils ne suivent pas une trame tronquée, même quand les
+    premiers canaux sont justes : le serveur écrit donc les 512 slots.
+    """
     output = FakeOutput()
     monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
 
     with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
         configure(socket)
-        socket.send_bytes(bytes([5]) * UNIVERSE_SIZE)
-        assert wait_until(lambda: bytes([5]) * UNIVERSE_SIZE in output.frames)
-
-        socket.send_text(json.dumps({"type": "extent", "channels": 34}))
-        status = receive_status_until(socket, lambda entry: entry["channels"] == 34)
-        assert wait_until(lambda: output.frames[-1] == bytes([5]) * 34)
-
-    assert status["connected"] is True
-    assert output.closed is False
-    assert len(output.frames) > 0
-
-
-def test_invalid_extent_is_reported_without_touching_the_output(
-    monkeypatch: pytest.MonkeyPatch, fast_loop: None
-) -> None:
-    output = FakeOutput()
-    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
-
-    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
-        # La sortie s'ouvre d'abord, puis une étendue aberrante est refusée.
-        configure(socket, channels=34)
-        socket.send_text(json.dumps({"type": "extent", "channels": 0}))
-        status = receive_status_until(socket, lambda entry: "channels" in entry["error"])
-
-        socket.send_bytes(bytes([6]) * UNIVERSE_SIZE)
-        assert wait_until(lambda: bytes([6]) * 34 in output.frames)
-        assert "hors bornes" in status["error"]
+        socket.send_bytes(bytes([3]) * UNIVERSE_SIZE)
+        assert wait_until(lambda: bytes([3]) * UNIVERSE_SIZE in output.frames)
+        assert all(len(frame) == UNIVERSE_SIZE for frame in output.frames)
 
 
 def test_preview_source_publishes_without_opening_the_output(
