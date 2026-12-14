@@ -331,7 +331,9 @@ describe("partition de show : intentions et gestes", () => {
       expect(cue.colors.length).toBeGreaterThan(0);
       expect(cue.colors[0]!.start).toBeCloseTo(cue.start, 3);
       expect(cue.colors[cue.colors.length - 1]!.end).toBeCloseTo(cue.end, 3);
-      expect(cue.colors[0]!.role).toBe(cue.role === "drop" || cue.role === "refrain" ? cue.colors[0]!.role : "dominante");
+      if (cue.role === "drop") expect(cue.colors[0]!.role).toBe("blanc");
+      else if (cue.role === "refrain") expect(cue.colors[0]!.role).toBe("accent");
+      else expect(cue.colors[0]!.role).toBe("dominante");
       expect(cue.colors[cue.colors.length - 1]!.role).toBe("dominante");
       for (let index = 1; index < cue.colors.length; index += 1) {
         expect(cue.colors[index]!.start).toBeCloseTo(cue.colors[index - 1]!.end, 3);
