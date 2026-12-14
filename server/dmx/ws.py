@@ -52,24 +52,6 @@ PREVIEW_HUB = PreviewHub()
 router = APIRouter()
 
 
-def read_extent(payload: dict[str, Any]) -> int | None:
-    """Lit le nombre de slots utiles d'un message, `None` quand il est absent.
-
-    Le client déclare l'étendue de son patch : une salle de 60 canaux n'a pas
-    à payer 512 slots sur la ligne. Un message sans ce champ garde le
-    comportement historique (univers plein), ce qui laisse la page de test
-    libre d'explorer les 512 canaux.
-    """
-    value = payload.get("channels")
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("channels doit être un entier")
-    if not 1 <= value <= UNIVERSE_SIZE:
-        raise ValueError(f"channels hors bornes : 1 à {UNIVERSE_SIZE} attendu")
-    return value
-
-
 class DmxSession:
     """Une connexion : reçoit l'univers, écrit la sortie, publie le statut."""
 
@@ -80,11 +62,6 @@ class DmxSession:
         self._output: protocols.DmxOutput | None = None
         self._protocol = ""
         self._device = ""
-        # Nombre de slots réellement écrits sur la ligne. Un univers plein coûte
-        # 22,5 ms à 250 kbaud, plus ~6 ms de break : la cadence de 40 Hz n'y
-        # tient pas. Le client déclare l'étendue de son patch pour n'envoyer que
-        # les canaux qui existent, et les trames retrouvent une large marge.
-        self._extent = UNIVERSE_SIZE
         self._error = ""
         # Une erreur de longueur de trame n'est pas une panne : elle disparaît
         # dès qu'une trame valide arrive. Les erreurs matérielles, elles, ne
@@ -168,7 +145,7 @@ class DmxSession:
     async def handle_text(self, text: str) -> None:
         """Traite une commande texte sans laisser de statut intermédiaire.
 
-        Une commande (configuration, étendue, blackout) a des effets partiels
+        Une commande (configuration, blackout) a des effets partiels
         pendant ses attentes. Si la boucle périodique publiait un statut à ce
         moment-là, le client verrait un état qui n'est ni l'avant ni l'après :
         le test Windows recevait ainsi `connected: false` avant que la sortie ne
@@ -205,28 +182,7 @@ class DmxSession:
                 self._error = "source inconnue : show, test, preview ou manual attendu"
                 await self.send_status()
                 return
-            try:
-                channels = read_extent(payload)
-            except ValueError as exc:
-                self._error = str(exc)
-                await self.send_status()
-                return
-            await self.configure(
-                protocol, device if isinstance(device, str) else "", source, channels
-            )
-            return
-        if kind == "extent":
-            # Un patch qui change (fixture ajoutée, adresse déplacée) ajuste
-            # l'étendue sans rouvrir le port : pas de coupure de lumière.
-            try:
-                channels = read_extent(payload)
-            except ValueError as exc:
-                self._error = str(exc)
-                await self.send_status()
-                return
-            if channels is not None:
-                self._extent = channels
-            await self.send_status()
+            await self.configure(protocol, device if isinstance(device, str) else "", source)
             return
         if kind == "blackout":
             await self._blackout_and_close()
@@ -236,14 +192,9 @@ class DmxSession:
         self._error = f"message inconnu : {kind!r}"
         await self.send_status()
 
-    async def configure(
-        self, protocol: str, device: str, source: str = "show", channels: int | None = None
-    ) -> None:
+    async def configure(self, protocol: str, device: str, source: str = "show") -> None:
         """Ouvre la sortie demandée. Un échec ne ferme jamais le WebSocket."""
         global _active
-
-        if channels is not None:
-            self._extent = channels
 
         # Une copie intégrée du show publie ses trames pour les simulateurs sans
         # ouvrir le câble : la page de setup garde la main sur le matériel et
@@ -348,7 +299,6 @@ class DmxSession:
             "protocol": self._protocol,
             "device": self._device,
             "fps": DMX_FPS,
-            "channels": self._extent,
             "ageSec": round(self._universe.age_seconds(time.monotonic()), 3),
             "error": self._error,
         }
@@ -375,7 +325,7 @@ class DmxSession:
             frame = self._universe.snapshot()
             if frame is not None:
                 try:
-                    await asyncio.to_thread(output.send, frame[: self._extent])
+                    await asyncio.to_thread(output.send, frame)
                 except Exception as exc:  # noqa: BLE001 - sortie factice ou pilote cassé
                     self._fail_output(f"écriture impossible : {exc}")
                 else:
@@ -418,7 +368,7 @@ class DmxSession:
         frame = self._universe.snapshot()
         for _ in range(BLACKOUT_FRAMES):
             try:
-                await asyncio.to_thread(output.send, frame[: self._extent])
+                await asyncio.to_thread(output.send, frame)
             except Exception as exc:  # noqa: BLE001 - voir _tick
                 self._error = f"écriture impossible : {exc}"
                 break
