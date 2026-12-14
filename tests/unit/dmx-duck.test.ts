@@ -196,12 +196,23 @@ describe("soloSourceRank", () => {
     expect(rang).toBeLessThan(4);
   });
 
-  test("un climax ou une relance annule le creux planifié", () => {
-    expect(plannedDuckDepth(frame({ rest: 1, cue: scoreCue({ peak: "climax" }) }), false)).toBe(0);
-    expect(
-      plannedDuckDepth(frame({ withdrawal: 1, cue: scoreCue({ moments: ["relance"] }) }), false),
-    ).toBe(0);
-    expect(plannedDuckDepth(frame({ rest: 1, cue: scoreCue() }), false)).toBeGreaterThan(0);
+  test("le creux planifié reste effectif pendant un repos ou un retrait, climax ou relance compris", () => {
+    const reposClimax = plannedDuckDepth(
+      frame({ rest: 0.9, cue: scoreCue({ peak: "climax" }) }),
+      false,
+    );
+    const retraitRelance = plannedDuckDepth(
+      frame({ withdrawal: 0.9, cue: scoreCue({ moments: ["relance"] }) }),
+      false,
+    );
+    expect(reposClimax).toBeGreaterThan(0);
+    expect(retraitRelance).toBeGreaterThan(0);
+    expect(reposClimax).toBeCloseTo(plannedDuckDepth(frame({ rest: 0.9 }), false), 6);
+    expect(retraitRelance).toBeCloseTo(
+      plannedDuckDepth(frame({ withdrawal: 0.9 }), false),
+      6,
+    );
+    expect(plannedDuckDepth(frame({ cue: scoreCue({ peak: "climax" }) }), false)).toBe(0);
   });
 
   test("le choix ne dépend ni de l'ordre du patch ni du temps", () => {
