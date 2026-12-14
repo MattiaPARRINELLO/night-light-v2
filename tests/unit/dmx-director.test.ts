@@ -1487,6 +1487,31 @@ describe("direct : look lu dans le cue de la partition", () => {
     return [left, right];
   }
 
+  test("l'accent de côté n'est posé que pendant l'ouverture d'accent du cue", () => {
+    const patch = patchWith(...washes());
+    const base = {
+      beatIndex: 3,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    };
+    const steps = [cueStep({ look: "nappe" })];
+    const dominant = cueOf(steps);
+    dominant.colors = [{ start: 0, end: 20, role: "dominante" }];
+    const opening = cueOf(steps);
+    opening.colors = [
+      { start: 0, end: 2, role: "accent" },
+      { start: 2, end: 20, role: "dominante" },
+    ];
+
+    const pendant = run({ frame: frame({ ...base, t: 1, cue: opening }), patch });
+    const apres = run({ frame: frame({ ...base, t: 10, cue: opening }), patch });
+    const jamais = run({ frame: frame({ ...base, t: 10, cue: dominant }), patch });
+
+    expect(hueOf(pendant, 10)).toBeCloseTo(120, 0);
+    expect(hueOf(apres, 10)).toBeCloseTo(0, 0);
+    expect(hueOf(jamais, 10)).toBeCloseTo(0, 0);
+  });
+
   test("le cue remplace le tirage par graine pour le look d'ambiance", () => {
     const patch = patchWith(...washes());
     const cue = cueOf([cueStep({ look: "coupe" })]);

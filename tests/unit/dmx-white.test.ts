@@ -17,6 +17,7 @@ import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
 import type { FrameState } from "../../src/core/families/types";
+import type { ShowCue } from "../../src/core/score";
 import type { Palette } from "../../src/core/show";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
 
@@ -262,23 +263,32 @@ describe("direct : frappe blanche sur le canal W", () => {
 });
 
 describe("direct : délavage de montée", () => {
-  test("une montée augmente la part de blanc progressivement", () => {
+  test("une montée blanchit par pointes sur les temps forts", () => {
     const patch = patchWith(rgbw("seule", 1));
-    const share = (build: number): number =>
-      whiteShare(direct({ frame: frame({ build }), patch, settings: settings() }), 0);
-
-    // Sous 0.65, le strobe de montée ne s'allume pas : le délavage reste lisible.
-    const calm = share(0);
-    const middle = share(TUNING.buildWhiteStart + 0.15);
-    const top = share(0.6);
+    const hit = (build: number): number =>
+      whiteShare(
+        direct({ frame: frame({ build, beatAge: 0 }), patch, settings: settings() }),
+        0,
+      );
+    const calm = hit(0);
+    const middle = hit(TUNING.buildWhiteStart + 0.15);
+    const top = hit(0.6);
 
     expect(middle).toBeGreaterThan(calm);
     expect(top).toBeGreaterThan(middle);
+    // La pointe retombe vite : hors temps fort, la montée rend sa teinte.
+    const after = direct({
+      frame: frame({ build: 0.6, beatAge: TUNING.buildWhiteBeatSec * 4 }),
+      patch,
+      settings: settings(),
+    });
+    const resting = direct({ frame: frame({ build: 0.6 }), patch, settings: settings({ flashes: 0 }) });
+    expect(after[3]).toBe(resting[3] ?? 0);
   });
 
   test("le budget de flashs à zéro annule aussi le délavage", () => {
     const patch = patchWith(rgbw("seule", 1));
-    const montée = frame({ build: 0.6 });
+    const montée = frame({ build: 0.6, beatAge: 0 });
     const avecBudget = direct({ frame: montée, patch, settings: settings({ flashes: 1.5 }) });
     const sansBudget = direct({ frame: montée, patch, settings: settings({ flashes: 0 }) });
 
@@ -289,8 +299,63 @@ describe("direct : délavage de montée", () => {
     const patch = patchWith(rgbw("seule", 1));
     const reduced = settings({ reduced: true });
     const calm = direct({ frame: frame({ build: 0 }), patch, settings: reduced });
-    const build = direct({ frame: frame({ build: 1 }), patch, settings: reduced });
+    const build = direct({ frame: frame({ build: 1, beatAge: 0 }), patch, settings: reduced });
 
     expect(build[3]).toBe(calm[3] ?? 0);
+  });
+});
+
+describe("direct : blanc ponctuel du cue", () => {
+  function cueWithBlanc(): ShowCue {
+    return {
+      index: 0,
+      start: 10,
+      end: 14,
+      section: null,
+      group: null,
+      role: "drop",
+      mood: "explosif",
+      reason: "drop",
+      intent: { energy: 0.9, contrast: 0.8, focus: "ecran", color: "accent" },
+      colors: [
+        { start: 10, end: 10.4, role: "blanc" },
+        { start: 10.4, end: 12, role: "accent" },
+        { start: 12, end: 14, role: "dominante" },
+      ],
+      gestures: [],
+      looks: [
+        { start: 10, end: 14, phraseIndex: 0, look: "coupe", solo: "bascule", movement: "balayage" },
+      ],
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      sceneIndex: 0,
+    };
+  }
+
+  test("le blanc d'impact dure le temps de son étape puis rend la teinte", () => {
+    const patch = patchWith(rgbw("seule", 1));
+    const cue = cueWithBlanc();
+    const impact = direct({
+      frame: frame({ t: 10, beatAge: Infinity, cue }),
+      patch,
+      settings: settings({ flashes: 1.5 }),
+    });
+    const withoutCue = direct({
+      frame: frame({ t: 10, beatAge: Infinity }),
+      patch,
+      settings: settings({ flashes: 1.5 }),
+    });
+    const returned = direct({
+      frame: frame({ t: 11, beatAge: Infinity, cue }),
+      patch,
+      settings: settings({ flashes: 1.5 }),
+    });
+    const returnedWithout = direct({
+      frame: frame({ t: 11, beatAge: Infinity }),
+      patch,
+      settings: settings({ flashes: 1.5 }),
+    });
+
+    expect(impact[3]).toBeGreaterThan(withoutCue[3] ?? 0);
+    expect(returned[3]).toBe(returnedWithout[3] ?? 0);
   });
 });
