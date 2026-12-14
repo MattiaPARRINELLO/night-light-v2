@@ -172,6 +172,12 @@ function expectContinuous(score: ShowScore, duration: number): void {
     }
     expect(cue.looks[0]!.start).toBeCloseTo(cue.start, 2);
     expect(cue.looks[cue.looks.length - 1]!.end).toBeCloseTo(cue.end, 2);
+    const variation = cue.variation ?? null;
+    if (variation !== null) {
+      expect(variation.end).toBeGreaterThan(variation.start);
+      expect(variation.start).toBeGreaterThanOrEqual(cue.start - 0.002);
+      expect(variation.end).toBeLessThanOrEqual(cue.end + 0.002);
+    }
     if (cue.gestures.length > 0) {
       expect(cue.gestures[0]!.start).toBeCloseTo(cue.start, 2);
       expect(cue.gestures[cue.gestures.length - 1]!.end).toBeCloseTo(cue.end, 2);

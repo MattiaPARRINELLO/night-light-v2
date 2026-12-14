@@ -15,7 +15,7 @@ import {
   type WithdrawalCue,
   type WithdrawalMoment,
 } from "./rests";
-import { buildShowScore, type ShowScore } from "./score";
+import { buildShowScore, MIN_VARIATION_SPAN, type ShowScore } from "./score";
 
 export {
   measureBoundaries,
@@ -790,13 +790,6 @@ const MIN_SCENE_SPAN = 5;
  * demi-mesure.
  */
 export const CUE_SNAP_TOLERANCE_BEATS = 0.25;
-/**
- * En deçà de cette durée, une scène ne porte pas de variation : le second
- * passage d'une figure n'a pas le temps de se lire et se confond avec un
- * changement de scène raté.
- */
-const MIN_VARIATION_SPAN = 8;
-
 /**
  * Mesures du profil hard, sur les fenêtres fortes du morceau.
  *

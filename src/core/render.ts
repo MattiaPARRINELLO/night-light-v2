@@ -20,7 +20,7 @@ import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
 import { gridPhraseStarts, usableGrid } from "./grid";
 import { restCueAt } from "./rests";
-import { cueAt, cueColorAt, type ScoreCue } from "./score";
+import { cueAt, cueColorAt, type CueVariation, type ScoreCue } from "./score";
 import {
   cueFlashCap,
   cueStrobeCap,
@@ -849,17 +849,36 @@ export function surgeAlpha(f: FrameState, settings: RenderSettings): number {
 }
 
 /**
- * Force de la variation d'une phrase : 0 au début et à la fin, 1 autour des
- * deux tiers. Fenêtre large et bords doux, donc jamais un coup de ciseaux.
+ * Enveloppe d'un cue de variation planifié : 0 aux bords et hors fenêtre, 1 au
+ * milieu. Les bornes du cue sont déjà calées sur la phrase ou la mesure.
  */
+export function cueVariationStrength(variation: CueVariation | null, t: number): number {
+  if (variation === null) return 0;
+  const span = variation.end - variation.start;
+  if (span <= 0) return 0;
+  const ratio = (t - variation.start) / span;
+  if (ratio <= 0 || ratio >= 1) return 0;
+  const wave = Math.sin(ratio * Math.PI);
+  return clamp01(wave * wave);
+}
+
 /**
  * Force de la variation d'une phrase : 0 au début et à la fin, 1 au milieu.
  *
+ * Avec un cue planifié (#275), la fenêtre vient du cue et vaut 0 hors de ses
+ * bornes. Sans partition (studio d'effets, plan manuel), on retombe sur
+ * l'ancienne fenêtre proportionnelle à la scène.
+ *
  * Les bords doivent valoir exactement 0 : l'ancienne version gardait un plancher
  * de 0,15, donc la variation apparaissait et disparaissait d'un coup en pleine
- * scène — un élément qui « saute » au milieu du morceau.
+ * scène, un élément qui « saute » au milieu du morceau.
  */
-export function variationStrength(scene: Scene, t: number): number {
+export function variationStrength(
+  scene: Scene,
+  t: number,
+  planned?: CueVariation | null,
+): number {
+  if (planned !== undefined) return cueVariationStrength(planned, t);
   const span = scene.end - scene.start;
   if (span <= 0.5) return 0;
   const ratio = (t - scene.start) / span;
@@ -1631,15 +1650,27 @@ export function renderFrame(input: RenderInput): void {
       : liveAudio !== undefined
         ? 0
         : view.buildIntensity(featureTime)) * sortie;
-  const variation = reduced ? 0 : variationStrength(scene, featureTime) * sortie;
+  // Cue courant de la partition (#270), absent des plans sans score.
+  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
+  // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
+  // Le score les porte depuis #272 ; un plan sans score garde les siens.
+  const restSource = plan.score !== undefined ? plan.score : plan;
+  const restCue = restCueAt(restSource, featureTime);
+  const variation = reduced
+    ? 0
+    : variationStrength(
+        scene,
+        featureTime,
+        scoreCue !== undefined ? scoreCue.variation : undefined,
+      ) *
+      sortie *
+      (restCue.rest > 0 || restCue.withdrawal > 0 ? 0 : 1);
   const surge =
     (liveMusic !== undefined
       ? liveMusic.surge
       : liveAudio !== undefined
         ? liveAudio.transient
         : view.energyTrend(featureTime, 1.2)) * sortie;
-  // Cue courant de la partition (#270), absent des plans sans score.
-  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
   const anchor = sceneAnchor(scene, plan.track);
   const scenePaletteHue = sceneHue(scene, featureTime, drop, variation, reduced, anchor);
   // Rôle de couleur du cue (#274) : l'accent ne remplace la dominante que
@@ -1669,10 +1700,6 @@ export function renderFrame(input: RenderInput): void {
   // mesure et les attaques aiguës, sans état accumulé. Tout se recalcule depuis
   // le plan et le temps musical.
   const grid = musicalGridAt(plan, view.analysis, featureTime);
-  // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
-  // Le score les porte depuis #272 ; un plan sans score garde les siens.
-  const restSource = plan.score !== undefined ? plan.score : plan;
-  const restCue = restCueAt(restSource, featureTime);
   // L'énergie cible du cue porte l'arc dramatique (#273) : l'écran et le DMX
   // lisent la même courbe plutôt qu'une intensité plate de scène.
   const targetIntensity =
@@ -1841,7 +1868,7 @@ export function renderFrame(input: RenderInput): void {
       alpha: base.alpha * variation * 0.8,
       intensity: base.intensity * (0.7 + 0.6 * variation),
     };
-    drawFamily(ctx, variationState, view, scene.variant);
+    drawFamily(ctx, variationState, view, scoreCue?.variation?.family ?? scene.variant);
   }
   if (camera !== null) ctx.restore();
 
