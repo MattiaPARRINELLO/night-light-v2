@@ -556,8 +556,9 @@ export function flashAlphaAt(
  * évaluées séparément pour que chacune ait son attaque.
  */
 export function flashAlpha(f: FrameState, settings: RenderSettings): number {
-  // Ni à l'ouverture ni pendant la sortie d'un morceau : la frontière entre
-  // deux pistes ne doit pas produire de flash imprévu.
+  // Pas de flash sur la scène d'ouverture : le début d'un morceau et la
+  // frontière avec le précédent ne doivent pas produire d'éclat imprévu. La
+  // sortie, elle, est déjà atténuée par sa propre rampe (`sortie`).
   if (sceneOuverture(f)) return 0;
   const beatAlpha = flashAlphaAt(f.beat, f.bass, 0, 0, f.energy, f.reduced, settings);
   const dropAlpha = flashAlphaAt(0, f.bass, f.drop, f.buildStrength, f.energy, f.reduced, settings);
