@@ -1,0 +1,503 @@
+/**
+ * Partition de show : socle de cues et d'intentions (issue #270).
+ *
+ * La partition est une couche pure et connue en avance, lisible par l'écran et
+ * le DMX. Un cue couvre un intervalle du morceau et porte son rôle, son
+ * intention (énergie cible, contraste, focus, politique de couleur), ses gestes
+ * de phrase et un budget de sécurité.
+ *
+ * Dans un premier temps, chaque scène du plan est projetée en un cue aux mêmes
+ * bornes : l'écran et le DMX gardent exactement le comportement actuel, tout en
+ * recevant le cue courant dans la frame. Tout est déterministe et sans état.
+ */
+
+import type { Analysis, PhraseMeasures } from "../types";
+import { patchSupports } from "./dmx/capabilities";
+import { rigProfile, type RigMode } from "./dmx/rig";
+import type { Patch } from "./dmx/types";
+import {
+  GRID_CONFIDENCE_THRESHOLD,
+  gridPhraseConfidence,
+  gridPhraseStarts,
+  usableGrid,
+} from "./grid";
+import { clamp01 } from "./series";
+import type {
+  Mood,
+  Scene,
+  SceneReason,
+  SceneRole,
+  ShowPlan,
+  ShowProfile,
+} from "./show";
+
+/** Version du format de partition. À incrémenter si la forme change. */
+export const SCORE_VERSION = 1;
+
+/** Politique de couleur d'un cue. */
+export type ColorPolicy = "track" | "accent" | "contrast" | "white";
+
+/** Alias historique de la politique de couleur. */
+export type CueColorPolicy = ColorPolicy;
+
+/** Où la lumière doit regarder pendant le cue. */
+export type CueFocus = "sol" | "ecran" | "salle";
+
+/** Nature d'un geste de phrase. */
+export type PhraseGestureKind =
+  | "tenir"
+  | "varier"
+  | "monter"
+  | "frapper"
+  | "respirer"
+  | "retomber";
+
+/** Intention d'un cue : ce que la lumière doit produire sur l'intervalle. */
+export interface CueIntent {
+  /** Énergie cible, 0..1. */
+  energy: number;
+  /** Contraste visuel visé, 0..1. */
+  contrast: number;
+  /** Où poser le regard. */
+  focus: CueFocus;
+  /** Quelle couleur conduire. */
+  color: ColorPolicy;
+}
+
+/** Geste tenu sur une phrase (ou sur la portion de phrase dans le cue). */
+export interface CueGesture {
+  /** Niveau de phrase sur lequel le geste est calé. */
+  level: PhraseMeasures;
+  /** Début du geste, en secondes, dans les bornes du cue. */
+  start: number;
+  /** Fin du geste, en secondes, dans les bornes du cue. */
+  end: number;
+  kind: PhraseGestureKind;
+  /** Force du geste, 0..1. */
+  intensity: number;
+}
+
+/** Budget de sécurité du cue : plafonds et autorisations. */
+export interface CueSafety {
+  /** Plafond de flash, 0..1 (0 en mode réduit). */
+  flash: number;
+  /** Plafond de strobe, 0..1 (0 en mode réduit). */
+  strobe: number;
+  /** Blanc plein autorisé. */
+  white: boolean;
+  /** Mouvements amples autorisés. */
+  motion: boolean;
+}
+
+/** Résumé des capacités de la salle, dérivé du patch quand il est fourni. */
+export interface ScoreCapabilities {
+  /** Vrai quand un patch réel a été fourni (sinon capacités d'écran seul). */
+  fromPatch: boolean;
+  /** Nombre d'appareils du patch. */
+  fixtures: number;
+  /** Mode de la salle : solo, duo ou troupe. */
+  rig: RigMode;
+  /** Nombre de têtes mobiles. */
+  mobileCount: number;
+  color: boolean;
+  movement: boolean;
+  strobe: boolean;
+  gobo: boolean;
+  zoom: boolean;
+}
+
+/** Référence à la section musicale qui porte le cue. */
+export interface CueSection {
+  label: string;
+  kind?: string;
+  group?: string;
+}
+
+/** Un cue de la partition. */
+export interface ShowCue {
+  index: number;
+  start: number;
+  end: number;
+  /** Section musicale locale, ou `null` sans découpage. */
+  section: CueSection | null;
+  /** Groupe de matériau musical, ou `null`. */
+  group: string | null;
+  role: SceneRole;
+  mood: Mood;
+  reason: SceneReason;
+  intent: CueIntent;
+  gestures: CueGesture[];
+  safety: CueSafety;
+  /** Scène du plan projetée par ce cue (équivalence fonctionnelle). */
+  sceneIndex: number;
+}
+
+/** Alias du cue tel qu'exposé dans `FrameState`. */
+export type ScoreCue = ShowCue;
+
+/** Partition complète d'un morceau ou d'un plan direct. */
+export interface ShowScore {
+  version: typeof SCORE_VERSION;
+  duration: number;
+  profile: ShowProfile;
+  seed: number;
+  /** Niveau de phrase retenu pour les gestes. */
+  phraseLevel: PhraseMeasures;
+  cues: ShowCue[];
+  capabilities: ScoreCapabilities;
+}
+
+/** Options de construction de la partition. */
+export interface ShowScoreOptions {
+  /** Mode réduit du plan, qui durcit le budget de sécurité. */
+  reduced?: boolean;
+  /** Patch DMX réel, pour lire les capacités de la salle. */
+  patch?: Patch | null;
+  /** Capacités imposées (tests, outils), prioritaires sur le patch. */
+  capabilities?: ScoreCapabilities;
+}
+
+const FULL_CAPABILITIES: ScoreCapabilities = {
+  fromPatch: false,
+  fixtures: 0,
+  rig: "troupe",
+  mobileCount: 0,
+  color: true,
+  movement: true,
+  strobe: true,
+  gobo: true,
+  zoom: true,
+};
+
+/** Capacités d'une salle lue dans un patch, ou capacités d'écran par défaut. */
+export function scoreCapabilities(patch?: Patch | null): ScoreCapabilities {
+  if (patch === undefined || patch === null) return { ...FULL_CAPABILITIES };
+  const rig = rigProfile(patch);
+  return {
+    fromPatch: true,
+    fixtures: patch.fixtures.length,
+    rig: rig.mode,
+    mobileCount: rig.mobileCount,
+    color: patchSupports(patch.fixtures, "couleur"),
+    movement: rig.mobileCount > 0,
+    strobe: patchSupports(patch.fixtures, "strobe"),
+    gobo: patchSupports(patch.fixtures, "gobo"),
+    zoom: patchSupports(patch.fixtures, "zoom"),
+  };
+}
+
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+function colorPolicyFor(scene: Scene): ColorPolicy {
+  const hue = scene.drop?.hue;
+  if (hue === "blanc") return "white";
+  if (hue === "contraste" || hue === "bicolore") return "contrast";
+  if (scene.role === "drop" || scene.role === "refrain") return "accent";
+  return "track";
+}
+
+function focusFor(scene: Scene): CueFocus {
+  if (scene.role === "drop" || scene.role === "refrain") return "ecran";
+  if (scene.role === "intro" || scene.role === "finale") return "sol";
+  if (scene.mood === "calme" || scene.mood === "sombre") return "sol";
+  return "salle";
+}
+
+function contrastFor(scene: Scene, profile: ShowProfile): number {
+  const base =
+    scene.mood === "explosif"
+      ? 0.85
+      : scene.mood === "pulse"
+        ? 0.6
+        : scene.mood === "aerien"
+          ? 0.4
+          : scene.mood === "calme"
+            ? 0.22
+            : 0.35;
+  const roleBoost =
+    scene.role === "drop"
+      ? 0.15
+      : scene.role === "refrain"
+        ? 0.1
+        : scene.role === "montee"
+          ? 0.05
+          : 0;
+  const profileBoost = profile === "hard" ? 0.08 : profile === "dynamic" ? 0.05 : 0;
+  return round3(clamp01(base + roleBoost + profileBoost));
+}
+
+function safetyFor(
+  scene: Scene,
+  reduced: boolean,
+  capabilities: ScoreCapabilities,
+): CueSafety {
+  if (reduced) return { flash: 0, strobe: 0, white: false, motion: false };
+  const base =
+    scene.mood === "explosif"
+      ? 1
+      : scene.mood === "pulse"
+        ? 0.65
+        : scene.mood === "aerien"
+          ? 0.45
+          : scene.mood === "calme"
+            ? 0.25
+            : 0.3;
+  const roleFactor =
+    scene.role === "drop" ? 1 : scene.role === "refrain" ? 0.85 : scene.role === "montee" ? 0.7 : 1;
+  const flash = round3(clamp01(base * roleFactor));
+  const strobeBase =
+    scene.role === "drop" || scene.role === "refrain"
+      ? 1
+      : scene.role === "montee"
+        ? 0.7
+        : scene.mood === "explosif"
+          ? 0.6
+          : 0;
+  // Sans canal de strobe matériel, la salle peut encore hachurer son dimmer :
+  // le budget reste ouvert, mais plafonné plus bas.
+  const strobe = round3(clamp01(strobeBase * (capabilities.strobe ? 1 : 0.75)));
+  const white = scene.mood === "explosif" || scene.role === "drop" || scene.role === "refrain";
+  const motion =
+    capabilities.movement && scene.mood !== "calme" && scene.mood !== "sombre";
+  return { flash, strobe, white, motion };
+}
+
+function intentFor(scene: Scene, profile: ShowProfile): CueIntent {
+  return {
+    energy: clamp01(scene.intensity),
+    contrast: contrastFor(scene, profile),
+    focus: focusFor(scene),
+    color: colorPolicyFor(scene),
+  };
+}
+
+/** Niveau de phrase de la grille : le plus haut niveau confiant, sinon 4 mesures. */
+export function scorePhraseLevel(analysis: Analysis | null | undefined): PhraseMeasures {
+  if (analysis === undefined || analysis === null) return "4";
+  if (usableGrid(analysis) === null) return "4";
+  for (const level of ["16", "8", "4"] as const) {
+    const starts = gridPhraseStarts(analysis, level);
+    if (starts.length === 0) continue;
+    if (gridPhraseConfidence(analysis, level) >= GRID_CONFIDENCE_THRESHOLD) return level;
+  }
+  return "4";
+}
+
+/** Débuts de phrases du niveau demandé, avec le repli sur les repères du plan. */
+function phraseStartsFor(
+  plan: ShowPlan,
+  analysis: Analysis | null | undefined,
+  level: PhraseMeasures,
+): number[] {
+  if (analysis !== undefined && analysis !== null) {
+    const fromGrid = gridPhraseStarts(analysis, level);
+    if (fromGrid.length > 0) return fromGrid;
+  }
+  const bars = plan.barStarts;
+  if (bars.length === 0) return [];
+  const step = level === "16" ? 4 : level === "8" ? 2 : 1;
+  return bars.filter((_, index) => index % step === 0);
+}
+
+function gestureKindFor(scene: Scene, first: boolean, ratio: number): PhraseGestureKind {
+  if (scene.reason === "build" || scene.reason === "drop" || scene.role === "drop") {
+    return first ? "frapper" : "tenir";
+  }
+  if (scene.role === "montee") return "monter";
+  if (scene.role === "finale") return "retomber";
+  if (scene.mood === "calme" || scene.mood === "sombre") return "respirer";
+  if (scene.role === "refrain") return "varier";
+  if (scene.variant !== scene.family && ratio >= 0.25 && ratio <= 0.9) return "varier";
+  return "tenir";
+}
+
+function gesturesFor(
+  scene: Scene,
+  start: number,
+  end: number,
+  level: PhraseMeasures,
+  phraseStarts: readonly number[],
+  energy: number,
+): CueGesture[] {
+  // On découpe le cue aux débuts de phrases strictement intérieurs : les gestes
+  // couvrent ainsi exactement le cue, sans trou ni débordement.
+  const cuts = phraseStarts.filter((time) => time > start + 1e-6 && time < end - 1e-6);
+  const bounds = [start, ...cuts, end];
+  const gestures: CueGesture[] = [];
+  const span = Math.max(end - start, 1e-6);
+  for (let index = 0; index < bounds.length - 1; index += 1) {
+    const from = bounds[index]!;
+    const to = bounds[index + 1]!;
+    if (to <= from) continue;
+    const middle = (from + to) / 2;
+    const ratio = (middle - start) / span;
+    const kind = gestureKindFor(scene, index === 0, ratio);
+    const factor = kind === "respirer" ? 0.6 : kind === "frapper" || kind === "monter" ? 1 : 0.8;
+    gestures.push({
+      level,
+      start: round3(from),
+      end: round3(to),
+      kind,
+      intensity: round3(clamp01(energy * factor)),
+    });
+  }
+  if (gestures.length === 0) {
+    gestures.push({
+      level,
+      start: round3(start),
+      end: round3(end),
+      kind: gestureKindFor(scene, true, 0.5),
+      intensity: round3(clamp01(energy * 0.8)),
+    });
+  }
+  return gestures;
+}
+
+/**
+ * Projette un plan en partition : un cue par scène, aux mêmes bornes.
+ *
+ * Les bornes sont recalées pour que les cues couvrent tout le morceau sans trou
+ * ni chevauchement, même sur un plan construit à la main. L'analyse sert à
+ * caler les gestes sur les phrases ; absente, chaque cue porte un geste unique
+ * calé sur les repères de phrases du plan.
+ */
+export function buildShowScore(
+  plan: ShowPlan,
+  analysis?: Analysis | null,
+  options: ShowScoreOptions = {},
+): ShowScore {
+  const reduced = options.reduced === true;
+  const capabilities =
+    options.capabilities ?? scoreCapabilities(options.patch ?? null);
+  const phraseLevel = scorePhraseLevel(analysis);
+  const starts = phraseStartsFor(plan, analysis, phraseLevel);
+  const duration = Math.max(plan.duration, 0.001);
+  const scenes = plan.scenes;
+  const cues: ShowCue[] = [];
+  let cursor = 0;
+  for (let index = 0; index < scenes.length; index += 1) {
+    const scene = scenes[index]!;
+    const start = index === 0 ? 0 : cursor;
+    const last = index === scenes.length - 1;
+    const rawEnd = last ? duration : Math.min(duration, Math.max(start, scene.end));
+    const end = last ? Math.max(start, rawEnd) : rawEnd;
+    if (end <= start && !last) continue;
+    const cueStart = round3(start);
+    const cueEnd = round3(Math.max(end, start));
+    const intent = intentFor(scene, plan.profile);
+    const section = cueSectionFor(analysis, start);
+    const group = section?.group?.trim() ? section.group.trim() : null;
+    cues.push({
+      index: cues.length,
+      start: cueStart,
+      end: cueEnd,
+      section,
+      group,
+      role: scene.role,
+      mood: scene.mood,
+      reason: scene.reason,
+      intent,
+      gestures: gesturesFor(scene, cueStart, cueEnd, phraseLevel, starts, intent.energy),
+      safety: safetyFor(scene, reduced, capabilities),
+      sceneIndex: scene.index,
+    });
+    cursor = end;
+  }
+  if (cues.length === 0) {
+    const fallbackEnd = round3(duration);
+    cues.push({
+      index: 0,
+      start: 0,
+      end: fallbackEnd,
+      section: cueSectionFor(analysis, 0),
+      group: null,
+      role: "intro",
+      mood: "pulse",
+      reason: "ouverture",
+      intent: {
+        energy: 0.4,
+        contrast: 0.4,
+        focus: "sol",
+        color: "track",
+      },
+      gestures: [
+        {
+          level: phraseLevel,
+          start: 0,
+          end: fallbackEnd,
+          kind: "tenir",
+          intensity: 0.32,
+        },
+      ],
+      safety: reduced
+        ? { flash: 0, strobe: 0, white: false, motion: false }
+        : {
+            flash: 0.3,
+            strobe: capabilities.strobe ? 0.2 : 0,
+            white: false,
+            motion: capabilities.movement,
+          },
+      sceneIndex: 0,
+    });
+  }
+  return {
+    version: SCORE_VERSION,
+    duration,
+    profile: plan.profile,
+    seed: plan.seed,
+    phraseLevel,
+    cues,
+    capabilities,
+  };
+}
+
+/** Section musicale locale contenant `start`, ou `null` (section globale ignorée). */
+function cueSectionFor(
+  analysis: Analysis | null | undefined,
+  start: number,
+): CueSection | null {
+  if (analysis === undefined || analysis === null) return null;
+  const epsilon = 1e-6;
+  const section = analysis.sections.find(
+    (candidate) => start + epsilon >= candidate.start && start + epsilon < candidate.end,
+  );
+  if (section === undefined) return null;
+  const span = section.end - section.start;
+  const global = span >= analysis.duration * 0.95 && section.start <= analysis.duration * 0.05;
+  if (global) return null;
+  const out: CueSection = { label: section.label };
+  if (section.kind !== undefined) out.kind = section.kind;
+  const group = section.group?.trim();
+  if (group !== undefined && group !== "") out.group = group;
+  return out;
+}
+
+/** Cue actif à l'instant `t` (le dernier commencé avant `t`). */
+export function cueAt(score: ShowScore, t: number): ShowCue {
+  const cues = score.cues;
+  if (cues.length === 0) throw new Error("partition vide");
+  if (!Number.isFinite(t) || t <= 0) return cues[0]!;
+  const last = cues.length - 1;
+  if (t >= (cues[last]?.end ?? score.duration)) return cues[last]!;
+  let low = 0;
+  let high = last;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    const cue = cues[mid];
+    if (cue !== undefined && cue.start <= t) low = mid;
+    else high = mid - 1;
+  }
+  return cues[low] ?? cues[0]!;
+}
+
+/** Geste actif à l'instant `t` dans un cue, ou `null` si `t` est hors du cue. */
+export function gestureAt(cue: ShowCue, t: number): CueGesture | null {
+  if (t < cue.start || t >= cue.end) return null;
+  for (const gesture of cue.gestures) {
+    if (t >= gesture.start && t < gesture.end) return gesture;
+  }
+  const last = cue.gestures[cue.gestures.length - 1];
+  return last !== undefined && t >= last.start ? last : null;
+}

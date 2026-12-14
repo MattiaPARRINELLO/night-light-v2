@@ -9,6 +9,7 @@ import {
   type WithdrawalCue,
   type WithdrawalMoment,
 } from "./rests";
+import { buildShowScore, type ShowScore } from "./score";
 
 export {
   measureBoundaries,
@@ -350,6 +351,11 @@ export interface ShowPlan {
   rests: RestWindow[];
   /** Retraits planifiés avant les principaux impacts et refrains. */
   withdrawals: WithdrawalCue[];
+  /**
+   * Partition de cues et d'intentions projetée depuis les scènes (#270).
+   * Optionnelle pour les plans construits hors `buildShowPlan`.
+   */
+  score?: ShowScore;
   /**
    * Attaques aiguës précalculées (charleston, cymbales), en secondes.
    * Le rendu en tire une enveloppe `hat` sans recalculer la courbe à chaque
@@ -2521,7 +2527,7 @@ export function buildShowPlan(
     }));
   const withdrawals = detectWithdrawals(analysis, withdrawalMoments);
 
-  return {
+  const plan: ShowPlan = {
     duration,
     seed,
     ...(colorKey === "" ? {} : { colorKey }),
@@ -2537,6 +2543,7 @@ export function buildShowPlan(
     ending: buildEndingPlan(analysis),
     ...(analysis.coverage !== undefined ? { coverage: analysis.coverage } : {}),
   };
+  return { ...plan, score: buildShowScore(plan, analysis, { reduced }) };
 }
 
 /**
