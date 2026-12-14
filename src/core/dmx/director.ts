@@ -28,6 +28,7 @@ import {
 } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
+import { compileCue } from "./compiler";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { dropChoreography, type DropChoreography } from "./drop";
 import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "./duck";
@@ -214,6 +215,24 @@ export function direct(input: DirectorInput): Uint8Array {
         cycleBeats: TUNING.ambientPatternBeats,
       });
   const soloLook = singleFixture ? soloLookForFrame(input.frame) : null;
+  // Un cue porte une intention commune : le compilateur la décline en plan par
+  // appareil (mono, duo, troupe) avec les budgets et capacités de chacun.
+  const compiled =
+    input.frame.cue === undefined
+      ? null
+      : compileCue(input.frame.cue, {
+          patch: input.patch,
+          beatIndex: input.frame.beatIndex,
+          beatPhase: input.frame.beatPhase,
+          beatPeriodSec: beatPeriodSec(input.frame),
+          time: input.frame.t,
+          seed: input.frame.seed,
+          reduced: input.settings.reduced || input.frame.reduced === true,
+        });
+  const compiledById =
+    compiled === null
+      ? null
+      : new Map(compiled.devices.map((device) => [device.fixtureId, device]));
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
@@ -247,12 +266,24 @@ export function direct(input: DirectorInput): Uint8Array {
     const onStrobe =
       strobe.active && (strobe.side === 0 || side === 0 || side === strobe.side);
     const hardwareStrobe = canApply(fixture, "strobe");
+    const devicePlan = compiledById?.get(fixture.id) ?? null;
+    const cueFlash = devicePlan === null ? 1 : devicePlan.safety.flash;
+    const cueStrobe = devicePlan === null ? 1 : devicePlan.safety.strobe;
+    const cueWhite = devicePlan === null ? true : devicePlan.safety.white;
+    const cueMotionActive =
+      devicePlan === null ? true : devicePlan.layers.movement.active;
+    const cueStrobeActive =
+      devicePlan === null ? true : devicePlan.layers.strobe.active;
     // Un appareil qui sait strober reçoit sa fréquence sur le canal dédié ; les
     // autres sont hachés sur leur niveau, dimmer ou couleur, sinon ils ne
     // pourraient pas claquer.
     const strobeLevel = strobe.blackout
       ? 0
-      : strobe.intensity * (hardwareStrobe ? 1 : strobe.gate) * sortie;
+      : strobe.intensity *
+        (hardwareStrobe ? 1 : strobe.gate) *
+        sortie *
+        cueStrobe *
+        (cueStrobeActive ? 1 : 0);
     // Sans master dimmer, la couleur est la seule porte de sortie : le shutter
     // logiciel doit la découper, sinon un PAR RGBW reste blanc en continu.
     const dimmerSlot = findChannel(fixture, "dimmer");
@@ -477,16 +508,20 @@ export function direct(input: DirectorInput): Uint8Array {
         // l'appareil. Sans master dimmer, ce niveau passe par la couleur, sinon
         // le flash d'accent serait perdu.
         const flash =
-          accents.flash * (singleFixture ? TUNING.singleFlashGain : 1) * cueKeep;
+          accents.flash *
+          (singleFixture ? TUNING.singleFlashGain : 1) *
+          cueKeep *
+          cueFlash;
         const outputLevel = clamp01(dimmer01 + flash) * sortie;
 
         // Le canal W sert enfin au-delà des strobes : une montée délave la
         // teinte vers un blanc froid, et certains temps forts ou kicks doublés
         // font une frappe blanche brève. Sans canal blanc, la teinte reste
         // intacte : on ne délave pas un appareil qui n'a que du RVB.
-        const wash = whiteSlot === undefined ? 0 : buildWhiteWash(input.frame, input.settings);
-        const beatWhite = singleFixture ? accents.white * cueKeep : 0;
-        const kickWhite = onKick ? accents.kickWhite * cueKeep : 0;
+        const wash =
+          whiteSlot === undefined || !cueWhite ? 0 : buildWhiteWash(input.frame, input.settings);
+        const beatWhite = singleFixture && cueWhite ? accents.white * cueKeep : 0;
+        const kickWhite = onKick && cueWhite ? accents.kickWhite * cueKeep : 0;
         const whiteMix = whiteSlot === undefined ? 0 : clamp01(Math.max(wash, beatWhite, kickWhite));
         if (canApply(fixture, "couleur")) {
           writeColor(
@@ -516,11 +551,14 @@ export function direct(input: DirectorInput): Uint8Array {
         );
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
       } else {
-        let punch = clamp01(
-          (accents.punch * contrast.accentWhite +
-            accents.body * TUNING.snareAccentPunchGain) *
-            cueKeep,
-        );
+        let punch = cueWhite
+          ? clamp01(
+              (accents.punch * contrast.accentWhite +
+                accents.body * TUNING.snareAccentPunchGain) *
+                cueKeep *
+                cueFlash,
+            )
+          : 0;
         if (kick.active) {
           // Le côté choisi claque en blanc, l'autre s'efface pour laisser passer
           // le flash : deux kicks rapprochés font donc gauche puis droite.
@@ -547,13 +585,16 @@ export function direct(input: DirectorInput): Uint8Array {
     // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un
     // canal que l'appareil ne sait pas interpréter.
     if (hardwareStrobe) {
-      const value = dropSilence
+      const rawValue = dropSilence
         ? 0
         : onStrobe && !strobe.blackout
           ? strobeChannelDmx(strobe.frequencyHz)
           : onStrobe
             ? 0
             : accents.strobeDmx;
+      const value = cueStrobeActive
+        ? Math.round(rawValue * clamp01(cueStrobe))
+        : 0;
       // Pendant la sortie, plus aucun éclat : le strobe s'éteint dès la descente.
       writeChannel(
         univers,
@@ -562,7 +603,7 @@ export function direct(input: DirectorInput): Uint8Array {
       );
     }
 
-    if (canApply(fixture, "mouvement")) {
+    if (canApply(fixture, "mouvement") && cueMotionActive) {
       const rank = mobileRank.get(fixture.id) ?? 0;
       const target = targetFor(
         input.patch.zone,
