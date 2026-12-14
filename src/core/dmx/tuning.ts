@@ -284,6 +284,21 @@ export const TUNING = {
   dropStrobeBaseHz: 11,
   /** Fréquence gagnée par variation de style sur un drop, en hertz. */
   dropStrobeHzSpan: 11,
+  /**
+   * Maintien du strobe pendant la scène de drop, après l'éclat initial.
+   *
+   * Un drop dure plusieurs mesures : s'arrêter au bout d'une seconde laisse
+   * retomber la salle alors que le morceau reste au sommet. Le groove reprend
+   * donc par salves sur une partie des temps de chaque mesure, jusqu'à la fin
+   * de la scène, sans devenir un strobe continu.
+   */
+  dropGrooveLevel: 0.8,
+  /** Fréquence de base du groove de drop, en hertz. */
+  dropGrooveBaseHz: 9,
+  /** Variation de fréquence du groove d'une mesure à l'autre, en hertz. */
+  dropGrooveHzSpan: 5,
+  /** Part des mesures de drop où le groove est blanc plutôt que coloré, 0..1. */
+  dropGrooveWhiteShare: 0.78,
   /** Part de montée à partir de laquelle le riser strobe. */
   buildStrobeStart: 0.4,
   /** Fréquence gagnée quand le signal monte fort pendant la montée, en hertz. */
