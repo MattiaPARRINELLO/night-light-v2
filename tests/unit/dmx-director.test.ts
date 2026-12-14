@@ -1720,3 +1720,35 @@ describe("direct : look lu dans le cue de la partition", () => {
     expect([...calm]).not.toEqual([...withImpact]);
   });
 });
+
+describe("canaux réservés", () => {
+  test("le show n'écrit jamais sur un canal réservé", () => {
+    const template = TEMPLATES.find((item) => item.id === "wash-rgbw-9ch");
+    if (template === undefined) throw new Error("gabarit wash mobile absent");
+    const wash = instantiateTemplate(template, 1, "wash");
+    wash.channels.push(
+      { address: 10, fn: "reserve" },
+      { address: 11, fn: "reserve" },
+    );
+    const patch = patchWith(wash);
+    const frames = [
+      frame(),
+      frame({ drop: 1, dropAge: 0.02, beat: 1, energy: 1 }),
+      frame({ veilleuse: 0.2, outro: 0.5, beat: 1 }),
+      frame({ build: 0.8, buildStrength: 0.8 }),
+    ];
+
+    let lit = false;
+    for (const instant of frames) {
+      const univers = direct({
+        frame: instant,
+        patch,
+        settings: settings({ flashes: 1.5 }),
+      });
+      expect(univers[9]).toBe(0);
+      expect(univers[10]).toBe(0);
+      if (univers.some((value) => value > 0)) lit = true;
+    }
+    expect(lit).toBe(true);
+  });
+});

@@ -1324,7 +1324,10 @@ function targetFunctions(target: PresetTarget): ChannelFunction[] {
 
   const functions = new Set<ChannelFunction>();
   for (const fixture of fixtures) {
-    for (const channel of fixture.channels) functions.add(channel.fn);
+    for (const channel of fixture.channels) {
+      // Les canaux réservés ne sont jamais pilotés : pas de valeur d'effet.
+      if (channel.fn !== "reserve") functions.add(channel.fn);
+    }
   }
   // Sans appareil correspondant, on garde de quoi saisir un effet valide.
   if (functions.size === 0) return ["dimmer"];

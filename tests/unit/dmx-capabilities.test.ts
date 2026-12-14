@@ -119,6 +119,20 @@ describe("canApply", () => {
     expect(canApply(fixtureOf("wash-fixe", ["dimmer"], "wash-5"), "couleur")).toBe(false);
   });
 
+  test("un canal réservé ne confère aucune capacité", () => {
+    const appareil = fixtureOf(
+      "lyre",
+      ["pan", "tilt", "reserve"],
+      "lyre-reserve",
+    );
+
+    expect(canApply(appareil, "couleur")).toBe(false);
+    expect(canApply(appareil, "strobe")).toBe(false);
+    expect(canApply(appareil, "gobo")).toBe(false);
+    expect(canApply(appareil, "zoom")).toBe(false);
+    expect(canApply(appareil, "mouvement")).toBe(true);
+  });
+
   test("reconnaît le zoom et le gobo d'une lyre complète", () => {
     expect(canApply(lyre, "zoom")).toBe(true);
     expect(canApply(lyre, "gobo")).toBe(true);

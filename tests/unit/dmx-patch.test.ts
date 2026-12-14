@@ -445,6 +445,34 @@ describe("validatePatch", () => {
     expect(result.ok).toBe(false);
   });
 
+  test("accepte un canal réservé et le compte comme une adresse occupée", () => {
+    const appareil = fixture("appareil", "wash-fixe", [
+      { address: 1, fn: "dimmer" },
+      { address: 6, fn: "reserve" },
+      { address: 7, fn: "reserve" },
+    ]);
+
+    expect(validatePatch(patchWith(appareil)).ok).toBe(true);
+    // Cinq places consécutives ne tiennent ni entre 1 et 6, ni entre 1 et 7.
+    expect(allocateAddress(patchWith(appareil), 5)).toBe(8);
+    expect(universeExtent(patchWith(appareil))).toBe(7);
+
+    const concurrent = wash("concurrent", 7);
+    const result = validatePatch(patchWith(appareil, concurrent));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("conflit d'adresse");
+  });
+
+  test("un canal réservé ne bloque aucune règle de catégorie", () => {
+    const fixe = fixture("fixe", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "reserve" },
+    ]);
+
+    expect(validatePatch(patchWith(fixe)).ok).toBe(true);
+  });
+
   test("accepte les rôles ambiance et accent", () => {
     for (const role of ["ambiance", "accent"] as const) {
       const appareil = wash("a", 1);

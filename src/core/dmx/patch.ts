@@ -64,6 +64,7 @@ const FUNCTIONS: readonly ChannelFunction[] = [
   "prisme",
   "zoom",
   "macro",
+  "reserve",
 ];
 
 /**

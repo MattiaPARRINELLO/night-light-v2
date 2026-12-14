@@ -48,6 +48,28 @@ describe("addressRange", () => {
   });
 });
 
+describe("canaux réservés", () => {
+  test("la plage et les conflits incluent les canaux réservés", () => {
+    const avecReserve = fixture("a", [1, 2, 3, 4, 5]);
+    avecReserve.channels.push(
+      { address: 6, fn: "reserve" },
+      { address: 7, fn: "reserve" },
+    );
+
+    expect(addressRange(avecReserve)).toEqual({ first: 1, last: 7, count: 7 });
+    // Un canal voisin qui revendique l'adresse 7 est en conflit : le réservé
+    // protège la place contre la superposition.
+    expect(conflictingAddresses(patchWith(avecReserve, fixture("b", [7]))).has(7)).toBe(true);
+  });
+
+  test("l'ajout de canal suit le dernier canal réservé", () => {
+    const avecReserve = fixture("a", [1, 2]);
+    avecReserve.channels.push({ address: 3, fn: "reserve" });
+
+    expect(appendChannelAddress(patchWith(avecReserve), avecReserve)).toBe(4);
+  });
+});
+
 describe("conflictingAddresses", () => {
   test("signale une adresse partagée par deux appareils", () => {
     const conflicts = conflictingAddresses(patchWith(fixture("a", [1, 2]), fixture("b", [2, 3])));
