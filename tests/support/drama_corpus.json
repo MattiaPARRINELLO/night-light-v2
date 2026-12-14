@@ -1,0 +1,79 @@
+[
+  {
+    "name": "couplet_refrain_210",
+    "titre": "Couplet refrain contrasté",
+    "duration": 210.0,
+    "bpm": 112.0,
+    "seed": 201,
+    "meter": 4,
+    "structure": "couplet-refrain",
+    "instrumental": false,
+    "description": "Pop à retours de refrain, couplets plus nus, refrain large et pont plus calme.",
+    "segments": [
+      { "role": "intro", "start": 0.0, "end": 18.0, "energy": 0.22, "drums": 0.15, "pad": 0.55, "noise": 0.0 },
+      { "role": "couplet", "start": 18.0, "end": 54.0, "energy": 0.48, "drums": 0.65, "pad": 0.45, "noise": 0.05 },
+      { "role": "refrain", "start": 54.0, "end": 78.0, "energy": 0.86, "drums": 0.95, "pad": 0.7, "noise": 0.1 },
+      { "role": "couplet", "start": 78.0, "end": 114.0, "energy": 0.5, "drums": 0.68, "pad": 0.45, "noise": 0.05 },
+      { "role": "refrain", "start": 114.0, "end": 138.0, "energy": 0.9, "drums": 0.98, "pad": 0.72, "noise": 0.12 },
+      { "role": "pont", "start": 138.0, "end": 162.0, "energy": 0.26, "drums": 0.2, "pad": 0.6, "noise": 0.02 },
+      { "role": "refrain", "start": 162.0, "end": 192.0, "energy": 0.94, "drums": 1.0, "pad": 0.75, "noise": 0.16 },
+      { "role": "finale", "start": 192.0, "end": 210.0, "energy": 0.4, "drums": 0.4, "pad": 0.5, "noise": 0.02 }
+    ]
+  },
+  {
+    "name": "montee_drop_240",
+    "titre": "Montées et drops",
+    "duration": 240.0,
+    "bpm": 128.0,
+    "seed": 202,
+    "meter": 4,
+    "structure": "montees-drops",
+    "instrumental": false,
+    "description": "Deux montées longues suivies d'impacts, avec un creux central.",
+    "segments": [
+      { "role": "intro", "start": 0.0, "end": 16.0, "energy": 0.2, "drums": 0.15, "pad": 0.45, "noise": 0.0 },
+      { "role": "couplet", "start": 16.0, "end": 58.0, "energy": 0.46, "drums": 0.7, "pad": 0.35, "noise": 0.04 },
+      { "role": "montee", "start": 58.0, "end": 76.0, "energy": 0.78, "drums": 0.8, "pad": 0.4, "noise": 0.25, "build": true },
+      { "role": "drop", "start": 76.0, "end": 104.0, "energy": 0.98, "drums": 1.0, "pad": 0.55, "noise": 0.1 },
+      { "role": "creux", "start": 104.0, "end": 130.0, "energy": 0.2, "drums": 0.1, "pad": 0.5, "noise": 0.0 },
+      { "role": "montee", "start": 130.0, "end": 154.0, "energy": 0.82, "drums": 0.85, "pad": 0.45, "noise": 0.3, "build": true },
+      { "role": "drop", "start": 154.0, "end": 196.0, "energy": 1.0, "drums": 1.0, "pad": 0.6, "noise": 0.12 },
+      { "role": "finale", "start": 196.0, "end": 240.0, "energy": 0.42, "drums": 0.45, "pad": 0.48, "noise": 0.02 }
+    ]
+  },
+  {
+    "name": "plateau_maison_180",
+    "titre": "Plateau maison",
+    "duration": 180.0,
+    "bpm": 124.0,
+    "seed": 203,
+    "meter": 4,
+    "structure": "lineaire",
+    "instrumental": false,
+    "description": "Maison linéaire, énergie stable et peu de contrastes entre sections.",
+    "segments": [
+      { "role": "intro", "start": 0.0, "end": 12.0, "energy": 0.5, "drums": 0.55, "pad": 0.4, "noise": 0.04 },
+      { "role": "couplet", "start": 12.0, "end": 62.0, "energy": 0.58, "drums": 0.72, "pad": 0.42, "noise": 0.06 },
+      { "role": "couplet", "start": 62.0, "end": 150.0, "energy": 0.62, "drums": 0.75, "pad": 0.44, "noise": 0.07 },
+      { "role": "finale", "start": 150.0, "end": 180.0, "energy": 0.55, "drums": 0.65, "pad": 0.42, "noise": 0.05 }
+    ]
+  },
+  {
+    "name": "instrumental_contemplatif_240",
+    "titre": "Instrumental contemplatif",
+    "duration": 240.0,
+    "bpm": 76.0,
+    "seed": 204,
+    "meter": 3,
+    "structure": "instrumental",
+    "instrumental": true,
+    "description": "Instrumental en 3/4 sans voix, nappes et crescendos, sans impact percussif dominant.",
+    "segments": [
+      { "role": "intro", "start": 0.0, "end": 24.0, "energy": 0.18, "drums": 0.0, "pad": 0.6, "noise": 0.0 },
+      { "role": "exposition", "start": 24.0, "end": 84.0, "energy": 0.35, "drums": 0.08, "pad": 0.7, "noise": 0.02 },
+      { "role": "developpement", "start": 84.0, "end": 144.0, "energy": 0.52, "drums": 0.18, "pad": 0.75, "noise": 0.05 },
+      { "role": "climax", "start": 144.0, "end": 192.0, "energy": 0.8, "drums": 0.35, "pad": 0.85, "noise": 0.12 },
+      { "role": "resolution", "start": 192.0, "end": 240.0, "energy": 0.3, "drums": 0.05, "pad": 0.65, "noise": 0.02 }
+    ]
+  }
+]
