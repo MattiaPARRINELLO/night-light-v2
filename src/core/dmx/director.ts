@@ -26,7 +26,7 @@ import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { negativeSpaceFor, soloSourceRank } from "./duck";
 import { envelopeAt } from "./envelope";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
-import { blendContrast, lookAtFrame, type LookState } from "./looks";
+import { blendContrast, lookAtFrame, type LookColorPolicy, type LookState } from "./looks";
 import { movementPoint, planMovement, type MovementLimits } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
 import { isMobile, rigProfile, type RigMode } from "./rig";
@@ -212,11 +212,18 @@ export function direct(input: DirectorInput): Uint8Array {
           TUNING.baseLightness + TUNING.lightnessGain * base + ambient.lightnessDelta,
         );
         const saturation = clamp01(ambient.saturation);
-        // La salle suit l'écran : une seule teinte, celle de la palette de la
-        // scène. L'accent de l'écran ne sert qu'à marquer un impact, jamais de
-        // fond permanent, sinon la salle part dans des couleurs que la
-        // projection n'affiche pas.
+        // La salle suit l'écran : une seule teinte de référence, celle de la
+        // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
+        // appareils, sur un côté, jamais sur les deux.
         let hue = ambient.hue;
+        const sideAccent = accentWeightFor(look, singleFixture, fixture);
+        if (sideAccent > 0) {
+          hue = mixHue(hue, input.frame.palette.accent, sideAccent);
+        }
+
+        // Sur un impact, la teinte d'accent marque le coup une demi-seconde,
+        // même en solo : c'est le seul moment où une seconde couleur prend sens
+        // avec un seul appareil.
         const impactHue = envelopeAt(input.frame.dropAge, {
           attackSec: TUNING.envelopeAttackSec,
           decaySec: TUNING.accentHueDecaySec,
@@ -469,6 +476,40 @@ function soloArc(arc: LightArc, bias: number): LightArc {
     return { ...arc, excitement: 0, focus: "sol" };
   }
   return { ...arc, excitement: clamp01(arc.excitement / bias) };
+}
+
+/**
+ * Côté qui porte la teinte d'accent pendant une phrase, ou 0 si aucun.
+ *
+ * Une salle à un seul appareil reste mono-teinte. Avec deux appareils ou plus,
+ * l'accent se pose sur un côté, et le côté change à chaque phrase : l'accent ne
+ * tient donc jamais un demi-salon en permanence. Un look mono-teinte n'en pose
+ * aucun, pour que la salle respire entre deux phrases colorées.
+ */
+function accentSideFor(
+  policy: LookColorPolicy,
+  phraseIndex: number,
+  single: boolean,
+): -1 | 0 | 1 {
+  if (single || policy === "roue") return 0;
+  const flip = phraseIndex % 2 === 0 ? 1 : -1;
+  return (policy === "opposition" ? -flip : flip) as -1 | 1;
+}
+
+/** Poids de l'accent pour un appareil, fondu entre les deux looks. */
+function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): number {
+  if (single) return 0;
+  const side = fixtureSide(fixture.placement.position.x);
+  if (side === 0) return 0;
+
+  const current = accentSideFor(look.current.color, look.phraseIndex, single);
+  const previous =
+    look.previous === look.current
+      ? current
+      : accentSideFor(look.previous.color, look.phraseIndex - 1, single);
+  const currentWeight = current === side ? 1 : 0;
+  const previousWeight = previous === side ? 1 : 0;
+  return clamp01(previousWeight * (1 - look.mix) + currentWeight * look.mix);
 }
 
 /**

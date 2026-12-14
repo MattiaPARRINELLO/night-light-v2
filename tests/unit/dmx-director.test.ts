@@ -188,6 +188,19 @@ function rgbwWash(id: string, start: number): Fixture {
   ]);
 }
 
+/** Teinte lue sur les canaux RVB d'un univers, en degrés. */
+function hueOf(univers: Uint8Array, offset: number): number {
+  const r = univers[offset] ?? 0;
+  const g = univers[offset + 1] ?? 0;
+  const b = univers[offset + 2] ?? 0;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === min) return -1;
+  const d = max - min;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+
 describe("direct : sécurité et override", () => {
   test("le blackout garde une mini ambiance blanche légère", () => {
     const fixture = rgbwWash("w", 1);
@@ -226,7 +239,7 @@ describe("direct : sécurité et override", () => {
 });
 
 describe("direct : couleur et dimmer", () => {
-  test("tous les appareils reçoivent la teinte de l'écran", () => {
+  test("un appareil au centre garde la teinte de l'écran", () => {
     // Phrase 0, graine 2 : le look nappe joue la palette de la scène.
     const f = frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
     const univers = run({
@@ -261,7 +274,7 @@ describe("direct : couleur et dimmer", () => {
     expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
   });
 
-  test("les deux côtés partagent la teinte de l'écran", () => {
+  test("l'accent se pose sur un côté, pas sur les deux", () => {
     const f = frame({
       beatIndex: 3,
       seed: 2,
@@ -276,9 +289,55 @@ describe("direct : couleur et dimmer", () => {
     const dimmer01 = expectedDimmer01(f, false);
     const lightness = TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale);
     const primary = hslToRgbw(0, 1, lightness);
+    const accent = hslToRgbw(120, 1, lightness);
 
+    // Phrase 0, look nappe : la teinte de l'écran d'un côté, son accent de
+    // l'autre. Une salle à deux appareils a le droit à deux teintes.
     expect(univers[0]).toBe(Math.round(primary.r * dimmer01));
-    expect(univers[10]).toBe(Math.round(primary.r * dimmer01));
+    expect(univers[10]).toBe(Math.round(accent.r * dimmer01));
+  });
+
+  test("l'accent change de côté d'une phrase à l'autre", () => {
+    const base = {
+      beatIndex: 48,
+      beatInPhrase: 4,
+      phraseBeats: 16,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    };
+    const left = rgbwWash("gauche", 1);
+    const right = rgbwWash("droite", 11);
+    left.placement = { ...left.placement, position: { x: -3, y: 3, z: -4 } };
+    right.placement = { ...right.placement, position: { x: 3, y: 3, z: -4 } };
+    const patch = patchWith(left, right);
+
+    // Phrase 0, look nappe : l'accent est à droite.
+    const pair = run({ frame: frame({ ...base, phraseIndex: 0 }), patch });
+    expect(hueOf(pair, 0)).toBeCloseTo(0, 0);
+    expect(hueOf(pair, 10)).toBeCloseTo(120, 0);
+
+    // Phrase 3, look mono : le côté s'inverse, l'accent n'est pas figé.
+    const impair = run({ frame: frame({ ...base, phraseIndex: 3 }), patch });
+    expect(hueOf(impair, 0)).toBeCloseTo(120, 0);
+    expect(hueOf(impair, 10)).toBeCloseTo(0, 0);
+  });
+
+  test("une salle à un seul appareil reste mono-teinte", () => {
+    const f = frame({
+      beatIndex: 48,
+      beatInPhrase: 4,
+      phraseBeats: 16,
+      phraseIndex: 3,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const seule = rgbwWash("seule", 1);
+    seule.placement = { ...seule.placement, position: { x: -3, y: 3, z: -4 } };
+
+    // Même sur une phrase qui poserait l'accent à gauche, un appareil seul
+    // garde la teinte de l'écran : une deuxième couleur n'aurait rien à quoi
+    // répondre.
+    expect(hueOf(run({ frame: f, patch: patchWith(seule) }), 0)).toBeCloseTo(0, 0);
   });
 
   test("un appareil sans canal de couleur écrit quand même son dimmer", () => {
