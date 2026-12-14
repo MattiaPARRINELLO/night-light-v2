@@ -1297,3 +1297,49 @@ describe("direct : propriétés sur 200 cas générés", () => {
     ).toBe(true);
   });
 });
+
+describe("repos et retraits planifiés dans le directeur", () => {
+  function singleDimmer(): Patch {
+    return patchWith(fixture("par", "wash-fixe", [{ address: 1, fn: "dimmer" }]));
+  }
+
+  test("un repos ou un retrait baisse le dimmer, l'impact le retrouve", () => {
+    const patch = singleDimmer();
+    const base = run({ patch, frame: frame() })[0] ?? 0;
+    const repos = run({ patch, frame: frame({ rest: 0.9 }) })[0] ?? 0;
+    const retrait = run({ patch, frame: frame({ withdrawal: 0.9 }) })[0] ?? 0;
+    const impact = run({ patch, frame: frame({ rest: 0, withdrawal: 0 }) })[0] ?? 0;
+
+    expect(repos).toBeLessThan(base);
+    expect(retrait).toBeLessThan(base);
+    expect(impact).toBe(base);
+  });
+
+  test("le mode réduit et le blackout gardent leur priorité", () => {
+    const patch = singleDimmer();
+    const reduced = run({
+      patch,
+      settings: settings({ reduced: true }),
+      frame: frame({ rest: 1, withdrawal: 1 }),
+    });
+    const reducedPlain = run({
+      patch,
+      settings: settings({ reduced: true }),
+      frame: frame(),
+    });
+    expect(reduced[0]).toBe(reducedPlain[0]);
+
+    const blackout = run({
+      patch,
+      settings: settings({ blackout: true }),
+      frame: frame({ rest: 1, withdrawal: 1 }),
+    });
+    const blackoutPlain = run({
+      patch,
+      settings: settings({ blackout: true }),
+      frame: frame(),
+    });
+    expect(blackout[0]).toBe(blackoutPlain[0]);
+    expect(blackout[0]).toBeGreaterThan(0);
+  });
+});

@@ -268,6 +268,12 @@ export const TUNING = {
   duckBuildStart: 0.45,
   /** Profondeur du creux au sommet d'une montée, 0..1. */
   duckBuildDepth: 0.86,
+  /** Profondeur du creux pendant un repos planifié, 0..1. */
+  duckRestDepth: 0.55,
+  /** Profondeur du creux pendant un retrait avant impact, 0..1. */
+  duckWithdrawalDepth: 0.72,
+  /** Niveau de repos planifié à partir duquel le strobe ordinaire se tait. */
+  strobePlannedRestCut: 0.35,
   /** Excitation en dessous de laquelle une seule source éclaire, 0..1. */
   soloSourceExcitement: 0.35,
   /** Part du dimmer gardée par les sources éteintes d'un moment solo. */
