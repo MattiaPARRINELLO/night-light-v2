@@ -6,6 +6,7 @@
  * est réellement installé, sans réglage utilisateur supplémentaire.
  */
 
+import { spatialRoom } from "./spatial";
 import type { Fixture, Patch } from "./types";
 
 export type RigMode = "solo" | "duo" | "troupe";
@@ -20,14 +21,15 @@ export interface RigProfile {
   hasRight: boolean;
 }
 
-/** Distance au centre en dessous de laquelle un appareil est « au milieu ». */
-const SIDE_MARGIN_M = 0.4;
-
-/** Résume la salle en un mode de jeu et deux côtés. */
+/** Résume la salle en un mode de jeu et deux côtés, lus sur le modèle spatial. */
 export function rigProfile(patch: Patch): RigProfile {
-  const mobile = patch.fixtures.filter(isMobile);
-  const hasLeft = mobile.some((fixture) => fixture.placement.position.x < -SIDE_MARGIN_M);
-  const hasRight = mobile.some((fixture) => fixture.placement.position.x > SIDE_MARGIN_M);
+  const byId = new Map(patch.fixtures.map((fixture) => [fixture.id, fixture]));
+  const mobile = spatialRoom(patch).fixtures.filter((entry) => {
+    const fixture = byId.get(entry.fixtureId);
+    return fixture !== undefined && isMobile(fixture);
+  });
+  const hasLeft = mobile.some((entry) => entry.side === "gauche");
+  const hasRight = mobile.some((entry) => entry.side === "droite");
   const count = mobile.length;
 
   return {

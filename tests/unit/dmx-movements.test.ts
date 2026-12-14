@@ -216,6 +216,38 @@ describe("movementPoint avec planification", () => {
   });
 });
 
+describe("positions spatiales réelles", () => {
+  test("la vague et le croisement lisent la position latérale quand elle est fournie", () => {
+    const nearCenter = input({
+      deviceIndex: 0,
+      deviceCount: 2,
+      lateral: -0.2,
+      beatIndex: 2,
+      beatPhase: 0.5,
+      figure: "vague",
+    });
+    const atEdge = input({
+      deviceIndex: 0,
+      deviceCount: 2,
+      lateral: -1,
+      beatIndex: 2,
+      beatPhase: 0.5,
+      figure: "vague",
+    });
+
+    expect(movementPoint(ZONE, nearCenter)).not.toEqual(movementPoint(ZONE, atEdge));
+  });
+
+  test("un appareil seul ignore sa position latérale", () => {
+    const base = input({ deviceIndex: 0, deviceCount: 1, beatIndex: 3, beatPhase: 0.25 });
+    const left = { ...base, lateral: -1 };
+    const right = { ...base, lateral: 1 };
+
+    expect(movementPoint(ZONE, base)).toEqual(movementPoint(ZONE, left));
+    expect(movementPoint(ZONE, base)).toEqual(movementPoint(ZONE, right));
+  });
+});
+
 describe("figure imposée par le look", () => {
   test("une figure explicite remplace le tirage de phrase", () => {
     const cercle = movementPoint(ZONE, input({ beatIndex: 5, beatPhase: 0.25, figure: "cercle" }));
