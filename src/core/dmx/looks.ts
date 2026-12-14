@@ -14,7 +14,7 @@
  */
 
 import type { FrameState } from "../families/types";
-import type { AmbientPattern } from "./ambient";
+import type { AmbientPattern, SoloAmbientPattern } from "./ambient";
 import { hash01 } from "./hash";
 import type { MovementKind } from "./movements";
 import { TUNING } from "./tuning";
@@ -123,6 +123,36 @@ export const LOOKS: readonly Look[] = [
 /** Noms des looks, utile aux tests et aux outils. */
 export const LOOK_NAMES: readonly LookName[] = LOOKS.map((look) => look.name);
 
+/** Nom d'un look solo, quand la salle n'a qu'un seul appareil. */
+export type SoloLookName = SoloAmbientPattern;
+
+/** Un look solo : seulement un effet temporel, sans motif multi-appareils. */
+export interface SoloLook {
+  name: SoloLookName;
+}
+
+/** Ensemble fini des looks solo, dans l'ordre de tirage. */
+export const SOLO_LOOKS: readonly SoloLook[] = [
+  { name: "pose" },
+  { name: "pouls" },
+  { name: "bascule" },
+  { name: "derive" },
+  { name: "respiration" },
+];
+
+/** Noms des looks solo, utile aux tests et aux outils. */
+export const SOLO_LOOK_NAMES: readonly SoloLookName[] = SOLO_LOOKS.map((look) => look.name);
+
+/** État d'un look solo à un instant donné, avec son fondu d'entrée. */
+export interface SoloLookState {
+  previous: SoloLook;
+  current: SoloLook;
+  mix: number;
+  phraseIndex: number;
+  beatInPhrase: number;
+  phraseBeats: number;
+}
+
 /**
  * Entrée du sélecteur.
  *
@@ -161,20 +191,26 @@ export interface LookState {
  * laisserait passer les cas où ce tirage avait déjà été décalé.
  */
 export function lookIndexAt(seed: number, sceneIndex: number, phraseIndex: number): number {
-  const phrase = Math.max(0, Math.floor(finiteOr(phraseIndex, 0)));
-  let index = rawLookIndex(seed, sceneIndex, 0);
-
-  for (let current = 1; current <= phrase; current += 1) {
-    const raw = rawLookIndex(seed, sceneIndex, current);
-    index = raw === index ? (raw + 1) % LOOKS.length : raw;
-  }
-
-  return index;
+  return drawIndexAt(seed, sceneIndex, phraseIndex, LOOKS.length);
 }
 
 /** Look d'une phrase, sans fondu. */
 export function lookForPhrase(seed: number, sceneIndex: number, phraseIndex: number): Look {
   return LOOKS[lookIndexAt(seed, sceneIndex, phraseIndex)]!;
+}
+
+/** Index du look solo d'une phrase, avec la même règle de tirage que les looks. */
+export function soloLookIndexAt(seed: number, sceneIndex: number, phraseIndex: number): number {
+  return drawIndexAt(seed, sceneIndex, phraseIndex, SOLO_LOOKS.length);
+}
+
+/** Look solo d'une phrase, sans fondu. */
+export function soloLookForPhrase(
+  seed: number,
+  sceneIndex: number,
+  phraseIndex: number,
+): SoloLook {
+  return SOLO_LOOKS[soloLookIndexAt(seed, sceneIndex, phraseIndex)]!;
 }
 
 /**
@@ -209,6 +245,46 @@ export function lookAt(input: LookInput): LookState {
 /** Raccourci pour le directeur, qui dispose déjà d'une frame complète. */
 export function lookAtFrame(frame: FrameState): LookState {
   return lookAt({
+    seed: frame.seed,
+    sceneIndex: frame.scene.index,
+    beatIndex: frame.beatIndex,
+    phraseIndex: frame.phraseIndex,
+    beatInPhrase: frame.beatInPhrase,
+    phraseBeats: frame.phraseBeats,
+  });
+}
+
+/**
+ * Look solo et fondu de la frame.
+ *
+ * Même grille de phrase et même fondu d'entrée que les looks multi-appareils,
+ * mais tirage dans le vocabulaire solo.
+ */
+export function soloLookAt(input: LookInput): SoloLookState {
+  const position = phrasePosition(input);
+  const current = soloLookForPhrase(input.seed, input.sceneIndex, position.index);
+  const previous =
+    position.index > 0
+      ? soloLookForPhrase(input.seed, input.sceneIndex, position.index - 1)
+      : current;
+  const mix =
+    position.index > 0
+      ? clamp01(position.beatInPhrase / TUNING.lookTransitionBeats)
+      : 1;
+
+  return {
+    previous,
+    current,
+    mix,
+    phraseIndex: position.index,
+    beatInPhrase: position.beatInPhrase,
+    phraseBeats: position.beats,
+  };
+}
+
+/** Raccourci solo pour le directeur, qui dispose déjà d'une frame complète. */
+export function soloLookAtFrame(frame: FrameState): SoloLookState {
+  return soloLookAt({
     seed: frame.seed,
     sceneIndex: frame.scene.index,
     beatIndex: frame.beatIndex,
@@ -254,10 +330,33 @@ function phrasePosition(input: LookInput): {
   };
 }
 
+/**
+ * Index tiré d'une phrase dans un vocabulaire de taille donnée.
+ *
+ * La séquence est reconstruite depuis zéro pour interdire deux tirages
+ * identiques de suite sans conserver d'état entre deux frames.
+ */
+function drawIndexAt(
+  seed: number,
+  sceneIndex: number,
+  phraseIndex: number,
+  count: number,
+): number {
+  const phrase = Math.max(0, Math.floor(finiteOr(phraseIndex, 0)));
+  let index = rawLookIndex(seed, sceneIndex, 0, count);
+
+  for (let current = 1; current <= phrase; current += 1) {
+    const raw = rawLookIndex(seed, sceneIndex, current, count);
+    index = raw === index ? (raw + 1) % count : raw;
+  }
+
+  return index;
+}
+
 /** Tirage brut d'une phrase, avant correction de répétition. */
-function rawLookIndex(seed: number, sceneIndex: number, phrase: number): number {
-  const raw = Math.floor(hash01(seed, sceneIndex, phrase + 601) * LOOKS.length);
-  return ((raw % LOOKS.length) + LOOKS.length) % LOOKS.length;
+function rawLookIndex(seed: number, sceneIndex: number, phrase: number, count: number): number {
+  const raw = Math.floor(hash01(seed, sceneIndex, phrase + 601) * count);
+  return ((raw % count) + count) % count;
 }
 
 function positive(value: number | undefined): boolean {
