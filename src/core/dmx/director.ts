@@ -215,6 +215,7 @@ export function direct(input: DirectorInput): Uint8Array {
           frame: input.frame,
           hue: screenHue,
           positionRatio,
+          solo: singleFixture,
         };
         const ambient =
           look.mix >= 1 || look.previous.ambient === look.current.ambient
