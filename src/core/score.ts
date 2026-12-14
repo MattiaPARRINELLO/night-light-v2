@@ -22,6 +22,7 @@ import {
   usableGrid,
 } from "./grid";
 import { clamp01 } from "./series";
+import { measureBoundaries } from "./rests";
 import type {
   Mood,
   Scene,
@@ -32,7 +33,24 @@ import type {
 } from "./show";
 
 /** Version du format de partition. À incrémenter si la forme change. */
-export const SCORE_VERSION = 1;
+export const SCORE_VERSION = 2;
+
+/** Seuil d'écart brut en dessous duquel un morceau est traité comme linéaire. */
+export const LINEAR_SPREAD_MAX = 0.16;
+/** Part de l'écart à la moyenne que l'arc amplifie sur un morceau contrasté. */
+export const CONTRAST_GAIN = 1.14;
+/** Pente douce de la progression cible d'un morceau linéaire (0..1). */
+export const GENTLE_PROGRESSION = 0.12;
+/** Petit bonus de position dans le morceau, pour pencher le climax vers la fin. */
+export const CLIMAX_POSITION_WEIGHT = 0.16;
+/** Poids de la nouveauté dans la cible et dans le choix du climax. */
+export const NOVELTY_TARGET_WEIGHT = 0.04;
+export const NOVELTY_CLIMAX_WEIGHT = 0.03;
+/** Contraste minimal visé entre un creux et l'impact qui suit. */
+export const MIN_IMPACT_CONTRAST = 0.16;
+/** Profondeur de modulation de la cible par un repos ou un retrait planifié. */
+export const REST_TARGET_DEPTH = 0.16;
+export const WITHDRAWAL_TARGET_DEPTH = 0.12;
 
 /** Politique de couleur d'un cue. */
 export type ColorPolicy = "track" | "accent" | "contrast" | "white";
@@ -113,6 +131,69 @@ export interface CueSection {
   group?: string;
 }
 
+/** Allure globale de l'arc : morceau contrasté ou linéaire. */
+export type ScoreShape = "contraste" | "lineaire";
+
+/** Statut d'un cue dans la hiérarchie des sommets. */
+export type CuePeak = "climax" | "secondaire";
+
+/** Nature d'une transition entre deux cues. */
+export type CueTransitionKind =
+  | "coupe"
+  | "montee"
+  | "descente"
+  | "respiration"
+  | "relance"
+  | "continuite";
+
+/** Transition typée entre le cue précédent et le cue courant. */
+export interface CueTransition {
+  fromCue: number;
+  toCue: number;
+  /** Instant aligné sur un début de mesure de la grille. */
+  at: number;
+  /** Écart, en secondes, entre la frontière réelle et l'instant aligné. */
+  offset: number;
+  kind: CueTransitionKind;
+  /** Durée du geste de transition, en secondes. */
+  duration: number;
+}
+
+/** Nature d'un moment planifié dans l'arc. */
+export type DramaturgyMomentKind = "repos" | "retrait" | "relance";
+
+/** Moment planifié (repos, retrait ou relance) rattaché à un cue. */
+export interface DramaturgyMoment {
+  kind: DramaturgyMomentKind;
+  cueIndex: number;
+  start: number;
+  end: number;
+  depth: number;
+}
+
+/** Arc global du morceau : cible, climax, sommets, transitions et moments. */
+export interface ScoreArc {
+  shape: ScoreShape;
+  /** Moyenne pondérée de la courbe d'énergie cible. */
+  meanEnergy: number;
+  /** Amplitude de la courbe cible (max - min). */
+  range: number;
+  /** Indice du cue du climax principal. */
+  climaxCue: number;
+  climaxTime: number;
+  climaxEnergy: number;
+  /** Indices des sommets secondaires, triés par temps. */
+  secondaryPeaks: number[];
+  /** Plus petit écart cible mesuré entre un creux et l'impact qui le suit. */
+  minImpactContrast: number;
+  /** Part de la durée couverte par les repos planifiés. */
+  restShare: number;
+  /** Part de la durée couverte par les retraits planifiés. */
+  withdrawalShare: number;
+  transitions: CueTransition[];
+  moments: DramaturgyMoment[];
+}
+
 /** Un cue de la partition. */
 export interface ShowCue {
   index: number;
@@ -130,6 +211,12 @@ export interface ShowCue {
   safety: CueSafety;
   /** Scène du plan projetée par ce cue (équivalence fonctionnelle). */
   sceneIndex: number;
+  /** Rang du cue dans les sommets, absent hors climax ou sommet secondaire. */
+  peak?: CuePeak;
+  /** Transition d'entrée du cue, `null` pour le premier. */
+  transition: CueTransition | null;
+  /** Moments planifiés qui touchent ce cue, sans doublon. */
+  moments: DramaturgyMomentKind[];
 }
 
 /** Alias du cue tel qu'exposé dans `FrameState`. */
@@ -145,6 +232,8 @@ export interface ShowScore {
   phraseLevel: PhraseMeasures;
   cues: ShowCue[];
   capabilities: ScoreCapabilities;
+  /** Arc global du morceau (#273). */
+  arc: ScoreArc;
 }
 
 /** Options de construction de la partition. */
@@ -355,13 +444,441 @@ function gesturesFor(
   return gestures;
 }
 
+/** Entrée légère de l'arc : ce que le cue projette sans dépendre du rendu. */
+interface ArcInput {
+  start: number;
+  end: number;
+  role: SceneRole;
+  mood: Mood;
+  intensity: number;
+  family: string;
+  section: CueSection | null;
+  group: string | null;
+}
+
+interface ArcResult {
+  energies: number[];
+  arc: ScoreArc;
+  peaks: Array<CuePeak | undefined>;
+  transitions: CueTransition[];
+  moments: DramaturgyMoment[];
+  momentsByCue: DramaturgyMomentKind[][];
+}
+
+function weightedMean(values: readonly number[], weights: readonly number[]): number {
+  let total = 0;
+  let weight = 0;
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    const duration = weights[index];
+    if (value === undefined || duration === undefined) continue;
+    total += value * duration;
+    weight += duration;
+  }
+  return weight > 0 ? total / weight : 0;
+}
+
+function noveltyFor(inputs: readonly ArcInput[], index: number): number {
+  const current = inputs[index];
+  const previous = inputs[index - 1];
+  if (current === undefined) return 0.5;
+  if (previous === undefined) return 0.55;
+  let novelty = 0.35;
+  if (current.section?.label !== previous.section?.label) novelty = 0.75;
+  else if (current.group !== previous.group) novelty = 0.65;
+  else if (current.family !== previous.family) novelty = 0.55;
+  if (current.role !== previous.role) novelty += 0.15;
+  if (
+    current.group !== null &&
+    previous.group !== null &&
+    current.group !== previous.group
+  ) {
+    novelty += 0.1;
+  }
+  return clamp01(novelty);
+}
+
+function overlapDepth(
+  start: number,
+  end: number,
+  windows: ReadonlyArray<{ start: number; end: number; depth: number }>,
+): number {
+  const span = Math.max(end - start, 1e-6);
+  let depth = 0;
+  for (const window of windows) {
+    const overlap = Math.min(end, window.end) - Math.max(start, window.start);
+    if (overlap <= 0) continue;
+    const share = Math.min(1, overlap / span);
+    depth = Math.max(depth, clamp01(window.depth * share));
+  }
+  return depth;
+}
+
+function cueIndexContaining(inputs: readonly ArcInput[], time: number): number {
+  for (let index = 0; index < inputs.length; index += 1) {
+    const input = inputs[index]!;
+    if (time >= input.start - 1e-6 && time < input.end + 1e-6) return index;
+  }
+  return inputs.length - 1;
+}
+
+function relanceIndices(inputs: readonly ArcInput[], plan: ShowPlan): Set<number> {
+  const relances = new Set<number>();
+  for (const withdrawal of plan.withdrawals ?? []) {
+    const target = withdrawal.impact;
+    let found = -1;
+    for (let index = 0; index < inputs.length; index += 1) {
+      if (inputs[index]!.start >= target - 0.05) {
+        found = index;
+        break;
+      }
+    }
+    if (found >= 0) relances.add(found);
+  }
+  for (const rest of plan.rests ?? []) {
+    let found = -1;
+    for (let index = 0; index < inputs.length; index += 1) {
+      if (inputs[index]!.end > rest.end + 0.02) {
+        found = index;
+        break;
+      }
+    }
+    if (found >= 0) relances.add(found);
+  }
+  return relances;
+}
+
+function scoreGrid(
+  plan: ShowPlan,
+  analysis: Analysis | null | undefined,
+  duration: number,
+): number[] {
+  // La grille du plan d'abord : elle existe même sans analyse (mode direct) et
+  // garantit qu'une partition reconstruite sans analyse garde les mêmes bornes.
+  const bars = (plan.barStarts ?? []).filter((time) => Number.isFinite(time)).sort((a, b) => a - b);
+  if (bars.length >= 2) return bars;
+  if (analysis !== undefined && analysis !== null) {
+    const boundaries = measureBoundaries(analysis).filter((time) => Number.isFinite(time));
+    if (boundaries.length >= 2) return boundaries;
+  }
+  return [0, duration > 0 ? duration : 1];
+}
+
+function nearestGridTime(time: number, grid: readonly number[]): { at: number; offset: number } {
+  let best = grid[0] ?? 0;
+  let bestDistance = Math.abs(time - best);
+  for (const boundary of grid) {
+    const distance = Math.abs(time - boundary);
+    if (distance < bestDistance) {
+      best = boundary;
+      bestDistance = distance;
+    }
+  }
+  return { at: round3(best), offset: round3(bestDistance) };
+}
+
+function gridSpanAt(time: number, grid: readonly number[], fallback: number): number {
+  if (grid.length >= 2) {
+    for (let index = 0; index < grid.length; index += 1) {
+      const boundary = grid[index]!;
+      if (boundary > time + 1e-6) {
+        return Math.max(0.05, round3(boundary - time));
+      }
+    }
+    const last = grid[grid.length - 1]!;
+    const previous = grid[grid.length - 2]!;
+    return Math.max(0.05, round3(Math.max(last - previous, Math.min(fallback, 1))));
+  }
+  return Math.max(0.05, round3(Math.min(Math.max(fallback, 0.05), 1)));
+}
+
+function isCalmInput(input: ArcInput): boolean {
+  return (
+    input.role === "intro" ||
+    input.role === "finale" ||
+    input.mood === "calme" ||
+    input.mood === "sombre"
+  );
+}
+
+function transitionKindFor(
+  from: ArcInput,
+  to: ArcInput,
+  fromEnergy: number,
+  toEnergy: number,
+  relance: boolean,
+): CueTransitionKind {
+  if (relance) return "relance";
+  const delta = toEnergy - fromEnergy;
+  if (to.role === "drop") return "coupe";
+  if (delta >= 0.1 && (isCalmInput(from) || from.role === "montee")) return "montee";
+  if (delta >= 0.12) return "montee";
+  if (delta <= -0.1 && (isCalmInput(to) || to.role === "finale")) return "descente";
+  if (delta <= -0.12) return "descente";
+  if (isCalmInput(from) && isCalmInput(to)) return "respiration";
+  return "continuite";
+}
+
+function buildMoments(
+  inputs: readonly ArcInput[],
+  plan: ShowPlan,
+  grid: readonly number[],
+  relances: ReadonlySet<number>,
+): DramaturgyMoment[] {
+  const moments: DramaturgyMoment[] = [];
+  for (const rest of plan.rests ?? []) {
+    const middle = (rest.start + rest.end) / 2;
+    const cueIndex = cueIndexContaining(inputs, middle);
+    moments.push({
+      kind: "repos",
+      cueIndex,
+      start: round3(rest.start),
+      end: round3(rest.end),
+      depth: round3(clamp01(rest.depth)),
+    });
+  }
+  for (const withdrawal of plan.withdrawals ?? []) {
+    const middle = (withdrawal.start + withdrawal.end) / 2;
+    const cueIndex = cueIndexContaining(inputs, middle);
+    moments.push({
+      kind: "retrait",
+      cueIndex,
+      start: round3(withdrawal.start),
+      end: round3(withdrawal.end),
+      depth: round3(clamp01(withdrawal.depth)),
+    });
+  }
+  const relanceDepth = new Map<number, number>();
+  for (const withdrawal of plan.withdrawals ?? []) {
+    let cueIndex = -1;
+    for (let index = 0; index < inputs.length; index += 1) {
+      if (inputs[index]!.start >= withdrawal.impact - 0.05) {
+        cueIndex = index;
+        break;
+      }
+    }
+    if (cueIndex < 0) continue;
+    const depth = clamp01(0.4 + 0.35 * withdrawal.depth);
+    relanceDepth.set(cueIndex, Math.max(relanceDepth.get(cueIndex) ?? 0, depth));
+  }
+  for (const rest of plan.rests ?? []) {
+    const cueIndex = cueIndexContaining(inputs, Math.min(inputs.at(-1)!.end - 1e-6, rest.end + 0.02));
+    if (!relances.has(cueIndex)) continue;
+    relanceDepth.set(cueIndex, Math.max(relanceDepth.get(cueIndex) ?? 0, clamp01(rest.depth)));
+  }
+  for (const [cueIndex, depth] of [...relanceDepth.entries()].sort((a, b) => a[0] - b[0])) {
+    const input = inputs[cueIndex]!;
+    const span = gridSpanAt(input.start, grid, input.end - input.start);
+    moments.push({
+      kind: "relance",
+      cueIndex,
+      start: round3(input.start),
+      end: round3(Math.min(input.end, input.start + span)),
+      depth: round3(depth),
+    });
+  }
+  return moments.sort(
+    (left, right) =>
+      left.start - right.start ||
+      left.cueIndex - right.cueIndex ||
+      left.kind.localeCompare(right.kind),
+  );
+}
+
+function computeArc(
+  inputs: readonly ArcInput[],
+  plan: ShowPlan,
+  analysis: Analysis | null | undefined,
+  duration: number,
+): ArcResult {
+  const safeDuration = Math.max(duration, 0.001);
+  const weights = inputs.map((input) => Math.max(0, input.end - input.start));
+  const raws = inputs.map((input) => clamp01(input.intensity));
+  const rawMin = Math.min(...raws);
+  const rawMax = Math.max(...raws);
+  const shape: ScoreShape =
+    rawMax - rawMin < LINEAR_SPREAD_MAX ? "lineaire" : "contraste";
+  const meanRaw = weightedMean(raws, weights);
+  const novelties = inputs.map((_, index) => noveltyFor(inputs, index));
+  const relances = relanceIndices(inputs, plan);
+  const grid = scoreGrid(plan, analysis, safeDuration);
+  const restDepths = inputs.map((input) =>
+    overlapDepth(input.start, input.end, plan.rests ?? []),
+  );
+  const withdrawalDepths = inputs.map((input) =>
+    overlapDepth(input.start, input.end, plan.withdrawals ?? []),
+  );
+
+  const targets = inputs.map((input, index) => {
+    const raw = raws[index]!;
+    const novelty = novelties[index]!;
+    const middle = (input.start + input.end) / 2;
+    const position = clamp01(middle / safeDuration);
+    let target: number;
+    if (shape === "lineaire") {
+      // Un morceau plat reçoit une rampe douce et une petite variation de
+      // matériau, jamais un contraste inventé de toutes pièces.
+      target =
+        raw +
+        GENTLE_PROGRESSION * (position - 0.5) +
+        NOVELTY_TARGET_WEIGHT * 0.5 * (novelty - 0.5);
+    } else {
+      target =
+        meanRaw +
+        (raw - meanRaw) * CONTRAST_GAIN +
+        CLIMAX_POSITION_WEIGHT * 0.35 * (position - 0.5) +
+        NOVELTY_TARGET_WEIGHT * (novelty - 0.5);
+      if (input.role === "drop") target = Math.max(target, 0.82);
+      if (input.role === "refrain") target = Math.max(target, 0.7);
+    }
+    target *= 1 - REST_TARGET_DEPTH * restDepths[index]!;
+    target *= 1 - WITHDRAWAL_TARGET_DEPTH * withdrawalDepths[index]!;
+    if (relances.has(index)) target += 0.04;
+    return round3(clamp01(target));
+  });
+
+  let minImpactContrast = Number.POSITIVE_INFINITY;
+  for (let index = 1; index < inputs.length; index += 1) {
+    const input = inputs[index]!;
+    const previous = inputs[index - 1]!;
+    const isImpact = input.role === "drop" || input.role === "refrain";
+    if (!isImpact) continue;
+    const rawJump = raws[index]! - raws[index - 1]!;
+    const preceded =
+      input.role === "drop" ||
+      rawJump >= 0.05 ||
+      previous.mood === "calme" ||
+      withdrawalDepths[index - 1]! > 0;
+    if (shape === "contraste" && preceded && targets[index]! - targets[index - 1]! < MIN_IMPACT_CONTRAST) {
+      targets[index] = round3(
+        clamp01(Math.max(targets[index]!, targets[index - 1]! + MIN_IMPACT_CONTRAST)),
+      );
+      if (targets[index]! - targets[index - 1]! < MIN_IMPACT_CONTRAST) {
+        targets[index - 1] = round3(
+          clamp01(Math.min(targets[index - 1]!, targets[index]! - MIN_IMPACT_CONTRAST)),
+        );
+      }
+    }
+    if (preceded) {
+      const gap = targets[index]! - targets[index - 1]!;
+      minImpactContrast = Math.min(minImpactContrast, gap);
+    }
+  }
+  if (!Number.isFinite(minImpactContrast)) minImpactContrast = 0;
+
+  let climaxCue = 0;
+  let bestScore = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < inputs.length; index += 1) {
+    const input = inputs[index]!;
+    const middle = (input.start + input.end) / 2;
+    const position = clamp01(middle / safeDuration);
+    const score =
+      targets[index]! +
+      CLIMAX_POSITION_WEIGHT * position +
+      NOVELTY_CLIMAX_WEIGHT * novelties[index]!;
+    if (score > bestScore + 1e-9) {
+      bestScore = score;
+      climaxCue = index;
+    }
+  }
+  const climaxEnergy = targets[climaxCue] ?? 0;
+  const meanTarget = weightedMean(targets, weights);
+  const peaks: Array<CuePeak | undefined> = Array.from(
+    { length: inputs.length },
+    () => undefined as CuePeak | undefined,
+  );
+  peaks[climaxCue] = "climax";
+
+  const localMaxima: number[] = [];
+  for (let index = 0; index < inputs.length; index += 1) {
+    if (index === climaxCue) continue;
+    const value = targets[index]!;
+    const before = targets[index - 1];
+    const after = targets[index + 1];
+    if (before !== undefined && value < before - 1e-6) continue;
+    if (after !== undefined && value < after - 1e-6) continue;
+    if (value < meanTarget + 0.06) continue;
+    if (value < climaxEnergy - 0.28) continue;
+    localMaxima.push(index);
+  }
+  localMaxima.sort(
+    (left, right) => targets[right]! - targets[left]! || left - right,
+  );
+  let secondary = localMaxima.slice(0, 3);
+  if (secondary.length === 0 && shape === "contraste" && inputs.length >= 3) {
+    const fallback = inputs
+      .map((_, index) => index)
+      .filter((index) => index !== climaxCue)
+      .sort((left, right) => targets[right]! - targets[left]! || left - right)[0];
+    if (fallback !== undefined) secondary = [fallback];
+  }
+  secondary.sort((left, right) => left - right);
+  for (const index of secondary) peaks[index] = "secondaire";
+
+  const transitions: CueTransition[] = [];
+  for (let index = 1; index < inputs.length; index += 1) {
+    const from = inputs[index - 1]!;
+    const to = inputs[index]!;
+    const aligned = nearestGridTime(to.start, grid);
+    transitions.push({
+      fromCue: index - 1,
+      toCue: index,
+      at: aligned.at,
+      offset: aligned.offset,
+      kind: transitionKindFor(
+        from,
+        to,
+        targets[index - 1]!,
+        targets[index]!,
+        relances.has(index),
+      ),
+      duration: gridSpanAt(aligned.at, grid, to.end - to.start),
+    });
+  }
+
+  const moments = buildMoments(inputs, plan, grid, relances);
+  const momentsByCue: DramaturgyMomentKind[][] = inputs.map(() => []);
+  for (const moment of moments) {
+    const tags = momentsByCue[moment.cueIndex];
+    if (tags !== undefined && !tags.includes(moment.kind)) tags.push(moment.kind);
+  }
+
+  const restDuration = (plan.rests ?? []).reduce(
+    (total, rest) => total + Math.max(0, rest.end - rest.start),
+    0,
+  );
+  const withdrawalDuration = (plan.withdrawals ?? []).reduce(
+    (total, withdrawal) => total + Math.max(0, withdrawal.end - withdrawal.start),
+    0,
+  );
+  const climaxTime = round3(
+    (inputs[climaxCue]!.start + inputs[climaxCue]!.end) / 2,
+  );
+  const arc: ScoreArc = {
+    shape,
+    meanEnergy: round3(clamp01(meanTarget)),
+    range: round3(Math.max(...targets) - Math.min(...targets)),
+    climaxCue,
+    climaxTime,
+    climaxEnergy: round3(clamp01(climaxEnergy)),
+    secondaryPeaks: secondary,
+    minImpactContrast: round3(minImpactContrast),
+    restShare: round3(clamp01(restDuration / safeDuration)),
+    withdrawalShare: round3(clamp01(withdrawalDuration / safeDuration)),
+    transitions,
+    moments,
+  };
+  return { energies: targets, arc, peaks, transitions, moments, momentsByCue };
+}
+
 /**
  * Projette un plan en partition : un cue par scène, aux mêmes bornes.
  *
  * Les bornes sont recalées pour que les cues couvrent tout le morceau sans trou
  * ni chevauchement, même sur un plan construit à la main. L'analyse sert à
  * caler les gestes sur les phrases ; absente, chaque cue porte un geste unique
- * calé sur les repères de phrases du plan.
+ * calé sur les repères de phrases du plan. L'énergie des cues suit l'arc global
+ * du morceau (#273) : courbe cible, climax, sommets, transitions et moments.
  */
 export function buildShowScore(
   plan: ShowPlan,
@@ -374,50 +891,118 @@ export function buildShowScore(
   const phraseLevel = scorePhraseLevel(analysis);
   const starts = phraseStartsFor(plan, analysis, phraseLevel);
   const duration = Math.max(plan.duration, 0.001);
-  const scenes = plan.scenes;
-  const cues: ShowCue[] = [];
+  interface Draft {
+    scene: Scene | null;
+    start: number;
+    end: number;
+    section: CueSection | null;
+    group: string | null;
+    role: SceneRole;
+    mood: Mood;
+    reason: SceneReason;
+    sceneIndex: number;
+    family: string;
+  }
+  const drafts: Draft[] = [];
   let cursor = 0;
-  for (let index = 0; index < scenes.length; index += 1) {
-    const scene = scenes[index]!;
+  for (let index = 0; index < plan.scenes.length; index += 1) {
+    const scene = plan.scenes[index]!;
     const start = index === 0 ? 0 : cursor;
-    const last = index === scenes.length - 1;
+    const last = index === plan.scenes.length - 1;
     const rawEnd = last ? duration : Math.min(duration, Math.max(start, scene.end));
     const end = last ? Math.max(start, rawEnd) : rawEnd;
     if (end <= start && !last) continue;
-    const cueStart = round3(start);
-    const cueEnd = round3(Math.max(end, start));
-    const intent = intentFor(scene, plan.profile);
     const section = cueSectionFor(analysis, start);
     const group = section?.group?.trim() ? section.group.trim() : null;
-    cues.push({
-      index: cues.length,
-      start: cueStart,
-      end: cueEnd,
+    drafts.push({
+      scene,
+      start: round3(start),
+      end: round3(Math.max(end, start)),
       section,
       group,
       role: scene.role,
       mood: scene.mood,
       reason: scene.reason,
-      intent,
-      gestures: gesturesFor(scene, cueStart, cueEnd, phraseLevel, starts, intent.energy),
-      safety: safetyFor(scene, reduced, capabilities),
       sceneIndex: scene.index,
+      family: scene.family,
     });
     cursor = end;
   }
-  if (cues.length === 0) {
-    const fallbackEnd = round3(duration);
-    cues.push({
-      index: 0,
+  if (drafts.length === 0) {
+    const section = cueSectionFor(analysis, 0);
+    drafts.push({
+      scene: null,
       start: 0,
-      end: fallbackEnd,
-      section: cueSectionFor(analysis, 0),
+      end: round3(duration),
+      section,
       group: null,
       role: "intro",
       mood: "pulse",
       reason: "ouverture",
+      sceneIndex: 0,
+      family: "beams",
+    });
+  }
+
+  const inputs: ArcInput[] = drafts.map((draft) => ({
+    start: draft.start,
+    end: draft.end,
+    role: draft.role,
+    mood: draft.mood,
+    intensity: draft.scene?.intensity ?? 0.4,
+    family: draft.family,
+    section: draft.section,
+    group: draft.group,
+  }));
+  const arcResult = computeArc(inputs, plan, analysis, duration);
+
+  const cues: ShowCue[] = drafts.map((draft, index) => {
+    const targetEnergy = arcResult.energies[index] ?? 0.4;
+    const peak = arcResult.peaks[index];
+    const transition = arcResult.transitions[index - 1] ?? null;
+    const moments = arcResult.momentsByCue[index] ?? [];
+    const baseFields = {
+      index,
+      start: draft.start,
+      end: draft.end,
+      section: draft.section,
+      group: draft.group,
+      role: draft.role,
+      mood: draft.mood,
+      reason: draft.reason,
+      sceneIndex: draft.sceneIndex,
+      transition,
+      moments,
+      ...(peak !== undefined ? { peak } : {}),
+    };
+    if (draft.scene !== null) {
+      const intent = { ...intentFor(draft.scene, plan.profile), energy: targetEnergy };
+      return {
+        ...baseFields,
+        intent,
+        gestures: gesturesFor(
+          draft.scene,
+          draft.start,
+          draft.end,
+          phraseLevel,
+          starts,
+          intent.energy,
+        ),
+        safety: safetyFor(draft.scene, reduced, capabilities),
+      };
+    }
+    const fallbackSafety = reduced
+      ? { flash: 0, strobe: 0, white: false, motion: false }
+      : {
+          flash: 0.3,
+          strobe: capabilities.strobe ? 0.2 : 0,
+          white: false,
+          motion: capabilities.movement,
+        };
+    return {
+      ...baseFields,
       intent: {
-        energy: 0.4,
+        energy: targetEnergy,
         contrast: 0.4,
         focus: "sol",
         color: "track",
@@ -425,23 +1010,16 @@ export function buildShowScore(
       gestures: [
         {
           level: phraseLevel,
-          start: 0,
-          end: fallbackEnd,
+          start: draft.start,
+          end: draft.end,
           kind: "tenir",
-          intensity: 0.32,
+          intensity: round3(clamp01(targetEnergy * 0.8)),
         },
       ],
-      safety: reduced
-        ? { flash: 0, strobe: 0, white: false, motion: false }
-        : {
-            flash: 0.3,
-            strobe: capabilities.strobe ? 0.2 : 0,
-            white: false,
-            motion: capabilities.movement,
-          },
-      sceneIndex: 0,
-    });
-  }
+      safety: fallbackSafety,
+    };
+  });
+
   return {
     version: SCORE_VERSION,
     duration,
@@ -450,6 +1028,7 @@ export function buildShowScore(
     phraseLevel,
     cues,
     capabilities,
+    arc: arcResult.arc,
   };
 }
 
