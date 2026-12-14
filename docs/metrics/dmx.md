@@ -151,7 +151,15 @@ Moyennes sur les dix morceaux du corpus :
 L'accent n'étant plus posé sur un côté pendant tout un cue, la teinte mesurée
 devient stable autour de la dominante de chaque scène. La dérive solo bornée à
 ±12° réduit aussi l'écart mono-appareil. Les rôles de couleur ne touchent pas au
-strobe ni aux moteurs.
+strobe ni aux moteurs. Côté écran, le rôle `blanc` d'un cue ajoute un lavage
+blanc bref par `screenCueWhite`, borné par le budget de flashs et coupé en mode
+réduit.
+
+Point à surveiller : le temps noir multi-appareils passe de 13.4 % à 22.5 %.
+Cette hausse vient surtout de la lecture du cue et des looks dans la mesure,
+qui ne pose plus d'accent de côté toute la scène ; le rapport par rôle garde
+le drop à 0.0 % de noir. Toute nouvelle mesure doit vérifier que le noir reste
+hors des impacts et sous 25 %.
 
 Sur le show monolight de référence (`bun tools/color-story.ts`), le blanc de
 ponctuation hors strobe reste minoritaire dans chaque section :
