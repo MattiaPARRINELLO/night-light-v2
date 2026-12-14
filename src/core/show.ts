@@ -747,6 +747,15 @@ const BARS_PER_CYCLE = 4;
 /** Longueur minimale d'une scène, en secondes. */
 const MIN_SCENE_SPAN = 5;
 /**
+ * Tolérance de recalage d'un cue critique (drop, impact), exprimée en temps.
+ *
+ * Un quart de temps (125 ms à 120 BPM, 94 ms à 160 BPM) suffit à absorber
+ * l'imprécision de détection sans jamais décaler un impact audible. Les
+ * frontières de section, moins critiques pour la synchronisation, gardent une
+ * demi-mesure.
+ */
+export const CUE_SNAP_TOLERANCE_BEATS = 0.25;
+/**
  * En deçà de cette durée, une scène ne porte pas de variation : le second
  * passage d'une figure n'a pas le temps de se lire et se confond avec un
  * changement de scène raté.
@@ -1708,12 +1717,14 @@ function sceneBoundaries(analysis: Analysis): Array<{ time: number; reason: Scen
   };
   const snapCue = (time: number): number => {
     if (grid === null || barPeriod <= 0 || time <= 0.01 || time >= duration - 0.01) return time;
-    // Un impact tombe sur une mesure s'il en est proche, sinon sur le temps
-    // fort le plus proche : on ne déplace jamais un cue d'une mesure entière.
-    const barSnapped = snapToGrid(time, grid.bars, barPeriod * 0.25);
-    if (barSnapped !== time) return barSnapped;
     const beatPeriod = analysis.beatPeriod > 0 ? analysis.beatPeriod : barPeriod / grid.meter;
-    return snapToGrid(time, analysis.beats, beatPeriod * 0.5);
+    const tolerance = beatPeriod * CUE_SNAP_TOLERANCE_BEATS;
+    // Un impact tombe sur une mesure s'il en est à un quart de temps, sinon
+    // sur le temps fort le plus proche dans la même tolérance : le décalage
+    // maximal reste borné à un quart de temps.
+    const barSnapped = snapToGrid(time, grid.bars, tolerance);
+    if (barSnapped !== time) return barSnapped;
+    return snapToGrid(time, analysis.beats, tolerance);
   };
   const fixed: Array<{ time: number; reason: SceneReason; weight: number }> = [
     { time: 0, reason: "ouverture", weight: 1 },
