@@ -7,7 +7,12 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { SCREEN_REST_DEPTH, SCREEN_WITHDRAWAL_DEPTH, screenCueDim } from "../../src/core/render";
+import {
+  SCREEN_REST_DEPTH,
+  SCREEN_WITHDRAWAL_DEPTH,
+  frontBlindersBudget,
+  screenCueDim,
+} from "../../src/core/render";
 import { buildShowPlan, restCueAt } from "../../src/core/show";
 import type { Analysis, Point } from "../../src/types";
 
@@ -70,5 +75,16 @@ describe("voile de repos et de retrait sur l'écran", () => {
 
   test("le mode réduit annule le voile", () => {
     expect(screenCueDim(1, 1, true)).toBe(0);
+  });
+
+  test("les blinders de face suivent le même facteur que le voile", () => {
+    const plein = frontBlindersBudget(0.9, 1, 0);
+    const atténué = frontBlindersBudget(0.9, 1, screenCueDim(1, 0, false));
+
+    expect(plein).toBeCloseTo(0.9, 6);
+    expect(atténué).toBeLessThan(plein);
+    expect(atténué).toBeCloseTo(0.9 * (1 - SCREEN_REST_DEPTH), 6);
+    expect(frontBlindersBudget(0.9, 1, 1)).toBe(0);
+    expect(frontBlindersBudget(0.9, 0, 0)).toBe(0);
   });
 });

@@ -190,6 +190,10 @@ export function screenCueDim(rest: number, withdrawal: number, reduced: boolean)
   if (reduced) return 0;
   return clamp01(Math.max(clamp01(rest) * SCREEN_REST_DEPTH, clamp01(withdrawal) * SCREEN_WITHDRAWAL_DEPTH));
 }
+/** Budget des blinders de face, atténué du même facteur que le voile de cue. */
+export function frontBlindersBudget(flashes: number, sortie: number, cueDim: number): number {
+  return Math.max(0, flashes) * clamp01(sortie) * (1 - clamp01(cueDim));
+}
 /**
  * Nappe de salle pulsée du mode concert.
  *
@@ -1938,11 +1942,17 @@ export function renderFrame(input: RenderInput): void {
   ctx.fillRect(0, 0, width, height);
 
   // Blinders de face : ils regardent le public, donc ils passent après le
-  // lavage d'impact et le strobe. Sinon le flash plein cadre du drop les
-  // noierait au moment précis où ils doivent éblouir la salle.
+  // lavage d'impact, le strobe et le voile de repos. Ce voile est antérieur
+  // dans le code ; comme ils sont additifs, on leur applique le même facteur
+  // pour qu'ils ne restent pas pleins pendant un repos ou un retrait.
   ctx.globalCompositeOperation = "lighter";
   if (camera !== null) applyCamera(ctx, camera, width, height);
-  dessinerBlindersFace(ctx, permanent, view, settings.flashes * sortie);
+  dessinerBlindersFace(
+    ctx,
+    permanent,
+    view,
+    frontBlindersBudget(settings.flashes, sortie, cueDim),
+  );
   if (camera !== null) ctx.restore();
 
   // Le lavage blanc d'impact, le strobe et la vignette sont passés : les
