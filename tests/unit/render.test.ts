@@ -1708,6 +1708,44 @@ describe("flashs", () => {
     return total;
   }
 
+  test("un cue qui interdit le blanc ne peint plus de flash blanc plein écran", () => {
+    const data = analysis();
+    const view = new TrackView(data);
+    const plan = buildShowPlan(data, false);
+    for (const cue of plan.score?.cues ?? []) {
+      cue.safety = { ...cue.safety, white: false };
+    }
+    const { ctx, operations } = fakeContext();
+    renderFrame({
+      ctx,
+      width: 1280,
+      height: 720,
+      dpr: 1,
+      time: 44.05,
+      view,
+      plan,
+      settings: DEFAULT_SETTINGS,
+      reducedMotion: false,
+      quality: 1,
+      frame: 0,
+    });
+    let pending = "";
+    let whiteFlashes = 0;
+    for (const operation of operations) {
+      if (operation.startsWith("fillStyle:")) {
+        pending = operation.slice("fillStyle:".length);
+        continue;
+      }
+      if (
+        operation === "fillRect:0.0,0.0,1280.0,720.0" &&
+        pending.startsWith("rgba(255,255,255,")
+      ) {
+        whiteFlashes += 1;
+      }
+    }
+    expect(whiteFlashes).toBe(0);
+  });
+
   test("un flash part sur l'attaque du temps fort, jamais entre deux temps", () => {
     // Passage « intense » (40-60 s) : basse forte et énergie haute, donc les
     // temps forts portent un kick et méritent un flash. Le flash doit naître

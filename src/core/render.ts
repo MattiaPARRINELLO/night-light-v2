@@ -21,7 +21,12 @@ import { hslToRgb, shorthand } from "./color";
 import { gridPhraseStarts, usableGrid } from "./grid";
 import { restCueAt } from "./rests";
 import { cueAt } from "./score";
-import { cueFlashCap, cueStrobeCap } from "./dmx/patterns";
+import {
+  cueFlashCap,
+  cueStrobeCap,
+  cueWhiteAllowed,
+  rhythmHitAt,
+} from "./dmx/patterns";
 import {
   HAT_DECAY_SEC,
   SNARE_DECAY_SEC,
@@ -262,10 +267,32 @@ export function concertFlashBurst(
   // Réservé aux passages qui portent : un couplet mou ne claque pas.
   const gate = smoothstep(0.3, 0.72, f.energy);
   if (gate <= 0.01) return AUCUN_FLASH;
+  const rhythm = rhythmHitAt(f);
+  if (rhythm !== null) {
+    if (!rhythm.active) return AUCUN_FLASH;
+    const age = f.beatAge;
+    if (!Number.isFinite(age) || age < 0 || age > 0.24) return AUCUN_FLASH;
+    const envelope = Math.exp(-age / 0.11);
+    const white =
+      cueWhiteAllowed(f) && (rhythm.bar + rhythm.step) % 3 === 0;
+    const hue = white
+      ? null
+      : (rhythm.bar + rhythm.step) % 2 === 0
+        ? f.palette.hue
+        : f.palette.accent;
+    const plafond = white ? 0.42 : 0.54;
+    const alpha =
+      envelope *
+      gate *
+      Math.min(settings.flashes, 1.5) *
+      plafond *
+      cueFlashCap(f);
+    return { alpha: clamp01(alpha), hue };
+  }
   const beat = Math.max(0, Math.floor(f.beatIndex));
   const local = beat % 8;
   const phrase = Math.floor(beat / 8);
-  // Un peu moins d'une phrase sur deux porte une série.
+  // Un peu moins d'une phrase sur deux porte une série (repli hors partition).
   const tirage = hash01(f.seed * 7919 + phrase * 131 + f.scene.index * 977 + 41);
   if (tirage > 0.42) return AUCUN_FLASH;
   // La série tombe sur le premier ou le troisième temps de la phrase, jamais
@@ -1813,6 +1840,7 @@ export function renderFrame(input: RenderInput): void {
   // garde la priorité sur les flashs et le strobe de l'écran.
   const flashCap = cueFlashCap(base);
   const strobeCap = cueStrobeCap(base);
+  const whiteAllowed = cueWhiteAllowed(base);
   if (drop > 0.02 && !reduced) {
     const ceiling = FLASH_CEILING * Math.min(settings.flashes, 1.5) * flashCap;
     // Seul un vrai drop de l'analyse, ou un impact réel du direct, ouvre le
@@ -1833,7 +1861,7 @@ export function renderFrame(input: RenderInput): void {
       // salle, et reste dans les deux couleurs du morceau. La signature du drop
       // peut demander un blanc franc ou un dégradé entre les deux pôles.
       const washHue = dynamic ? base.scene.drop?.hue : undefined;
-      if (washHue === "blanc") {
+      if (washHue === "blanc" && whiteAllowed) {
         ctx.fillStyle = `rgba(255,255,255,${washAlpha.toFixed(3)})`;
       } else if (washHue === "bicolore") {
         const gradient = ctx.createLinearGradient(0, 0, width, 0);
@@ -1842,7 +1870,7 @@ export function renderFrame(input: RenderInput): void {
         ctx.fillStyle = gradient;
       } else {
         ctx.fillStyle =
-          hard || dynamic
+          hard || dynamic || !whiteAllowed
             ? paint(contrastHue(base), 1, 0.62, washAlpha)
             : `rgba(255,255,255,${washAlpha.toFixed(3)})`;
       }
@@ -1935,7 +1963,7 @@ export function renderFrame(input: RenderInput): void {
     // Flash de temps fort rave ou concert : la couleur principale du morceau,
     // jamais du blanc, et jamais une alternance d'une image à l'autre.
     ctx.fillStyle =
-      hard || dynamic
+      hard || dynamic || !whiteAllowed
         ? paint(base.palette.hue, 1, 0.6, strength)
         : `rgba(255,255,255,${strength.toFixed(3)})`;
     ctx.fillRect(0, 0, width, height);
@@ -1946,9 +1974,9 @@ export function renderFrame(input: RenderInput): void {
     // pas empiler deux voiles clairs.
     const strength = clamp01(burst.alpha * sortie * flashCap);
     ctx.fillStyle =
-      burst.hue === null
+      burst.hue === null && whiteAllowed
         ? `rgba(255,255,255,${strength.toFixed(3)})`
-        : paint(burst.hue, 1, 0.62, strength);
+        : paint(burst.hue ?? base.palette.hue, 1, 0.62, strength);
     ctx.fillRect(0, 0, width, height);
   }
   // Stroboscope hard ou concert : la couche qui fait vraiment « clignoter » le

@@ -31,7 +31,12 @@ import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { dropChoreography, type DropChoreography } from "./drop";
 import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "./duck";
-import { cueFlashCap, cueStrobeCap, cueWhiteAllowed } from "./patterns";
+import {
+  cueFlashCap,
+  cueStrobeCap,
+  cueWhiteAllowed,
+  rhythmHitAt,
+} from "./patterns";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
@@ -849,8 +854,11 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     attackSec: 0,
     decaySec: TUNING.whiteBeatWindowSec,
   });
+  const rhythm = rhythmHitAt(frame);
   const chosenBeat =
-    hash01(frame.seed, frame.scene.index, frame.beatIndex + 811) < TUNING.whiteBeatChance;
+    rhythm !== null
+      ? rhythm.active
+      : hash01(frame.seed, frame.scene.index, frame.beatIndex + 811) < TUNING.whiteBeatChance;
   const white =
     chosenBeat && whiteAllowed
       ? clamp01(frame.beat) * beatWhite * TUNING.whiteBeatGain * budget * flashCap

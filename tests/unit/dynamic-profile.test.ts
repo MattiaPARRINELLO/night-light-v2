@@ -13,6 +13,7 @@ import { motifBordure } from "../../src/core/families/bordure";
 import type { FrameState } from "../../src/core/families";
 import { TrackView } from "../../src/core/view";
 import type { Analysis, RenderSettings } from "../../src/types";
+import type { ScoreCue } from "../../src/core/score";
 
 function points(value: number): [number, number][] {
   return [
@@ -320,5 +321,72 @@ describe("profil concert dynamique", () => {
     // Le standard ne strobe pas sur ces blocs : le concert en ajoute vraiment.
     expect(rate("drop", false)).toBe(0);
     expect(rate("couplet", false)).toBe(0);
+  });
+});
+
+describe("flashs concert planifiés par cue (#272)", () => {
+  function frame(overrides: Partial<FrameState>): FrameState {
+    return {
+      t: 10,
+      width: 100,
+      height: 100,
+      dpr: 1,
+      energy: 0.9,
+      beat: 1,
+      beatIndex: 4,
+      beatInBar: 0,
+      barIndex: 0,
+      beatPhase: 0,
+      beatAge: 0,
+      dropAge: Infinity,
+      drop: 0,
+      reduced: false,
+      dynamic: true,
+      seed: 7,
+      palette: { name: "test", hue: 190, accent: 40, spread: 40, saturation: 1, lightness: 0.6 },
+      scene: { index: 0, role: "couplet", start: 0, end: 120 },
+      ...overrides,
+    } as unknown as FrameState;
+  }
+
+  function cue(white: boolean, motif: "kick" | "silence"): ScoreCue {
+    return {
+      index: 0,
+      start: 0,
+      end: 120,
+      section: null,
+      group: null,
+      role: "couplet",
+      mood: "pulse",
+      reason: "cycle",
+      intent: { energy: 0.9, contrast: 0.6, focus: "salle", color: "track" },
+      gestures: [],
+      safety: { flash: 1, strobe: 0.5, white, motion: true },
+      rhythm: { theme: "couplet", motifs: [motif], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
+    };
+  }
+
+  test("le motif du cue décide de la série et le blanc suit safety.white", () => {
+    const settings = { intensity: 1, flashes: 0.9, reduced: false, hard: "dynamic" } as RenderSettings;
+    const actif = frame({ cue: cue(true, "kick") });
+    const silencieux = frame({ cue: cue(true, "silence") });
+    const blancInterdit = frame({ cue: cue(false, "kick") });
+
+    expect(concertFlashBurst(silencieux, settings).alpha).toBe(0);
+    expect(concertFlashBurst(actif, settings).alpha).toBeGreaterThan(0);
+    let vus = 0;
+    for (let bar = 0; bar < 12; bar += 1) {
+      const burst = concertFlashBurst(
+        frame({ cue: cue(false, "kick"), barIndex: bar }),
+        settings,
+      );
+      if (burst.alpha <= 0) continue;
+      vus += 1;
+      expect(burst.hue).not.toBeNull();
+    }
+    expect(vus).toBeGreaterThan(0);
+    expect(concertFlashBurst(blancInterdit, settings).hue).not.toBeNull();
   });
 });
