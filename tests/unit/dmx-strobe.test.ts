@@ -623,7 +623,15 @@ describe("strobeFor : aigus, montée et cadence", () => {
     const first = buildShowPlan(data, false, 7, { eveningSeed: 11 });
     const again = buildShowPlan(data, false, 7, { eveningSeed: 11 });
     const second = buildShowPlan(data, false, 7, { eveningSeed: 29 });
+    const reference = buildShowPlan(data, false, 7);
     expect(first.track).toEqual(second.track);
+    expect(first.track).toEqual(reference.track);
+    expect(first.scenes.map((scene) => scene.palette)).toEqual(
+      reference.scenes.map((scene) => scene.palette),
+    );
+    expect(second.scenes.map((scene) => scene.palette)).toEqual(
+      reference.scenes.map((scene) => scene.palette),
+    );
     expect(first.motifSeed).toBeDefined();
     const etat = (seed: number) =>
       strobeFor(drop({ seed, beatIndex: 3 }), settings({ flashes: 1.5 }));
