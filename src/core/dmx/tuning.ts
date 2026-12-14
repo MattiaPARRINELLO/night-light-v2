@@ -22,11 +22,13 @@ export const TUNING = {
   /**
    * Multiplicateur du plancher d'ambiance quand la salle n'a qu'un appareil.
    *
-   * Une seule source est toute la lumière de la salle : elle doit tenir un vrai
-   * fond, pas s'éteindre entre deux frappes. On relève donc son repos au lieu de
-   * le baisser, sinon la salle paraît noire et seuls les flashes se voient.
+   * Une seule source est toute la lumière de la salle : elle doit tenir un fond
+   * visible, pas s'éteindre entre deux frappes. Mais un plancher trop haut
+   * écrase l'arc : intro, refrain et drop finissent à moins du double les uns
+   * des autres et la lampe ne raconte plus la musique. On garde donc un repos
+   * mesuré, c'est l'énergie et les frappes qui creusent l'écart.
    */
-  singleFloorScale: 3.4,
+  singleFloorScale: 1.8,
   /**
    * Gain des flashes d'accent quand la salle n'a qu'un appareil.
    *
@@ -43,7 +45,7 @@ export const TUNING = {
    * Une respiration légère, pas une coupure : la source est la seule lumière,
    * un creux trop profond se lit comme un clignotement.
    */
-  singlePumpDepth: 0.12,
+  singlePumpDepth: 0.1,
   /** Descente du pouls de temps sur une source unique, en secondes. */
   singlePumpDecaySec: 0.18,
   /** Luminosité de base de la couleur. */

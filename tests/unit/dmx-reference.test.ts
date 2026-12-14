@@ -100,10 +100,9 @@ describe("univers de référence", () => {
     expect(univers.length).toBe(512);
     // Phrase 1, graine 42 : le look chenillard assombrit le chenillard au
     // milieu de la salle. Un seul appareil d'ambiance, donc couleur puis
-    // dimmer. Comme il est seul, son plancher monte pour tenir le fond de la
-    // salle et son niveau respire avec le temps ; le strobe reste à zéro sur
-    // cette frame.
-    expect(Array.from(univers.slice(0, 6))).toEqual([8, 18, 28, 4, 37, 0]);
+    // dimmer : son plancher reste mesuré pour que l'arc se voie ; le strobe
+    // reste à zéro sur cette frame.
+    expect(Array.from(univers.slice(0, 6))).toEqual([5, 10, 16, 2, 21, 0]);
     expect(univers.slice(6).every((value) => value === 0)).toBe(true);
   });
 
