@@ -18,6 +18,7 @@ import {
 import type { FrameState, HazeTarget } from "./families";
 import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
+import { restCueAt } from "./rests";
 import {
   HAT_DECAY_SEC,
   SNARE_DECAY_SEC,
@@ -176,6 +177,19 @@ export const CHORUS_ROOM_GLOW = 0.075;
  * en `lighter`, comme une vraie source dans la salle.
  */
 export const CHORUS_ROOM_WASH = 0.3;
+/**
+ * Profondeur maximale du voile de repos et de retrait sur l'écran.
+ *
+ * Le voile assombrit l'image sans l'éteindre : un repos reste une scène lisible,
+ * puis l'impact retrouve tout son éclat. Le mode réduit l'annule, comme les
+ * autres garde-fous de lumière.
+ */
+export const SCREEN_REST_DEPTH = 0.48;
+export const SCREEN_WITHDRAWAL_DEPTH = 0.6;
+export function screenCueDim(rest: number, withdrawal: number, reduced: boolean): number {
+  if (reduced) return 0;
+  return clamp01(Math.max(clamp01(rest) * SCREEN_REST_DEPTH, clamp01(withdrawal) * SCREEN_WITHDRAWAL_DEPTH));
+}
 /**
  * Nappe de salle pulsée du mode concert.
  *
@@ -1540,6 +1554,8 @@ export function renderFrame(input: RenderInput): void {
   // mesure et les attaques aiguës, sans état accumulé. Tout se recalcule depuis
   // le plan et le temps musical.
   const grid = musicalGridAt(plan, view.analysis, featureTime);
+  // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
+  const cue = restCueAt(plan, featureTime);
   const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
   const snareHit = transientAt(plan.midAttacks ?? [], featureTime, SNARE_DECAY_SEC);
 
@@ -1569,6 +1585,8 @@ export function renderFrame(input: RenderInput): void {
     beatGap,
     beatGapAverage,
     ...grid,
+    rest: cue.rest,
+    withdrawal: cue.withdrawal,
     hat: hatHit.envelope,
     hatAge: hatHit.age,
     snare: snareHit.envelope,
@@ -1900,6 +1918,17 @@ export function renderFrame(input: RenderInput): void {
     // ne bascule plus sur la complémentaire à chaque flash, sinon la teinte
     // change toutes les demi-secondes.
     ctx.fillStyle = paint(base.palette.hue, 1, 0.62, strobe);
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Repos et retrait planifiés : on retire de la lumière sans plonger dans le
+  // noir. Le voile passe avant la vignette et les blinders de face, et n'existe
+  // jamais en mode réduit ni en blackout (traité dès l'entrée du rendu).
+  const cueDim = screenCueDim(base.rest ?? 0, base.withdrawal ?? 0, reduced);
+  if (cueDim > 0.002) {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = `rgba(0,0,0,${cueDim.toFixed(3)})`;
     ctx.fillRect(0, 0, width, height);
   }
 
