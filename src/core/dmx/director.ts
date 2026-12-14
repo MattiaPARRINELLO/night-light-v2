@@ -53,6 +53,7 @@ import {
   type SpatialDirective,
 } from "./primitives";
 import { isMobile, rigProfile, type RigMode } from "./rig";
+import { cueColorAt } from "../score";
 import { spatialRoom, type SpatialFixture } from "./spatial";
 import { strobeChannelDmx, strobeFor } from "./strobe";
 import type {
@@ -199,6 +200,13 @@ export function direct(input: DirectorInput): Uint8Array {
   // la figure de mouvement, pour que la salle ne dérive pas sur deux rythmes
   // différents. Le fondu d'entrée mélange le look précédent et le courant.
   const look = lookForFrame(input.frame);
+  // Rôle de couleur du cue courant (#274). Sans partition, le directeur garde
+  // son comportement historique. Avec partition, l'accent n'est posé qu'à
+  // l'ouverture d'un cue fort, jamais en permanence.
+  const cueColor = input.frame.cue === undefined ? null : cueColorAt(input.frame.cue, input.frame.t);
+  const accentAllowed = cueColor === null || cueColor === "accent";
+  const cueWhite =
+    cueColor === "blanc" ? cueWhitePulse(input.frame, input.settings) : 0;
   // Plusieurs appareils : la primitive spatiale du look module chaque dimmer
   // selon sa position réelle. Un appareil seul n'en reçoit aucune.
   const spatialColorDevices = singleFixture
@@ -392,7 +400,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
         // appareils, sur un côté, jamais sur les deux.
         let hue = ambient.hue;
-        const sideAccent = accentWeightFor(look, singleFixture, fixture);
+        const sideAccent = accentWeightFor(look, singleFixture, fixture, accentAllowed);
         if (sideAccent > 0) {
           hue = mixHue(hue, input.frame.palette.accent, sideAccent);
         }
@@ -407,7 +415,7 @@ export function direct(input: DirectorInput): Uint8Array {
         const themeDrop =
           dropChoreo.phase === "accent" && dropChoreo.color === "theme";
         const accentMix =
-          themeDrop
+          themeDrop || !accentAllowed
             ? 0
             : TUNING.accentHueDepth * clamp01(input.frame.drop) * clamp01(impactHue);
         if (accentMix > 0) {
@@ -487,7 +495,8 @@ export function direct(input: DirectorInput): Uint8Array {
         const wash = whiteSlot === undefined ? 0 : buildWhiteWash(input.frame, input.settings);
         const beatWhite = singleFixture ? accents.white * cueKeep : 0;
         const kickWhite = onKick ? accents.kickWhite * cueKeep : 0;
-        const whiteMix = whiteSlot === undefined ? 0 : clamp01(Math.max(wash, beatWhite, kickWhite));
+        const whiteMix =
+          whiteSlot === undefined ? 0 : clamp01(Math.max(wash, beatWhite, kickWhite, cueWhite));
         if (canApply(fixture, "couleur")) {
           writeColor(
             univers,
@@ -738,7 +747,15 @@ function accentSideFor(
 }
 
 /** Poids de l'accent pour un appareil, fondu entre les deux looks. */
-function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): number {
+function accentWeightFor(
+  look: LookState,
+  single: boolean,
+  fixture: Fixture,
+  allowed = true,
+): number {
+  // Un cue réserve l'accent à son ouverture : hors de ce rôle, la salle reste
+  // sur sa dominante, même si le look sait poser une couleur de côté.
+  if (!allowed) return 0;
   // Une lampe seule ne reçoit pas d'accent de côté : son vocabulaire solo
   // (bascule) prend déjà l'accent de la palette quand la scène en joue deux.
   if (single) return 0;
@@ -955,11 +972,11 @@ function transientValue(
 }
 
 /**
- * Part de blanc continue pendant une montée, 0..1.
+ * Pointe de blanc d'une montée, 0..1.
  *
- * La teinte ne saute pas au blanc : elle se délave à mesure que la salle monte,
- * puis retrouve sa saturation quand la montée retombe. Le mode réduit l'annule,
- * comme les autres flashes.
+ * Le canal W reste une ponctuation : au sommet de la montée, seuls des temps
+ * forts brefs délave la teinte, puis la couleur revient. Le mode réduit et un
+ * budget nul l'annulent, comme les autres flashes.
  */
 function buildWhiteWash(frame: FrameState, settings: RenderSettings): number {
   if (settings.reduced) return 0;
@@ -967,7 +984,38 @@ function buildWhiteWash(frame: FrameState, settings: RenderSettings): number {
   // teinte et seule la palette bouge.
   const budget = clamp01(settings.flashes / 1.5);
   if (budget <= 0) return 0;
-  return TUNING.buildWhiteDepth * budget * smoothstep(TUNING.buildWhiteStart, 1, frame.build);
+  const rise = smoothstep(TUNING.buildWhiteStart, 1, frame.build);
+  if (rise <= 0 || !Number.isFinite(frame.beatAge)) return 0;
+  const pulse = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.buildWhiteBeatSec,
+  });
+  return TUNING.buildWhiteDepth * budget * rise * pulse;
+}
+
+/**
+ * Blanc ponctuel d'un impact majeur (#274).
+ *
+ * Le cue ne porte le rôle `blanc` que sur une courte ouverture : l'enveloppe
+ * retombe ensuite et la dominante reprend. Un budget de flashs nul ou le mode
+ * réduit éteignent cette ponctuation.
+ */
+function cueWhitePulse(frame: FrameState, settings: RenderSettings): number {
+  if (settings.reduced) return 0;
+  const cue = frame.cue;
+  if (cue === undefined || cue.colors === undefined) return 0;
+  const step = cue.colors.find(
+    (candidate) => candidate.role === "blanc" && frame.t >= candidate.start && frame.t < candidate.end,
+  );
+  if (step === undefined) return 0;
+  const budget = clamp01(settings.flashes / 1.5);
+  if (budget <= 0) return 0;
+  const age = Math.max(0, frame.t - step.start);
+  return (
+    TUNING.cueWhiteGain *
+    budget *
+    envelopeAt(age, { attackSec: 0, decaySec: TUNING.cueWhiteDecaySec })
+  );
 }
 
 /** Interpolation douce entre deux bornes, pour éviter un seuil visible. */

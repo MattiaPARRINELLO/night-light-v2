@@ -256,6 +256,24 @@ describe("soloAmbientLook", () => {
     expect(b.hue).toBeCloseTo(200 - TUNING.soloDriftHueDeg, 6);
   });
 
+  test("la dérive reste bornée à la dominante sur toute une section", () => {
+    const dominante = 200;
+    let maxEcart = 0;
+    for (let beat = 0; beat < 64; beat += 0.25) {
+      const look = soloAmbientLook({
+        frame: frame({ beatIndex: beat, beatPhase: 0 }),
+        hue: dominante,
+        pattern: "derive",
+      });
+      const ecart = Math.abs((((look.hue - dominante + 540) % 360) - 180));
+      maxEcart = Math.max(maxEcart, ecart);
+    }
+    // ±12° : une respiration de teinte, pas un demi-tour de palette.
+    expect(maxEcart).toBeLessThanOrEqual(15);
+    expect(maxEcart).toBeCloseTo(TUNING.soloDriftHueDeg, 0);
+    expect(TUNING.soloDriftHueDeg).toBeLessThanOrEqual(15);
+  });
+
   test("respiration monte et descend sur sa période", () => {
     const haut = soloAmbientLook({
       frame: frame({ beatIndex: 0, beatPhase: 0 }),

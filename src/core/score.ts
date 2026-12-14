@@ -38,10 +38,26 @@ import type {
 } from "./show";
 
 /** Version du format de partition. À incrémenter si la forme change. */
-export const SCORE_VERSION = 2;
+export const SCORE_VERSION = 3;
 
-/** Politique de couleur d'un cue. */
+/** Politique de couleur historique d'un cue. */
 export type ColorPolicy = "track" | "accent" | "contrast" | "white";
+
+/**
+ * Rôle de couleur joué par un cue à un instant donné (#274).
+ *
+ * La dominante tient le morceau. L'accent ne sert qu'à l'ouverture d'un cue
+ * fort (impact, refrain), et le blanc n'est qu'une ponctuation brève sur un
+ * impact majeur : le cue revient toujours à sa dominante.
+ */
+export type CueColorRole = "dominante" | "accent" | "blanc";
+
+/** Portion d'un cue qui joue un rôle de couleur. */
+export interface CueColorStep {
+  start: number;
+  end: number;
+  role: CueColorRole;
+}
 
 /** Alias historique de la politique de couleur. */
 export type CueColorPolicy = ColorPolicy;
@@ -132,6 +148,8 @@ export interface ShowCue {
   mood: Mood;
   reason: SceneReason;
   intent: CueIntent;
+  /** Histoire de couleur du cue : dominante, ouverture d'accent, blanc ponctuel. */
+  colors: CueColorStep[];
   gestures: CueGesture[];
   /** Séquence de looks et de mouvements par phrase du cue (#271). */
   looks: CueLookStep[];
@@ -196,6 +214,63 @@ export function scoreCapabilities(patch?: Patch | null): ScoreCapabilities {
 
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
+}
+
+/** Durée maximale de l'ouverture d'accent d'un cue, en secondes. */
+const ACCENT_OPEN_SEC = 2;
+/** Part maximale du cue occupée par l'ouverture d'accent, 0..1. */
+const ACCENT_OPEN_SHARE = 0.25;
+/** Part maximale du cue occupée par l'ensemble des rôles hors dominante, 0..1. */
+const OPENINGS_MAX_SHARE = 0.5;
+/** Durée maximale du blanc d'impact, en secondes : une ponctuation, pas un climat. */
+const WHITE_PUNCT_SEC = 0.4;
+/** Part maximale du cue occupée par le blanc d'impact, 0..1. */
+const WHITE_PUNCT_SHARE = 0.12;
+
+/**
+ * Histoire de couleur d'un cue (#274).
+ *
+ * Toute scène commence et finit par sa dominante. Un drop majeur ouvre sur un
+ * blanc bref puis un accent, un refrain ouvre sur un accent ; le reste du cue
+ * revient à la dominante. Le blanc et l'accent ne dépassent jamais la moitié
+ * du cue, pour qu'aucun rôle temporaire ne devienne un climat permanent.
+ */
+function cueColorsFor(scene: Scene, start: number, end: number): CueColorStep[] {
+  const span = Math.max(end - start, 0);
+  if (span <= 1e-6) return [{ start: round3(start), end: round3(end), role: "dominante" }];
+  const majorImpact = scene.role === "drop";
+  const opening = majorImpact || scene.role === "refrain";
+  if (!opening) return [{ start: round3(start), end: round3(end), role: "dominante" }];
+
+  const steps: CueColorStep[] = [];
+  const budgetEnd = start + span * OPENINGS_MAX_SHARE;
+  let cursor = start;
+  if (majorImpact) {
+    const whiteEnd = Math.min(
+      cursor + span * WHITE_PUNCT_SHARE,
+      cursor + WHITE_PUNCT_SEC,
+      budgetEnd,
+    );
+    if (whiteEnd - cursor > 1e-6) {
+      steps.push({ start: round3(cursor), end: round3(whiteEnd), role: "blanc" });
+      cursor = whiteEnd;
+    }
+  }
+  const accentEnd = Math.min(cursor + span * ACCENT_OPEN_SHARE, cursor + ACCENT_OPEN_SEC, budgetEnd);
+  if (accentEnd - cursor > 1e-6) {
+    steps.push({ start: round3(cursor), end: round3(accentEnd), role: "accent" });
+    cursor = accentEnd;
+  }
+  if (cursor < end - 1e-6) {
+    steps.push({ start: round3(cursor), end: round3(end), role: "dominante" });
+  }
+  if (steps.length === 0) return [{ start: round3(start), end: round3(end), role: "dominante" }];
+  // Des bornes arrondies identiques (cue très court) ne doivent pas produire
+  // d'étape vide : la dernière étape garde la fin réelle du cue.
+  const lastStep = steps[steps.length - 1]!;
+  lastStep.end = round3(end);
+  if (steps.length === 1) lastStep.start = round3(start);
+  return steps.filter((step) => step.end > step.start);
 }
 
 function colorPolicyFor(scene: Scene): ColorPolicy {
@@ -477,6 +552,7 @@ export function buildShowScore(
       mood: scene.mood,
       reason: scene.reason,
       intent,
+      colors: cueColorsFor(scene, cueStart, cueEnd),
       gestures: gesturesFor(scene, cueStart, cueEnd, phraseLevel, starts, intent.energy),
       looks: cueLooksFor(scene, plan.seed, cues.length, bounds, starts),
       safety: safetyFor(scene, reduced, capabilities),
@@ -508,6 +584,7 @@ export function buildShowScore(
         focus: "sol",
         color: "track",
       },
+      colors: [{ start: 0, end: fallbackEnd, role: "dominante" }],
       gestures: [
         {
           level: phraseLevel,
@@ -596,4 +673,20 @@ export function gestureAt(cue: ShowCue, t: number): CueGesture | null {
   }
   const last = cue.gestures[cue.gestures.length - 1];
   return last !== undefined && t >= last.start ? last : null;
+}
+
+/**
+ * Rôle de couleur actif à l'instant `t` dans un cue (#274).
+ *
+ * Sans étape (cue construit à la main ou ancien), le rôle est la dominante.
+ */
+export function cueColorAt(cue: Pick<ShowCue, "colors">, t: number): CueColorRole {
+  const steps = cue.colors;
+  if (steps === undefined || steps.length === 0) return "dominante";
+  let active = steps[0]!;
+  for (const step of steps) {
+    if (step.start <= t) active = step;
+    else break;
+  }
+  return active.role;
 }

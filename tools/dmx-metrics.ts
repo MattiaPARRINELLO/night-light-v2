@@ -35,6 +35,7 @@ import {
   variationStrength,
   visibleEnergy,
 } from "../src/core/render";
+import { cueAt, cueColorAt } from "../src/core/score";
 import { createTrackView, type TrackView } from "../src/core/view";
 import { chorusIntensityAt, outroStateAt } from "../src/core/lyrics";
 import {
@@ -204,8 +205,11 @@ function frameStateAt(
   const reduced = settings.reduced;
   const variation = reduced ? 0 : variationStrength(scene, featureTime) * sortie;
   const surge = view.energyTrend(featureTime, 1.2) * sortie;
+  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
   const anchor = sceneAnchor(scene, plan.track);
-  const paletteHue = sceneHue(scene, featureTime, drop, variation, reduced, anchor);
+  const scenePaletteHue = sceneHue(scene, featureTime, drop, variation, reduced, anchor);
+  const cueColor = scoreCue !== undefined ? cueColorAt(scoreCue, featureTime) : null;
+  const paletteHue = cueColor === "accent" ? scene.palette.accent : scenePaletteHue;
   const paletteAccent = paletteHue === scene.palette.hue ? scene.palette.accent : scene.palette.hue;
   const grid = musicalGridAt(plan, analysis, featureTime);
   const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
@@ -241,6 +245,7 @@ function frameStateAt(
     beatGap: view.beatGapAt(featureTime),
     beatGapAverage: view.beatGapAverageAt(featureTime),
     ...grid,
+    ...(scoreCue !== undefined ? { cue: scoreCue } : {}),
     hat: hatHit.envelope,
     hatAge: hatHit.age,
     snare: snareHit.envelope,

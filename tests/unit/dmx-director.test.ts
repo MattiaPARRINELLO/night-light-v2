@@ -1459,6 +1459,7 @@ describe("direct : look lu dans le cue de la partition", () => {
       mood: "explosif",
       reason: "ouverture",
       intent: { energy: 0.8, contrast: 0.7, focus: "ecran", color: "accent" },
+      colors: [{ start: 0, end: 20, role: "accent" }],
       gestures: [],
       looks: steps,
       safety: { flash: 1, strobe: 1, white: true, motion: true },
@@ -1485,6 +1486,31 @@ describe("direct : look lu dans le cue de la partition", () => {
     right.placement = { ...right.placement, position: { x: 3, y: 3, z: -4 } };
     return [left, right];
   }
+
+  test("l'accent de côté n'est posé que pendant l'ouverture d'accent du cue", () => {
+    const patch = patchWith(...washes());
+    const base = {
+      beatIndex: 3,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    };
+    const steps = [cueStep({ look: "nappe" })];
+    const dominant = cueOf(steps);
+    dominant.colors = [{ start: 0, end: 20, role: "dominante" }];
+    const opening = cueOf(steps);
+    opening.colors = [
+      { start: 0, end: 2, role: "accent" },
+      { start: 2, end: 20, role: "dominante" },
+    ];
+
+    const pendant = run({ frame: frame({ ...base, t: 1, cue: opening }), patch });
+    const apres = run({ frame: frame({ ...base, t: 10, cue: opening }), patch });
+    const jamais = run({ frame: frame({ ...base, t: 10, cue: dominant }), patch });
+
+    expect(hueOf(pendant, 10)).toBeCloseTo(120, 0);
+    expect(hueOf(apres, 10)).toBeCloseTo(0, 0);
+    expect(hueOf(jamais, 10)).toBeCloseTo(0, 0);
+  });
 
   test("le cue remplace le tirage par graine pour le look d'ambiance", () => {
     const patch = patchWith(...washes());

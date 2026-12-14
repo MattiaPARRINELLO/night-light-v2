@@ -219,6 +219,9 @@ export function soloAmbientLook(input: SoloAmbientInput): AmbientLook {
     }
 
     case "derive": {
+      // Dérive bornée à ±soloDriftHueDeg autour de la dominante : le public
+      // reconnaît la palette de la section, la teinte ne bascule pas d'un pôle
+      // à l'autre. La transition signifiante reste portée par la scène suivante.
       const phase = (2 * Math.PI * beats) / TUNING.soloDriftBeats;
       const offset = TUNING.soloDriftHueDeg * Math.sin(phase);
       return {
