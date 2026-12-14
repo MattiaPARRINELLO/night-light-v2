@@ -60,8 +60,15 @@ export const TUNING = {
   soloFlipEnergyThreshold: 0.65,
   /** Période de la dérive lente de teinte solo, en temps forts. */
   soloDriftBeats: 16,
-  /** Amplitude de la dérive lente de teinte solo, en degrés. */
-  soloDriftHueDeg: 45,
+  /**
+   * Amplitude maximale de la dérive lente de teinte solo, en degrés (#274).
+   *
+   * La dérive reste bornée à ±12° autour de la dominante : la lampe peut
+   * respirer dans la section sans que sa couleur change de famille. Les
+   * transitions signifiantes viennent des changements de palette de scène, pas
+   * de l'oscillation interne.
+   */
+  soloDriftHueDeg: 12,
   /** Période de la respiration solo, en temps forts. */
   soloBreathBeats: 16,
   /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
