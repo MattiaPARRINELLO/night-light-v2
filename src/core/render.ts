@@ -957,6 +957,10 @@ export function flashAdmitted(view: TrackView, t: number, hard = false, _dynamic
   // Hors drop : un seul flash par phrase, mais posé sur la première attaque de
   // cette phrase. La grille décide de la frontière, jamais de l'instant : si le
   // morceau frappe à contretemps, le flash suit le coup et non le métronome.
+  // Avec une grille fiable, la phrase cadence est celle de 4 mesures, comme
+  // les cycles de scène et les looks DMX. Sans grille (analyse ancienne ou
+  // trop incertaine), l'ancien repli de 8 temps (2 mesures en 4/4) reste
+  // inchangé pour ne pas déplacer les flashs déjà réglés.
   const grid = usableGrid(view.analysis);
   const gridPhrases = grid !== null ? gridPhraseStarts(view.analysis, "4") : [];
   let phraseStart: number | null = null;
