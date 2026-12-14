@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { chorusIntensityAt, drawLyrics } from "../../src/core/lyrics";
+import { chorusIntensityAt, chorusRanges, drawLyrics } from "../../src/core/lyrics";
 import type { Palette } from "../../src/core/show";
 import type { LyricLine, LyricsCues, Section } from "../../src/types";
 import { fakeContext } from "../support/fake_canvas";
@@ -222,6 +222,20 @@ describe("refrain des paroles", () => {
     expect(chorusIntensityAt(lyrics, 10.1)).toBeLessThan(1);
     expect(chorusIntensityAt(lyrics, 19.8)).toBeGreaterThan(0);
     expect(chorusIntensityAt(lyrics, 19.8)).toBeLessThan(1);
+  });
+
+  it("expose les blocs de refrain chanté fusionnés, même sans paroles", () => {
+    const lyrics = cues(
+      [
+        line({ text: "refrain", startMs: 8_000, endMs: 12_000 }),
+        line({ text: "refrain", startMs: 13_000, endMs: 16_000 }),
+        line({ text: "pont", startMs: 20_000, endMs: 24_000 }),
+      ],
+      { chorusLines: [0, 1] },
+    );
+    expect(chorusRanges(lyrics)).toEqual([[8, 16]]);
+    expect(chorusRanges(undefined)).toEqual([]);
+    expect(chorusRanges(cues([line({ text: "x" })], { chorusLines: [] }))).toEqual([]);
   });
 
   it("tient jusqu'à la fin de la section quand le refrain continue", () => {

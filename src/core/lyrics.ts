@@ -269,8 +269,14 @@ function wordCount(line: LyricLine): number {
   return line.text.split(/\s+/).filter((word) => word.length > 0).length;
 }
 
-/** Blocs de refrain, en secondes, fusionnés quand deux lignes se suivent. */
-function chorusRanges(lyrics: LyricsCues): Array<[number, number]> {
+/**
+ * Blocs de refrain chanté, en secondes, fusionnés quand deux lignes se suivent.
+ *
+ * Partagé par le rendu (lumière de salle) et le plan de spectacle (sous-cue
+ * « refrain chanté » quand la structure ne classe pas la section refrain).
+ */
+export function chorusRanges(lyrics: LyricsCues | undefined): Array<[number, number]> {
+  if (lyrics === undefined || lyrics.chorusLines.length === 0) return [];
   const cached = chorusRangeCache.get(lyrics);
   if (cached !== undefined) return cached;
   const wanted = new Set(lyrics.chorusLines);
