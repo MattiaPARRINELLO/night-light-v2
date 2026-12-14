@@ -20,8 +20,9 @@ import {
 import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
-import { lookForPhrase } from "../../src/core/dmx/looks";
+import { lookForPhrase, type CueLookStep } from "../../src/core/dmx/looks";
 import { strobeFor } from "../../src/core/dmx/strobe";
+import type { ShowCue } from "../../src/core/score";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
@@ -1374,6 +1375,64 @@ describe("sortie de fin de morceau", () => {
     }
   });
 
+  test("la veilleuse tient la salle à faible niveau sans rallumer le strobe", () => {
+    const template = TEMPLATES.find((item) => item.id === "strobe-2ch");
+    if (template === undefined) throw new Error("gabarit strobe absent");
+    const strobe = instantiateTemplate(template, 11, "strobe");
+    const ambient = rgbwWash("ambiance", 1);
+    const patch = patchWith(strobe, ambient);
+    const eteint = direct({
+      frame: frame({ outro: 0, veilleuse: 0 }),
+      patch,
+      settings: settings({ flashes: 1.5 }),
+    });
+    const veille = direct({
+      frame: frame({ outro: 0, veilleuse: 0.12, drop: 1, dropAge: 0, beat: 1 }),
+      patch,
+      settings: settings({ flashes: 1.5 }),
+    });
+    const dimmerIndex = (ambient.channels.find((channel) => channel.fn === "dimmer")?.address ?? 5) - 1;
+    const strobeIndex = (strobe.channels.find((channel) => channel.fn === "strobe")?.address ?? 2) - 1;
+    expect(eteint[dimmerIndex]).toBe(0);
+    expect(veille[dimmerIndex]).toBeGreaterThan(0);
+    expect(veille[dimmerIndex]).toBeLessThan(255);
+    expect(veille[strobeIndex]).toBe(0);
+  });
+
+  test("la veilleuse coupe le strobe logiciel d'un appareil sans canal strobe", () => {
+    const wash = rgbwWash("ambiance", 1);
+    const patch = patchWith(wash);
+    const scene = {
+      ...frame().scene,
+      role: "drop",
+      reason: "drop",
+      mood: "explosif",
+    } as FrameState["scene"];
+    const echantillon = (t: number): FrameState =>
+      frame({
+        t,
+        outro: 0,
+        veilleuse: 0.12,
+        drop: 1,
+        dropAge: 0.05,
+        beat: 1,
+        bass: 1,
+        energy: 1,
+        beatPhase: 0,
+        scene,
+      });
+    const reglages = settings({ flashes: 1.5 });
+    // Précondition : sans veilleuse, ce morceau déclenche bien un strobe.
+    expect(strobeFor(echantillon(0.02), reglages).active).toBe(true);
+    const dimmerIndex = (wash.channels.find((channel) => channel.fn === "dimmer")?.address ?? 5) - 1;
+    // Sur plusieurs instants dont certains tombent porte fermée, le niveau reste
+    // celui, fixe, de la veilleuse : aucun hachage de strobe logiciel.
+    for (const t of [0.02, 0.04, 0.06, 0.08, 0.1]) {
+      const univers = direct({ frame: echantillon(t), patch, settings: reglages });
+      expect(univers[dimmerIndex]).toBe(Math.round(255 * 0.12));
+    }
+  });
+
   test("le strobe s'arrête dès le début de la descente", () => {
     const template = TEMPLATES.find((item) => item.id === "strobe-2ch");
     if (template === undefined) throw new Error("gabarit strobe absent");
@@ -1401,7 +1460,9 @@ describe("direct : plafonds de la partition (#272)", () => {
       mood: "pulse",
       reason: "cycle",
       intent: { energy: 0.8, contrast: 0.5, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 20, role: "dominante" }],
       gestures: [],
+      looks: [],
       safety: { flash, strobe: 1, white: true, motion: true },
       rhythm: { theme: "couplet", motifs: ["silence"], startBar: 0 },
       rests: [],
@@ -1466,5 +1527,146 @@ describe("direct : plafonds de la partition (#272)", () => {
     });
     expect(full[0]).toBeGreaterThan(0);
     expect(blocked[0]).toBe(0);
+  });
+});
+
+describe("direct : look lu dans le cue de la partition", () => {
+  function cueOf(steps: CueLookStep[], role: ShowCue["role"] = "refrain"): ShowCue {
+    return {
+      index: 0,
+      start: steps[0]?.start ?? 0,
+      end: steps[steps.length - 1]?.end ?? 20,
+      section: null,
+      group: null,
+      role,
+      mood: "explosif",
+      reason: "ouverture",
+      intent: { energy: 0.8, contrast: 0.7, focus: "ecran", color: "accent" },
+      colors: [{ start: 0, end: 20, role: "accent" }],
+      gestures: [],
+      looks: steps,
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "refrain", motifs: ["kick"], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
+    };
+  }
+
+  function cueStep(overrides: Partial<CueLookStep> = {}): CueLookStep {
+    return {
+      start: 0,
+      end: 20,
+      phraseIndex: 0,
+      look: "coupe",
+      solo: "pose",
+      movement: "balayage",
+      ...overrides,
+    };
+  }
+
+  function washes(): [Fixture, Fixture] {
+    const left = rgbwWash("gauche", 1);
+    const right = rgbwWash("droite", 11);
+    left.placement = { ...left.placement, position: { x: -3, y: 3, z: -4 } };
+    right.placement = { ...right.placement, position: { x: 3, y: 3, z: -4 } };
+    return [left, right];
+  }
+
+  test("l'accent de côté n'est posé que pendant l'ouverture d'accent du cue", () => {
+    const patch = patchWith(...washes());
+    const base = {
+      beatIndex: 3,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    };
+    const steps = [cueStep({ look: "nappe" })];
+    const dominant = cueOf(steps);
+    dominant.colors = [{ start: 0, end: 20, role: "dominante" }];
+    const opening = cueOf(steps);
+    opening.colors = [
+      { start: 0, end: 2, role: "accent" },
+      { start: 2, end: 20, role: "dominante" },
+    ];
+
+    const pendant = run({ frame: frame({ ...base, t: 1, cue: opening }), patch });
+    const apres = run({ frame: frame({ ...base, t: 10, cue: opening }), patch });
+    const jamais = run({ frame: frame({ ...base, t: 10, cue: dominant }), patch });
+
+    expect(hueOf(pendant, 10)).toBeCloseTo(120, 0);
+    expect(hueOf(apres, 10)).toBeCloseTo(0, 0);
+    expect(hueOf(jamais, 10)).toBeCloseTo(0, 0);
+  });
+
+  test("le cue remplace le tirage par graine pour le look d'ambiance", () => {
+    const patch = patchWith(...washes());
+    const cue = cueOf([cueStep({ look: "coupe" })]);
+    const premier = run({ frame: frame({ seed: 1, cue }), patch });
+    const second = run({ frame: frame({ seed: 2, cue }), patch });
+
+    expect([...second]).toEqual([...premier]);
+    expect([...premier].some((value) => value !== 0)).toBe(true);
+  });
+
+  test("deux looks du cue donnent deux univers différents", () => {
+    const patch = patchWith(...washes());
+    const coupe = run({ frame: frame({ cue: cueOf([cueStep({ look: "coupe" })]) }), patch });
+    const respiration = run({
+      frame: frame({ cue: cueOf([cueStep({ look: "respiration" })]) }),
+      patch,
+    });
+
+    expect([...coupe]).not.toEqual([...respiration]);
+  });
+
+  test("la figure lue dans le cue pilote le mouvement des têtes", () => {
+    const aimedPlacement: Fixture["placement"] = {
+      position: { x: 0, y: 3, z: -4 },
+      orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      invert: { pan: false, tilt: false },
+    };
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], { placement: aimedPlacement });
+    const patch = patchWith(lyre);
+    const balayage = run({
+      frame: frame({ beatIndex: 4, cue: cueOf([cueStep({ look: "nappe", movement: "balayage" })]) }),
+      patch,
+    });
+    const cercle = run({
+      frame: frame({ beatIndex: 4, cue: cueOf([cueStep({ look: "nappe", movement: "cercle" })]) }),
+      patch,
+    });
+
+    expect([balayage[0], balayage[1]]).not.toEqual([cercle[0], cercle[1]]);
+  });
+
+  test("une lampe seule lit son look solo dans le cue", () => {
+    const seule = rgbwWash("seule", 1);
+    seule.placement = { ...seule.placement, position: { x: -3, y: 3, z: -4 } };
+    const patch = patchWith(seule);
+    const base = frame({
+      beatIndex: 4,
+      beatPhase: 0,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const pose = run({ patch, frame: { ...base, cue: cueOf([cueStep({ solo: "pose" })]) } });
+    const bascule = run({
+      patch,
+      frame: { ...base, cue: cueOf([cueStep({ solo: "bascule" })]) },
+    });
+
+    expect(hueOf(pose, 0)).toBeCloseTo(0, 0);
+    expect(hueOf(bascule, 0)).toBeCloseTo(120, 0);
+  });
+
+  test("sans cue, le tirage par phrase reste le comportement par défaut", () => {
+    const patch = patchWith(...washes());
+    const first = run({ frame: frame({ seed: 5, beatIndex: 3 }), patch });
+    const second = run({ frame: frame({ seed: 5, beatIndex: 3 }), patch });
+
+    expect([...second]).toEqual([...first]);
+    expect(lookForPhrase(4, 0, 0).name).toBe("roue");
+    expect(lookForPhrase(5, 0, 0).name).toBe("chenillard");
   });
 });

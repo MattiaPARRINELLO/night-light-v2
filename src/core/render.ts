@@ -20,7 +20,7 @@ import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
 import { gridPhraseStarts, usableGrid } from "./grid";
 import { restCueAt } from "./rests";
-import { cueAt } from "./score";
+import { cueAt, cueColorAt, type ScoreCue } from "./score";
 import {
   cueFlashCap,
   cueStrobeCap,
@@ -96,6 +96,12 @@ export interface RenderInput {
    * reste juste, mais perd la diffusion dans la fumée.
    */
   haze?: HazeTarget;
+  /**
+   * Niveau de veilleuse entre deux morceaux, 0..1. Absent ou nul, la fin du
+   * morceau reste noire. Positif, une lueur à faible niveau dans la teinte du
+   * morceau précédent tient la salle pendant l'attente.
+   */
+  veilleuse?: number;
 }
 
 export type { FrameState };
@@ -212,6 +218,7 @@ export function frontBlindersBudget(flashes: number, sortie: number, cueDim: num
  */
 export function concertRoomPulse(f: FrameState, settings: RenderSettings): number {
   if (f.dynamic !== true || f.reduced || settings.flashes <= 0) return 0;
+  if (sceneOuverture(f)) return 0;
   // La salle doit battre même sur un couplet modéré, pas seulement sur un pic.
   const gate = smoothstep(0.08, 0.55, f.energy);
   if (gate <= 0.01) return 0;
@@ -256,6 +263,11 @@ const AUCUN_FLASH: ConcertFlashBurst = { alpha: 0, hue: null };
  * musical et de la graine, donc un saut ou une reprise rejoue exactement la
  * même série.
  */
+/** Une scène d'ouverture ne déclenche aucun éclat. */
+function sceneOuverture(f: FrameState): boolean {
+  return f.scene?.role === "intro";
+}
+
 export function concertFlashBurst(
   f: FrameState,
   settings: RenderSettings,
@@ -263,7 +275,7 @@ export function concertFlashBurst(
   if (f.dynamic !== true || f.reduced || settings.flashes <= 0) return AUCUN_FLASH;
   // Ni à l'introduction ni à la sortie : une salle ne claque pas avant d'avoir
   // commencé ni pendant qu'elle s'éteint.
-  if (f.scene.role === "intro" || f.scene.role === "finale") return AUCUN_FLASH;
+  if (sceneOuverture(f) || f.scene?.role === "finale") return AUCUN_FLASH;
   // Réservé aux passages qui portent : un couplet mou ne claque pas.
   const gate = smoothstep(0.3, 0.72, f.energy);
   if (gate <= 0.01) return AUCUN_FLASH;
@@ -573,6 +585,10 @@ export function flashAlphaAt(
  * évaluées séparément pour que chacune ait son attaque.
  */
 export function flashAlpha(f: FrameState, settings: RenderSettings): number {
+  // Pas de flash sur la scène d'ouverture : le début d'un morceau et la
+  // frontière avec le précédent ne doivent pas produire d'éclat imprévu. La
+  // sortie, elle, est déjà atténuée par sa propre rampe (`sortie`).
+  if (sceneOuverture(f)) return 0;
   const beatAlpha = flashAlphaAt(f.beat, f.bass, 0, 0, f.energy, f.reduced, settings);
   const dropAlpha = flashAlphaAt(0, f.bass, f.drop, f.buildStrength, f.energy, f.reduced, settings);
   // Profil hard : le temps fort est un claquement, pas une caresse. On calcule
@@ -638,6 +654,7 @@ export function hardStrobeAlpha(
   drop: number,
 ): number {
   if (!f.hard || f.reduced || settings.flashes <= 0) return 0;
+  if (sceneOuverture(f)) return 0;
   // Pendant le creux du cycle, le plein écran s'éteint et laisse la bordure LED
   // tenir le rythme seule.
   if (hardStrobeBarsOnly(f)) return 0;
@@ -694,6 +711,7 @@ export function dynamicStrobeAlpha(
   drop: number,
 ): number {
   if (f.dynamic !== true || f.reduced || settings.flashes <= 0) return 0;
+  if (sceneOuverture(f)) return 0;
   // Seuls les impacts francs ouvrent le strobe.
   if (drop < 0.4) return 0;
   const gate = smoothstep(0.62, 0.9, f.energy);
@@ -824,6 +842,7 @@ export function washStrength(view: TrackView, t: number, sceneCount: number): nu
  */
 export function surgeAlpha(f: FrameState, settings: RenderSettings): number {
   if (f.reduced || settings.flashes <= 0) return 0;
+  if (sceneOuverture(f)) return 0;
   const rise = smoothstep(0.4, 0.9, f.surge);
   if (rise <= 0.02 || f.beat < 0.45) return 0;
   return rise * f.beat * FLASH_CEILING * Math.min(settings.flashes, 1.5) * 0.85;
@@ -951,6 +970,34 @@ export function sceneHue(
   // Une scène tient UNE couleur du début à la fin. Les impacts sont marqués par
   // la lumière et le flash, jamais par un changement de teinte en plein strobe.
   return scene.palette.hue;
+}
+
+/**
+ * Lavage blanc d'impact porté par le rôle `blanc` d'un cue (#274).
+ *
+ * Le cue ne donne ce rôle que sur une ouverture brève d'un impact majeur. Le
+ * lavage décroît quadratiquement sur cette ouverture, reste borné par le budget
+ * de flashs et s'éteint en mode réduit. Sans cue ou hors rôle blanc, il vaut 0.
+ */
+export function screenCueWhite(
+  cue: ScoreCue | undefined,
+  t: number,
+  settings: RenderSettings,
+  reduced: boolean,
+): number {
+  if (reduced || settings.flashes <= 0 || cue === undefined) return 0;
+  if (!cue.safety.white) return 0;
+  const flashCap = clamp01(cue.safety.flash);
+  if (flashCap <= 0) return 0;
+  if (cueColorAt(cue, t) !== "blanc") return 0;
+  const step = cue.colors.find(
+    (candidate) => candidate.role === "blanc" && t >= candidate.start && t < candidate.end,
+  );
+  if (step === undefined) return 0;
+  const span = Math.max(step.end - step.start, 1e-6);
+  const progress = clamp01((t - step.start) / span);
+  const envelope = (1 - progress) * (1 - progress);
+  return FLASH_CEILING * Math.min(settings.flashes, 1.5) * 0.5 * envelope * flashCap;
 }
 
 /**
@@ -1470,6 +1517,7 @@ export function renderFrame(input: RenderInput): void {
   const liveAudio = input.liveAudio;
   const liveMusic = input.liveMusic;
   const isLive = liveAudio !== undefined || liveMusic !== undefined;
+  const veilleuse = isLive ? 0 : clamp01(input.veilleuse ?? 0);
   const reduced = settings.reduced || reducedMotion;
   // Blackout : coupe tout, y compris les flashs et la fumée. Le retour est
   // immédiat, sans reconstruire le plan : la prochaine image se redessine.
@@ -1590,8 +1638,15 @@ export function renderFrame(input: RenderInput): void {
       : liveAudio !== undefined
         ? liveAudio.transient
         : view.energyTrend(featureTime, 1.2)) * sortie;
+  // Cue courant de la partition (#270), absent des plans sans score.
+  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
   const anchor = sceneAnchor(scene, plan.track);
-  const paletteHue = sceneHue(scene, featureTime, drop, variation, reduced, anchor);  const paletteAccent =
+  const scenePaletteHue = sceneHue(scene, featureTime, drop, variation, reduced, anchor);
+  // Rôle de couleur du cue (#274) : l'accent ne remplace la dominante que
+  // pendant l'ouverture prévue par le cue, puis la scène revient à sa teinte.
+  const cueColor = scoreCue !== undefined ? cueColorAt(scoreCue, featureTime) : null;
+  const paletteHue = cueColor === "accent" ? scene.palette.accent : scenePaletteHue;
+  const paletteAccent =
     paletteHue === scene.palette.hue ? scene.palette.accent : scene.palette.hue;
   const palette: Palette = {
     name: scene.palette.name,
@@ -1618,8 +1673,6 @@ export function renderFrame(input: RenderInput): void {
   // Le score les porte depuis #272 ; un plan sans score garde les siens.
   const restSource = plan.score !== undefined ? plan.score : plan;
   const restCue = restCueAt(restSource, featureTime);
-  // Cue courant de la partition (#270), absent des plans sans score.
-  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
   const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
   const snareHit = transientAt(plan.midAttacks ?? [], featureTime, SNARE_DECAY_SEC);
 
@@ -1676,6 +1729,7 @@ export function renderFrame(input: RenderInput): void {
           : 1 + surge * 0.6 + beatDriveValue * 0.5),
     alpha: sceneFrozen ? 1 : sceneWeight(scene, t),
     outro: sortie,
+    veilleuse,
     reduced,
     hard,
     dynamic,
@@ -1841,6 +1895,7 @@ export function renderFrame(input: RenderInput): void {
   const flashCap = cueFlashCap(base);
   const strobeCap = cueStrobeCap(base);
   const whiteAllowed = cueWhiteAllowed(base);
+  let whiteWashAlpha = 0;
   if (drop > 0.02 && !reduced) {
     const ceiling = FLASH_CEILING * Math.min(settings.flashes, 1.5) * flashCap;
     // Seul un vrai drop de l'analyse, ou un impact réel du direct, ouvre le
@@ -1862,6 +1917,7 @@ export function renderFrame(input: RenderInput): void {
       // peut demander un blanc franc ou un dégradé entre les deux pôles.
       const washHue = dynamic ? base.scene.drop?.hue : undefined;
       if (washHue === "blanc" && whiteAllowed) {
+        whiteWashAlpha = washAlpha;
         ctx.fillStyle = `rgba(255,255,255,${washAlpha.toFixed(3)})`;
       } else if (washHue === "bicolore") {
         const gradient = ctx.createLinearGradient(0, 0, width, 0);
@@ -1869,13 +1925,26 @@ export function renderFrame(input: RenderInput): void {
         gradient.addColorStop(1, paint(base.palette.accent, 1, 0.62, washAlpha));
         ctx.fillStyle = gradient;
       } else {
-        ctx.fillStyle =
-          hard || dynamic || !whiteAllowed
-            ? paint(contrastHue(base), 1, 0.62, washAlpha)
-            : `rgba(255,255,255,${washAlpha.toFixed(3)})`;
+        if (hard || dynamic || !whiteAllowed) {
+          ctx.fillStyle = paint(contrastHue(base), 1, 0.62, washAlpha);
+        } else {
+          whiteWashAlpha = washAlpha;
+          ctx.fillStyle = `rgba(255,255,255,${washAlpha.toFixed(3)})`;
+        }
       }
       ctx.fillRect(0, 0, width, height);
     }
+  }
+  // Rôle blanc du cue : un impact majeur blanchit brièvement l'écran même en
+  // profil coloré ou quand l'enveloppe de drop seule ne suffit pas. On retire
+  // ce que le lavage blanc ordinaire a déjà posé pour ne pas cumuler deux voiles.
+  const cueWhite = Math.max(
+    0,
+    screenCueWhite(scoreCue, featureTime, settings, reduced) * sortie - whiteWashAlpha,
+  );
+  if (cueWhite > 0.002) {
+    ctx.fillStyle = `rgba(255,255,255,${cueWhite.toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
   }
 
   const previous = scene.index > 0 ? plan.scenes[scene.index - 1] : undefined;
@@ -2078,6 +2147,18 @@ export function renderFrame(input: RenderInput): void {
     ctx.globalAlpha = 1;
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, width, height);
+  }
+
+  // Veilleuse entre deux morceaux : une lueur à faible niveau dans la teinte du
+  // morceau précédent tient la salle pendant l'attente ou le chargement. Elle
+  // passe après le noir final pour rester la seule lumière, mais avant la
+  // bordure pour ne pas l'effacer.
+  if (veilleuse > 0.001) {
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = paint(plan.track.hue, 0.8, 0.45, veilleuse);
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = "source-over";
   }
 
   // La barre LED reste la dernière lumière : la scène s'éteint, mais le cadre

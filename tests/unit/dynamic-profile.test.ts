@@ -88,6 +88,13 @@ describe("profil concert dynamique", () => {
     expect(divisions).toBeLessThanOrEqual(4);
     // Il faut un impact franc et un passage fort.
     expect(dynamicStrobeAlpha(frame(), settings, 0.8)).toBeGreaterThan(0);
+    expect(
+      dynamicStrobeAlpha(
+        frame({ scene: { index: 0, role: "intro", start: 0, end: 120 } as unknown as FrameState["scene"] }),
+        settings,
+        0.8,
+      ),
+    ).toBe(0);
     expect(dynamicStrobeAlpha(frame(), settings, 0.2)).toBe(0);
     expect(dynamicStrobeAlpha(frame({ energy: 0.5 }), settings, 0.8)).toBe(0);
     expect(dynamicStrobeAlpha(frame({ dynamic: false }), settings, 0.8)).toBe(0);
@@ -360,7 +367,9 @@ describe("flashs concert planifiés par cue (#272)", () => {
       mood: "pulse",
       reason: "cycle",
       intent: { energy: 0.9, contrast: 0.6, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 120, role: "dominante" }],
       gestures: [],
+      looks: [],
       safety: { flash: 1, strobe: 0.5, white, motion: true },
       rhythm: { theme: "couplet", motifs: [motif], startBar: 0 },
       rests: [],

@@ -145,6 +145,13 @@ describe("profil hard", () => {
     ).toBe(0);
     // Sans basse ni kick, pas de strobe : l'écran revient à la scène.
     expect(hardStrobeAlpha(frame({ beat: 0, bass: 0 }), settings, 1)).toBe(0);
+    expect(
+      hardStrobeAlpha(
+        frame({ scene: { role: "intro" } as unknown as FrameState["scene"] }),
+        settings,
+        1,
+      ),
+    ).toBe(0);
   });
 
   test("le cycle hard alterne plein, barres seules, puis reprise", () => {

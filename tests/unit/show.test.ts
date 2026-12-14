@@ -375,6 +375,12 @@ describe("flashs", () => {
     const value = flashAlpha(frame(), { ...DEFAULT_SETTINGS, flashes: 1.5 });
     expect(value).toBeLessThanOrEqual(0.4 * 1.5);
   });
+
+  test("l'ouverture d'un morceau ne produit pas de flash", () => {
+    const base = frame();
+    expect(flashAlpha({ ...base, scene: { ...base.scene, role: "intro" } }, DEFAULT_SETTINGS)).toBe(0);
+    expect(flashAlpha(base, DEFAULT_SETTINGS)).toBeGreaterThan(0);
+  });
 });
 
 describe("palette du morceau", () => {
@@ -992,6 +998,27 @@ describe("répétition des passages (couplet / refrain)", () => {
     if (colors.length > 1) {
       expect(refrains[0]!.palette.hue).not.toBe(couplets[0]!.palette.hue);
     }
+  });
+
+  test("un groupe garde sa teinte et son accent après un temps calme", () => {
+    const plan = buildShowPlan(
+      analysis({
+        duration: 120,
+        sections: [
+          { start: 0, end: 20, label: "calme", energy: 0.2, group: "A", kind: "couplet", occurrence: 1 },
+          { start: 20, end: 40, label: "intense", energy: 0.9, group: "B", kind: "couplet", occurrence: 1 },
+          { start: 40, end: 60, label: "calme", energy: 0.15, group: "C", kind: "pont", occurrence: 1 },
+          { start: 60, end: 80, label: "intense", energy: 0.9, group: "A", kind: "couplet", occurrence: 2 },
+        ],
+      }),
+      false,
+    );
+    const groupeA = plan.scenes.filter((scene) => scene.group === "A");
+    expect(groupeA.length).toBeGreaterThan(1);
+    expect(new Set(groupeA.map((scene) => scene.palette.hue)).size).toBe(1);
+    expect(new Set(groupeA.map((scene) => scene.palette.accent)).size).toBe(1);
+    const calme = plan.scenes.find((scene) => scene.start >= 40 && scene.start < 60);
+    expect(calme?.mood).toBe("calme");
   });
 
   test("un groupe isolé ou absent retombe sur le comportement sans groupes", () => {

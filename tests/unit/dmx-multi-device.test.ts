@@ -16,8 +16,10 @@ import {
   type DmxSample,
   type DmxSide,
 } from "../../src/core/dmx/metrics";
+import { LOOK_NAMES, type CueLookStep } from "../../src/core/dmx/looks";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { spatialRoom } from "../../src/core/dmx/spatial";
+import type { ShowCue } from "../../src/core/score";
 import type { Fixture, Patch, Room } from "../../src/core/dmx/types";
 import type { FrameState } from "../../src/core/families/types";
 import {
@@ -165,6 +167,35 @@ function samplesFor(patch: Patch): DmxSample[] {
   return samples;
 }
 
+function cueWithLook(look: CueLookStep["look"]): ShowCue {
+  const step: CueLookStep = {
+    start: 0,
+    end: 20,
+    phraseIndex: 0,
+    look,
+    solo: "pose",
+    movement: "balayage",
+  };
+  return {
+    index: 0,
+    start: 0,
+    end: 20,
+    section: null,
+    group: null,
+    role: "refrain",
+    mood: "explosif",
+    reason: "ouverture",
+    intent: { energy: 0.8, contrast: 0.7, focus: "ecran", color: "accent" },
+    colors: [{ start: 0, end: 20, role: "accent" }],
+    gestures: [],
+    looks: [step],
+    safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "refrain", motifs: ["kick"], startBar: 0 },
+    rests: [],
+    sceneIndex: 0,
+  };
+}
+
 describe("directeur multi-appareils", () => {
   test("le rang spatial ne dépend pas des identifiants", () => {
     const left = { ...lyre("z", -3, 1) };
@@ -230,6 +261,27 @@ describe("directeur multi-appareils", () => {
         return Math.abs(mean(left) - mean(right)) > 0.005;
       });
       expect(asymétrique).toBe(true);
+    }
+  });
+
+  test("un cue pilote chaque look sans casser les salles de 1, 2, 4 et 6 appareils", () => {
+    for (const count of [1, 2, 4, 6] as const) {
+      const patch = patchOf(count);
+      for (const look of LOOK_NAMES) {
+        const current = frame({
+          beatIndex: 10,
+          beatPhase: 0.25,
+          energy: 0.75,
+          seed: 1,
+          cue: cueWithLook(look),
+        });
+        const universe = direct({ frame: current, settings: DEFAULT_SETTINGS, patch });
+        expect(universe.length, `${count}/${look}`).toBe(512);
+        expect([...universe].some((value) => value !== 0)).toBe(true);
+        expect([...direct({ frame: current, settings: DEFAULT_SETTINGS, patch })]).toEqual([
+          ...universe,
+        ]);
+      }
     }
   });
 

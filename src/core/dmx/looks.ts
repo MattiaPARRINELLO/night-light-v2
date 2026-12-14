@@ -14,6 +14,7 @@
  */
 
 import type { FrameState } from "../families/types";
+import type { Mood, SceneRole } from "../show";
 import type { AmbientPattern, SoloAmbientPattern } from "./ambient";
 import { hash01 } from "./hash";
 import type { MovementKind } from "./movements";
@@ -142,6 +143,194 @@ export const SOLO_LOOKS: readonly SoloLook[] = [
 
 /** Noms des looks solo, utile aux tests et aux outils. */
 export const SOLO_LOOK_NAMES: readonly SoloLookName[] = SOLO_LOOKS.map((look) => look.name);
+
+/**
+ * Lookbooks par rôle de scène (#271).
+ *
+ * Un cue de refrain ou de drop ne tire jamais un look de repos : la liste d'un
+ * rôle ne contient que des looks qui portent son intention. Le tirage reste
+ * déterministe et éviter deux looks identiques de suite dans la même liste.
+ */
+export const ROLE_LOOKBOOKS: Record<SceneRole, readonly LookName[]> = {
+  intro: ["nappe", "respiration", "mono"],
+  couplet: ["nappe", "roue", "chenillard", "poursuite"],
+  montee: ["roue", "poursuite", "chenillard"],
+  refrain: ["coupe", "chenillard", "poursuite", "roue"],
+  drop: ["coupe", "roue", "chenillard"],
+  finale: ["respiration", "mono", "nappe"],
+};
+
+/** Lookbooks solo par rôle, même logique que les looks multi-appareils. */
+export const SOLO_LOOKBOOKS: Record<SceneRole, readonly SoloLookName[]> = {
+  intro: ["respiration", "derive", "pose"],
+  couplet: ["pose", "derive", "pouls"],
+  montee: ["pouls", "derive"],
+  refrain: ["bascule", "pouls"],
+  drop: ["bascule", "pouls"],
+  finale: ["respiration", "pose"],
+};
+
+/** Lookbook de repos : un couplet calme ou sombre pose la salle au lieu de la pousser. */
+export const CALM_LOOKBOOK: readonly LookName[] = ["nappe", "respiration", "mono"];
+
+/** Lookbook solo de repos, aligné sur les looks multi-appareils. */
+export const CALM_SOLO_LOOKBOOK: readonly SoloLookName[] = ["respiration", "derive", "pose"];
+
+function calmMood(mood: Mood | undefined): boolean {
+  return mood === "calme" || mood === "sombre";
+}
+
+/** Lookbook multi-appareils d'un rôle, adouci pour un couplet calme ou sombre. */
+export function lookbookForRole(
+  role: SceneRole,
+  mood?: Mood,
+): readonly LookName[] {
+  if (role === "couplet" && calmMood(mood)) return CALM_LOOKBOOK;
+  return ROLE_LOOKBOOKS[role];
+}
+
+/** Lookbook solo d'un rôle, adouci pour un couplet calme ou sombre. */
+export function soloLookbookForRole(
+  role: SceneRole,
+  mood?: Mood,
+): readonly SoloLookName[] {
+  if (role === "couplet" && calmMood(mood)) return CALM_SOLO_LOOKBOOK;
+  return SOLO_LOOKBOOKS[role];
+}
+
+/** Entrée d'un tirage de look par rôle et par cue. */
+export interface RoleLookInput {
+  role: SceneRole;
+  mood?: Mood;
+  seed: number;
+  /** Index du cue dans la partition : deux cues ne se répètent pas au hasard. */
+  cueIndex: number;
+  /** Rang de la phrase dans le cue, 0 à la première. */
+  phraseIndex: number;
+}
+
+/** Nom du look multi-appareils d'une phrase de cue, choisi dans le lookbook du rôle. */
+export function lookNameForRole(input: RoleLookInput): LookName {
+  const book = lookbookForRole(input.role, input.mood);
+  const index = sequenceIndexAt(input.seed, input.cueIndex, input.phraseIndex, book.length, 701);
+  return book[index]!;
+}
+
+/** Nom du look solo d'une phrase de cue, choisi dans le lookbook solo du rôle. */
+export function soloLookNameForRole(input: RoleLookInput): SoloLookName {
+  const book = soloLookbookForRole(input.role, input.mood);
+  const index = sequenceIndexAt(input.seed, input.cueIndex, input.phraseIndex, book.length, 709);
+  return book[index]!;
+}
+
+/** Look multi-appareils correspondant à un nom, ou le premier look du vocabulaire. */
+export function lookByName(name: LookName): Look {
+  return LOOKS.find((look) => look.name === name) ?? LOOKS[0]!;
+}
+
+/** Look solo correspondant à un nom, ou le premier look du vocabulaire. */
+export function soloLookByName(name: SoloLookName): SoloLook {
+  return SOLO_LOOKS.find((look) => look.name === name) ?? SOLO_LOOKS[0]!;
+}
+
+/**
+ * Étape d'un cue : un look et un mouvement tenus sur une portion de phrase.
+ *
+ * La partition en calcule la séquence ; le directeur relit l'étape courante
+ * plutôt que de retirer un look au hachage.
+ */
+export interface CueLookStep {
+  start: number;
+  end: number;
+  /** Index de phrase global du morceau, pour l'alternance des côtés. */
+  phraseIndex: number;
+  look: LookName;
+  solo: SoloLookName;
+  movement: MovementKind;
+}
+
+/** Cue minimal lisible par `lookAtCue` et `soloLookAtCue`. */
+export interface CueLooks {
+  start: number;
+  end: number;
+  looks: readonly CueLookStep[];
+}
+
+/**
+ * Look, fondu et figure d'un cue à l'instant `t`.
+ *
+ * La première étape du cue n'a rien à fondre : elle s'installe avec le fondu
+ * de scène. Les suivantes se fondent depuis l'étape précédente sur la même
+ * durée de transition que le tirage par phrase.
+ */
+export function lookAtCue(
+  cue: CueLooks,
+  t: number,
+  beatPeriodSec: number = TUNING.movementDefaultBeatSec,
+): LookState {
+  const steps = cue.looks;
+  if (steps.length === 0) throw new Error("cue sans looks");
+  const position = cuePosition(steps, t, beatPeriodSec);
+  const currentStep = steps[position.index]!;
+  const previousStep = position.index > 0 ? steps[position.index - 1]! : currentStep;
+  return {
+    previous: lookForStep(previousStep),
+    current: lookForStep(currentStep),
+    mix: position.mix,
+    phraseIndex: Math.max(0, Math.floor(finiteOr(currentStep.phraseIndex, 0))),
+    beatInPhrase: position.mix * TUNING.lookTransitionBeats,
+    phraseBeats: TUNING.lookPhraseBeats,
+  };
+}
+
+/** État solo d'un cue à l'instant `t`, avec le même fondu que le multi-appareils. */
+export function soloLookAtCue(
+  cue: CueLooks,
+  t: number,
+  beatPeriodSec: number = TUNING.movementDefaultBeatSec,
+): SoloLookState {
+  const steps = cue.looks;
+  if (steps.length === 0) throw new Error("cue sans looks");
+  const position = cuePosition(steps, t, beatPeriodSec);
+  const currentStep = steps[position.index]!;
+  const previousStep = position.index > 0 ? steps[position.index - 1]! : currentStep;
+  return {
+    previous: soloLookByName(previousStep.solo),
+    current: soloLookByName(currentStep.solo),
+    mix: position.mix,
+    phraseIndex: Math.max(0, Math.floor(finiteOr(currentStep.phraseIndex, 0))),
+    beatInPhrase: position.mix * TUNING.lookTransitionBeats,
+    phraseBeats: TUNING.lookPhraseBeats,
+  };
+}
+
+function lookForStep(step: CueLookStep): Look {
+  const base = lookByName(step.look);
+  if (base.movement === step.movement) return base;
+  return { ...base, movement: step.movement };
+}
+
+function cuePosition(
+  steps: readonly CueLookStep[],
+  t: number,
+  beatPeriodSec: number,
+): { index: number; mix: number } {
+  const time = Number.isFinite(t) ? t : 0;
+  let index = 0;
+  for (let candidate = 1; candidate < steps.length; candidate += 1) {
+    if (steps[candidate]!.start <= time) index = candidate;
+    else break;
+  }
+  if (index === 0) return { index, mix: 1 };
+  const beat = positiveSec(beatPeriodSec) ? beatPeriodSec : TUNING.movementDefaultBeatSec;
+  const transitionSec = Math.max(1e-6, TUNING.lookTransitionBeats * beat);
+  const elapsed = time - steps[index]!.start;
+  return { index, mix: clamp01(elapsed / transitionSec) };
+}
+
+function positiveSec(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
 
 /** État d'un look solo à un instant donné, avec son fondu d'entrée. */
 export interface SoloLookState {
@@ -356,6 +545,39 @@ function drawIndexAt(
 /** Tirage brut d'une phrase, avant correction de répétition. */
 function rawLookIndex(seed: number, sceneIndex: number, phrase: number, count: number): number {
   const raw = Math.floor(hash01(seed, sceneIndex, phrase + 601) * count);
+  return ((raw % count) + count) % count;
+}
+
+/**
+ * Index tiré dans un lookbook par rôle, sans deux répétitions de suite.
+ *
+ * La séquence est reconstruite depuis la première phrase du cue avec le même
+ * salt que les autres tirages : une même entrée redonne toujours le même index.
+ */
+function sequenceIndexAt(
+  seed: number,
+  cueIndex: number,
+  phraseIndex: number,
+  count: number,
+  salt: number,
+): number {
+  const phrase = Math.max(0, Math.floor(finiteOr(phraseIndex, 0)));
+  let index = rawSequenceIndex(seed, cueIndex, 0, count, salt);
+  for (let current = 1; current <= phrase; current += 1) {
+    const raw = rawSequenceIndex(seed, cueIndex, current, count, salt);
+    index = raw === index ? (raw + 1) % count : raw;
+  }
+  return index;
+}
+
+function rawSequenceIndex(
+  seed: number,
+  cueIndex: number,
+  phrase: number,
+  count: number,
+  salt: number,
+): number {
+  const raw = Math.floor(hash01(seed, cueIndex, phrase + salt) * count);
   return ((raw % count) + count) % count;
 }
 

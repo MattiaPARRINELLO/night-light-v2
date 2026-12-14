@@ -327,6 +327,69 @@ describe("noir final au rendu", () => {
     expect(operations).toContain("fillStyle:#000");
   });
 
+  test("la veilleuse éclaire la salle après le noir de sortie", () => {
+    const data = analysis({ duration: 40, ending: decayEnding() });
+    const plan = buildShowPlan(data, false);
+    const { ctx, operations } = fakeContext();
+    let frameVeilleuse = 0;
+    setFrameObserver((frame) => {
+      frameVeilleuse = frame.veilleuse ?? 0;
+    });
+    try {
+      renderFrame({
+        ctx,
+        width: 640,
+        height: 360,
+        dpr: 1,
+        time: 40,
+        view: new TrackView(data),
+        plan,
+        settings: DEFAULT_SETTINGS,
+        reducedMotion: false,
+        quality: 1,
+        frame: 2400,
+        veilleuse: 0.12,
+      });
+    } finally {
+      setFrameObserver(null);
+    }
+    expect(frameVeilleuse).toBeCloseTo(0.12, 6);
+    const noir = operations.lastIndexOf("fillStyle:#000");
+    expect(noir).toBeGreaterThan(-1);
+    const apresNoir = operations.slice(noir);
+    // Une lueur colorée couvre l'écran après le noir, puis la bordure reste la
+    // dernière lumière dessinée.
+    const pleins = apresNoir.filter((operation) => operation === "fillRect:0.0,0.0,640.0,360.0");
+    expect(pleins.length).toBeGreaterThanOrEqual(2);
+    const lueur = apresNoir.findIndex((operation) => operation.startsWith("fillStyle:rgba("));
+    expect(lueur).toBeGreaterThan(-1);
+    expect(lueur).toBeLessThan(apresNoir.lastIndexOf("fillRect:0.0,0.0,640.0,360.0"));
+  });
+
+  test("sans veilleuse, la fin reste complètement noire", () => {
+    const data = analysis({ duration: 40, ending: decayEnding() });
+    const { ctx, operations } = fakeContext();
+    renderFrame({
+      ctx,
+      width: 640,
+      height: 360,
+      dpr: 1,
+      time: 40,
+      view: new TrackView(data),
+      plan: buildShowPlan(data, false),
+      settings: DEFAULT_SETTINGS,
+      reducedMotion: false,
+      quality: 1,
+      frame: 2400,
+    });
+    const noir = operations.lastIndexOf("fillStyle:#000");
+    const pleins = operations
+      .slice(noir)
+      .filter((operation) => operation === "fillRect:0.0,0.0,640.0,360.0").length;
+    // Seul le noir final couvre tout l'écran.
+    expect(pleins).toBe(1);
+  });
+
   test("avant la fin, aucun voile de sortie n'est ajouté", () => {
     const data = analysis({ duration: 40, ending: decayEnding() });
     const { ctx, operations } = fakeContext();

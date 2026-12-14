@@ -10,6 +10,13 @@
 
 import { describe, expect, test } from "bun:test";
 
+import {
+  CALM_LOOKBOOK,
+  CALM_SOLO_LOOKBOOK,
+  ROLE_LOOKBOOKS,
+  SOLO_LOOKBOOKS,
+} from "../../src/core/dmx/looks";
+import { CALM_MOVEMENTS, ROLE_MOVEMENTS } from "../../src/core/dmx/movements";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { gridPositionAt } from "../../src/core/grid";
 import { TEMPLATES, instantiateTemplate } from "../../src/core/dmx/templates";
@@ -17,6 +24,7 @@ import type { Patch } from "../../src/core/dmx/types";
 import {
   buildShowScore,
   cueAt,
+  cueColorAt,
   gestureAt,
   scoreCapabilities,
   scorePhraseLevel,
@@ -28,6 +36,17 @@ import {
 import { buildShowPlan, type ShowPlan } from "../../src/core/show";
 import type { Analysis, AnalysisGrid } from "../../src/types";
 import { corpusAnalyses, longTrackAnalysis } from "../support/corpus";
+
+// Les analyses du corpus sont générées à froid par des scripts Python : on les
+// charge une seule fois hors du chrono des tests, comme les autres suites qui
+// utilisent ces fixtures. Sans cela, la première génération (plusieurs
+// secondes en CI) était imputée au timeout de 5 s du test.
+const corpusTracks = corpusAnalyses();
+const longTrack = longTrackAnalysis();
+const analysisTracks = [
+  ...corpusTracks.map((track) => ({ name: track.name, analysis: track.analysis })),
+  { name: "long", analysis: longTrack },
+];
 
 function analysis(overrides: Partial<Analysis> = {}): Analysis {
   return {
@@ -136,6 +155,18 @@ function expectContinuous(score: ShowScore, duration: number): void {
       expect(gesture.start).toBeGreaterThanOrEqual(cue.start - 0.002);
       expect(gesture.end).toBeLessThanOrEqual(cue.end + 0.002);
     }
+    expect(cue.looks.length).toBeGreaterThan(0);
+    for (let stepIndex = 0; stepIndex < cue.looks.length; stepIndex += 1) {
+      const step = cue.looks[stepIndex]!;
+      expect(step.end).toBeGreaterThan(step.start);
+      expect(step.start).toBeGreaterThanOrEqual(cue.start - 0.002);
+      expect(step.end).toBeLessThanOrEqual(cue.end + 0.002);
+      if (stepIndex > 0) {
+        expect(step.start).toBeCloseTo(cue.looks[stepIndex - 1]!.end, 3);
+      }
+    }
+    expect(cue.looks[0]!.start).toBeCloseTo(cue.start, 2);
+    expect(cue.looks[cue.looks.length - 1]!.end).toBeCloseTo(cue.end, 2);
     if (cue.gestures.length > 0) {
       expect(cue.gestures[0]!.start).toBeCloseTo(cue.start, 2);
       expect(cue.gestures[cue.gestures.length - 1]!.end).toBeCloseTo(cue.end, 2);
@@ -167,21 +198,21 @@ describe("partition de show : projection du plan", () => {
     expectContinuous(score, plan.duration);
   });
 
-  test("couverture, bornes et déterminisme sur le corpus et la piste longue", () => {
-    const tracks = [
-      ...corpusAnalyses().map((track) => ({ name: track.name, analysis: track.analysis })),
-      { name: "long", analysis: longTrackAnalysis() },
-    ];
-    for (const track of tracks) {
-      const plan = buildShowPlan(track.analysis, false);
-      const first = plan.score!;
-      const second = buildShowScore(plan, track.analysis, { reduced: false });
-      expect(first, track.name).toBeDefined();
-      expectContinuous(first, plan.duration);
-      expect(second.cues).toEqual(first.cues);
-      expect(buildShowPlan(track.analysis, false).score).toEqual(first);
-    }
-  });
+  test(
+    "couverture, bornes et déterminisme sur le corpus et la piste longue",
+    () => {
+      for (const track of analysisTracks) {
+        const plan = buildShowPlan(track.analysis, false);
+        const first = plan.score!;
+        const second = buildShowScore(plan, track.analysis, { reduced: false });
+        expect(first, track.name).toBeDefined();
+        expectContinuous(first, plan.duration);
+        expect(second.cues).toEqual(first.cues);
+        expect(buildShowPlan(track.analysis, false).score).toEqual(first);
+      }
+    },
+    30_000,
+  );
 
   test("un plan manuel troué ou qui se chevauche est recalé sans trou ni recouvrement", () => {
     const data = griddedAnalysis();
@@ -377,6 +408,50 @@ describe("partition de show : intentions et gestes", () => {
     expect(score.cues.some((cue) => cue.intent.contrast > 0)).toBe(true);
   });
 
+  test("les rôles de couleur commencent et finissent sur la dominante", () => {
+    const data = griddedAnalysis();
+    const score = buildShowPlan(data, false, undefined, { dramaturgy: true }).score!;
+    const roles = ["dominante", "accent", "blanc"] as const;
+    for (const cue of score.cues) {
+      expect(cue.colors.length).toBeGreaterThan(0);
+      expect(cue.colors[0]!.start).toBeCloseTo(cue.start, 3);
+      expect(cue.colors[cue.colors.length - 1]!.end).toBeCloseTo(cue.end, 3);
+      if (cue.role === "drop") expect(cue.colors[0]!.role).toBe("blanc");
+      else if (cue.role === "refrain") expect(cue.colors[0]!.role).toBe("accent");
+      else expect(cue.colors[0]!.role).toBe("dominante");
+      expect(cue.colors[cue.colors.length - 1]!.role).toBe("dominante");
+      for (let index = 1; index < cue.colors.length; index += 1) {
+        expect(cue.colors[index]!.start).toBeCloseTo(cue.colors[index - 1]!.end, 3);
+      }
+      let nonDominant = 0;
+      for (const step of cue.colors) {
+        expect(roles).toContain(step.role);
+        expect(step.end).toBeGreaterThan(step.start);
+        if (step.role !== "dominante") {
+          nonDominant += step.end - step.start;
+          // Accent et blanc restent dans la première moitié du cue.
+          expect(step.start).toBeLessThan(cue.start + (cue.end - cue.start) * 0.5 + 1e-6);
+        }
+        if (step.role === "blanc") {
+          expect(cue.role).toBe("drop");
+          expect(step.end - step.start).toBeLessThanOrEqual(0.4 + 1e-3);
+        }
+        if (step.role === "accent") {
+          expect(["drop", "refrain"]).toContain(cue.role);
+        }
+      }
+      expect(nonDominant).toBeLessThanOrEqual((cue.end - cue.start) * 0.5 + 1e-3);
+      expect(cueColorAt(cue, cue.start)).toBe(cue.colors[0]!.role);
+      expect(cueColorAt(cue, cue.end - 0.001)).toBe("dominante");
+      expect(cueColorAt(cue, cue.end)).toBe("dominante");
+    }
+    expect(score.cues.some((cue) => cue.role === "drop" && cue.colors[0]!.role === "blanc")).toBe(true);
+    expect(score.cues.some((cue) => cue.role === "refrain" && cue.colors[0]!.role === "accent")).toBe(true);
+    // Les rôles restent déterministes.
+    const second = buildShowPlan(data, false, undefined, { dramaturgy: true }).score!;
+    expect(second.cues.map((cue) => cue.colors)).toEqual(score.cues.map((cue) => cue.colors));
+  });
+
   test("les gestes couvrent le cue et suivent le niveau de phrase le plus confiant", () => {
     const data = griddedAnalysis();
     const plan = buildShowPlan(data, false);
@@ -502,13 +577,84 @@ describe("partition de show : lecture du cue courant", () => {
     expect(() => cueAt({ ...score, cues: [] }, 0)).toThrow();
   });
 
-  test("la construction des cues d'un morceau long reste rapide", () => {
-    const data = longTrackAnalysis();
-    const plan = buildShowPlan(data, false);
-    const start = performance.now();
+  test(
+    "la construction des cues d'un morceau long reste rapide",
+    () => {
+      const plan = buildShowPlan(longTrack, false);
+      // Chauffe le JIT et les structures avant de mesurer : on veut le coût
+      // réel de construction, pas le premier appel à froid.
+      for (let warmup = 0; warmup < 3; warmup += 1) {
+        buildShowScore(plan, longTrack);
+      }
+      const durations: number[] = [];
+      let score = buildShowScore(plan, longTrack);
+      for (let run = 0; run < 7; run += 1) {
+        const start = performance.now();
+        score = buildShowScore(plan, longTrack);
+        durations.push(performance.now() - start);
+      }
+      durations.sort((left, right) => left - right);
+      const median = durations[Math.floor(durations.length / 2)]!;
+      expect(score.cues.length).toBe(plan.scenes.length);
+      expect(median, `construction médiane ${median.toFixed(2)} ms`).toBeLessThan(100);
+    },
+    30_000,
+  );
+});
+
+describe("partition de show : looks et mouvements par cue", () => {
+  test("chaque cue tire ses looks et figures dans le vocabulaire de son rôle", () => {
+    const plan = buildShowPlan(griddedAnalysis(), false);
+    const score = plan.score!;
+    for (const cue of score.cues) {
+      const calm = cue.role === "couplet" && (cue.mood === "calme" || cue.mood === "sombre");
+      const looks = calm ? CALM_LOOKBOOK : ROLE_LOOKBOOKS[cue.role];
+      const solos = calm ? CALM_SOLO_LOOKBOOK : SOLO_LOOKBOOKS[cue.role];
+      const movements = calm ? CALM_MOVEMENTS : ROLE_MOVEMENTS[cue.role];
+      for (const step of cue.looks) {
+        expect(looks).toContain(step.look);
+        expect(solos).toContain(step.solo);
+        expect(movements).toContain(step.movement);
+      }
+      if (cue.role === "refrain" || cue.role === "drop") {
+        for (const step of cue.looks) {
+          expect(["nappe", "respiration", "mono"]).not.toContain(step.look);
+        }
+      }
+    }
+  });
+
+  test("un long cue de refrain change de look par phrase sans sortir de son rôle", () => {
+    const data = griddedAnalysis();
+    const base = buildShowPlan(data, false);
+    const scene = {
+      ...base.scenes[0]!,
+      role: "refrain" as const,
+      mood: "explosif" as const,
+      start: 0,
+      end: 64,
+    };
+    const plan: ShowPlan = { ...base, scenes: [scene] };
     const score = buildShowScore(plan, data);
-    const elapsed = performance.now() - start;
-    expect(score.cues.length).toBe(plan.scenes.length);
-    expect(elapsed).toBeLessThan(250);
+    const cue = score.cues[0]!;
+    expect(cue.looks.length).toBeGreaterThan(1);
+    const noms = new Set(cue.looks.map((step) => step.look));
+    expect(noms.size).toBeGreaterThan(1);
+    for (const step of cue.looks) {
+      expect(ROLE_LOOKBOOKS.refrain).toContain(step.look);
+      expect(ROLE_MOVEMENTS.refrain).toContain(step.movement);
+      expect(["nappe", "respiration", "mono"]).not.toContain(step.look);
+    }
+    expect(buildShowScore(plan, data).cues[0]!.looks).toEqual(cue.looks);
+  });
+
+  test("le cue de repli porte aussi un look et un mouvement cohérents", () => {
+    const plan: ShowPlan = { ...buildShowPlan(griddedAnalysis(), false), scenes: [] };
+    delete plan.score;
+    const score = buildShowScore(plan, griddedAnalysis());
+    const cue = score.cues[0]!;
+    expect(cue.looks).toHaveLength(1);
+    expect(ROLE_LOOKBOOKS.intro).toContain(cue.looks[0]!.look);
+    expect(ROLE_MOVEMENTS.intro).toContain(cue.looks[0]!.movement);
   });
 });

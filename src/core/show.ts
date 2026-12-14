@@ -270,6 +270,8 @@ export interface Scene {
   drop?: DropSignature;
   /** Thème et arrangement du refrain ; absent hors refrain. */
   refrain?: RefrainTheme;
+  /** Clé du groupe musical répété, quand la section en porte un. */
+  group?: string;
   /** Ce qui, dans le morceau, a déclenché ce changement d'ambiance. */
   reason: SceneReason;
 }
@@ -2402,6 +2404,7 @@ export function buildShowPlan(
           }
         : {}),
       ...(signature !== undefined ? { drop: signature } : {}),
+      ...(grouped ? { group } : {}),
       ...(themeKey !== null && refrainArrangement !== undefined
         ? {
             refrain: {
@@ -2424,9 +2427,10 @@ export function buildShowPlan(
     const scene = scenes[index];
     const previous = scenes[index - 1];
     if (scene === undefined || previous === undefined) continue;
-    // Un refrain garde sa teinte signature : le saut de teinte après un calme
-    // ne doit pas faire diverger deux occurrences du même thème.
-    if (scene.refrain !== undefined) continue;
+    // Un refrain ou un groupe garde sa teinte signature (et son accent) : le
+    // saut de teinte après un calme ne doit pas faire diverger deux occurrences
+    // du même matériau.
+    if (scene.refrain !== undefined || scene.group !== undefined) continue;
     if (previous.mood !== "calme" || scene.mood === "calme") continue;
     const previousHue = previous.palette.hue;
     const colors = track.colors ?? [track.hue, track.accent];
