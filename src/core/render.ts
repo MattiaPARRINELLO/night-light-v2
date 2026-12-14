@@ -21,6 +21,7 @@ import { hslToRgb, shorthand } from "./color";
 import { gridPhraseStarts, usableGrid } from "./grid";
 import { restCueAt } from "./rests";
 import { cueAt } from "./score";
+import { cueFlashCap, cueStrobeCap } from "./dmx/patterns";
 import {
   HAT_DECAY_SEC,
   SNARE_DECAY_SEC,
@@ -1587,7 +1588,9 @@ export function renderFrame(input: RenderInput): void {
   // le plan et le temps musical.
   const grid = musicalGridAt(plan, view.analysis, featureTime);
   // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
-  const restCue = restCueAt(plan, featureTime);
+  // Le score les porte depuis #272 ; un plan sans score garde les siens.
+  const restSource = plan.score !== undefined ? plan.score : plan;
+  const restCue = restCueAt(restSource, featureTime);
   // Cue courant de la partition (#270), absent des plans sans score.
   const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
   const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
@@ -1806,8 +1809,12 @@ export function renderFrame(input: RenderInput): void {
   // qui s'allumait en bas à chaque montée faisait « vu-mètre » et jurait avec le
   // reste ; l'impact se lit désormais par le lavage, le wash et la lumière de la
   // scène, qui porte déjà la couleur du morceau.
+  // Plafonds et blanc autorisé viennent du cue courant (#272) : la partition
+  // garde la priorité sur les flashs et le strobe de l'écran.
+  const flashCap = cueFlashCap(base);
+  const strobeCap = cueStrobeCap(base);
   if (drop > 0.02 && !reduced) {
-    const ceiling = FLASH_CEILING * Math.min(settings.flashes, 1.5);
+    const ceiling = FLASH_CEILING * Math.min(settings.flashes, 1.5) * flashCap;
     // Seul un vrai drop de l'analyse, ou un impact réel du direct, ouvre le
     // lavage blanc : le pulsage de secours sur les temps forts éclaire la scène,
     // il ne blanchit pas l'écran. Sinon un morceau sans montée clignoterait à
@@ -1904,8 +1911,8 @@ export function renderFrame(input: RenderInput): void {
   // suit en revanche le cadrage caméra, pour rester accrochée au pont.
   ctx.globalCompositeOperation = "lighter";
   if (camera !== null) applyCamera(ctx, camera, width, height);
-  dessinerBlinders(ctx, permanent, view, settings.flashes * sortie);
-  dessinerGrosBlinders(ctx, permanent, view, settings.flashes * sortie);
+  dessinerBlinders(ctx, permanent, view, settings.flashes * sortie * flashCap);
+  dessinerGrosBlinders(ctx, permanent, view, settings.flashes * sortie * flashCap);
   if (camera !== null) ctx.restore();
 
   // Bordure LED : dessinée APRÈS la vignette (plus bas), pour ne pas être
@@ -1915,7 +1922,7 @@ export function renderFrame(input: RenderInput): void {
 
   const fullStrobeAllowed = !hard || hardStrobeAllowsFull(base);
   const flash = fullStrobeAllowed
-    ? Math.max(flashAlpha(base, settings), surgeAlpha(base, settings)) * sortie
+    ? Math.max(flashAlpha(base, settings), surgeAlpha(base, settings)) * sortie * flashCap
     : 0;
   // En direct, il n'y a pas de grille de temps forts dans la vue : c'est la
   // direction musicale qui dit si un flash peut naître (impact toujours, temps
@@ -1937,7 +1944,7 @@ export function renderFrame(input: RenderInput): void {
     // Un flash de série prend tout l'écran, en blanc ou dans une des couleurs
     // du morceau. Il remplace le flash de temps fort de la même image pour ne
     // pas empiler deux voiles clairs.
-    const strength = clamp01(burst.alpha * sortie);
+    const strength = clamp01(burst.alpha * sortie * flashCap);
     ctx.fillStyle =
       burst.hue === null
         ? `rgba(255,255,255,${strength.toFixed(3)})`
@@ -1948,7 +1955,9 @@ export function renderFrame(input: RenderInput): void {
   // profil. Elle s'ajoute au flash de temps fort, sans dépendre de
   // `flashAdmitted`, car elle bat plusieurs fois à l'intérieur d'un même temps.
   const strobe =
-    Math.max(hardStrobeAlpha(base, settings, drop), dynamicStrobeAlpha(base, settings, drop)) * sortie;
+    Math.max(hardStrobeAlpha(base, settings, drop), dynamicStrobeAlpha(base, settings, drop)) *
+    sortie *
+    strobeCap;
   if (strobe > 0.002) {
     // Un seul éclat, une seule couleur : la couleur principale du morceau. On
     // ne bascule plus sur la complémentaire à chaque flash, sinon la teinte
@@ -1983,7 +1992,7 @@ export function renderFrame(input: RenderInput): void {
     ctx,
     permanent,
     view,
-    frontBlindersBudget(settings.flashes, sortie, cueDim),
+    frontBlindersBudget(settings.flashes * flashCap, sortie, cueDim),
   );
   if (camera !== null) ctx.restore();
 
