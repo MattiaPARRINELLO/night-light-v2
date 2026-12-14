@@ -18,6 +18,7 @@ import {
 import type { FrameState, HazeTarget } from "./families";
 import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
+import { gridPhraseStarts, usableGrid } from "./grid";
 import { restCueAt } from "./rests";
 import {
   HAT_DECAY_SEC,
@@ -213,8 +214,17 @@ export function concertRoomPulse(f: FrameState, settings: RenderSettings): numbe
   const focus =
     role === "drop" ? 1 : role === "refrain" ? 0.92 : role === "montee" ? 0.86 : 0.8;
   // Accent de phrase : le premier temps de la mesure pèse plus que les trois
-  // autres, sinon la salle pulse à plat et le rythme ne se lit pas.
-  const accent = [1, 0.7, 0.85, 0.72][((Math.floor(f.beatIndex) % 4) + 4) % 4] ?? 1;
+  // autres, sinon la salle pulse à plat et le rythme ne se lit pas. La grille
+  // du plan fournit le temps dans la mesure (calé sur le downbeat) ; sans elle
+  // on retombe sur l'ancien modulo du temps fort.
+  const meterBeats = f.meterBeats === 3 ? 3 : 4;
+  const rawBeat =
+    f.beatInBar !== undefined && Number.isFinite(f.beatInBar)
+      ? Math.floor(f.beatInBar)
+      : Math.floor(f.beatIndex);
+  const beatInBar = ((rawBeat % meterBeats) + meterBeats) % meterBeats;
+  const accents = meterBeats === 3 ? [1, 0.8, 0.74] : [1, 0.7, 0.85, 0.72];
+  const accent = accents[beatInBar] ?? 1;
   return clamp01(kick * gate * focus * accent * Math.min(settings.flashes, 1.5) * 0.36);
 }
 
@@ -965,9 +975,26 @@ export function flashAdmitted(view: TrackView, t: number, hard = false, _dynamic
   // Hors drop : un seul flash par phrase, mais posé sur la première attaque de
   // cette phrase. La grille décide de la frontière, jamais de l'instant : si le
   // morceau frappe à contretemps, le flash suit le coup et non le métronome.
-  const phraseStart = view.phraseStartAt(current, PHRASE_BEATS);
+  // Avec une grille fiable, la phrase cadence est celle de 4 mesures, comme
+  // les cycles de scène et les looks DMX. Sans grille (analyse ancienne ou
+  // trop incertaine), l'ancien repli de 8 temps (2 mesures en 4/4) reste
+  // inchangé pour ne pas déplacer les flashs déjà réglés.
+  const grid = usableGrid(view.analysis);
+  const gridPhrases = grid !== null ? gridPhraseStarts(view.analysis, "4") : [];
+  let phraseStart: number | null = null;
+  let phraseSpan = PHRASE_BEATS * Math.max(view.beatPeriod, 0.001);
+  if (grid !== null && gridPhrases.length > 0) {
+    let anchor: number | null = null;
+    for (const start of gridPhrases) {
+      if (start <= current + 1e-6) anchor = start;
+      else break;
+    }
+    phraseStart = anchor ?? gridPhrases[0] ?? null;
+    phraseSpan = Math.max(grid.barPeriod * 4, 0.001);
+  } else {
+    phraseStart = view.phraseStartAt(current, PHRASE_BEATS);
+  }
   if (phraseStart === null) return false;
-  const phraseSpan = PHRASE_BEATS * Math.max(view.beatPeriod, 0.001);
   const firstAttack = view.attacksIn(phraseStart, phraseStart + phraseSpan)[0];
   return firstAttack !== undefined && Math.abs(current - firstAttack) <= 1e-3;
 }

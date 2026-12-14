@@ -1,4 +1,5 @@
-import type { Analysis, Build, Point, Section } from "../types";
+import type { Analysis, Build, PhraseMeasures, Point, Section } from "../types";
+import { usableGrid } from "./grid";
 import { clamp01, lowerBound, lowerBoundNumbers, sampleAt } from "./series";
 
 const BEAT_TAU = 0.11;
@@ -299,6 +300,20 @@ export class TrackView {
   phraseStartAt(t: number, lengthBeats: number): number | null {
     if (this.beats.length === 0) return null;
     const span = Math.max(1, Math.round(lengthBeats));
+    const grid = usableGrid(this.analysis);
+    if (grid !== null && span % grid.meter === 0) {
+      const measures = span / grid.meter;
+      if (measures === 4 || measures === 8 || measures === 16) {
+        const key = String(measures) as PhraseMeasures;
+        const starts = grid.phrases?.[key] ?? [];
+        let anchor: number | null = null;
+        for (const start of starts) {
+          if (Number.isFinite(start) && start <= t + 1e-6) anchor = start;
+          else break;
+        }
+        if (anchor !== null) return anchor;
+      }
+    }
     const index = lowerBoundNumbers(this.beats, t);
     if (index < 0) return this.beats[0] ?? null;
     const block = Math.floor(index / span);

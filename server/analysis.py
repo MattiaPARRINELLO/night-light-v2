@@ -34,7 +34,7 @@ HOP = 512
 NFFT = 2048
 # Version du résultat d'analyse. À incrémenter dès que l'algorithme change :
 # le cache d'analyse est indexé dessus, donc les entrées périmées sont ignorées.
-ANALYZER_VERSION = "9"
+ANALYZER_VERSION = "10"
 # Retard de groupe d'une STFT : le pic de flux spectral précède le transitoire
 # d'environ n_fft/2 échantillons. On le corrige explicitement.
 GROUP_DELAY_SEC = (NFFT / 2) / SR_DEFAULT
@@ -93,6 +93,7 @@ class AnalysisResult:
     drops: list[dict] = field(default_factory=list)
     ending: dict | None = None
     coverage: tuple[float, float] | None = None
+    grid: dict | None = None
     phase_timings: dict[str, float] = field(default_factory=dict)
 
 
@@ -455,12 +456,14 @@ def detect_rhythm(
     report: ProgressFn,
     phase: Phase,
     timings: dict[str, float] | None = None,
+    onset_env: np.ndarray | None = None,
 ) -> tuple[float, list[float], list[float], int]:
     report(phase, 0.1, "Enveloppe des attaques")
     started = time.monotonic()
-    onset_env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=HOP)
-    if timings is not None:
-        timings["onsetSec"] = round(time.monotonic() - started, 3)
+    if onset_env is None:
+        onset_env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=HOP)
+        if timings is not None:
+            timings["onsetSec"] = round(time.monotonic() - started, 3)
     report(phase, 0.5, "Estimation du tempo")
     started = time.monotonic()
     tempo, beat_frames = librosa.beat.beat_track(
@@ -504,6 +507,201 @@ def detect_rhythm(
     unique_onsets = sorted({round(float(o), 3) for o in onsets if np.isfinite(o)})
     meter = estimate_meter(onset_env, unique_beats, tempo_value, sr)
     return tempo_value, unique_beats, unique_onsets, meter
+
+
+# ------------------------------------------------------------- grille
+
+
+def _grid_empty(meter: int, tempo: float, duration: float) -> dict[str, Any]:
+    """Grille de repli explicite quand aucune mesure fiable n'est trouvée."""
+    bar_period = (60.0 / tempo) * meter if tempo > 0 else 0.0
+    return {
+        "confidence": 0.0,
+        "stable": False,
+        "downbeat": 0.0,
+        "downbeatIndex": 0,
+        "barPeriod": round(float(bar_period), 3),
+        "meter": meter,
+        "bars": [],
+        "phrases": {"4": [], "8": [], "16": []},
+        "phraseConfidence": {"4": 0.0, "8": 0.0, "16": 0.0},
+    }
+
+
+def estimate_grid(
+    onset_env: np.ndarray,
+    beats: list[float] | np.ndarray,
+    tempo: float,
+    meter: int,
+    sr: int,
+    *,
+    duration: float | None = None,
+    sections: list[dict] | None = None,
+) -> dict[str, Any]:
+    """Estime la phase de mesure et en déduit mesures et phrases 4/8/16.
+
+    La grille part de deux indices indépendants :
+
+    1. **l'accentuation des temps** : le temps de mesure porte en général une
+       attaque plus forte (kick, basse, accord) que les temps faibles. On
+       mesure l'enveloppe d'attaques autour de chaque temps et on compare les
+       phases possibles (``i % meter``) ;
+    2. **les débuts de section** : un changement de section tombe presque
+       toujours sur une mesure. On compte, pour chaque phase, la part des
+       débuts de section qui s'y alignent.
+
+    Un tempo instable (écarts entre temps irréguliers ou tempo dérivé de la
+    grille de beat_track) ou une accentuation ambiguë font chuter la confiance :
+    le plan du spectacle sait alors retomber sur l'ancienne grille ancrée sur
+    le premier temps. La fonction reste pure et déterministe.
+    """
+    meter = 3 if meter == 3 else 4
+    beat_times = np.asarray([float(beat) for beat in beats if np.isfinite(beat)], dtype=float)
+    count = int(beat_times.size)
+    fallback_duration = (
+        float(duration)
+        if duration is not None and np.isfinite(duration) and duration > 0
+        else (float(beat_times[-1]) if count else 0.0)
+    )
+    if tempo <= 0 or count < max(meter * 2, 4):
+        return _grid_empty(meter, tempo, fallback_duration)
+
+    beat_period = 60.0 / tempo
+    intervals = np.diff(beat_times)
+    intervals = intervals[intervals > 0]
+    if intervals.size < 4:
+        return _grid_empty(meter, tempo, fallback_duration)
+    median_interval = float(np.median(intervals))
+    if not np.isfinite(median_interval) or median_interval <= 0:
+        return _grid_empty(meter, tempo, fallback_duration)
+    deviation = float(np.median(np.abs(intervals - median_interval))) / median_interval
+    tempo_error = abs(median_interval - beat_period) / beat_period
+    stable = deviation <= 0.08 and tempo_error <= 0.15
+    stability_score = float(
+        np.clip(1.0 - deviation / 0.12, 0.0, 1.0) * np.clip(1.0 - tempo_error / 0.22, 0.0, 1.0)
+    )
+
+    # Accentuation de chaque temps : maximum local de l'enveloppe d'attaques,
+    # recalé du retard de groupe de la STFT.
+    envelope = np.asarray(onset_env, dtype=float)
+    accents = np.zeros(count, dtype=float)
+    if envelope.size > 0:
+        frame_rate = sr / float(HOP)
+        frames = np.round((beat_times - GROUP_DELAY_SEC) * frame_rate).astype(int)
+        # Fenêtre large de 30 % d'un temps de chaque côté : la grille de
+        # beat_track peut dériver de quelques dizaines de millisecondes sur un
+        # tempo quantifié, et l'attaque réelle doit rester comptée pour le
+        # temps qu'elle porte. La moitié d'un temps n'est jamais atteinte,
+        # donc un temps voisin ne pollue pas la mesure.
+        radius = max(2, int(round(beat_period * frame_rate * 0.30)))
+        for index, frame in enumerate(frames):
+            clamped = int(min(max(int(frame), 0), int(envelope.size) - 1))
+            low = max(0, clamped - radius)
+            high = min(int(envelope.size), clamped + radius + 1)
+            if high > low:
+                accents[index] = float(np.max(envelope[low:high]))
+
+    accent_span = float(np.max(accents) - np.min(accents)) if count else 0.0
+    phase_means = np.zeros(meter, dtype=float)
+    for phase in range(meter):
+        samples = accents[phase::meter]
+        phase_means[phase] = float(np.mean(samples)) if samples.size else 0.0
+    if accent_span > 1e-9:
+        low_mean = float(np.min(phase_means))
+        high_mean = float(np.max(phase_means))
+        if high_mean - low_mean > 1e-9:
+            accent_norm = (phase_means - low_mean) / (high_mean - low_mean)
+        else:
+            accent_norm = np.full(meter, 0.5, dtype=float)
+    else:
+        accent_norm = np.full(meter, 0.5, dtype=float)
+
+    sorted_means = np.sort(phase_means)[::-1]
+    if accent_span > 1e-9 and sorted_means.size > 1:
+        margin = float(sorted_means[0] - sorted_means[1]) / accent_span
+    else:
+        margin = 0.0
+    accent_confidence = float(np.clip(margin / 0.5, 0.0, 1.0))
+
+    # Débuts de section (hors tout début de piste, souvent une levée ou un
+    # silence) : ils votent pour la phase du temps le plus proche.
+    section_starts: list[float] = []
+    for section in sections or []:
+        start = section.get("start", section.get("time"))
+        if isinstance(start, (int, float)) and np.isfinite(start) and float(start) > 0.25:
+            section_starts.append(float(start))
+    section_votes = np.zeros(meter, dtype=float)
+    matched_sections = 0
+    tolerance = max(0.12, beat_period * 0.75)
+    for start in sorted(set(section_starts)):
+        nearest = int(np.argmin(np.abs(beat_times - start)))
+        if abs(float(beat_times[nearest]) - start) <= tolerance:
+            matched_sections += 1
+            section_votes[nearest % meter] += 1.0
+    if matched_sections > 0:
+        section_frac = section_votes / matched_sections
+    else:
+        section_frac = np.full(meter, 0.5, dtype=float)
+
+    scores = 0.65 * accent_norm + 0.35 * section_frac
+    phase = int(np.argmax(scores))
+    section_confidence = float(section_votes[phase] / matched_sections) if matched_sections else 0.0
+    confidence = float(
+        np.clip(
+            0.25 * stability_score
+            + 0.55 * accent_confidence
+            + 0.20 * section_confidence,
+            0.0,
+            1.0,
+        )
+    )
+    if not stable:
+        confidence = min(confidence, 0.25)
+    if count < meter * 4:
+        confidence = min(confidence, 0.35)
+
+    downbeat_index = phase
+    downbeat = float(beat_times[downbeat_index])
+    bar_period = float(median_interval * meter)
+    if not np.isfinite(bar_period) or bar_period <= 0:
+        bar_period = float(beat_period * meter)
+    bars = [
+        round(float(beat_times[index]), 3)
+        for index in range(downbeat_index, count, meter)
+        if 0.0 <= float(beat_times[index]) <= fallback_duration + 0.05
+    ]
+    phrase_levels = (4, 8, 16)
+    phrases = {
+        str(level): bars[::level]
+        for level in phrase_levels
+    }
+    phrase_confidence: dict[str, float] = {}
+    for level in phrase_levels:
+        starts = phrases[str(level)]
+        if not starts or not section_starts:
+            agreement = 0.5
+        else:
+            bar_tolerance = max(0.2, bar_period * 0.5)
+            hits = 0
+            for start in sorted(set(section_starts)):
+                if min(abs(start - point) for point in starts) <= bar_tolerance:
+                    hits += 1
+            agreement = hits / len(set(section_starts))
+        phrase_confidence[str(level)] = round(
+            float(np.clip(confidence * (0.6 + 0.4 * agreement), 0.0, 1.0)), 3
+        )
+
+    return {
+        "confidence": round(confidence, 3),
+        "stable": bool(stable),
+        "downbeat": round(downbeat, 3),
+        "downbeatIndex": int(downbeat_index),
+        "barPeriod": round(bar_period, 3),
+        "meter": meter,
+        "bars": bars,
+        "phrases": phrases,
+        "phraseConfidence": phrase_confidence,
+    }
 
 
 # ---------------------------------------------------------------- sections
@@ -1192,8 +1390,11 @@ def analyze_file(
     energy = normalize_log_curve(energy_raw)
     phase_timings["featuresSec"] = round(time.monotonic() - features_started, 3)
 
+    rhythm_started = time.monotonic()
+    onset_env = librosa.onset.onset_strength(y=y, sr=sample_rate, hop_length=HOP)
+    phase_timings["onsetSec"] = round(time.monotonic() - rhythm_started, 3)
     tempo, beats, onsets, meter = detect_rhythm(
-        y, sample_rate, progress, phases[2], timings=phase_timings
+        y, sample_rate, progress, phases[2], timings=phase_timings, onset_env=onset_env
     )
     # Coups audibles : le flux grave du spectre déjà calculé. C'est ce signal,
     # et non la liste complète des onsets, qui doit battre la lumière.
@@ -1264,6 +1465,21 @@ def analyze_file(
     # drop : le flash naît sur l'impact, pas sur la fin de la montée.
     builds = align_builds_to_drops(builds, drops)
     progress(phases[3], 1.0, f"{len(drops)} reprises repérées")
+    # Grille de mesure et de phrases : seulement sur l'analyse complète (une
+    # fenêtre rapide n'a ni les sections ni le recul nécessaires). Le plan du
+    # spectacle retombe sur l'ancienne grille si la confiance est trop faible.
+    grid = None
+    if coverage is None:
+        anchors = [*sections, *({"start": drop["time"]} for drop in drops)]
+        grid = estimate_grid(
+            onset_env,
+            beats,
+            tempo,
+            meter,
+            sample_rate,
+            duration=full_duration,
+            sections=anchors,
+        )
     # La queue de fin ne se déduit que d'une analyse complète : une analyse
     # fenêtrée ne connaît ni la décroissance finale ni un éventuel silence.
     ending = (
@@ -1292,6 +1508,7 @@ def analyze_file(
         drops=drops,
         ending=ending,
         coverage=coverage,
+        grid=grid,
         phase_timings=phase_timings,
     )
 

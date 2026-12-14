@@ -3,6 +3,8 @@
  *
  * Version 2, étendue sans rupture :
  * - `meter` (3 ou 4, optionnel) : métrique dominante estimée, 4 par défaut.
+ * - `grid` (optionnel) : grille de mesures, downbeat et phrases 4/8/16 avec
+ *   indice de confiance. Absent sur une analyse ancienne ou fenêtrée.
  * - `midLow` / `midHigh` (optionnels) : subdivision du médium (150–600 Hz et
  *   600–2500 Hz) ; `mid` reste la bande 150–2000 Hz pour la rétrocompatibilité.
  * Un client qui ignore ces champs continue de fonctionner tel quel.
@@ -139,6 +141,38 @@ export interface EndingDetection {
   silenceStart?: number;
 }
 
+/** Niveaux de phrase produits par la grille de mesure. */
+export type PhraseMeasures = "4" | "8" | "16";
+
+/**
+ * Grille musicale estimée par le serveur : phase de mesure (downbeat),
+ * mesures et phrases de 4, 8 et 16 mesures.
+ *
+ * `stable` dit si le tempo tient ; `confidence` combine stabilité, contraste
+ * d'accentuation et alignement des débuts de section. Le plan du spectacle ne
+ * s'ancre sur cette grille qu'au-dessus d'un seuil de confiance.
+ */
+export interface AnalysisGrid {
+  /** Confiance globale 0..1 dans la phase de mesure. */
+  confidence: number;
+  /** Vrai si les temps forts sont réguliers et cohérents avec le tempo. */
+  stable: boolean;
+  /** Time du premier temps fort de mesure, en secondes. */
+  downbeat: number;
+  /** Index du premier temps fort de mesure dans `beats`. */
+  downbeatIndex: number;
+  /** Durée d'une mesure, en secondes. */
+  barPeriod: number;
+  /** Métrique de la grille : 3 ou 4 temps par mesure. */
+  meter: 3 | 4;
+  /** Débuts de mesures, en secondes, triés. */
+  bars: number[];
+  /** Débuts des phrases de 4, 8 et 16 mesures, en secondes. */
+  phrases: Record<PhraseMeasures, number[]>;
+  /** Confiance de chaque niveau de phrase, 0..1. */
+  phraseConfidence: Record<PhraseMeasures, number>;
+}
+
 export interface Analysis {
   schema: typeof ANALYSIS_SCHEMA;
   /** Durée du morceau, en secondes. */
@@ -200,6 +234,11 @@ export interface Analysis {
    * Absent = analyse complète.
    */
   coverage?: [number, number];
+  /**
+   * Grille de mesures et de phrases. Absente sur une analyse antérieure ou
+   * fenêtrée : le plan retombe alors sur l'ancienne grille de 4 temps.
+   */
+  grid?: AnalysisGrid;
 }
 
 /**
