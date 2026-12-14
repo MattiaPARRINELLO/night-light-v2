@@ -20,6 +20,8 @@
 import type { Mood, SceneReason, SceneRole } from "../show";
 import type {
   ColorPolicy,
+  CueColorRole,
+  CueColorStep,
   CueFocus,
   CueGesture,
   CueIntent,
@@ -37,7 +39,7 @@ import {
   type LookName,
   type SoloLookName,
 } from "./looks";
-import type { MovementKind, MovementLimits } from "./movements";
+import { movementPoint, type MovementKind, type MovementLimits } from "./movements";
 import {
   fitSpatialTargetToLimits,
   neutralDirective,
@@ -93,6 +95,8 @@ export interface CueCompileSource {
   intent: CueIntent;
   gestures: readonly Pick<CueGesture, "kind" | "intensity" | "start" | "end">[];
   looks?: readonly CueLookStep[];
+  /** Histoire de couleur du cue (#274), lue à l'instant compilé quand elle existe. */
+  colors?: readonly CueColorStep[];
   safety: CueSafety;
 }
 
@@ -135,6 +139,8 @@ export interface CueAccentLayer {
   white: boolean;
   /** Niveau d'éclat plafonné par le budget de flash du cue, 0..1. */
   level: number;
+  /** Expression normalisée, 0..1, sans le plafond du cue. */
+  weight: number;
   color: "white" | "accent" | "theme";
   leader: boolean;
   side: -1 | 0 | 1;
@@ -145,6 +151,8 @@ export interface CueStrobeLayer {
   active: boolean;
   /** Intensité plafonnée par le budget de strobe du cue, 0..1. */
   intensity: number;
+  /** Expression normalisée, 0..1, sans le plafond du cue. */
+  weight: number;
   frequencyHz: number;
   hardware: boolean;
   leader: boolean;
@@ -170,7 +178,8 @@ export interface CueDevicePlan {
   capabilities: {
     color: boolean;
     movement: boolean;
-    strobe: boolean;
+    /** Vrai si l'appareil peut émettre un strobe, matériel ou par hachage du dimmer. */
+    emits: boolean;
     hardwareStrobe: boolean;
   };
   /** Budget effectivement accordé à cet appareil après capacités et mode réduit. */
@@ -310,6 +319,8 @@ export function intentionsFromCue(cue: CueCompileSource): CueIntention[] {
     wanted.add("balayer");
   }
   if (cue.role === "refrain" || kinds.has("varier")) wanted.add("poursuivre");
+  // Le blanc n'est demandé que si la politique le nomme, ou pour un impact
+  // d'écran très énergique en drop ou refrain : un couplet ne blanchit jamais.
   if (
     cue.intent.color === "white" ||
     (cue.safety.white &&
@@ -320,6 +331,7 @@ export function intentionsFromCue(cue: CueCompileSource): CueIntention[] {
     wanted.add("blanc");
   }
   if (kinds.has("respirer") || calm || cue.mood === "aerien") wanted.add("respirer");
+  // Repos : énergie très basse, couplet calme ou budget de sécurité éteint.
   if (
     energy <= 0.2 ||
     (cue.role === "couplet" && calm && energy < 0.35) ||
@@ -327,16 +339,9 @@ export function intentionsFromCue(cue: CueCompileSource): CueIntention[] {
   ) {
     wanted.add("repos");
   }
-  if (
-    cue.intent.color === "track" ||
-    cue.intent.color === "contrast" ||
-    energy < 0.5 ||
-    !wanted.has("theme")
-  ) {
-    wanted.add("theme");
-  }
-  if (wanted.size === 0) wanted.add("theme");
-
+  // La dominante thématique reste toujours présente : les autres intentions
+  // la ponctuent sans jamais la remplacer complètement.
+  wanted.add("theme");
   return CUE_INTENTIONS.filter((intention) => wanted.has(intention));
 }
 
@@ -400,7 +405,12 @@ function compileResolved(
   const look = resolveLook(cue, lookStep, options.seed ?? 0, cue.index ?? 0);
   const soloLook =
     variant === "mono" ? resolveSoloLook(cue, lookStep, options.seed ?? 0, cue.index ?? 0) : null;
+  const colorRole = currentColorRole(cue.colors, time);
   const motion = INTENTION_MOTION[primary];
+  const movementKind = lookStep?.movement ?? motion.kind;
+  const movementPrimitive = lookStep?.movement
+    ? PRIMITIVE_BY_MOVEMENT[lookStep.movement]
+    : motion.primitive;
 
   const ordered = spatial.fixtures.filter((entry) => fixtureById.has(entry.fixtureId));
   const colorDevices = ordered.filter((entry) => canApply(fixtureById.get(entry.fixtureId)!, "couleur"));
@@ -430,7 +440,7 @@ function compileResolved(
     motionDevices.length > 0 && safety.motion && !flags.repos && intentions.length > 0;
   const movementDirectives = movementWanted
     ? spatialDirectives({
-        primitive: motion.primitive,
+        primitive: movementPrimitive,
         devices: motionDevices,
         beatIndex,
         beatPhase,
@@ -439,22 +449,18 @@ function compileResolved(
     : new Map();
 
   const washPrimitive = lookPrimitive(look);
+  const washDevices = colorDevices.filter((entry) => washIds.has(entry.fixtureId));
   const washDirectives =
-    washIds.size > 0
+    washDevices.length > 0
       ? spatialDirectives({
           primitive: washPrimitive,
-          devices: colorDevices,
+          devices: washDevices,
           beatIndex,
           beatPhase,
           cycleBeats: TUNING.ambientPatternBeats,
         })
       : new Map();
 
-  const peakPursuit = flags.poursuivre && energy >= 0.75;
-  const impactRequested = flags.frapper || flags.blanc || peakPursuit;
-  const accentRequested = impactRequested;
-  const accentBudget = safety.flash;
-  const strobeRequested = impactRequested;
   const reachScale =
     primary === "repos"
       ? 0.35
@@ -466,7 +472,7 @@ function compileResolved(
             ? 0.75
             : 0.75 + 0.25 * energy;
 
-  const accentSide = accentSideFor(cue, variant, beatIndex, lookStep);
+  const accentSide = accentSideFor(cue, variant, beatIndex, lookStep, colorRole, 1);
   const leaderSide = leaderSideFor(variant, beatIndex, accentSide);
   const devices: CueDevicePlan[] = [];
   const coverage: CueLayerCoverage = { wash: [], movement: [], accent: [], strobe: [] };
@@ -477,19 +483,27 @@ function compileResolved(
     const caps = {
       color: canApply(fixture, "couleur"),
       movement: canApply(fixture, "mouvement"),
-      strobe: canEmit(fixture),
+      emits: canEmit(fixture),
       hardwareStrobe: canApply(fixture, "strobe"),
     };
     const deviceSafety: CueSafety = {
       flash: caps.color ? safety.flash : 0,
-      strobe: caps.strobe ? safety.strobe : 0,
+      strobe: caps.emits ? safety.strobe : 0,
       white: caps.color && safety.white,
       motion: caps.movement && safety.motion,
     };
 
     const washDirective = washDirectives.get(fixture.id) ?? neutralDirective(0);
     const washActive = washIds.has(fixture.id) && caps.color;
-    const washColor = washColorFor(variant, cue.intent.color, flags, safety, entry, accentSide);
+    const washColor = washColorFor(
+      variant,
+      cue.intent.color,
+      flags,
+      safety,
+      entry,
+      accentSide,
+      colorRole,
+    );
     const washLevel = washActive
       ? clamp01(
           (0.35 + 0.65 * energy) *
@@ -510,9 +524,25 @@ function compileResolved(
     const directive = movementDirectives.get(fixture.id) ?? neutralDirective(0);
     const movementActive = movementWanted && caps.movement && safety.motion;
     const limits = movementLimitsFor(fixture, patch, beatPeriodSec);
+    const normalizedTarget = movementActive
+      ? variant === "mono"
+        ? monoMovementTarget(
+            patch,
+            entry,
+            motionDevices.length,
+            movementKind,
+            beatIndex,
+            beatPhase,
+            energy,
+            reachScale,
+            options.seed ?? 0,
+            cue,
+          )
+        : directive.target
+      : { x: 0, z: 0 };
     const fit = movementActive
       ? fitSpatialTargetToLimits(
-          directive.target,
+          normalizedTarget,
           TUNING.movementReach * patch.zone.area.radius * reachScale,
           limits,
           cycleBeats,
@@ -520,13 +550,15 @@ function compileResolved(
       : { target: { x: 0, z: 0 }, amplitudeScale: 0, cycleStretch: 1 };
     const movement: CueMovementLayer = {
       active: movementActive,
-      kind: motion.kind,
-      primitive: motion.primitive,
+      kind: movementKind,
+      primitive: movementPrimitive,
       phase: directive.phase,
       weight: movementActive ? clamp01(directive.weight) : 0,
       direction: directive.direction,
       leader: movementActive && directive.leader,
-      mirrored: variant === "duo" ? entry.side !== "centre" || directive.mirrored : directive.mirrored,
+      // En duo, la symétrie vient de la primitive spatiale (équipes et côtés) :
+      // on ne force pas `mirrored` sur chaque appareil latéral.
+      mirrored: directive.mirrored,
       team: directive.team,
       target: fit.target,
       amplitudeScale: fit.amplitudeScale,
@@ -535,43 +567,59 @@ function compileResolved(
     };
 
     const accentAssigned = accentIds.has(fixture.id);
-    const accentActive = accentRequested && accentAssigned && caps.color && accentBudget > 0;
+    const accentActive =
+      accentAssigned && caps.color && safety.flash > 0 && !flags.repos;
     const accentLeader = accentActive && (variant !== "duo" || sideSign(entry.side) === leaderSide);
-    const accentLevel = accentActive
-      ? clamp01(accentBudget * (0.55 + 0.45 * energy) * (accentLeader ? 1 : 0.55))
+    // Un impact nommé pèse 1, un accent de fond 0,65 ; le reste suit l'énergie.
+    const accentExpression = clamp01(
+      (flags.frapper || flags.blanc ? 1 : 0.65) * (0.55 + 0.45 * energy),
+    );
+    const accentWeight = accentActive
+      ? clamp01(accentExpression * (accentLeader ? 1 : 0.55))
       : 0;
+    const accentLevel = accentActive ? clamp01(safety.flash * accentWeight) : 0;
+    const whiteRoleAllowed = colorRole === null || colorRole === "blanc";
+    // Le blanc d'accent suit le rôle de couleur courant quand il existe. Sans
+    // histoire de couleur, il reste réservé au blanc nommé ou à une frappe
+    // d'écran à partir de 80 % d'énergie.
     const accentWhite =
       accentActive &&
       safety.white &&
-      (flags.blanc || (flags.frapper && safety.white && cue.intent.focus === "ecran"));
+      whiteRoleAllowed &&
+      (flags.blanc ||
+        (flags.frapper && cue.intent.focus === "ecran" && energy >= 0.8));
     const accentColor: CueAccentLayer["color"] = accentWhite
       ? "white"
-      : cue.intent.color === "track"
+      : colorRole === "dominante"
         ? "theme"
-        : "accent";
+        : cue.intent.color === "track" || cue.intent.color === "contrast"
+          ? "theme"
+          : "accent";
     const accent: CueAccentLayer = {
       active: accentActive,
       white: accentWhite,
       level: accentLevel,
+      weight: accentWeight,
       color: accentColor,
       leader: accentLeader,
       side: accentSideForDevice(accentSide, entry, variant),
     };
 
     const strobeAssigned = strobeIds.has(fixture.id);
-    const strobeActive = strobeRequested && strobeAssigned && caps.strobe && safety.strobe > 0;
+    const strobeActive =
+      strobeAssigned && caps.emits && safety.strobe > 0 && !flags.repos;
     const strobeLeader =
       strobeActive && (variant !== "duo" || sideSign(entry.side) === leaderSide);
-    const strobeIntensity = strobeActive
-      ? clamp01(
-          safety.strobe *
-            (flags.frapper ? 1 : 0.75) *
-            (strobeLeader ? 1 : 0.55),
-        )
-      : 0;
+    // Le meneur claque à pleine expression, son répondant garde 55 %.
+    const strobeExpression = clamp01(
+      (flags.frapper || flags.blanc ? 1 : 0.65) * (strobeLeader ? 1 : 0.55),
+    );
+    const strobeWeight = strobeActive ? strobeExpression : 0;
+    const strobeIntensity = strobeActive ? clamp01(safety.strobe * strobeWeight) : 0;
     const strobe: CueStrobeLayer = {
       active: strobeActive,
       intensity: strobeIntensity,
+      weight: strobeWeight,
       frequencyHz: clamp(
         strobeActive
           ? Math.min(
@@ -617,6 +665,69 @@ function compileResolved(
     safety,
     coverage,
     devices,
+  };
+}
+
+/** Primitive spatiale associée à une figure de mouvement de cue. */
+const PRIMITIVE_BY_MOVEMENT: Record<MovementKind, SpatialPrimitive> = {
+  balayage: "vague",
+  vague: "vague",
+  croisement: "symetrie",
+  cercle: "opposition",
+};
+
+/** Rôle de couleur actif à `time`, ou `null` sans histoire de couleur. */
+function currentColorRole(
+  colors: readonly CueColorStep[] | undefined,
+  time: number,
+): CueColorRole | null {
+  if (colors === undefined || colors.length === 0) return null;
+  let active = colors[0]!;
+  for (const step of colors) {
+    if (step.start <= time) active = step;
+    else break;
+  }
+  return active.role;
+}
+
+/**
+ * Cible normalisée d'un appareil seul pour une figure de mouvement.
+ *
+ * La variante mono n'a pas de primitive multi à distribuer : elle joue la
+ * figure directement via `movementPoint`, puis convertit le point dans le
+ * disque utile pour rester compatible avec les autres couches.
+ */
+function monoMovementTarget(
+  patch: Patch,
+  entry: SpatialFixture,
+  deviceCount: number,
+  kind: MovementKind,
+  beatIndex: number,
+  beatPhase: number,
+  energy: number,
+  reachScale: number,
+  seed: number,
+  cue: CueCompileSource,
+): { x: number; z: number } {
+  const zone = patch.zone;
+  const point = movementPoint(zone, {
+    deviceIndex: entry.rank,
+    deviceCount: Math.max(1, deviceCount),
+    lateral: entry.lateral,
+    beatIndex,
+    beatPhase,
+    energy,
+    build: 0,
+    drop: 0,
+    seed,
+    sceneIndex: cue.index ?? 0,
+    reachScale,
+    figure: kind,
+  });
+  const radius = Math.max(0.01, zone.area.radius);
+  return {
+    x: clamp((point.x - zone.area.center.x) / radius, -1, 1),
+    z: clamp((point.z - zone.area.center.z) / radius, -1, 1),
   };
 }
 
@@ -819,7 +930,16 @@ function washColorFor(
   safety: CueSafety,
   entry: SpatialFixture,
   accentSide: -1 | 0 | 1,
+  colorRole: CueColorRole | null,
 ): CueWashLayer["color"] {
+  if (colorRole !== null) {
+    if (colorRole === "blanc") return safety.white ? "white" : "theme";
+    if (colorRole === "dominante") return "theme";
+    if (variant === "mono") return "theme";
+    if (accentSide === 0 || entry.side === "centre") return "theme";
+    const sideSign = entry.side === "gauche" ? -1 : 1;
+    return sideSign === accentSide ? "accent" : "theme";
+  }
   if ((flags.blanc || policy === "white") && safety.white) return "white";
   if (variant === "mono") return "theme";
   if (flags.frapper || policy === "accent") {
@@ -835,12 +955,22 @@ function accentSideFor(
   variant: CueVariant,
   beatIndex: number,
   step: CueLookStep | null,
+  colorRole: CueColorRole | null,
+  lookMix: number,
 ): -1 | 0 | 1 {
   if (variant === "mono") return 0;
-  if (cue.intent.color === "track" && !step) return 0;
-  const flip = Math.floor((step?.phraseIndex ?? Math.floor(beatIndex / TUNING.lookPhraseBeats)) / 2) % 2 === 0;
-  const base = cue.intent.color === "contrast" ? -1 : 1;
-  return (flip ? base : -base) as -1 | 1;
+  // Sans histoire de couleur et sur une politique dominante, aucun accent de
+  // côté n'est posé : la salle reste mono-teinte.
+  const policy = colorRole === null ? (step ? "accent" : cue.intent.color) : colorRole;
+  if (policy === "track" && !step) return 0;
+  // L'accent change de côté à chaque demi-phrase de look : deux phrases de
+  // suite ne tiennent pas le même demi-salon.
+  const phrase = step?.phraseIndex ?? Math.floor(beatIndex / TUNING.lookPhraseBeats);
+  const flip = Math.floor(phrase / 2) % 2 === 0;
+  const base = policy === "contrast" ? -1 : 1;
+  const side = (flip ? base : -base) as -1 | 1;
+  // Au premier instant d'un cue, `lookMix` vaut 1 : le côté est déjà stable.
+  return lookMix >= 0 ? side : 0;
 }
 
 function leaderSideFor(

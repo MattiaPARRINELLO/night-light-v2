@@ -10,7 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { dmxToDegrees } from "../../src/core/dmx/aim";
+import { aimAngles, degreesToDmx, dmxToDegrees } from "../../src/core/dmx/aim";
 import { canApply } from "../../src/core/dmx/capabilities";
 import {
   COMPILED_PLAN_VERSION,
@@ -21,6 +21,7 @@ import {
   devicePlanAt,
   intentionsFromCue,
   primaryIntention,
+  type CompiledCuePlan,
   type CueCompileSource,
 } from "../../src/core/dmx/compiler";
 import { direct } from "../../src/core/dmx/director";
@@ -32,6 +33,7 @@ import {
 } from "../../src/core/dmx/metrics";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { spatialRoom } from "../../src/core/dmx/spatial";
+import { zoneCenterPoint } from "../../src/core/dmx/zone";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { Fixture, Patch, Room } from "../../src/core/dmx/types";
 import type { FrameState } from "../../src/core/families/types";
@@ -71,7 +73,7 @@ function lyre(id: string, x: number, base: number, role?: Fixture["role"]): Fixt
     placement: {
       position: { x, y: 3.5, z: -2 },
       mount: "pont",
-      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -93,7 +95,7 @@ function fixedWash(id: string, x: number, base: number, role?: Fixture["role"]):
     placement: {
       position: { x, y: 0, z: -3.5 },
       mount: "sol",
-      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -105,7 +107,7 @@ function patchOf(count: 1 | 2 | 4 | 6): Patch {
 }
 
 function cue(overrides: Partial<ShowCue> = {}): ShowCue {
-  return {
+  const base: ShowCue = {
     index: 0,
     start: 0,
     end: 20,
@@ -115,6 +117,7 @@ function cue(overrides: Partial<ShowCue> = {}): ShowCue {
     mood: "explosif",
     reason: "drop",
     intent: { energy: 0.9, contrast: 0.8, focus: "ecran", color: "accent" },
+    colors: [{ start: 0, end: 20, role: "accent" }],
     gestures: [
       { level: "4", start: 0, end: 10, kind: "frapper", intensity: 0.9 },
       { level: "4", start: 10, end: 20, kind: "tenir", intensity: 0.7 },
@@ -130,9 +133,11 @@ function cue(overrides: Partial<ShowCue> = {}): ShowCue {
       },
     ],
     safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "drop", motifs: ["kick"], startBar: 0 },
+    rests: [],
     sceneIndex: 0,
-    ...overrides,
   };
+  return { ...base, ...overrides };
 }
 
 function compile(
@@ -681,7 +686,7 @@ describe("compilateur d'intentions : simulation et métriques sur 1, 2, 4 et 6 a
     }
   });
 
-  test("un budget de cue sans mouvement ni blanc laisse les moteurs et le blanc au repos", () => {
+  test("un budget de cue sans mouvement ni blanc ramène les moteurs au centre et éteint le blanc", () => {
     const patch = patchOf(4);
     const locked = cue({
       safety: { flash: 0.4, strobe: 0.2, white: false, motion: false },
@@ -691,8 +696,34 @@ describe("compilateur d'intentions : simulation et métriques sur 1, 2, 4 et 6 a
       settings: DEFAULT_SETTINGS,
       patch,
     });
+    const later = direct({
+      frame: frame(locked, 8),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    const center = zoneCenterPoint(patch.zone);
     for (const fixture of patch.fixtures) {
-      for (const fn of ["pan", "tilt", "blanc"] as const) {
+      const expected = aimAngles(fixture.placement.position, center);
+      const orientation = fixture.placement.orientation;
+      const pan = fixture.channels.find((slot) => slot.fn === "pan")!;
+      const tilt = fixture.channels.find((slot) => slot.fn === "tilt")!;
+      const expectedPan = degreesToDmx(
+        expected.panDeg,
+        orientation.panZeroDeg,
+        orientation.panRangeDeg,
+        fixture.placement.invert.pan,
+      );
+      const expectedTilt = degreesToDmx(
+        expected.tiltDeg,
+        orientation.tiltZeroDeg,
+        orientation.tiltRangeDeg,
+        fixture.placement.invert.tilt,
+      );
+      expect(univers[pan.address - 1]).toBe(expectedPan);
+      expect(univers[tilt.address - 1]).toBe(expectedTilt);
+      expect(later[pan.address - 1]).toBe(expectedPan);
+      expect(later[tilt.address - 1]).toBe(expectedTilt);
+      for (const fn of ["blanc"] as const) {
         const channel = fixture.channels.find((slot) => slot.fn === fn);
         if (channel === undefined) continue;
         expect(univers[channel.address - 1], `${fixture.id}/${fn}`).toBe(0);
@@ -706,5 +737,192 @@ describe("compilateur d'intentions : simulation et métriques sur 1, 2, 4 et 6 a
     });
     const pan = patch.fixtures[0]!.channels.find((slot) => slot.fn === "pan")!;
     expect(withMotion[pan.address - 1]).toBeGreaterThan(0);
+  });
+});
+
+describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", () => {
+  function planFor(patch: Patch, source: ShowCue = cue()): CompiledCuePlan {
+    return compile(source, patch, {
+      beatIndex: 2,
+      beatPhase: 0.25,
+      beatPeriodSec: 0.5,
+      time: source.start + 1,
+      seed: 1,
+    });
+  }
+
+  function universeFor(
+    patch: Patch,
+    source: ShowCue,
+    plan: CompiledCuePlan,
+    options: { beatIndex?: number } = {},
+  ): Uint8Array {
+    return direct({
+      frame: frame(source, options.beatIndex ?? 2),
+      settings: DEFAULT_SETTINGS,
+      patch,
+      cuePlan: plan,
+    });
+  }
+
+  test("changer le wash du plan change la couleur et le niveau", () => {
+    const patch: Patch = {
+      ...createEmptyPatch(),
+      room: { ...ROOM },
+      fixtures: [fixedWash("rgbw", 0, 1)],
+    };
+    const source = cue({
+      safety: { flash: 1, strobe: 0, white: true, motion: true },
+    });
+    const base = structuredClone(planFor(patch, source));
+    const baseUnivers = universeFor(patch, source, base);
+    const recolored = structuredClone(base);
+    recolored.devices[0]!.layers.wash.color = "white";
+    const recoloredUnivers = universeFor(patch, source, recolored);
+    expect([...recoloredUnivers]).not.toEqual([...baseUnivers]);
+
+    const dimmed = structuredClone(base);
+    dimmed.devices[0]!.layers.wash.level = 0.05;
+    const dimmedUnivers = universeFor(patch, source, dimmed);
+    expect([...dimmedUnivers]).not.toEqual([...baseUnivers]);
+
+    const patterned = structuredClone(base);
+    (patterned.devices[0]!.layers.wash as { pattern: string }).pattern = "pouls";
+    const patternedUnivers = universeFor(patch, source, patterned);
+    expect([...patternedUnivers]).not.toEqual([...baseUnivers]);
+
+    const off = structuredClone(base);
+    off.devices[0]!.layers.wash.active = false;
+    const offUnivers = universeFor(patch, source, off);
+    expect([...offUnivers]).not.toEqual([...baseUnivers]);
+  });
+
+  test("changer la cible du mouvement change les canaux pan et tilt", () => {
+    const patch = patchOf(4);
+    const source = cue();
+    const base = structuredClone(planFor(patch, source));
+    const baseUnivers = universeFor(patch, source, base);
+    for (const device of base.devices) {
+      device.layers.movement.target.x = -0.8;
+      device.layers.movement.target.z = 0.8;
+    }
+    const moved = universeFor(patch, source, base);
+    const fixture = patch.fixtures[0]!;
+    const pan = fixture.channels.find((slot) => slot.fn === "pan")!;
+    const tilt = fixture.channels.find((slot) => slot.fn === "tilt")!;
+    expect(moved[pan.address - 1]).not.toBe(baseUnivers[pan.address - 1]);
+    expect(moved[tilt.address - 1]).not.toBe(baseUnivers[tilt.address - 1]);
+
+    const immobile = structuredClone(planFor(patch, source));
+    for (const device of immobile.devices) device.layers.movement.active = false;
+    const immobileUnivers = universeFor(patch, source, immobile);
+    const center = aimAngles(fixture.placement.position, zoneCenterPoint(patch.zone));
+    const orientation = fixture.placement.orientation;
+    expect(immobileUnivers[pan.address - 1]).toBe(
+      degreesToDmx(
+        center.panDeg,
+        orientation.panZeroDeg,
+        orientation.panRangeDeg,
+        fixture.placement.invert.pan,
+      ),
+    );
+    expect(immobileUnivers[tilt.address - 1]).toBe(
+      degreesToDmx(
+        center.tiltDeg,
+        orientation.tiltZeroDeg,
+        orientation.tiltRangeDeg,
+        fixture.placement.invert.tilt,
+      ),
+    );
+  });
+
+  test("changer l'accent du plan change le flash et le blanc d'impact", () => {
+    const patch = patchOf(4);
+    const source = cue({
+      safety: { flash: 1, strobe: 0, white: true, motion: true },
+    });
+    const base = structuredClone(planFor(patch, source));
+    const baseUnivers = universeFor(patch, source, base);
+    const fixture = patch.fixtures[0]!;
+    const dimmer = fixture.channels.find((slot) => slot.fn === "dimmer")!;
+
+    const quiet = structuredClone(base);
+    for (const device of quiet.devices) {
+      device.layers.accent.active = false;
+      device.layers.accent.level = 0;
+      device.layers.accent.weight = 0;
+    }
+    const quietUnivers = universeFor(patch, source, quiet);
+    expect([...quietUnivers]).not.toEqual([...baseUnivers]);
+    expect(baseUnivers[dimmer.address - 1]).toBeGreaterThan(
+      quietUnivers[dimmer.address - 1] ?? 0,
+    );
+
+    const amber = structuredClone(base);
+    for (const device of amber.devices) {
+      device.layers.accent.color = "theme";
+    }
+    const amberUnivers = universeFor(patch, source, amber);
+    expect([...amberUnivers]).not.toEqual([...baseUnivers]);
+  });
+
+  test("changer le strobe du plan change la fréquence ou éteint le canal dédié", () => {
+    const patch = patchOf(2);
+    const source = cue({
+      rhythm: { theme: "drop", motifs: ["kick"], startBar: 0 },
+    });
+    const base = structuredClone(planFor(patch, source));
+    base.devices.forEach((device) => {
+      device.layers.strobe.active = true;
+      device.layers.strobe.hardware = true;
+      device.layers.strobe.intensity = 1;
+      device.layers.strobe.weight = 1;
+      device.layers.strobe.frequencyHz = 8;
+    });
+    const strobeFrame = (beatIndex: number): FrameState => {
+      const current = frame(source, beatIndex);
+      return {
+        ...current,
+        chorus: 1,
+        beat: 1,
+        beatAge: 0,
+        beatInBar: 0,
+        barIndex: 0,
+        beatPhase: 0,
+        dropAge: Infinity,
+        beatGap: Infinity,
+      };
+    };
+    const baseUnivers = direct({
+      frame: strobeFrame(2),
+      settings: DEFAULT_SETTINGS,
+      patch,
+      cuePlan: base,
+    });
+    const fixture = patch.fixtures[0]!;
+    const strobe = fixture.channels.find((slot) => slot.fn === "strobe")!;
+
+    const fast = structuredClone(base);
+    for (const device of fast.devices) device.layers.strobe.frequencyHz = 20;
+    const fastUnivers = direct({
+      frame: strobeFrame(2),
+      settings: DEFAULT_SETTINGS,
+      patch,
+      cuePlan: fast,
+    });
+    expect(baseUnivers[strobe.address - 1]).toBeGreaterThan(0);
+    expect(fastUnivers[strobe.address - 1]).not.toBe(
+      baseUnivers[strobe.address - 1],
+    );
+
+    const off = structuredClone(base);
+    for (const device of off.devices) device.layers.strobe.active = false;
+    const offUnivers = direct({
+      frame: strobeFrame(2),
+      settings: DEFAULT_SETTINGS,
+      patch,
+      cuePlan: off,
+    });
+    expect(offUnivers[strobe.address - 1]).toBe(0);
   });
 });

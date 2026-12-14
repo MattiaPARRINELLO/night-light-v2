@@ -25,13 +25,21 @@ import {
   mixAmbientLook,
   mixHue,
   soloAmbientLook,
+  type AmbientPattern,
+  type SoloAmbientPattern,
 } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
-import { compileCue } from "./compiler";
+import { compileCue, type CompiledCuePlan } from "./compiler";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { dropChoreography, type DropChoreography } from "./drop";
 import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "./duck";
+import {
+  cueFlashCap,
+  cueStrobeCap,
+  cueWhiteAllowed,
+  rhythmHitAt,
+} from "./patterns";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
@@ -50,10 +58,12 @@ import { UNIVERSE_SIZE } from "./patch";
 import {
   spatialDevicesForEffect,
   spatialDirectives,
+  spatialTargetPoint,
   SPATIAL_PRIMITIVE_BY_LOOK,
   type SpatialDirective,
 } from "./primitives";
 import { isMobile, rigProfile, type RigMode } from "./rig";
+import { cueColorAt } from "../score";
 import { spatialRoom, type SpatialFixture } from "./spatial";
 import { strobeChannelDmx, strobeFor } from "./strobe";
 import type {
@@ -72,6 +82,11 @@ export interface DirectorInput {
   patch: Patch;
   /** Univers imposé par un effet manuel, prioritaire. Voir #152. */
   override?: Uint8Array | null;
+  /**
+   * Plan de cue déjà compilé, pour les outils et les tests. Absent, le plan
+   * est compilé depuis `frame.cue`.
+   */
+  cuePlan?: CompiledCuePlan | null;
   /**
    * Teinte réellement affichée par la projection, en degrés.
    *
@@ -200,6 +215,12 @@ export function direct(input: DirectorInput): Uint8Array {
   // la figure de mouvement, pour que la salle ne dérive pas sur deux rythmes
   // différents. Le fondu d'entrée mélange le look précédent et le courant.
   const look = lookForFrame(input.frame);
+  // Rôle de couleur du cue courant (#274). Sans partition, le directeur garde
+  // son comportement historique. Avec partition, l'accent n'est posé qu'à
+  // l'ouverture d'un cue fort, jamais en permanence.
+  const cueColor = input.frame.cue === undefined ? null : cueColorAt(input.frame.cue, input.frame.t);
+  const cueWhite =
+    cueColor === "blanc" ? cueWhitePulse(input.frame, input.settings) : 0;
   // Plusieurs appareils : la primitive spatiale du look module chaque dimmer
   // selon sa position réelle. Un appareil seul n'en reçoit aucune.
   const spatialColorDevices = singleFixture
@@ -218,17 +239,19 @@ export function direct(input: DirectorInput): Uint8Array {
   // Un cue porte une intention commune : le compilateur la décline en plan par
   // appareil (mono, duo, troupe) avec les budgets et capacités de chacun.
   const compiled =
-    input.frame.cue === undefined
-      ? null
-      : compileCue(input.frame.cue, {
-          patch: input.patch,
-          beatIndex: input.frame.beatIndex,
-          beatPhase: input.frame.beatPhase,
-          beatPeriodSec: beatPeriodSec(input.frame),
-          time: input.frame.t,
-          seed: input.frame.seed,
-          reduced: input.settings.reduced || input.frame.reduced === true,
-        });
+    input.cuePlan !== undefined
+      ? input.cuePlan
+      : input.frame.cue === undefined
+        ? null
+        : compileCue(input.frame.cue, {
+            patch: input.patch,
+            beatIndex: input.frame.beatIndex,
+            beatPhase: input.frame.beatPhase,
+            beatPeriodSec: beatPeriodSec(input.frame),
+            time: input.frame.t,
+            seed: input.frame.seed,
+            reduced: input.settings.reduced || input.frame.reduced === true,
+          });
   const compiledById =
     compiled === null
       ? null
@@ -265,15 +288,36 @@ export function direct(input: DirectorInput): Uint8Array {
     const onKick = rig.mode === "solo" ? kick.active : kickApplies(kick, side);
     const onStrobe =
       strobe.active && (strobe.side === 0 || side === 0 || side === strobe.side);
-    const hardwareStrobe = canApply(fixture, "strobe");
     const devicePlan = compiledById?.get(fixture.id) ?? null;
-    const cueFlash = devicePlan === null ? 1 : devicePlan.safety.flash;
-    const cueStrobe = devicePlan === null ? 1 : devicePlan.safety.strobe;
-    const cueWhite = devicePlan === null ? true : devicePlan.safety.white;
-    const cueMotionActive =
-      devicePlan === null ? true : devicePlan.layers.movement.active;
-    const cueStrobeActive =
-      devicePlan === null ? true : devicePlan.layers.strobe.active;
+    const planWash = devicePlan?.layers.wash ?? null;
+    const planMovement = devicePlan?.layers.movement ?? null;
+    const planAccent = devicePlan?.layers.accent ?? null;
+    const planStrobe = devicePlan?.layers.strobe ?? null;
+    const hardwareStrobe =
+      canApply(fixture, "strobe") && (planStrobe === null || planStrobe.hardware);
+    const flashCap = cueFlashCap(input.frame);
+    const strobeCap = cueStrobeCap(input.frame);
+    const accentWeight =
+      planAccent === null
+        ? 1
+        : !planAccent.active || flashCap <= 0
+          ? 0
+          : clamp01(planAccent.level / flashCap);
+    const planWhite = planAccent === null ? true : planAccent.active && planAccent.white;
+    const accentAllowed =
+      planAccent !== null
+        ? planAccent.active && planAccent.color !== "theme"
+        : cueColor === null || cueColor === "accent";
+    const strobeWeight =
+      planStrobe === null
+        ? 1
+        : !planStrobe.active || strobeCap <= 0
+          ? 0
+          : clamp01(planStrobe.intensity / strobeCap);
+    const planFrequency =
+      planStrobe !== null && planStrobe.active ? planStrobe.frequencyHz : 0;
+    const onStrobeWithPlan =
+      onStrobe && (planStrobe === null || planStrobe.active);
     // Un appareil qui sait strober reçoit sa fréquence sur le canal dédié ; les
     // autres sont hachés sur leur niveau, dimmer ou couleur, sinon ils ne
     // pourraient pas claquer.
@@ -282,8 +326,8 @@ export function direct(input: DirectorInput): Uint8Array {
       : strobe.intensity *
         (hardwareStrobe ? 1 : strobe.gate) *
         sortie *
-        cueStrobe *
-        (cueStrobeActive ? 1 : 0);
+        strobeCap *
+        strobeWeight;
     // Sans master dimmer, la couleur est la seule porte de sortie : le shutter
     // logiciel doit la découper, sinon un PAR RGBW reste blanc en continu.
     const dimmerSlot = findChannel(fixture, "dimmer");
@@ -322,7 +366,7 @@ export function direct(input: DirectorInput): Uint8Array {
           }
         }
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
-      } else if (onStrobe) {
+      } else if (onStrobeWithPlan) {
         // Après le blanc, le strobe de drop reprend sur la teinte choisie par la
         // signature : accent, thème ou bicolore. Le blanc reste rare et bref.
         const accentMix = dropChoreo.phase === "accent" ? dropChoreo.hueMix : 0;
@@ -378,42 +422,62 @@ export function direct(input: DirectorInput): Uint8Array {
         // (chenillard décalé, opposition de côtés) n'ont plus de sens et
         // dégénéreraient en variations de dimmer.
         const ambient =
-          soloLook !== null
-            ? soloLook.mix >= 1 || soloLook.previous.name === soloLook.current.name
+          planWash !== null
+            ? planWash.solo
               ? soloAmbientLook({
                   frame: input.frame,
                   hue: screenHue,
-                  pattern: soloLook.current.name,
+                  pattern: planWash.pattern as SoloAmbientPattern,
                 })
-              : mixAmbientLook(
-                  soloAmbientLook({
-                    frame: input.frame,
-                    hue: screenHue,
-                    pattern: soloLook.previous.name,
-                  }),
-                  soloAmbientLook({
+              : ambientLook({
+                  ...ambientInput,
+                  pattern: planWash.pattern as AmbientPattern,
+                })
+            : soloLook !== null
+              ? soloLook.mix >= 1 || soloLook.previous.name === soloLook.current.name
+                ? soloAmbientLook({
                     frame: input.frame,
                     hue: screenHue,
                     pattern: soloLook.current.name,
-                  }),
-                  soloLook.mix,
-                )
-            : look.mix >= 1 || look.previous.ambient === look.current.ambient
-              ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
-              : mixAmbientLook(
-                  ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
-                  ambientLook({ ...ambientInput, pattern: look.current.ambient }),
-                  look.mix,
-                );
+                  })
+                : mixAmbientLook(
+                    soloAmbientLook({
+                      frame: input.frame,
+                      hue: screenHue,
+                      pattern: soloLook.previous.name,
+                    }),
+                    soloAmbientLook({
+                      frame: input.frame,
+                      hue: screenHue,
+                      pattern: soloLook.current.name,
+                    }),
+                    soloLook.mix,
+                  )
+              : look.mix >= 1 || look.previous.ambient === look.current.ambient
+                ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
+                : mixAmbientLook(
+                    ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
+                    ambientLook({ ...ambientInput, pattern: look.current.ambient }),
+                    look.mix,
+                  );
 
         // Même à faible énergie l'appareil reste visible, puis l'énergie prend
         // le relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
         let dimmer01 = clamp01(
           base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
         ) * ambient.dimmerScale;
-        if (spatialDirective !== undefined) {
+        const washWeight =
+          planWash !== null
+            ? clamp01(planWash.weight)
+            : spatialDirective !== undefined
+              ? clamp01(spatialDirective.weight)
+              : null;
+        if (washWeight !== null) {
           const depth = TUNING.spatialPrimitiveDepth;
-          dimmer01 *= 1 - depth * (1 - clamp01(spatialDirective.weight));
+          dimmer01 *= 1 - depth * (1 - washWeight);
+        }
+        if (planWash !== null) {
+          dimmer01 *= 0.5 + 0.5 * clamp01(planWash.level);
         }
         let lightness = clamp01(
           TUNING.baseLightness + TUNING.lightnessGain * base + ambient.lightnessDelta,
@@ -423,7 +487,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
         // appareils, sur un côté, jamais sur les deux.
         let hue = ambient.hue;
-        const sideAccent = accentWeightFor(look, singleFixture, fixture);
+        const sideAccent = accentWeightFor(look, singleFixture, fixture, accentAllowed);
         if (sideAccent > 0) {
           hue = mixHue(hue, input.frame.palette.accent, sideAccent);
         }
@@ -438,7 +502,7 @@ export function direct(input: DirectorInput): Uint8Array {
         const themeDrop =
           dropChoreo.phase === "accent" && dropChoreo.color === "theme";
         const accentMix =
-          themeDrop
+          themeDrop || !accentAllowed
             ? 0
             : TUNING.accentHueDepth * clamp01(input.frame.drop) * clamp01(impactHue);
         if (accentMix > 0) {
@@ -511,18 +575,31 @@ export function direct(input: DirectorInput): Uint8Array {
           accents.flash *
           (singleFixture ? TUNING.singleFlashGain : 1) *
           cueKeep *
-          cueFlash;
-        const outputLevel = clamp01(dimmer01 + flash) * sortie;
+          accentWeight;
+        const washGate = planWash === null ? 1 : planWash.active ? 1 : 0;
+        const outputLevel = clamp01(dimmer01 + flash) * sortie * washGate;
 
         // Le canal W sert enfin au-delà des strobes : une montée délave la
         // teinte vers un blanc froid, et certains temps forts ou kicks doublés
         // font une frappe blanche brève. Sans canal blanc, la teinte reste
         // intacte : on ne délave pas un appareil qui n'a que du RVB.
-        const wash =
-          whiteSlot === undefined || !cueWhite ? 0 : buildWhiteWash(input.frame, input.settings);
-        const beatWhite = singleFixture && cueWhite ? accents.white * cueKeep : 0;
-        const kickWhite = onKick && cueWhite ? accents.kickWhite * cueKeep : 0;
-        const whiteMix = whiteSlot === undefined ? 0 : clamp01(Math.max(wash, beatWhite, kickWhite));
+        const wash = whiteSlot === undefined ? 0 : buildWhiteWash(input.frame, input.settings);
+        const planWashWhite =
+          planWash !== null &&
+          planWash.color === "white" &&
+          cueWhiteAllowed(input.frame) &&
+          whiteSlot !== undefined
+            ? clamp01(planWash.level)
+            : 0;
+        const beatWhite =
+          singleFixture && planWhite ? accents.white * cueKeep : 0;
+        const kickWhite = onKick && planWhite ? accents.kickWhite * cueKeep : 0;
+        const whiteMix =
+          whiteSlot === undefined
+            ? 0
+            : clamp01(
+                Math.max(wash, beatWhite, kickWhite, cueWhite, planWashWhite),
+              );
         if (canApply(fixture, "couleur")) {
           writeColor(
             univers,
@@ -541,7 +618,7 @@ export function direct(input: DirectorInput): Uint8Array {
       // Blanc plein sur l'impact, bref éclat sur le temps fort, noir ensuite.
       // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
       // sinon un appareil RGB sans canal blanc resterait noir.
-      if (onStrobe) {
+      if (onStrobeWithPlan) {
         const level =
           clamp01(Math.max(perceptualDimmer(accents.punch * cueKeep), strobeLevel)) * sortie;
         writeAccentColor(
@@ -551,12 +628,12 @@ export function direct(input: DirectorInput): Uint8Array {
         );
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
       } else {
-        let punch = cueWhite
+        let punch = planWhite
           ? clamp01(
               (accents.punch * contrast.accentWhite +
                 accents.body * TUNING.snareAccentPunchGain) *
                 cueKeep *
-                cueFlash,
+                accentWeight,
             )
           : 0;
         if (kick.active) {
@@ -572,11 +649,24 @@ export function direct(input: DirectorInput): Uint8Array {
         const level = perceptualDimmer(clamp01(punch)) * sortie;
         if (canApply(fixture, "couleur")) {
           // Sans master dimmer, l'enveloppe de la frappe passe par la couleur.
-          writeAccentColor(
-            univers,
-            fixture,
-            dimmerSlot === undefined ? level : punch > 0 && sortie > 0 ? 1 : 0,
-          );
+          const colorLevel =
+            dimmerSlot === undefined ? level : punch > 0 && sortie > 0 ? 1 : 0;
+          if (planAccent !== null && planAccent.color !== "white") {
+            const accentHue =
+              planAccent.color === "theme"
+                ? input.frame.palette.hue
+                : input.frame.palette.accent;
+            writeColor(
+              univers,
+              fixture,
+              accentHue,
+              clamp01(input.frame.palette.saturation),
+              0.72,
+              colorLevel,
+            );
+          } else {
+            writeAccentColor(univers, fixture, colorLevel);
+          }
         }
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
       }
@@ -585,16 +675,15 @@ export function direct(input: DirectorInput): Uint8Array {
     // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un
     // canal que l'appareil ne sait pas interpréter.
     if (hardwareStrobe) {
-      const rawValue = dropSilence
+      const activeFrequency =
+        planFrequency > 0 ? planFrequency : strobe.frequencyHz;
+      const value = dropSilence
         ? 0
-        : onStrobe && !strobe.blackout
-          ? strobeChannelDmx(strobe.frequencyHz)
-          : onStrobe
+        : onStrobeWithPlan && !strobe.blackout
+          ? Math.round(strobeChannelDmx(activeFrequency) * strobeWeight)
+          : onStrobeWithPlan
             ? 0
-            : accents.strobeDmx;
-      const value = cueStrobeActive
-        ? Math.round(rawValue * clamp01(cueStrobe))
-        : 0;
+            : Math.round(accents.strobeDmx * strobeWeight);
       // Pendant la sortie, plus aucun éclat : le strobe s'éteint dès la descente.
       writeChannel(
         univers,
@@ -603,21 +692,43 @@ export function direct(input: DirectorInput): Uint8Array {
       );
     }
 
-    if (canApply(fixture, "mouvement") && cueMotionActive) {
-      const rank = mobileRank.get(fixture.id) ?? 0;
-      const target = targetFor(
-        input.patch.zone,
-        screen,
-        fixture,
-        rank,
-        mobileCount,
-        spatialById.get(fixture.id),
-        input.frame,
-        rig.mode,
-        arc,
-        look,
-      );
-      writeMovement(univers, fixture, input.frame, target);
+    if (canApply(fixture, "mouvement")) {
+      const motionActive =
+        planMovement === null || planMovement.active;
+      if (!motionActive) {
+        // Mouvement coupé : la tête revient au centre de la zone au lieu de
+        // rester sur des canaux pan/tilt jamais écrits, donc à zéro.
+        writeMovement(
+          univers,
+          fixture,
+          input.frame,
+          zoneCenterPoint(input.patch.zone),
+        );
+      } else {
+        const rank = mobileRank.get(fixture.id) ?? 0;
+        const planTarget =
+          planMovement !== null
+            ? spatialTargetPoint(
+                zoneCenterPoint(input.patch.zone),
+                planMovement.target,
+                input.patch.zone.area.radius,
+              )
+            : null;
+        const target = targetFor(
+          input.patch.zone,
+          screen,
+          fixture,
+          rank,
+          mobileCount,
+          spatialById.get(fixture.id),
+          input.frame,
+          rig.mode,
+          arc,
+          look,
+          planTarget,
+        );
+        writeMovement(univers, fixture, input.frame, target);
+      }
     }
   });
 
@@ -663,6 +774,7 @@ function targetFor(
   mode: RigMode,
   arc: LightArc,
   look: LookState,
+  planTarget: Point3 | null = null,
 ): Point3 {
   // Un appareil d'accent fixe frappe une cible fixe : son éclat doit tomber au
   // même endroit à chaque impact, pas balayer la salle. Un accent mobile, lui,
@@ -690,35 +802,40 @@ function targetFor(
   // traduite en angles : une cible inatteignable finirait en butée. Pendant le
   // fondu d'entrée, les deux figures sont planifiées séparément puis mélangées,
   // pour que chacune reste dans la mécanique de la tête.
-  const limits = movementLimits(fixture, zone, frame);
-  const currentPlan = planMovement(
-    zone,
-    { ...danceInput, figure: look.current.movement },
-    limits,
-  );
-  const currentPoint = movementPoint(zone, {
-    ...danceInput,
-    figure: look.current.movement,
-    amplitudeScale: currentPlan.amplitudeScale,
-    cycleStretch: currentPlan.cycleStretch,
-  });
-  let dance = currentPoint;
-
-  // Hors transition, ou quand les deux looks partagent la même figure, le
-  // calcul du look précédent serait identique : on l'évite à chaque image.
-  if (look.mix < 1 && look.previous.movement !== look.current.movement) {
-    const previousPlan = planMovement(
+  let dance: Point3;
+  if (planTarget !== null) {
+    dance = planTarget;
+  } else {
+    const limits = movementLimits(fixture, zone, frame);
+    const currentPlan = planMovement(
       zone,
-      { ...danceInput, figure: look.previous.movement },
+      { ...danceInput, figure: look.current.movement },
       limits,
     );
-    const previousPoint = movementPoint(zone, {
+    const currentPoint = movementPoint(zone, {
       ...danceInput,
-      figure: look.previous.movement,
-      amplitudeScale: previousPlan.amplitudeScale,
-      cycleStretch: previousPlan.cycleStretch,
+      figure: look.current.movement,
+      amplitudeScale: currentPlan.amplitudeScale,
+      cycleStretch: currentPlan.cycleStretch,
     });
-    dance = lerpPoint(previousPoint, currentPoint, look.mix);
+    dance = currentPoint;
+
+    // Hors transition, ou quand les deux looks partagent la même figure, le
+    // calcul du look précédent serait identique : on l'évite à chaque image.
+    if (look.mix < 1 && look.previous.movement !== look.current.movement) {
+      const previousPlan = planMovement(
+        zone,
+        { ...danceInput, figure: look.previous.movement },
+        limits,
+      );
+      const previousPoint = movementPoint(zone, {
+        ...danceInput,
+        figure: look.previous.movement,
+        amplitudeScale: previousPlan.amplitudeScale,
+        cycleStretch: previousPlan.cycleStretch,
+      });
+      dance = lerpPoint(previousPoint, currentPoint, look.mix);
+    }
   }
 
   const screenAim = screenAimPoint(screen, deviceIndex, deviceCount);
@@ -779,7 +896,15 @@ function accentSideFor(
 }
 
 /** Poids de l'accent pour un appareil, fondu entre les deux looks. */
-function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): number {
+function accentWeightFor(
+  look: LookState,
+  single: boolean,
+  fixture: Fixture,
+  allowed = true,
+): number {
+  // Un cue réserve l'accent à son ouverture : hors de ce rôle, la salle reste
+  // sur sa dominante, même si le look sait poser une couleur de côté.
+  if (!allowed) return 0;
   // Une lampe seule ne reçoit pas d'accent de côté : son vocabulaire solo
   // (bascule) prend déjà l'accent de la palette quand la scène en joue deux.
   if (single) return 0;
@@ -897,6 +1022,11 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
 
   // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
   const budget = clamp01(settings.flashes / 1.5);
+  // Plafonds du cue courant (#272) : la partition peut calmer les flashs et le
+  // strobe sans toucher au reste de l'univers.
+  const flashCap = cueFlashCap(frame);
+  const strobeCap = cueStrobeCap(frame);
+  const whiteAllowed = cueWhiteAllowed(frame);
   // Les transitoires fournis par la frame sont plus précis que l'ancien niveau
   // de bande : un hat est une attaque, pas une moyenne d'aigus.
   const hatTick = transientValue(frame.hat, frame.hatAge, TUNING.hatTickDecaySec);
@@ -929,13 +1059,19 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     attackSec: 0,
     decaySec: TUNING.whiteBeatWindowSec,
   });
+  const rhythm = rhythmHitAt(frame);
   const chosenBeat =
-    hash01(frame.seed, frame.scene.index, frame.beatIndex + 811) < TUNING.whiteBeatChance;
-  const white = chosenBeat
-    ? clamp01(frame.beat) * beatWhite * TUNING.whiteBeatGain * budget
-    : 0;
+    rhythm !== null
+      ? rhythm.active
+      : hash01(frame.seed, frame.scene.index, frame.beatIndex + 811) < TUNING.whiteBeatChance;
+  const white =
+    chosenBeat && whiteAllowed
+      ? clamp01(frame.beat) * beatWhite * TUNING.whiteBeatGain * budget * flashCap
+      : 0;
   const doublé = doubleKickFor(frame);
-  const kickWhite = clamp01(doublé.strength * beatWhite * TUNING.whiteKickGain * budget);
+  const kickWhite = whiteAllowed
+    ? clamp01(doublé.strength * beatWhite * TUNING.whiteKickGain * budget * flashCap)
+    : 0;
 
   if (!ambient) {
     const punch = clamp01(
@@ -947,7 +1083,9 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
       TUNING.accentBeatStrobeHz * tempsFort,
     );
     return {
-      strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
+      strobeDmx: Math.round(
+        clamp01(frequence / TUNING.strobeMaxHz) * budget * strobeCap * 255,
+      ),
       flash: 0,
       punch,
       white: 0,
@@ -962,9 +1100,12 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     TUNING.beatStrobeHz * tempsFort,
   );
   return {
-    strobeDmx: Math.round(clamp01(frequence / TUNING.strobeMaxHz) * budget * 255),
+    strobeDmx: Math.round(
+      clamp01(frequence / TUNING.strobeMaxHz) * budget * strobeCap * 255,
+    ),
     flash: clamp01(
       budget *
+        flashCap *
         (TUNING.dropFlashGain * flashImpact +
           TUNING.beatFlashGain * flashBeat +
           TUNING.hatTickGain * hatTick +
@@ -996,11 +1137,11 @@ function transientValue(
 }
 
 /**
- * Part de blanc continue pendant une montée, 0..1.
+ * Pointe de blanc d'une montée, 0..1.
  *
- * La teinte ne saute pas au blanc : elle se délave à mesure que la salle monte,
- * puis retrouve sa saturation quand la montée retombe. Le mode réduit l'annule,
- * comme les autres flashes.
+ * Le canal W reste une ponctuation : au sommet de la montée, seuls des temps
+ * forts brefs délave la teinte, puis la couleur revient. Le mode réduit et un
+ * budget nul l'annulent, comme les autres flashes.
  */
 function buildWhiteWash(frame: FrameState, settings: RenderSettings): number {
   if (settings.reduced) return 0;
@@ -1008,7 +1149,43 @@ function buildWhiteWash(frame: FrameState, settings: RenderSettings): number {
   // teinte et seule la palette bouge.
   const budget = clamp01(settings.flashes / 1.5);
   if (budget <= 0) return 0;
-  return TUNING.buildWhiteDepth * budget * smoothstep(TUNING.buildWhiteStart, 1, frame.build);
+  if (!cueWhiteAllowed(frame)) return 0;
+  const rise = smoothstep(TUNING.buildWhiteStart, 1, frame.build);
+  if (rise <= 0 || !Number.isFinite(frame.beatAge)) return 0;
+  const pulse = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.buildWhiteBeatSec,
+  });
+  return TUNING.buildWhiteDepth * budget * cueFlashCap(frame) * rise * pulse;
+}
+
+/**
+ * Blanc ponctuel d'un impact majeur (#274).
+ *
+ * Le cue ne porte le rôle `blanc` que sur une courte ouverture : l'enveloppe
+ * retombe ensuite et la dominante reprend. Un budget de flashs nul ou le mode
+ * réduit éteignent cette ponctuation.
+ */
+function cueWhitePulse(frame: FrameState, settings: RenderSettings): number {
+  if (settings.reduced) return 0;
+  const cue = frame.cue;
+  if (cue === undefined || cue.colors === undefined) return 0;
+  if (!cueWhiteAllowed(frame)) return 0;
+  const flashCap = cueFlashCap(frame);
+  if (flashCap <= 0) return 0;
+  const step = cue.colors.find(
+    (candidate) => candidate.role === "blanc" && frame.t >= candidate.start && frame.t < candidate.end,
+  );
+  if (step === undefined) return 0;
+  const budget = clamp01(settings.flashes / 1.5);
+  if (budget <= 0) return 0;
+  const age = Math.max(0, frame.t - step.start);
+  return (
+    TUNING.cueWhiteGain *
+    budget *
+    flashCap *
+    envelopeAt(age, { attackSec: 0, decaySec: TUNING.cueWhiteDecaySec })
+  );
 }
 
 /** Interpolation douce entre deux bornes, pour éviter un seuil visible. */

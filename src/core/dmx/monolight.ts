@@ -385,6 +385,13 @@ export interface MonolightSectionReport {
   hue: MonolightHueMetrics;
   /** Part des images allumées où la lumière émise est blanche. */
   whiteShare: number;
+  /**
+   * Part des images allumées hors strobe où le canal W ponctue la couleur.
+   *
+   * C'est la mesure du blanc comme ponctuation : le blanc porté par un strobe
+   * n'y entre pas, il reste compté par `whiteStrobeShare`.
+   */
+  whitePunctuationShare: number;
   /** Part des images en strobe dont la couleur est blanche. */
   whiteStrobeShare: number;
   flashEventCount: number;
@@ -400,6 +407,7 @@ export interface MonolightMetrics {
   dimmer: MonolightDimmerMetrics;
   hue: MonolightHueMetrics;
   whiteShare: number;
+  whitePunctuationShare: number;
   whiteStrobeShare: number;
   flashEventCount: number;
   flashEventsPerMinute: number;
@@ -475,6 +483,7 @@ export function reduceMonolightMetrics(
     dimmer: dimmerMetrics(ordered.map((sample) => sample.dimmer)),
     hue: hueMetrics(ordered, config, null, false),
     whiteShare: whiteShare(ordered, config.litThreshold),
+    whitePunctuationShare: whitePunctuationShare(ordered, config.litThreshold),
     whiteStrobeShare: whiteStrobeShare(ordered),
     flashEventCount: flashes.length,
     flashEventsPerMinute: rate(flashes.length, durationSec),
@@ -823,6 +832,7 @@ function sectionReportFor(
     dimmer: dimmerMetrics(samples.map((sample) => sample.dimmer)),
     hue: hueMetrics(samples, config, entryHue, true),
     whiteShare: whiteShare(samples, config.litThreshold),
+    whitePunctuationShare: whitePunctuationShare(samples, config.litThreshold),
     whiteStrobeShare: whiteStrobeShare(samples),
     flashEventCount: sectionFlashes.length,
     flashEventsPerMinute: rate(sectionFlashes.length, span),
@@ -921,6 +931,21 @@ function whiteShare(samples: readonly MonolightObservation[], litThreshold: numb
   let lit = 0;
   let white = 0;
   for (const sample of samples) {
+    if (unit(sample.dimmer) <= litThreshold) continue;
+    lit += 1;
+    if (sample.white) white += 1;
+  }
+  return lit === 0 ? 0 : white / lit;
+}
+
+function whitePunctuationShare(
+  samples: readonly MonolightObservation[],
+  litThreshold: number,
+): number {
+  let lit = 0;
+  let white = 0;
+  for (const sample of samples) {
+    if (sample.strobe) continue;
     if (unit(sample.dimmer) <= litThreshold) continue;
     lit += 1;
     if (sample.white) white += 1;

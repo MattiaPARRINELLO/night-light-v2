@@ -186,9 +186,12 @@ function cueWithLook(look: CueLookStep["look"]): ShowCue {
     mood: "explosif",
     reason: "ouverture",
     intent: { energy: 0.8, contrast: 0.7, focus: "ecran", color: "accent" },
+    colors: [{ start: 0, end: 20, role: "accent" }],
     gestures: [],
     looks: [step],
     safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "refrain", motifs: ["kick"], startBar: 0 },
+    rests: [],
     sceneIndex: 0,
   };
 }

@@ -18,16 +18,23 @@ import {
 } from "../../src/core/dmx/looks";
 import { CALM_MOVEMENTS, ROLE_MOVEMENTS } from "../../src/core/dmx/movements";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { gridPositionAt } from "../../src/core/grid";
 import { TEMPLATES, instantiateTemplate } from "../../src/core/dmx/templates";
 import type { Patch } from "../../src/core/dmx/types";
+import { buildLivePlan } from "../../src/core/livePlan";
 import {
   buildShowScore,
   cueAt,
+  cueColorAt,
   gestureAt,
+  MAX_TRANSITION_DURATION_SEC,
+  MAX_TRANSITION_GRID_TOLERANCE_SEC,
+  MIN_IMPACT_CONTRAST,
   scoreCapabilities,
   scorePhraseLevel,
   type ColorPolicy,
   type CueFocus,
+  type CueTransitionKind,
   type PhraseGestureKind,
   type ShowScore,
 } from "../../src/core/score";
@@ -191,7 +198,10 @@ describe("partition de show : projection du plan", () => {
       expect(cue.end).toBe(scene.end);
       expect(cue.role).toBe(scene.role);
       expect(cue.reason).toBe(scene.reason);
-      expect(cue.intent.energy).toBeCloseTo(scene.intensity, 3);
+      // L'énergie cible suit désormais l'arc global (#273), elle n'est plus
+      // une simple copie de l'intensité brute de scène.
+      expect(cue.intent.energy).toBeGreaterThanOrEqual(0);
+      expect(cue.intent.energy).toBeLessThanOrEqual(1);
     }
     expectContinuous(score, plan.duration);
   });
@@ -296,6 +306,90 @@ describe("partition de show : repli et mode direct", () => {
   });
 });
 
+describe("partition de show : motifs et repos planifiés (#272)", () => {
+  test("chaque cue porte un thème et un motif par mesure, déterministes", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    const score = plan.score!;
+    const themes = new Set(["montee", "drop", "refrain", "couplet", "repos"]);
+    const motifs = new Set(["kick", "contretemps", "croches", "silence"]);
+    const roundedRests = plan.rests.map((window) => ({
+      ...window,
+      start: Math.round(window.start * 1000) / 1000,
+      end: Math.round(window.end * 1000) / 1000,
+    }));
+    expect(score.rests).toEqual(roundedRests);
+    expect(score.withdrawals).toEqual(plan.withdrawals);
+    for (const cue of score.cues) {
+      expect(themes.has(cue.rhythm.theme)).toBe(true);
+      expect(cue.rhythm.motifs.length).toBeGreaterThan(0);
+      expect(cue.rhythm.motifs.every((motif) => motifs.has(motif))).toBe(true);
+      if (cue.role === "drop") expect(cue.rhythm.theme).toBe("drop");
+      if (cue.role === "montee") expect(cue.rhythm.theme).toBe("montee");
+      if (cue.role === "refrain") expect(cue.rhythm.theme).toBe("refrain");
+      expect(cue.rhythm.startBar).toBe(gridPositionAt(plan.barStarts, data, cue.start).barIndex);
+      expect(cue.safety.strobe).toBeGreaterThan(0);
+      for (const window of cue.rests) {
+        expect(
+          score.rests.some(
+            (rest) =>
+              rest.start === window.start &&
+              rest.end === window.end &&
+              rest.source === window.source,
+          ),
+        ).toBe(true);
+        expect(window.start).toBe(Math.round(window.start * 1000) / 1000);
+        expect(window.end).toBe(Math.round(window.end * 1000) / 1000);
+        expect(window.start).toBeLessThan(cue.end);
+        expect(window.end).toBeGreaterThan(cue.start);
+      }
+    }
+    expect(score.cues.some((cue) => cue.role === "couplet" && cue.rhythm.theme === "couplet")).toBe(
+      true,
+    );
+    const rebuilt = buildShowScore(plan, data);
+    expect(rebuilt.rests).toEqual(score.rests);
+    expect(rebuilt.cues.map((cue) => cue.rhythm)).toEqual(
+      score.cues.map((cue) => cue.rhythm),
+    );
+  });
+
+  test("les fenêtres de repos du plan sont reprises dans la partition", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    const rests = plan.rests.map((window) => ({
+      ...window,
+      start: Math.round(window.start * 1000) / 1000,
+      end: Math.round(window.end * 1000) / 1000,
+    }));
+    const score = plan.score!;
+    expect(score.rests).toEqual(rests);
+    const covered = score.cues.flatMap((cue) => cue.rests);
+    for (const window of rests) {
+      expect(
+        covered.some(
+          (rest) =>
+            rest.start === window.start &&
+            rest.end === window.end &&
+            rest.source === window.source,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test("les couplets gardent un budget de strobe non nul", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    for (const cue of plan.score!.cues) {
+      expect(cue.safety.strobe).toBeGreaterThan(0);
+    }
+    const reduced = buildShowPlan(data, true).score!;
+    for (const cue of reduced.cues) {
+      expect(cue.safety.strobe).toBe(0);
+    }
+  });
+});
+
 describe("partition de show : intentions et gestes", () => {
   test("focus, politique de couleur et contraste restent cohérents et bornés", () => {
     const data = griddedAnalysis();
@@ -320,6 +414,50 @@ describe("partition de show : intentions et gestes", () => {
     }
     expect(score.cues.some((cue) => cue.role === "drop")).toBe(true);
     expect(score.cues.some((cue) => cue.intent.contrast > 0)).toBe(true);
+  });
+
+  test("les rôles de couleur commencent et finissent sur la dominante", () => {
+    const data = griddedAnalysis();
+    const score = buildShowPlan(data, false, undefined, { dramaturgy: true }).score!;
+    const roles = ["dominante", "accent", "blanc"] as const;
+    for (const cue of score.cues) {
+      expect(cue.colors.length).toBeGreaterThan(0);
+      expect(cue.colors[0]!.start).toBeCloseTo(cue.start, 3);
+      expect(cue.colors[cue.colors.length - 1]!.end).toBeCloseTo(cue.end, 3);
+      if (cue.role === "drop") expect(cue.colors[0]!.role).toBe("blanc");
+      else if (cue.role === "refrain") expect(cue.colors[0]!.role).toBe("accent");
+      else expect(cue.colors[0]!.role).toBe("dominante");
+      expect(cue.colors[cue.colors.length - 1]!.role).toBe("dominante");
+      for (let index = 1; index < cue.colors.length; index += 1) {
+        expect(cue.colors[index]!.start).toBeCloseTo(cue.colors[index - 1]!.end, 3);
+      }
+      let nonDominant = 0;
+      for (const step of cue.colors) {
+        expect(roles).toContain(step.role);
+        expect(step.end).toBeGreaterThan(step.start);
+        if (step.role !== "dominante") {
+          nonDominant += step.end - step.start;
+          // Accent et blanc restent dans la première moitié du cue.
+          expect(step.start).toBeLessThan(cue.start + (cue.end - cue.start) * 0.5 + 1e-6);
+        }
+        if (step.role === "blanc") {
+          expect(cue.role).toBe("drop");
+          expect(step.end - step.start).toBeLessThanOrEqual(0.4 + 1e-3);
+        }
+        if (step.role === "accent") {
+          expect(["drop", "refrain"]).toContain(cue.role);
+        }
+      }
+      expect(nonDominant).toBeLessThanOrEqual((cue.end - cue.start) * 0.5 + 1e-3);
+      expect(cueColorAt(cue, cue.start)).toBe(cue.colors[0]!.role);
+      expect(cueColorAt(cue, cue.end - 0.001)).toBe("dominante");
+      expect(cueColorAt(cue, cue.end)).toBe("dominante");
+    }
+    expect(score.cues.some((cue) => cue.role === "drop" && cue.colors[0]!.role === "blanc")).toBe(true);
+    expect(score.cues.some((cue) => cue.role === "refrain" && cue.colors[0]!.role === "accent")).toBe(true);
+    // Les rôles restent déterministes.
+    const second = buildShowPlan(data, false, undefined, { dramaturgy: true }).score!;
+    expect(second.cues.map((cue) => cue.colors)).toEqual(score.cues.map((cue) => cue.colors));
   });
 
   test("les gestes couvrent le cue et suivent le niveau de phrase le plus confiant", () => {
@@ -381,6 +519,233 @@ describe("partition de show : intentions et gestes", () => {
     expect(first).not.toBeNull();
     expect(first!.start).toBeCloseTo(cue.start, 2);
     expect(gestureAt(cue, cue.end - 0.01)).not.toBeNull();
+  });
+});
+
+describe("dramaturgie : arc global, climax et contrastes (issue #273)", () => {
+  test("le climax tombe dans le dernier tiers sur la majorité du corpus", () => {
+    let late = 0;
+    let measured = 0;
+    for (const track of analysisTracks) {
+      const plan = buildShowPlan(track.analysis, false);
+      const score = plan.score!;
+      const arc = score.arc;
+      expect(arc.climaxCue, track.name).toBeGreaterThanOrEqual(0);
+      expect(arc.climaxCue, track.name).toBeLessThan(score.cues.length);
+      expect(score.cues[arc.climaxCue]!.peak, track.name).toBe("climax");
+      for (const index of arc.secondaryPeaks) {
+        expect(index, track.name).not.toBe(arc.climaxCue);
+        expect(score.cues[index]!.peak, track.name).toBe("secondaire");
+      }
+      measured += 1;
+      if (arc.climaxTime >= plan.duration * (2 / 3)) late += 1;
+    }
+    expect(measured).toBeGreaterThan(0);
+    expect(late).toBeGreaterThan(measured / 2);
+    const synthetic = buildShowPlan(griddedAnalysis(), false).score!;
+    expect(synthetic.cues[synthetic.arc.climaxCue]!.peak).toBe("climax");
+    expect(synthetic.arc.climaxTime).toBeGreaterThanOrEqual(64 * (2 / 3) - 1);
+  });
+
+  test("l'écart cible entre un creux et son impact est mesurable et suffisant", () => {
+    const categorical = buildShowPlan(griddedAnalysis(), false).score!;
+    expect(categorical.arc.shape).toBe("contraste");
+    expect(categorical.arc.minImpactContrast).toBeGreaterThanOrEqual(MIN_IMPACT_CONTRAST);
+    const dropIndex = categorical.cues.findIndex((cue) => cue.role === "drop");
+    expect(dropIndex).toBeGreaterThan(0);
+    expect(
+      categorical.cues[dropIndex]!.intent.energy - categorical.cues[dropIndex - 1]!.intent.energy,
+    ).toBeGreaterThanOrEqual(MIN_IMPACT_CONTRAST - 0.001);
+
+    let checkedContrast = 0;
+    for (const track of analysisTracks) {
+      const score = buildShowPlan(track.analysis, false).score!;
+      if (score.arc.shape !== "contraste") continue;
+      if (score.arc.minImpactContrast <= 0) continue;
+      checkedContrast += 1;
+      expect(score.arc.minImpactContrast, track.name).toBeGreaterThanOrEqual(
+        MIN_IMPACT_CONTRAST - 0.001,
+      );
+    }
+    expect(checkedContrast).toBeGreaterThan(0);
+  });
+
+  test("un morceau linéaire reçoit une progression douce, sans contraste artificiel", () => {
+    const data = griddedAnalysis();
+    const base = buildShowPlan(data, false);
+    const flatScenes = base.scenes.map((scene) => ({ ...scene, intensity: 0.5 }));
+    const plan: ShowPlan = { ...base, scenes: flatScenes, rests: [], withdrawals: [] };
+    delete plan.score;
+    const score = buildShowScore(plan, data);
+    expect(score.arc.shape).toBe("lineaire");
+    expect(score.arc.range).toBeLessThanOrEqual(0.16);
+    const energies = score.cues.map((cue) => cue.intent.energy);
+    expect(energies[energies.length - 1]!).toBeGreaterThan(energies[0]!);
+    for (const energy of energies) {
+      expect(Math.abs(energy - 0.5)).toBeLessThanOrEqual(0.16);
+    }
+  });
+
+  test("les transitions entre rôles sont typées et alignées sur la grille", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    const score = plan.score!;
+    const kinds: readonly CueTransitionKind[] = [
+      "coupe",
+      "montee",
+      "descente",
+      "respiration",
+      "relance",
+      "continuite",
+    ];
+    const bars = new Set(plan.barStarts.map((time) => Number(time.toFixed(3))));
+    expect(score.arc.transitions).toHaveLength(score.cues.length - 1);
+    expect(score.cues[0]!.transition).toBeNull();
+    for (let index = 0; index < score.arc.transitions.length; index += 1) {
+      const transition = score.arc.transitions[index]!;
+      expect(transition.fromCue).toBe(index);
+      expect(transition.toCue).toBe(index + 1);
+      expect(kinds).toContain(transition.kind);
+      expect(bars.has(transition.at), `transition ${index} alignée sur ${transition.at}`).toBe(true);
+      expect(transition.offset).toBeGreaterThanOrEqual(0);
+      expect(transition.duration).toBeGreaterThan(0);
+      expect(score.cues[index + 1]!.transition).toEqual(transition);
+    }
+    expect(new Set(score.arc.transitions.map((transition) => transition.kind)).size).toBeGreaterThan(1);
+  });
+
+  test("les repos, retraits et relances sont exposés et rattachés aux cues", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    const score = plan.score!;
+    const arc = score.arc;
+    expect(arc.restShare).toBeGreaterThan(0);
+    expect(arc.withdrawalShare).toBeGreaterThan(0);
+    const kinds = new Set(arc.moments.map((moment) => moment.kind));
+    expect(kinds.has("repos")).toBe(true);
+    expect(kinds.has("retrait")).toBe(true);
+    expect(kinds.has("relance")).toBe(true);
+    for (const moment of arc.moments) {
+      expect(moment.cueIndex).toBeGreaterThanOrEqual(0);
+      expect(moment.cueIndex).toBeLessThan(score.cues.length);
+      expect(moment.end).toBeGreaterThan(moment.start);
+      expect(moment.depth).toBeGreaterThan(0);
+      expect(moment.depth).toBeLessThanOrEqual(1);
+      expect(score.cues[moment.cueIndex]!.moments).toContain(moment.kind);
+    }
+    const relance = arc.moments.filter((moment) => moment.kind === "relance");
+    expect(relance.length).toBeGreaterThan(0);
+    const anchors = [
+      ...(plan.rests ?? []).map((rest) => rest.end),
+      ...(plan.withdrawals ?? []).map((withdrawal) => withdrawal.impact),
+    ];
+    for (const moment of relance) {
+      const cue = score.cues[moment.cueIndex]!;
+      expect(moment.start).toBeGreaterThanOrEqual(cue.start - 0.002);
+      expect(moment.start).toBeLessThan(cue.end);
+      expect(anchors.some((anchor) => Math.abs(anchor - moment.start) < 0.002)).toBe(true);
+    }
+  });
+
+  test("la relance est ancrée à la fin du repos, pas au début du cue", () => {
+    const data = griddedAnalysis();
+    const base = buildShowPlan(data, false);
+    const inside: ShowPlan = {
+      ...base,
+      rests: [{ start: 3, end: 5, bars: 1, depth: 0.8, source: "creux" }],
+      withdrawals: [],
+    };
+    delete inside.score;
+    const insideScore = buildShowScore(inside, data);
+    const insideRelance = insideScore.arc.moments.find((moment) => moment.kind === "relance");
+    expect(insideRelance).toBeDefined();
+    expect(insideRelance!.start).toBeCloseTo(5, 3);
+    expect(insideRelance!.cueIndex).toBe(0);
+    expect(insideScore.cues[0]!.start).toBe(0);
+    expect(insideScore.cues[insideRelance!.cueIndex]!.moments).toContain("relance");
+
+    const boundary: ShowPlan = {
+      ...base,
+      rests: [{ start: 4, end: 8, bars: 2, depth: 0.7, source: "break" }],
+      withdrawals: [],
+    };
+    delete boundary.score;
+    const boundaryScore = buildShowScore(boundary, data);
+    const boundaryRelance = boundaryScore.arc.moments.find((moment) => moment.kind === "relance");
+    expect(boundaryRelance).toBeDefined();
+    expect(boundaryRelance!.start).toBeCloseTo(8, 3);
+    expect(boundaryRelance!.cueIndex).toBe(1);
+  });
+
+  test("une grille incomplète ne décale pas les transitions de plusieurs secondes", () => {
+    const data = griddedAnalysis();
+    const base = buildShowPlan(data, false);
+    const plan: ShowPlan = { ...base, barStarts: [0, 16] };
+    delete plan.score;
+    const score = buildShowScore(plan, data);
+    expect(score.arc.transitions.length).toBeGreaterThan(0);
+    let folded = 0;
+    for (const transition of score.arc.transitions) {
+      const cue = score.cues[transition.toCue]!;
+      expect(Math.abs(transition.at - cue.start)).toBeLessThanOrEqual(
+        MAX_TRANSITION_GRID_TOLERANCE_SEC + 0.002,
+      );
+      expect(transition.offset).toBeLessThanOrEqual(MAX_TRANSITION_GRID_TOLERANCE_SEC + 0.002);
+      expect(transition.duration).toBeGreaterThan(0);
+      expect(transition.duration).toBeLessThanOrEqual(MAX_TRANSITION_DURATION_SEC + 0.002);
+      if (transition.offset === 0) {
+        folded += 1;
+        expect(transition.at).toBeCloseTo(cue.start, 3);
+      }
+    }
+    expect(folded).toBeGreaterThan(0);
+  });
+
+  test("le mode direct et une partition sans analyse replient proprement les transitions", () => {
+    const live = buildLivePlan(42);
+    const liveScore = live.score!;
+    expect(liveScore.arc.transitions.length).toBeGreaterThan(0);
+    for (const transition of liveScore.arc.transitions) {
+      const cue = liveScore.cues[transition.toCue]!;
+      expect(transition.offset).toBe(0);
+      expect(transition.at).toBeCloseTo(cue.start, 3);
+      expect(transition.duration).toBeGreaterThan(0);
+      expect(transition.duration).toBeLessThanOrEqual(MAX_TRANSITION_DURATION_SEC + 0.002);
+    }
+
+    const data = griddedAnalysis();
+    const base = buildShowPlan(data, false);
+    const plan: ShowPlan = { ...base, barStarts: [] };
+    delete plan.score;
+    const score = buildShowScore(plan, null);
+    expect(score.arc.transitions.length).toBeGreaterThan(0);
+    for (const transition of score.arc.transitions) {
+      const cue = score.cues[transition.toCue]!;
+      expect(transition.offset).toBe(0);
+      expect(transition.at).toBeCloseTo(cue.start, 3);
+      expect(transition.duration).toBeGreaterThan(0);
+      expect(transition.duration).toBeLessThanOrEqual(MAX_TRANSITION_DURATION_SEC + 0.002);
+    }
+  });
+
+  test("deux impacts consécutifs ne créent pas de contraste artificiel", () => {
+    const data = griddedAnalysis();
+    const base = buildShowPlan(data, false);
+    const scenes = base.scenes.map((scene, index) =>
+      index === 1 || index === 2
+        ? { ...scene, role: "drop" as const, mood: "explosif" as const, intensity: 0.85 }
+        : scene,
+    );
+    const plan: ShowPlan = { ...base, scenes, rests: [], withdrawals: [] };
+    delete plan.score;
+    const score = buildShowScore(plan, data);
+    const first = score.cues[1]!;
+    const second = score.cues[2]!;
+    expect(first.role).toBe("drop");
+    expect(second.role).toBe("drop");
+    expect(Math.abs(second.intent.energy - first.intent.energy)).toBeLessThan(
+      MIN_IMPACT_CONTRAST,
+    );
   });
 });
 

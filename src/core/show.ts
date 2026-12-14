@@ -1,5 +1,11 @@
 import type { Analysis, HardMode, PhraseMeasures, Point, Section } from "../types";
-import { GRID_CONFIDENCE_THRESHOLD, gridPhraseStarts, snapToGrid, usableGrid } from "./grid";
+import {
+  GRID_CONFIDENCE_THRESHOLD,
+  gridPhraseStarts,
+  gridPositionAt,
+  snapToGrid,
+  usableGrid,
+} from "./grid";
 import { buildEndingPlan, chorusRanges, type EndingPlan } from "./lyrics";
 import { clamp01, hash01, hashString, lowerBoundNumbers, sampleAt } from "./series";
 import {
@@ -264,6 +270,8 @@ export interface Scene {
   drop?: DropSignature;
   /** Thème et arrangement du refrain ; absent hors refrain. */
   refrain?: RefrainTheme;
+  /** Clé du groupe musical répété, quand la section en porte un. */
+  group?: string;
   /** Ce qui, dans le morceau, a déclenché ce changement d'ambiance. */
   reason: SceneReason;
 }
@@ -1037,46 +1045,9 @@ export interface MusicalGrid {
   phraseBeats: number;
 }
 
-/**
- * Nombre de temps forts écoulés depuis `start` jusqu'à `time`.
- *
- * Aux bornes près : `time <= start` vaut 0, et un temps pile sur `start` ne
- * compte pas. Le comptage se fait sur les indices de la grille réelle, pas sur
- * une division par la période, pour rester juste sur un tempo irrégulier.
- */
-function beatsSince(analysis: Analysis, start: number, time: number): number {
-  if (time <= start) return 0;
-  if (analysis.beats.length > 0) {
-    const from = lowerBoundNumbers(analysis.beats, start);
-    const to = lowerBoundNumbers(analysis.beats, time);
-    if (to < 0) return 0;
-    return Math.max(0, to - Math.max(from, -1));
-  }
-  const period = analysis.beatPeriod > 0 ? analysis.beatPeriod : 0;
-  if (period <= 0) return 0;
-  return Math.max(0, Math.floor((time - start) / period + 1e-9));
-}
-
 /** Grille musicale à l'instant `t`, pure et sûre même sans analyse. */
 export function musicalGridAt(plan: ShowPlan, analysis: Analysis, t: number): MusicalGrid {
-  const meterBeats = meterOf(analysis);
-  const phraseBeats = meterBeats * BARS_PER_CYCLE;
-  const time = Number.isFinite(t) ? Math.max(0, t) : 0;
-  const anchorIndex = lowerBoundNumbers(plan.barStarts, time);
-  const anchor = anchorIndex >= 0 ? plan.barStarts[anchorIndex]! : 0;
-  const since = beatsSince(analysis, anchor, time);
-  const phraseOffset = Math.floor(since / phraseBeats);
-  const beatInPhrase = since - phraseOffset * phraseBeats;
-  const phraseIndex = Math.max(anchorIndex, 0) + phraseOffset;
-  const barInPhrase = Math.floor(beatInPhrase / meterBeats);
-  return {
-    meterBeats,
-    barIndex: phraseIndex * BARS_PER_CYCLE + barInPhrase,
-    beatInBar: beatInPhrase - barInPhrase * meterBeats,
-    phraseIndex,
-    beatInPhrase,
-    phraseBeats,
-  };
+  return gridPositionAt(plan.barStarts, analysis, t);
 }
 
 /** Seuils de détection d'une attaque sur une courbe de bande. */
@@ -2433,6 +2404,7 @@ export function buildShowPlan(
           }
         : {}),
       ...(signature !== undefined ? { drop: signature } : {}),
+      ...(grouped ? { group } : {}),
       ...(themeKey !== null && refrainArrangement !== undefined
         ? {
             refrain: {
@@ -2455,9 +2427,10 @@ export function buildShowPlan(
     const scene = scenes[index];
     const previous = scenes[index - 1];
     if (scene === undefined || previous === undefined) continue;
-    // Un refrain garde sa teinte signature : le saut de teinte après un calme
-    // ne doit pas faire diverger deux occurrences du même thème.
-    if (scene.refrain !== undefined) continue;
+    // Un refrain ou un groupe garde sa teinte signature (et son accent) : le
+    // saut de teinte après un calme ne doit pas faire diverger deux occurrences
+    // du même matériau.
+    if (scene.refrain !== undefined || scene.group !== undefined) continue;
     if (previous.mood !== "calme" || scene.mood === "calme") continue;
     const previousHue = previous.palette.hue;
     const colors = track.colors ?? [track.hue, track.accent];
