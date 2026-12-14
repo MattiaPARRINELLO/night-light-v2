@@ -127,6 +127,48 @@ d'événements de strobe mais des salves plus courtes. La vitesse mécanique ne
 bouge pas, ce qui confirme que le changement vient de la grammaire lumineuse,
 pas d'une accélération irréaliste des moteurs.
 
+## Comparaison avant / après l'histoire des couleurs (#274)
+
+Deux mesures datées encadrent le chantier des rôles de couleur, avec le même
+patch de référence :
+
+- `bun run measure:dmx --label avant-274` avant les rôles de couleur ;
+- `bun run measure:dmx --label apres-274` après, la mesure lisant désormais le
+  cue courant comme `renderFrame`.
+
+Moyennes sur les dix morceaux du corpus :
+
+| indicateur | avant | après |
+| --- | ---: | ---: |
+| teinte, écart-type multi-appareils | 20.2° | 1.4° |
+| teinte, écart-type mono-appareil | 13.5° | 4.9° |
+| dimmer moyen | 0.140 | 0.136 |
+| contraste du dimmer | 0.130 | 0.149 |
+| temps noir | 13.4 % | 22.5 % |
+| strobe actif | 12.6 % | 12.6 % |
+| vitesse angulaire max | 220.5 °/s | 220.5 °/s |
+
+L'accent n'étant plus posé sur un côté pendant tout un cue, la teinte mesurée
+devient stable autour de la dominante de chaque scène. La dérive solo bornée à
+±12° réduit aussi l'écart mono-appareil. Les rôles de couleur ne touchent pas au
+strobe ni aux moteurs.
+
+Sur le show monolight de référence (`bun tools/color-story.ts`), le blanc de
+ponctuation hors strobe reste minoritaire dans chaque section :
+
+| section | voyage de teinte | part de blanc | blanc ponctuel hors strobe |
+| --- | ---: | ---: | ---: |
+| intro | 128.2° | 0.3 % | 0.3 % |
+| couplet | 676.3° | 8.6 % | 0.8 % |
+| montée | 257.9° | 36.5 % | 1.9 % |
+| drop | 153.1° | 11.1 % | 1.1 % |
+| refrain | 261.5° | 13.6 % | 0.5 % |
+
+Le blanc visible dans une section vient presque uniquement des strobes blancs ;
+le canal W lui-même ne ponctue que 0.3 à 1.9 % des images allumées hors strobe.
+L'identité de teinte et d'accent entre occurrences d'un groupe ou d'un thème
+reste à 0.0° d'écart sur le corpus.
+
 ## Limites
 
 - La mesure porte sur les octets DMX et sur l'état du directeur, pas sur la
