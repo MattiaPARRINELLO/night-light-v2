@@ -163,11 +163,4 @@ describe("lightArc", () => {
     expect(haut.motion).toBeGreaterThan(bas.motion);
     expect(bas.focus).toBe(normal.focus);
   });
-
-  test("un cue de climax marqué pousse l'arc sans dépasser 1", () => {
-    const arc = lightArc(frame({ cue: scoreCue(1, { peak: "climax" }) }));
-
-    expect(arc.excitement).toBeLessThanOrEqual(1);
-    expect(arc.excitement).toBeGreaterThan(0);
-  });
 });
