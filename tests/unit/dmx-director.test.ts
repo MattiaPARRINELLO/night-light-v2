@@ -1397,6 +1397,40 @@ describe("sortie de fin de morceau", () => {
     expect(veille[strobeIndex]).toBe(0);
   });
 
+  test("la veilleuse coupe le strobe logiciel d'un appareil sans canal strobe", () => {
+    const wash = rgbwWash("ambiance", 1);
+    const patch = patchWith(wash);
+    const scene = {
+      ...frame().scene,
+      role: "drop",
+      reason: "drop",
+      mood: "explosif",
+    } as FrameState["scene"];
+    const echantillon = (t: number): FrameState =>
+      frame({
+        t,
+        outro: 0,
+        veilleuse: 0.12,
+        drop: 1,
+        dropAge: 0.05,
+        beat: 1,
+        bass: 1,
+        energy: 1,
+        beatPhase: 0,
+        scene,
+      });
+    const reglages = settings({ flashes: 1.5 });
+    // Précondition : sans veilleuse, ce morceau déclenche bien un strobe.
+    expect(strobeFor(echantillon(0.02), reglages).active).toBe(true);
+    const dimmerIndex = (wash.channels.find((channel) => channel.fn === "dimmer")?.address ?? 5) - 1;
+    // Sur plusieurs instants dont certains tombent porte fermée, le niveau reste
+    // celui, fixe, de la veilleuse : aucun hachage de strobe logiciel.
+    for (const t of [0.02, 0.04, 0.06, 0.08, 0.1]) {
+      const univers = direct({ frame: echantillon(t), patch, settings: reglages });
+      expect(univers[dimmerIndex]).toBe(Math.round(255 * 0.12));
+    }
+  });
+
   test("le strobe s'arrête dès le début de la descente", () => {
     const template = TEMPLATES.find((item) => item.id === "strobe-2ch");
     if (template === undefined) throw new Error("gabarit strobe absent");
