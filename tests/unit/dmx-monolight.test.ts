@@ -1,0 +1,315 @@
+/**
+ * Tests des métriques du show monolight.
+ *
+ * Deux niveaux : le réducteur pur sur des observations fabriquées à la main,
+ * puis la timeline musicale réaliste rejouée dans le directeur à la cadence
+ * DMX. Les seuils sont choisis au-dessus du bruit de quantification des canaux,
+ * sans recopier les valeurs mesurées au centième.
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import {
+  MONOLIGHT_BEAT_SEC,
+  MONOLIGHT_SECTIONS,
+  createMonolightPatch,
+  measureMonolight,
+  monolightFrames,
+  reduceMonolightMetrics,
+  type MonolightObservation,
+} from "../../src/core/dmx/monolight";
+import { TUNING } from "../../src/core/dmx/tuning";
+
+function obs(
+  time: number,
+  overrides: Partial<MonolightObservation> = {},
+): MonolightObservation {
+  return {
+    time,
+    section: "couplet",
+    dimmer: 0.5,
+    flashExcess: 0,
+    strobe: false,
+    strobeWhite: false,
+    hueDeg: null,
+    white: false,
+    ...overrides,
+  };
+}
+
+function circularDistance(a: number, b: number): number {
+  return Math.abs(((a - b + 540) % 360) - 180);
+}
+
+function collectNumbers(value: unknown, out: number[] = []): number[] {
+  if (typeof value === "number") {
+    out.push(value);
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) collectNumbers(entry, out);
+    return out;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const entry of Object.values(value)) collectNumbers(entry, out);
+  }
+  return out;
+}
+
+describe("réducteur monolight", () => {
+  test("dimmer : moyenne, p5, p95 et écart-type", () => {
+    const samples = [0.1, 0.2, 0.3, 0.4, 0.5].map((dimmer, index) =>
+      obs(index, { dimmer }),
+    );
+
+    const metrics = reduceMonolightMetrics(samples);
+
+    expect(metrics.dimmer.mean).toBeCloseTo(0.3, 6);
+    expect(metrics.dimmer.p5).toBeCloseTo(0.1, 6);
+    expect(metrics.dimmer.p95).toBeCloseTo(0.5, 6);
+    expect(metrics.dimmer.stdDev).toBeCloseTo(Math.sqrt(0.02), 6);
+    expect(metrics.dimmer.min).toBeCloseTo(0.1, 6);
+    expect(metrics.dimmer.max).toBeCloseTo(0.5, 6);
+  });
+
+  test("compte les événements de strobe séparés par le silence", () => {
+    const samples = [
+      obs(0, { strobe: true, strobeWhite: true }),
+      obs(0.05, { strobe: true, strobeWhite: true }),
+      obs(0.3),
+      obs(0.35, { strobe: true, strobeWhite: false }),
+      obs(0.4, { strobe: true, strobeWhite: false }),
+    ];
+
+    const metrics = reduceMonolightMetrics(samples);
+
+    expect(metrics.strobeEventCount).toBe(2);
+    expect(metrics.strobeEventsPerMinute).toBeCloseTo(300, 6);
+    expect(metrics.whiteStrobeShare).toBeCloseTo(0.5, 6);
+  });
+
+  test("compte les flashs au-dessus du seuil, jamais pendant un strobe", () => {
+    const samples = [
+      obs(0, { flashExcess: 0.3 }),
+      obs(0.05, { flashExcess: 0.3 }),
+      obs(0.2, { strobe: true, flashExcess: 0.5 }),
+      obs(0.4, { flashExcess: 0.15 }),
+      obs(0.45, { flashExcess: 0.3 }),
+      obs(0.55, { flashExcess: 0.3 }),
+    ];
+
+    const metrics = reduceMonolightMetrics(samples);
+
+    // 0 et 0,45 comptent ; 0,05 et 0,55 sont dans la fenêtre du précédent ;
+    // 0,2 est un strobe ; 0,4 est sous le seuil.
+    expect(metrics.flashEventCount).toBe(2);
+  });
+
+  test("partage du blanc parmi les images allumées", () => {
+    const samples = [
+      obs(0, { dimmer: 0, white: true }),
+      obs(1, { dimmer: 0.5, white: true }),
+      obs(2, { dimmer: 0.5, white: false }),
+      obs(3, { dimmer: 0.5, white: true }),
+    ];
+
+    const metrics = reduceMonolightMetrics(samples);
+
+    expect(metrics.whiteShare).toBeCloseTo(2 / 3, 6);
+  });
+
+  test("teinte parcourue par le plus court chemin et changements comptés", () => {
+    const samples = [
+      obs(0, { hueDeg: 350 }),
+      obs(0.25, { hueDeg: 10 }),
+      obs(0.5, { hueDeg: 10 }),
+      obs(0.75, { hueDeg: 40 }),
+    ];
+
+    const metrics = reduceMonolightMetrics(samples);
+    const couplet = metrics.sections.find((section) => section.name === "couplet");
+
+    expect(metrics.hue.travelDeg).toBeCloseTo(50, 6);
+    expect(metrics.hue.changeCount).toBe(2);
+    expect(metrics.hue.changesPerMinute).toBeCloseTo(160, 6);
+    expect(couplet?.hue.travelDeg).toBeCloseTo(50, 6);
+  });
+
+  test("le bruit de teinte ne gonfle pas la distance parcourue", () => {
+    const samples = Array.from({ length: 20 }, (_, index) =>
+      obs(index * 0.05, { hueDeg: index % 2 === 0 ? 100 : 101.5 }),
+    );
+
+    const metrics = reduceMonolightMetrics(samples);
+
+    expect(metrics.hue.travelDeg).toBe(0);
+  });
+
+  test("aligne les pics sur les temps forts à la tolérance près", () => {
+    const samples = [
+      obs(0.02, { flashExcess: 0.3 }),
+      obs(0.4, { flashExcess: 0.3 }),
+      obs(0.52, { strobe: true }),
+    ];
+
+    const metrics = reduceMonolightMetrics(samples, {
+      beatTimes: [0, 0.5, 1],
+      beatToleranceSec: 0.05,
+    });
+
+    expect(metrics.alignment.peaks).toBe(3);
+    expect(metrics.alignment.onBeatShare).toBeCloseTo(2 / 3, 6);
+    expect(metrics.alignment.meanOffsetSec).toBeCloseTo((0.02 + 0.1 + 0.02) / 3, 6);
+  });
+
+  test("neutralise les valeurs non finies sans produire de NaN", () => {
+    const samples = [
+      obs(Number.NaN, { dimmer: 1 }),
+      obs(0, { dimmer: Number.NaN, hueDeg: Number.NaN, flashExcess: Number.POSITIVE_INFINITY }),
+      obs(1, { dimmer: 0.5, hueDeg: Number.POSITIVE_INFINITY }),
+    ];
+
+    const metrics = reduceMonolightMetrics(samples);
+
+    expect(metrics.frames).toBe(2);
+    expect(metrics.dimmer.mean).toBeCloseTo(0.25, 6);
+    expect(metrics.hue.meanDeg).toBeNull();
+    for (const value of collectNumbers(metrics)) expect(Number.isFinite(value)).toBe(true);
+  });
+});
+
+describe("timeline monolight", () => {
+  test("un seul wash fixe RGBW, à la cadence DMX", () => {
+    const patch = createMonolightPatch();
+    expect(patch.fixtures.length).toBe(1);
+    expect(patch.fixtures[0]?.category).toBe("wash-fixe");
+    expect(patch.fixtures[0]?.channels.map((channel) => channel.fn)).toEqual([
+      "rouge",
+      "vert",
+      "bleu",
+      "blanc",
+      "dimmer",
+    ]);
+
+    const frames = monolightFrames();
+    const totalSec = MONOLIGHT_SECTIONS[MONOLIGHT_SECTIONS.length - 1]!.endSec;
+    expect(frames.length).toBe(Math.round(totalSec * TUNING.dmxRefreshHz));
+    expect(frames[1]!.time - frames[0]!.time).toBeCloseTo(1 / TUNING.dmxRefreshHz, 9);
+    expect(new Set(frames.map((sample) => sample.section))).toEqual(
+      new Set(MONOLIGHT_SECTIONS.map((section) => section.name)),
+    );
+    for (const section of MONOLIGHT_SECTIONS) {
+      const count = frames.filter((sample) => sample.section === section.name).length;
+      expect(count).toBeGreaterThan(0);
+    }
+  });
+
+  test("la mesure est déterministe", () => {
+    const first = measureMonolight({ seed: 7 });
+    const second = measureMonolight({ seed: 7 });
+
+    expect(second).toEqual(first);
+  });
+});
+
+describe("show monolight mesuré", () => {
+  const normal = measureMonolight({ seed: 7 });
+
+  test("dimmer contrasté entre l'intro et les explosions", () => {
+    expect(normal.dimmer.mean).toBeGreaterThan(0.2);
+    expect(normal.dimmer.mean).toBeLessThan(0.7);
+    expect(normal.dimmer.stdDev).toBeGreaterThan(0.1);
+    expect(normal.dimmer.p95 - normal.dimmer.p5).toBeGreaterThan(0.3);
+
+    const byName = new Map(normal.sections.map((section) => [section.name, section]));
+    expect(byName.get("intro")!.dimmer.mean).toBeLessThan(byName.get("couplet")!.dimmer.mean);
+    expect(byName.get("couplet")!.dimmer.mean).toBeLessThan(byName.get("montee")!.dimmer.mean);
+    expect(byName.get("montee")!.dimmer.mean).toBeLessThan(byName.get("drop")!.dimmer.mean);
+  });
+
+  test("suit la palette de chaque section", () => {
+    for (const spec of MONOLIGHT_SECTIONS) {
+      const report = normal.sections.find((section) => section.name === spec.name);
+      expect(report).toBeDefined();
+      expect(report!.hue.meanDeg).not.toBeNull();
+      expect(circularDistance(report!.hue.meanDeg!, spec.palette.hue)).toBeLessThan(5);
+    }
+  });
+
+  test("la teinte parcourt les palettes et change aux transitions", () => {
+    expect(normal.hue.changeCount).toBeGreaterThanOrEqual(4);
+    expect(normal.hue.changesPerMinute).toBeGreaterThan(0);
+    expect(normal.hue.travelDeg).toBeGreaterThan(200);
+    for (const section of normal.sections) {
+      if (section.name === "intro") continue;
+      expect(section.hue.travelDeg).toBeGreaterThan(10);
+    }
+  });
+
+  test("utilise le blanc des strobes et claque aux temps forts", () => {
+    expect(normal.whiteShare).toBeGreaterThan(0.02);
+    expect(normal.whiteShare).toBeLessThan(0.6);
+    expect(normal.whiteStrobeShare).toBeGreaterThan(0.5);
+    expect(normal.strobeEventsPerMinute).toBeGreaterThan(10);
+    expect(normal.flashEventsPerMinute).toBeGreaterThan(5);
+
+    const montee = normal.sections.find((section) => section.name === "montee")!;
+    expect(montee.whiteShare).toBeGreaterThan(0.1);
+    expect(montee.whiteStrobeShare).toBeGreaterThan(0.8);
+
+    expect(normal.alignment.peaks).toBeGreaterThan(20);
+    expect(normal.alignment.onBeatShare).toBeGreaterThan(0.6);
+    expect(normal.alignment.meanOffsetSec).toBeLessThan(0.08);
+  });
+
+  test("le mode réduit coupe flashes et strobe sans éteindre la salle", () => {
+    const reduced = measureMonolight({ seed: 7, settings: { reduced: true } });
+
+    expect(reduced.flashEventCount).toBe(0);
+    expect(reduced.flashEventsPerMinute).toBe(0);
+    expect(reduced.strobeEventCount).toBe(0);
+    expect(reduced.strobeEventsPerMinute).toBe(0);
+    expect(reduced.whiteStrobeShare).toBe(0);
+    for (const section of reduced.sections) {
+      expect(section.flashEventCount).toBe(0);
+      expect(section.strobeEventCount).toBe(0);
+    }
+
+    // La salle reste allumée et la palette continue de la traverser.
+    expect(reduced.dimmer.mean).toBeGreaterThan(0.2);
+    expect(reduced.hue.meanDeg).not.toBeNull();
+    expect(reduced.hue.changeCount).toBeGreaterThanOrEqual(4);
+  });
+
+  test("le blackout garde une ambiance blanche stable", () => {
+    const blackout = measureMonolight({ seed: 7, settings: { blackout: true } });
+
+    expect(blackout.dimmer.mean).toBeCloseTo(0.45, 2);
+    expect(blackout.dimmer.stdDev).toBeLessThan(1e-6);
+    expect(blackout.dimmer.min).toBeCloseTo(blackout.dimmer.max, 6);
+    expect(blackout.whiteShare).toBe(1);
+    expect(blackout.hue.meanDeg).toBeNull();
+    expect(blackout.flashEventCount).toBe(0);
+    expect(blackout.strobeEventCount).toBe(0);
+  });
+});
+
+describe("cadence et bornes", () => {
+  test("les décisions restent dans les bornes du DMX et du temps", () => {
+    const normal = measureMonolight({ seed: 7 });
+    expect(normal.frames).toBe(monolightFrames().length);
+    expect(normal.durationSec).toBeGreaterThan(50);
+    expect(normal.durationSec).toBeLessThan(60);
+
+    for (const value of collectNumbers(normal)) {
+      expect(Number.isFinite(value)).toBe(true);
+    }
+    expect(normal.dimmer.min).toBeGreaterThanOrEqual(0);
+    expect(normal.dimmer.max).toBeLessThanOrEqual(1);
+    expect(normal.hue.changeCount).toBeGreaterThanOrEqual(0);
+    expect(normal.alignment.onBeatShare).toBeLessThanOrEqual(1);
+
+    // La grille des temps forts suit le tempo de la timeline.
+    expect(MONOLIGHT_BEAT_SEC).toBeCloseTo(0.5, 9);
+  });
+});
