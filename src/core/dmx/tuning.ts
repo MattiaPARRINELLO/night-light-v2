@@ -72,6 +72,29 @@ export const TUNING = {
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */
   lightnessGain: 0.25,
+  /**
+   * Durée de la frappe blanche sur un temps fort, en secondes.
+   *
+   * Assez brève pour se lire comme un éclat et non comme un changement de
+   * couleur : le canal W se rallume au temps suivant.
+   */
+  whiteBeatWindowSec: 0.12,
+  /** Gain de la frappe blanche sur un temps fort choisi, 0..1. */
+  whiteBeatGain: 0.85,
+  /** Probabilité qu'un temps fort soit choisi pour la frappe blanche, 0..1. */
+  whiteBeatChance: 0.35,
+  /** Gain de la frappe blanche sur un kick doublé, 0..1. */
+  whiteKickGain: 0.9,
+  /** Part maximale de blanc ajoutée pendant une montée, 0..1. */
+  buildWhiteDepth: 0.4,
+  /** Montée à partir de laquelle la teinte commence à se délaver, 0..1. */
+  buildWhiteStart: 0.3,
+  /** Poids du rouge quand la teinte se délave vers le blanc, 0..1. */
+  whiteColdRed: 1,
+  /** Poids du vert quand la teinte se délave vers le blanc, 0..1. */
+  whiteColdGreen: 0.8,
+  /** Poids du bleu quand la teinte se délave : le plus faible garde le froid. */
+  whiteColdBlue: 0.5,
   /** Part du petit côté de la salle occupée par la zone utile par défaut. */
   zoneRadiusRatio: 0.3,
   /** Hauteur visée par défaut, plafonnée par la salle, en mètres. */

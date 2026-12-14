@@ -122,3 +122,107 @@ describe("nearestWheelStop", () => {
     expect(() => nearestWheelStop([], 0)).toThrow();
   });
 });
+
+describe("hslToRgbw : part de blanc demandée", () => {
+  test("sans demande, la conversion garde exactement ses valeurs", () => {
+    for (const hue of [0, 60, 200, 320]) {
+      expect(hslToRgbw(hue, 0.75, 0.5, 0)).toEqual(hslToRgbw(hue, 0.75, 0.5));
+    }
+  });
+
+  test("une part de blanc monte W et retire les trois composantes", () => {
+    const tint = hslToRgbw(200, 0.6, 0.6);
+    const washed = hslToRgbw(200, 0.6, 0.6, 0.5);
+
+    expect(washed.w).toBeGreaterThan(tint.w);
+    expect(washed.r).toBeLessThan(tint.r);
+    expect(washed.g).toBeLessThan(tint.g);
+    expect(washed.b).toBeLessThan(tint.b);
+  });
+
+  test("une demande totale remplit W et vide le rouge", () => {
+    const white = hslToRgbw(200, 0.6, 0.6, 1);
+
+    expect(white.w).toBe(255);
+    expect(white.r).toBe(0);
+    // Le bleu résiste le plus : le blanc obtenu est froid, pas neutre.
+    expect(white.b).toBeGreaterThan(white.g);
+  });
+
+  test("le canal blanc reste entier et borné pour toute teinte", () => {
+    for (let hue = 0; hue < 360; hue += 17) {
+      for (const saturation of [0, 0.5, 1]) {
+        for (const lightness of [0, 0.3, 0.5, 0.7, 1]) {
+          for (const mix of [0, 0.3, 0.7, 1]) {
+            const { r, g, b, w } = hslToRgbw(hue, saturation, lightness, mix);
+            for (const value of [r, g, b, w]) {
+              expect(Number.isInteger(value)).toBe(true);
+              expect(value).toBeGreaterThanOrEqual(0);
+              expect(value).toBeLessThanOrEqual(255);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  test("le résidu de teinte tire vers le bleu, donc vers le froid", () => {
+    const tint = hslToRgbw(200, 0.6, 0.6);
+    const washed = hslToRgbw(200, 0.6, 0.6, 0.6);
+    const share = (color: { r: number; g: number; b: number }): number =>
+      color.b / (color.r + color.g + color.b);
+
+    expect(share(washed)).toBeGreaterThan(share(tint));
+  });
+});
+
+describe("hslToRgbw : délavage vers le canal blanc", () => {
+  test("sans part blanche, la conversion ne bouge pas", () => {
+    expect(hslToRgbw(200, 0.6, 0.6, 0)).toEqual(hslToRgbw(200, 0.6, 0.6));
+  });
+
+  test("une part blanche monte W et retire des composantes colorées", () => {
+    const teinte = hslToRgbw(200, 0.6, 0.6);
+    const lave = hslToRgbw(200, 0.6, 0.6, 0.5);
+
+    expect(lave.w).toBeGreaterThan(teinte.w);
+    expect(lave.r).toBeLessThan(teinte.r);
+    expect(lave.g).toBeLessThan(teinte.g);
+    expect(lave.b).toBeLessThan(teinte.b);
+  });
+
+  test("un délavage total remplit W et vide le rouge", () => {
+    const blanc = hslToRgbw(200, 0.6, 0.6, 1);
+
+    expect(blanc.w).toBe(255);
+    expect(blanc.r).toBe(0);
+    // Le résidu garde du bleu : le blanc est froid, pas gris.
+    expect(blanc.b).toBeGreaterThan(blanc.g);
+  });
+
+  test("le résidu se refroidit quand la teinte se délave", () => {
+    const teinte = hslToRgbw(200, 0.6, 0.6);
+    const lave = hslToRgbw(200, 0.6, 0.6, 0.6);
+    const partBleue = (c: { r: number; g: number; b: number }): number =>
+      c.b / (c.r + c.g + c.b);
+
+    expect(partBleue(lave)).toBeGreaterThan(partBleue(teinte));
+  });
+
+  test("le mélange reste entier et borné pour toute teinte", () => {
+    for (let hue = 0; hue < 360; hue += 17) {
+      for (const saturation of [0, 0.5, 1]) {
+        for (const lightness of [0, 0.5, 1]) {
+          for (const mix of [0, 0.3, 0.7, 1]) {
+            const { r, g, b, w } = hslToRgbw(hue, saturation, lightness, mix);
+            for (const value of [r, g, b, w]) {
+              expect(Number.isInteger(value)).toBe(true);
+              expect(value).toBeGreaterThanOrEqual(0);
+              expect(value).toBeLessThanOrEqual(255);
+            }
+          }
+        }
+      }
+    }
+  });
+});
