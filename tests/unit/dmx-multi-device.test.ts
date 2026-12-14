@@ -188,6 +188,7 @@ function cueWithLook(look: CueLookStep["look"]): ShowCue {
     intent: { energy: 0.8, contrast: 0.7, focus: "ecran", color: "accent" },
     gestures: [],
     looks: [step],
+    variation: null,
     safety: { flash: 1, strobe: 1, white: true, motion: true },
     sceneIndex: 0,
   };

@@ -165,6 +165,11 @@ function expectContinuous(score: ShowScore, duration: number): void {
     }
     expect(cue.looks[0]!.start).toBeCloseTo(cue.start, 2);
     expect(cue.looks[cue.looks.length - 1]!.end).toBeCloseTo(cue.end, 2);
+    if (cue.variation !== null) {
+      expect(cue.variation.end).toBeGreaterThan(cue.variation.start);
+      expect(cue.variation.start).toBeGreaterThanOrEqual(cue.start - 0.002);
+      expect(cue.variation.end).toBeLessThanOrEqual(cue.end + 0.002);
+    }
     if (cue.gestures.length > 0) {
       expect(cue.gestures[0]!.start).toBeCloseTo(cue.start, 2);
       expect(cue.gestures[cue.gestures.length - 1]!.end).toBeCloseTo(cue.end, 2);

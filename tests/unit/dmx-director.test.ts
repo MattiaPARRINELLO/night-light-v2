@@ -1461,6 +1461,7 @@ describe("direct : look lu dans le cue de la partition", () => {
       intent: { energy: 0.8, contrast: 0.7, focus: "ecran", color: "accent" },
       gestures: [],
       looks: steps,
+      variation: null,
       safety: { flash: 1, strobe: 1, white: true, motion: true },
       sceneIndex: 0,
     };
