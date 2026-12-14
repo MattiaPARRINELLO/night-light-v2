@@ -44,10 +44,38 @@ export function negativeSpaceFor(frame: FrameState, reduced: boolean): NegativeS
     decaySec: TUNING.duckSceneSec,
   });
 
-  const depth = Math.max(TUNING.duckDropDepth * impact, TUNING.duckSceneDepth * scene);
+  const depth = Math.max(
+    TUNING.duckDropDepth * impact,
+    TUNING.duckSceneDepth * scene,
+    buildDuck(frame),
+  );
   if (depth <= 0) return OPEN;
 
   return { factor: Math.max(0, 1 - depth), active: true };
+}
+
+/**
+ * Creux de montée : la salle s'éteint à mesure qu'un riser approche.
+ *
+ * Une montée qui reste pleine ne laisse aucune place à l'impact : le drop ne
+ * peut pas paraître plus fort que ce qui le précède. Le creux suit `build`,
+ * donc il se referme de lui-même quand la montée retombe, sans minuterie à
+ * suivre. Il ne dépend pas du rôle de la scène : un riser peut monter au milieu
+ * d'un refrain.
+ */
+function buildDuck(frame: FrameState): number {
+  if (!Number.isFinite(frame.build)) return 0;
+
+  const tension = smoothstep(TUNING.duckBuildStart, 1, frame.build);
+  return TUNING.duckBuildDepth * tension;
+}
+
+/** Interpolation douce entre deux bornes, pour éviter un seuil visible. */
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  if (edge1 <= edge0) return value >= edge1 ? 1 : 0;
+
+  const ratio = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
+  return ratio * ratio * (3 - 2 * ratio);
 }
 
 /**

@@ -147,6 +147,10 @@ export const TUNING = {
   duckSceneDepth: 0.45,
   /** Durée du creux d'ambiance au changement de scène, en secondes. */
   duckSceneSec: 0.35,
+  /** Montée à partir de laquelle la salle commence à s'éteindre avant l'impact. */
+  duckBuildStart: 0.5,
+  /** Profondeur du creux au sommet d'une montée, 0..1. */
+  duckBuildDepth: 0.7,
   /** Excitation en dessous de laquelle une seule source éclaire, 0..1. */
   soloSourceExcitement: 0.35,
   /** Part du dimmer gardée par les sources éteintes d'un moment solo. */
