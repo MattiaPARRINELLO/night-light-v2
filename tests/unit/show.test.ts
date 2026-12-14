@@ -989,6 +989,24 @@ describe("répétition des passages (couplet / refrain)", () => {
     }
   });
 
+  test("un groupe isolé ou absent retombe sur le comportement sans groupes", () => {
+    const baseSections = [
+      { start: 0, end: 40, label: "calme" as const, energy: 0.2 },
+      { start: 40, end: 80, label: "intense" as const, energy: 0.9 },
+      { start: 80, end: 120, label: "montee" as const, energy: 0.5 },
+    ];
+    const sansGroupes = buildShowPlan(analysis({ sections: baseSections }), false);
+    const groupeUnique = buildShowPlan(
+      analysis({
+        sections: [baseSections[0]!, { ...baseSections[1]!, group: "Z", occurrence: 1 }, baseSections[2]!],
+      }),
+      false,
+    );
+    const signature = (plan: ShowPlan) =>
+      plan.scenes.map((scene) => [scene.start, scene.family, scene.palette.hue]);
+    expect(signature(groupeUnique)).toEqual(signature(sansGroupes));
+  });
+
   test("la dramaturgie des sections ne s'active que sur demande explicite", () => {
     const sections = [
       { start: 0, end: 30, label: "calme" as const, energy: 0.2, kind: "couplet" as const },
