@@ -4,6 +4,33 @@ Toutes les évolutions notables de ce projet sont consignées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère à [SemVer](https://semver.org/lang/fr/).
 
+## [2.2.0] - 2026-12-14
+
+### Ajouté
+
+- **Console manuelle `/controler-dmx`** : prise de main sur la salle aux couleurs
+  d'un vrai pupitre, prioritaire sur le show. Le show revient après une prise
+  manuelle, et l'univers complet est réémis à chaque image.
+- **Suivi de teinte écran / salle** : la teinte du canvas est mesurée puis
+  appliquée à la salle, avec accent d'un côté, fond d'ambiance et lissage du
+  niveau et de la couleur vers leur cible, y compris avec un seul appareil.
+- **Éditeur d'appareils** : ajout et retrait de canaux, gabarit PAR RGBW
+  4 canaux, master dimmer facultatif.
+- **Salle à un seul appareil** : dynamisation, battement sur le temps, flashes
+  rendus à une lampe seule et extinction progressive à mesure qu'un riser monte.
+- **Trames DMX complètes** : le serveur et la console envoient toujours les
+  512 canaux, sans étendue de trame ; la salle s'éteint quand le patch devient
+  vide.
+
+### Corrigé
+
+- **Sortie Open DMX** : ouverture de la liaison quand pyserial refuse
+  250 000 bauds (#245).
+- **Master dimmer facultatif** : niveau compté une seule fois et appareils
+  dessinés correctement dans le simulateur.
+- **Appareil seul déclaré en accent** : l'ambiance tient et les flashes gardent
+  leur frappe.
+
 ## [2.1.3] - 2026-12-10
 
 ### Ajouté
@@ -370,7 +397,8 @@ projet adhère à [SemVer](https://semver.org/lang/fr/).
 - Le show est une fonction du temps musical (`audio.currentTime`) : aucune
   dérive, y compris après pause, reprise ou saut.
 
-[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.1.3...HEAD
+[Non publié]: https://github.com/MattiaPARRINELLO/night-light-v2/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.2.0
 [2.1.3]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.3
 [2.1.2]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.2
 [2.1.1]: https://github.com/MattiaPARRINELLO/night-light-v2/releases/tag/v2.1.1
