@@ -340,6 +340,20 @@ describe("direct : couleur et dimmer", () => {
     expect(hueOf(run({ frame: f, patch: patchWith(seule) }), 0)).toBeCloseTo(0, 0);
   });
 
+  test("une lampe seule prend l'accent pendant un look d'opposition", () => {
+    // Graine 1, phrase 0 : le look chenillard oppose deux couleurs. Une lampe
+    // seule ne peut pas les tenir ensemble, elle prend donc l'accent.
+    const f = frame({
+      beatIndex: 3,
+      seed: 1,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const seule = rgbwWash("seule", 1);
+    seule.placement = { ...seule.placement, position: { x: -3, y: 3, z: -4 } };
+
+    expect(hueOf(run({ frame: f, patch: patchWith(seule) }), 0)).toBeCloseTo(120, 0);
+  });
+
   test("la teinte du mur l'emporte sur la palette de la scène", () => {
     const f = frame({
       beatIndex: 3,
