@@ -13,6 +13,12 @@
 
 import type { Analysis, PhraseMeasures } from "../types";
 import { patchSupports } from "./dmx/capabilities";
+import {
+  planRhythm,
+  rhythmThemeFor,
+  type CueRhythm,
+  type RhythmTheme,
+} from "./dmx/patterns";
 import { rigProfile, type RigMode } from "./dmx/rig";
 import type { Patch } from "./dmx/types";
 import {
@@ -21,6 +27,7 @@ import {
   gridPhraseStarts,
   usableGrid,
 } from "./grid";
+import { measureBoundaries, type RestWindow, type WithdrawalCue } from "./rests";
 import { clamp01 } from "./series";
 import type {
   Mood,
@@ -32,7 +39,7 @@ import type {
 } from "./show";
 
 /** Version du format de partition. À incrémenter si la forme change. */
-export const SCORE_VERSION = 1;
+export const SCORE_VERSION = 2;
 
 /** Politique de couleur d'un cue. */
 export type ColorPolicy = "track" | "accent" | "contrast" | "white";
@@ -128,6 +135,10 @@ export interface ShowCue {
   intent: CueIntent;
   gestures: CueGesture[];
   safety: CueSafety;
+  /** Motifs rythmiques planifiés mesure par mesure pour ce cue (#272). */
+  rhythm: CueRhythm;
+  /** Fenêtres de repos planifiées qui traversent ce cue (#272). */
+  rests: RestWindow[];
   /** Scène du plan projetée par ce cue (équivalence fonctionnelle). */
   sceneIndex: number;
 }
@@ -144,6 +155,10 @@ export interface ShowScore {
   /** Niveau de phrase retenu pour les gestes. */
   phraseLevel: PhraseMeasures;
   cues: ShowCue[];
+  /** Fenêtres de repos planifiées, reprises du plan (#272). */
+  rests: RestWindow[];
+  /** Retraits planifiés avant les grands moments (#272). */
+  withdrawals: WithdrawalCue[];
   capabilities: ScoreCapabilities;
 }
 
@@ -355,6 +370,78 @@ function gesturesFor(
   return gestures;
 }
 
+/** Débuts de mesure du morceau, ou grille régulière de repli sans analyse. */
+function scoreBarBoundaries(plan: ShowPlan, analysis: Analysis | null | undefined): number[] {
+  if (analysis !== undefined && analysis !== null) {
+    const boundaries = measureBoundaries(analysis);
+    if (boundaries.length >= 2) return boundaries;
+  }
+  const duration = Math.max(plan.duration, 0.001);
+  let step = duration;
+  const bars = plan.barStarts;
+  if (bars.length >= 2) {
+    const delta = (bars[1] ?? 0) - (bars[0] ?? 0);
+    // `barStarts` du plan marque un début de phrase de quatre mesures.
+    if (delta > 0.001) step = delta / 4;
+  } else if (analysis?.beatPeriod !== undefined && analysis.beatPeriod > 0) {
+    const meter = analysis.meter === 3 ? 3 : 4;
+    step = analysis.beatPeriod * meter;
+  }
+  const clamped = Math.max(0.1, Math.min(step, duration));
+  const boundaries: number[] = [];
+  for (let time = 0; time < duration - 1e-4 && boundaries.length < 4096; time += clamped) {
+    boundaries.push(Number(time.toFixed(6)));
+  }
+  if (boundaries.length === 0 || boundaries[0]! > 1e-3) boundaries.unshift(0);
+  const last = boundaries[boundaries.length - 1] ?? 0;
+  if (duration > last + 1e-4) boundaries.push(duration);
+  return boundaries;
+}
+
+/** Mesures couvertes par un cue : première mesure et nombre de mesures. */
+function cueBarSpan(
+  boundaries: readonly number[],
+  start: number,
+  end: number,
+): { startBar: number; bars: number } {
+  if (boundaries.length < 2) return { startBar: 0, bars: 1 };
+  let index = 0;
+  while (index < boundaries.length - 2 && (boundaries[index + 1] ?? 0) <= start + 1e-6) {
+    index += 1;
+  }
+  let bars = 0;
+  for (let cursor = index; cursor < boundaries.length - 1; cursor += 1) {
+    if ((boundaries[cursor] ?? 0) >= end - 1e-6) break;
+    bars += 1;
+  }
+  return { startBar: index, bars: Math.max(1, bars) };
+}
+
+/** Motifs planifiés d'un cue selon son thème. */
+function rhythmFor(
+  theme: RhythmTheme,
+  seed: number,
+  sceneIndex: number,
+  startBar: number,
+  bars: number,
+): CueRhythm {
+  return {
+    theme,
+    motifs: planRhythm(theme, seed, sceneIndex, bars),
+    startBar,
+  };
+}
+
+function restsForCue(
+  rests: readonly RestWindow[],
+  start: number,
+  end: number,
+): RestWindow[] {
+  return rests.filter(
+    (window) => window.start < end - 1e-6 && window.end > start + 1e-6,
+  );
+}
+
 /**
  * Projette un plan en partition : un cue par scène, aux mêmes bornes.
  *
@@ -373,6 +460,9 @@ export function buildShowScore(
     options.capabilities ?? scoreCapabilities(options.patch ?? null);
   const phraseLevel = scorePhraseLevel(analysis);
   const starts = phraseStartsFor(plan, analysis, phraseLevel);
+  const barBoundaries = scoreBarBoundaries(plan, analysis);
+  const allRests = [...(plan.rests ?? [])];
+  const allWithdrawals = [...(plan.withdrawals ?? [])];
   const duration = Math.max(plan.duration, 0.001);
   const scenes = plan.scenes;
   const cues: ShowCue[] = [];
@@ -389,6 +479,8 @@ export function buildShowScore(
     const intent = intentFor(scene, plan.profile);
     const section = cueSectionFor(analysis, start);
     const group = section?.group?.trim() ? section.group.trim() : null;
+    const theme = rhythmThemeFor(scene);
+    const span = cueBarSpan(barBoundaries, start, end);
     cues.push({
       index: cues.length,
       start: cueStart,
@@ -401,6 +493,8 @@ export function buildShowScore(
       intent,
       gestures: gesturesFor(scene, cueStart, cueEnd, phraseLevel, starts, intent.energy),
       safety: safetyFor(scene, reduced, capabilities),
+      rhythm: rhythmFor(theme, plan.seed, scene.index, span.startBar, span.bars),
+      rests: restsForCue(allRests, start, end),
       sceneIndex: scene.index,
     });
     cursor = end;
@@ -439,6 +533,8 @@ export function buildShowScore(
             white: false,
             motion: capabilities.movement,
           },
+      rhythm: rhythmFor("repos", plan.seed, 0, 0, 1),
+      rests: restsForCue(allRests, 0, fallbackEnd),
       sceneIndex: 0,
     });
   }
@@ -449,6 +545,8 @@ export function buildShowScore(
     seed: plan.seed,
     phraseLevel,
     cues,
+    rests: allRests,
+    withdrawals: allWithdrawals,
     capabilities,
   };
 }
