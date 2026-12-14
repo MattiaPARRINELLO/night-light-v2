@@ -223,6 +223,20 @@ export const TUNING = {
   buildStrobeBaseHz: 6,
   /** Fréquence gagnée à la fin d'une montée, en hertz. */
   buildStrobeHzSpan: 18,
+  /**
+   * Part de la montée (après le seuil) où le strobe reste parcimonieux : un
+   * seul temps par mesure, le dernier. Il ne doit pas saturer toute la montée.
+   */
+  buildStrobeSparseShare: 0.35,
+  /**
+   * Part de la montée où le strobe passe à la seconde moitié de la mesure,
+   * avant de frapper chaque temps dans le dernier élan.
+   */
+  buildStrobeDenseShare: 0.7,
+  /** Niveau minimal du strobe de montée au démarrage, 0..1. */
+  buildStrobeFloor: 0.45,
+  /** Gain maximal du strobe de montée, pour qu'il claque vraiment en salle. */
+  buildStrobeGain: 0.85,
   /** Probabilité qu'un temps de refrain claque, 0..1. */
   chorusStrobeChance: 0.65,
   /** Fréquence d'un strobe de refrain, en hertz. */

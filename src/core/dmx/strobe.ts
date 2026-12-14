@@ -178,14 +178,41 @@ function buildStrobe(frame: FrameState, force: number): StrobeState | null {
   }
 
   const progress = (build - start) / Math.max(1 - start, 0.001);
-  const intensity = clamp01(progress * progress * 0.7) * force;
-  const variant = hash01(frame.seed, frame.scene.index, 31);
-  const style: StrobeStyle = variant < 0.6 ? "blanc" : "couleur";
+  // Le strobe de montée frappe par vagues : d'abord le dernier temps de la
+  // mesure, puis la seconde moitié, puis tous les temps. Assez rare au début
+  // pour surprendre, assez dense à la fin pour porter l'impact.
+  if (!buildBurstActive(frame, progress)) return null;
+
+  const intensity =
+    clamp01(
+      (TUNING.buildStrobeFloor + (1 - TUNING.buildStrobeFloor) * progress) * TUNING.buildStrobeGain,
+    ) * force;
+  // Le blanc, signature du strobe, reste majoritaire sur les montées.
+  const style: StrobeStyle =
+    hash01(frame.seed, frame.scene.index, 37) < 0.72 ? "blanc" : "couleur";
   // Une montée du signal (surge) pousse la fréquence : le riser accélère avant
   // même que l'énergie de scène ait fini de grimper.
   const frequency =
     TUNING.buildStrobeBaseHz + progress * TUNING.buildStrobeHzSpan + surge * TUNING.buildSurgeHzSpan;
   return stateOf(frame, style, intensity, frequency);
+}
+
+/**
+ * Fenêtre d'éclat d'une montée, découpée sur les temps de la mesure.
+ *
+ * La fonction ne lit que la position dans la mesure et l'avancement : aucune
+ * mémoire entre deux images, et un même temps donne toujours le même éclat.
+ */
+function buildBurstActive(frame: FrameState, progress: number): boolean {
+  const beats = frame.meterBeats === 3 ? 3 : 4;
+  const raw =
+    frame.beatInBar !== undefined && Number.isFinite(frame.beatInBar)
+      ? frame.beatInBar
+      : frame.beatIndex % beats;
+  const beatInBar = ((Math.floor(raw) % beats) + beats) % beats;
+  if (progress < TUNING.buildStrobeSparseShare) return beatInBar === beats - 1;
+  if (progress < TUNING.buildStrobeDenseShare) return beatInBar >= Math.floor(beats / 2);
+  return true;
 }
 
 /** Strobe de refrain : quelques temps claquent, pas tous, sinon c'est un métronome. */
