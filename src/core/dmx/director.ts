@@ -120,11 +120,19 @@ export function direct(input: DirectorInput): Uint8Array {
   checkAddresses(fixtures);
   // Sortie de fin de morceau : la salle suit la projection jusqu'au noir. Sans
   // ce facteur, le plancher d'ambiance du directeur laisserait les appareils
-  // allumés après la dernière image.
-  const sortie =
+  // allumés après la dernière image. La veilleuse entre deux morceaux pose un
+  // plancher de lumière faible, dans la teinte du morceau précédent : la salle
+  // n'est ni noire ni éblouissante pendant l'attente, et le strobe reste éteint
+  // tant que la sortie n'est pas complète.
+  const sortieReelle =
     input.frame.outro !== undefined && Number.isFinite(input.frame.outro)
       ? clamp01(input.frame.outro)
       : 1;
+  const veilleuse =
+    input.frame.veilleuse !== undefined && Number.isFinite(input.frame.veilleuse)
+      ? clamp01(input.frame.veilleuse)
+      : 0;
+  const sortie = Math.max(sortieReelle, veilleuse);
 
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
