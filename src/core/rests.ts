@@ -41,7 +41,7 @@ export interface WithdrawalCue {
   end: number;
   /** Instant musical visé (le début réel de la scène d'impact ou de refrain). */
   impact: number;
-  /** Nombre de mesures couvertes par le retrait, de 1 à 4. */
+  /** Nombre de mesures couvertes par le retrait, de 1 à 2. */
   bars: number;
   /** Profondeur du retrait, 0..1. */
   depth: number;
@@ -65,9 +65,10 @@ export interface RestCue {
 
 export const MAX_REST_BARS = 4;
 export const MIN_REST_BARS = 1;
+export const MAX_WITHDRAWAL_BARS = 2;
 /** Part maximale du morceau laissée en repos planifié. */
 export const MAX_REST_SHARE = 0.22;
-/** Part du morceau pendant laquelle un retrait peut être actif. */
+/** Part maximale du morceau pendant laquelle un retrait peut être actif. */
 export const MAX_WITHDRAWAL_SHARE = 0.14;
 /** Rampe d'entrée et de sortie d'une fenêtre de repos, en secondes. */
 export const REST_EDGE_SEC = 0.12;
@@ -324,7 +325,9 @@ export function detectWithdrawals(
       ? Math.max(analysis.duration, 0.001)
       : Math.min(analysis.duration, Math.max(coverage[0], coverage[1]));
   const duration = Math.max(analysis.duration, 0.001);
+  const budget = Math.max(0, duration * MAX_WITHDRAWAL_SHARE);
   const cues: WithdrawalCue[] = [];
+  let used = 0;
 
   const ordered = [...moments].sort((left, right) => left.start - right.start);
   for (const moment of ordered) {
@@ -338,7 +341,10 @@ export function detectWithdrawals(
     // pile sur le temps 1 couvre `bars` mesures pleines, un impact au milieu
     // d'une mesure part de la frontière de cette mesure moins `bars` mesures.
     const nextBoundaryIndex = moment.start > barStart + epsilon ? bar + 1 : bar;
-    const bars = moment.role === "drop" ? (moment.strength >= 0.6 ? 2 : 1) : 1;
+    const bars = Math.min(
+      MAX_WITHDRAWAL_BARS,
+      moment.role === "drop" ? (moment.strength >= 0.6 ? 2 : 1) : 1,
+    );
     const startIndex = nextBoundaryIndex - bars;
     if (startIndex < 0) continue;
     const start = boundaries[startIndex]!;
@@ -346,6 +352,7 @@ export function detectWithdrawals(
     if (end <= start) continue;
     if (start < coverStart - 1e-3 || end > coverEnd + 1e-3) continue;
     if (cues.some((cue) => start < cue.end - 1e-3 && cue.start < end - 1e-3)) continue;
+    if (used + (end - start) > budget + 1e-6) continue;
 
     const preEnergy = meanEnergy(analysis, start, end);
     const targetEnd = Math.min(
@@ -366,6 +373,7 @@ export function detectWithdrawals(
               0.35 + 0.5 * clamp01((targetEnergy - preEnergy) / 0.5),
             ),
           );
+    used += end - start;
     cues.push({
       start,
       end,

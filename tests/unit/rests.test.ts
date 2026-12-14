@@ -9,7 +9,8 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { buildShowPlan, measureBoundaries, restCueAt, type ShowPlan } from "../../src/core/show";
+import { buildShowPlan, measureBoundaries, restCueAt } from "../../src/core/show";
+import { MAX_WITHDRAWAL_BARS, MAX_WITHDRAWAL_SHARE } from "../../src/core/rests";
 import type { Analysis, Point } from "../../src/types";
 
 const BPM = 120;
@@ -49,9 +50,8 @@ function analysis(overrides: Partial<Analysis> = {}): Analysis {
   };
 }
 
-function barAligned(plan: ShowPlan, time: number): boolean {
-  return measureBoundaries(analysis()).some((boundary) => Math.abs(boundary - time) < 1e-6)
-    || plan.rests.some((window) => Math.abs(window.start - time) < 1e-6 || Math.abs(window.end - time) < 1e-6);
+function onMeasureGrid(grid: readonly number[], time: number): boolean {
+  return grid.some((boundary) => Math.abs(boundary - time) < 1e-6);
 }
 
 describe("fenêtres de repos", () => {
@@ -63,8 +63,13 @@ describe("fenêtres de repos", () => {
     expect(rest!.bars).toBe(2);
     expect(rest!.source).toBe("creux");
     expect(rest!.depth).toBeGreaterThan(0.3);
-    expect(barAligned(plan, rest!.start)).toBe(true);
-    expect(barAligned(plan, rest!.end)).toBe(true);
+    const grid = measureBoundaries(analysis());
+    expect(onMeasureGrid(grid, rest!.start)).toBe(true);
+    expect(onMeasureGrid(grid, rest!.end)).toBe(true);
+    for (const window of plan.rests) {
+      expect(onMeasureGrid(grid, window.start)).toBe(true);
+      expect(onMeasureGrid(grid, window.end)).toBe(true);
+    }
   });
 
   test("un break quasi silencieux est reconnu comme repos", () => {
@@ -130,7 +135,8 @@ describe("retraits avant impact", () => {
     expect(cue!.impact).toBe(16);
     expect(cue!.end).toBe(16);
     expect(cue!.bars).toBeGreaterThanOrEqual(1);
-    expect(cue!.bars).toBeLessThanOrEqual(4);
+    expect(cue!.bars).toBeLessThanOrEqual(MAX_WITHDRAWAL_BARS);
+    expect(cue!.bars).toBe(2);
     expect(measureBoundaries(withDrop()).some((boundary) => Math.abs(boundary - cue!.start) < 1e-6)).toBe(true);
     expect(cue!.start).toBeLessThan(cue!.impact);
   });
@@ -182,6 +188,44 @@ describe("retraits avant impact", () => {
     expect(cue).toBeDefined();
     expect(cue!.end).toBe(8);
     expect(cue!.start).toBeLessThan(8);
+  });
+
+  test("un drop faible ne prend qu'une mesure, un drop fort deux au plus", () => {
+    const weak = analysis({
+      builds: [{ start: 12, end: 16, strength: 0.3 }],
+      drops: [{ time: 16, strength: 0.3, source: "return" }],
+    });
+    const weakPlan = buildShowPlan(weak, false);
+    const weakCue = weakPlan.withdrawals.find((candidate) => candidate.target === "drop");
+    expect(weakCue).toBeDefined();
+    expect(weakCue!.bars).toBe(1);
+    const strongPlan = buildShowPlan(withDrop(), false);
+    for (const cue of strongPlan.withdrawals) {
+      expect(cue.bars).toBeGreaterThanOrEqual(1);
+      expect(cue.bars).toBeLessThanOrEqual(MAX_WITHDRAWAL_BARS);
+    }
+  });
+
+  test("la durée totale des retraits reste bornée par MAX_WITHDRAWAL_SHARE", () => {
+    const manyDrops = analysis({
+      builds: [
+        { start: 4, end: 8, strength: 0.9 },
+        { start: 12, end: 16, strength: 0.9 },
+        { start: 20, end: 24, strength: 0.9 },
+      ],
+      drops: [
+        { time: 8, strength: 0.9, source: "return" },
+        { time: 16, strength: 0.9, source: "return" },
+        { time: 24, strength: 0.9, source: "return" },
+      ],
+      energy: curve(() => 0.85),
+    });
+    const plan = buildShowPlan(manyDrops, false);
+    const total = plan.withdrawals.reduce((sum, cue) => sum + (cue.end - cue.start), 0);
+
+    expect(plan.withdrawals.length).toBeGreaterThan(0);
+    expect(plan.withdrawals.length).toBeLessThan(3);
+    expect(total).toBeLessThanOrEqual(plan.duration * MAX_WITHDRAWAL_SHARE + 1e-6);
   });
 
   test("le retrait est déterministe et le même à chaque construction", () => {
