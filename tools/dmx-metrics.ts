@@ -48,7 +48,16 @@ import {
 } from "../src/core/dmx/aim";
 import { direct } from "../src/core/dmx/director";
 import { fixtureSide } from "../src/core/dmx/kick";
-import { computeDmxMetrics, type DmxFixtureReading, type DmxSample } from "../src/core/dmx/metrics";
+import {
+  computeDmxMetrics,
+  computeDmxMetricsByCue,
+  type DmxCueMetrics,
+  type DmxCueWindow,
+  type DmxFixtureReading,
+  type DmxMetrics,
+  type DmxSample,
+} from "../src/core/dmx/metrics";
+import { createMonolightPatch } from "../src/core/dmx/monolight";
 import { createEmptyPatch, parsePatch } from "../src/core/dmx/patch";
 import { rigProfile } from "../src/core/dmx/rig";
 import { strobeFor, strobeRestWindow } from "../src/core/dmx/strobe";
@@ -478,7 +487,42 @@ function compareIds(left: string, right: string): number {
 
 /* ------------------------------------------------------------ morceau */
 
-function trackSamples(analysis: Analysis, patch: Patch): DmxSample[] {
+interface TrackCueData {
+  samples: DmxSample[];
+  cues: DmxCueWindow[];
+}
+
+/** Fenêtres de cue d'un morceau : scènes, repos planifiés et retraits. */
+function cueWindowsFor(plan: ShowPlan): DmxCueWindow[] {
+  const cues: DmxCueWindow[] = [];
+  for (const scene of plan.scenes) {
+    cues.push({
+      cue: `${scene.role}-${scene.index + 1}`,
+      role: scene.role,
+      startSec: scene.start,
+      endSec: scene.end,
+    });
+  }
+  plan.rests.forEach((window, index) => {
+    cues.push({
+      cue: `repos-${index + 1}`,
+      role: "repos",
+      startSec: window.start,
+      endSec: window.end,
+    });
+  });
+  plan.withdrawals.forEach((cue, index) => {
+    cues.push({
+      cue: `retrait-${index + 1}`,
+      role: "retrait",
+      startSec: cue.start,
+      endSec: cue.end,
+    });
+  });
+  return cues;
+}
+
+function trackSamples(analysis: Analysis, patch: Patch): TrackCueData {
   const plan = buildShowPlan(analysis, false);
   const view = createTrackView(analysis);
   const settings = { ...DEFAULT_SETTINGS };
@@ -506,7 +550,41 @@ function trackSamples(analysis: Analysis, patch: Patch): DmxSample[] {
     });
   }
 
-  return samples;
+  return { samples, cues: cueWindowsFor(plan) };
+}
+
+interface TrackDmxReport extends DmxMetrics {
+  cues: DmxCueMetrics[];
+}
+
+interface CueRoleSummary {
+  cues: number;
+  meanDimmer: number;
+  meanStrobeShare: number;
+  meanBlackShare: number;
+}
+
+function cueSummary(tracks: ReadonlyArray<TrackDmxReport>): Record<string, CueRoleSummary> {
+  const buckets = new Map<string, DmxCueMetrics[]>();
+  for (const track of tracks) {
+    for (const cue of track.cues) {
+      const role = cue.role ?? "sans-rôle";
+      const bucket = buckets.get(role) ?? [];
+      bucket.push(cue);
+      buckets.set(role, bucket);
+    }
+  }
+  const summary: Record<string, CueRoleSummary> = {};
+  for (const role of [...buckets.keys()].sort()) {
+    const cues = buckets.get(role)!;
+    summary[role] = {
+      cues: cues.length,
+      meanDimmer: mean(cues.map((cue) => cue.dimmerMean)),
+      meanStrobeShare: mean(cues.map((cue) => cue.strobeShare)),
+      meanBlackShare: mean(cues.map((cue) => cue.blackShare)),
+    };
+  }
+  return summary;
 }
 
 /* -------------------------------------------------------------- sortie */
@@ -551,7 +629,7 @@ function number(value: number, digits = 2): string {
   return value.toFixed(digits);
 }
 
-function printTable(tracks: Record<string, ReturnType<typeof computeDmxMetrics>>): void {
+function printTable(tracks: Record<string, DmxMetrics>): void {
   const header = [
     "morceau".padEnd(24),
     "dimmer".padStart(7),
@@ -586,34 +664,84 @@ function printTable(tracks: Record<string, ReturnType<typeof computeDmxMetrics>>
   }
 }
 
+function printCueSummary(label: string, summary: Record<string, CueRoleSummary>): void {
+  process.stdout.write(`\n=== Par cue (${label}) ===\n`);
+  const header = [
+    "rôle".padEnd(22),
+    "cues".padStart(5),
+    "dimmer".padStart(7),
+    "strobe".padStart(7),
+    "noir".padStart(7),
+  ].join(" ");
+  process.stdout.write(`${header}\n${"-".repeat(header.length)}\n`);
+  for (const [role, value] of Object.entries(summary)) {
+    const line = [
+      role.slice(0, 22).padEnd(22),
+      String(value.cues).padStart(5),
+      number(value.meanDimmer).padStart(7),
+      percent(value.meanStrobeShare).padStart(7),
+      percent(value.meanBlackShare).padStart(7),
+    ].join(" ");
+    process.stdout.write(`${line}\n`);
+  }
+}
+
+function aggregateFor(values: readonly DmxMetrics[]): Record<string, number> {
+  return {
+    trackCount: values.length,
+    meanDimmer: round6(mean(values.map((value) => value.dimmerMean))),
+    meanDimmerStdDev: round6(mean(values.map((value) => value.dimmerStdDev))),
+    meanBlackShare: round6(mean(values.map((value) => value.blackShare))),
+    meanStrobeShare: round6(mean(values.map((value) => value.strobeShare))),
+    meanStrobeEventsPerMinute: round6(mean(values.map((value) => value.strobeEventsPerMinute))),
+    meanHueStdDevDeg: round6(mean(values.map((value) => value.hueStdDevDeg ?? 0))),
+    meanAngularSpeedDegPerSec: round6(mean(values.map((value) => value.angularSpeedMeanDegPerSec))),
+    maxAngularSpeedDegPerSec: round6(
+      values.length === 0 ? 0 : Math.max(...values.map((value) => value.angularSpeedMaxDegPerSec)),
+    ),
+    meanRestStrobeShare: round6(mean(values.map((value) => value.rest.strobeShare))),
+    meanRestShare: round6(
+      mean(values.map((value) => (value.durationSec > 0 ? value.rest.durationSec / value.durationSec : 0))),
+    ),
+  };
+}
+
 /* ---------------------------------------------------------------- main */
 
 const options = parseArgs(process.argv.slice(2));
 const patch = loadPatch(options.patch);
+const monoPatch = patch.fixtures.length === 1 ? patch : createMonolightPatch();
 const analyses = corpusAnalyses();
-const tracks: Record<string, ReturnType<typeof computeDmxMetrics>> = {};
+const tracks: Record<string, TrackDmxReport> = {};
+const mono: Record<string, TrackDmxReport> = {};
 
 process.stderr.write(`mesure DMX à ${DMX_FPS} Hz sur ${analyses.length} morceaux\n`);
 for (const { name, analysis } of analyses) {
-  const metrics = computeDmxMetrics(trackSamples(analysis, patch));
-  tracks[name] = metrics;
+  const multiData = trackSamples(analysis, patch);
+  const multiMetrics = computeDmxMetrics(multiData.samples);
+  tracks[name] = {
+    ...multiMetrics,
+    cues: computeDmxMetricsByCue(multiData.samples, multiData.cues),
+  };
+
+  const monoData = trackSamples(analysis, monoPatch);
+  const monoMetrics = computeDmxMetrics(monoData.samples);
+  mono[name] = {
+    ...monoMetrics,
+    cues: computeDmxMetricsByCue(monoData.samples, monoData.cues),
+  };
   process.stderr.write(`mesuré : ${name}\n`);
 }
 
 const values = Object.values(tracks);
+const monoValues = Object.values(mono);
 const aggregate = {
-  trackCount: values.length,
-  meanDimmer: round6(mean(values.map((value) => value.dimmerMean))),
-  meanDimmerStdDev: round6(mean(values.map((value) => value.dimmerStdDev))),
-  meanBlackShare: round6(mean(values.map((value) => value.blackShare))),
-  meanStrobeShare: round6(mean(values.map((value) => value.strobeShare))),
-  meanStrobeEventsPerMinute: round6(mean(values.map((value) => value.strobeEventsPerMinute))),
-  meanHueStdDevDeg: round6(mean(values.map((value) => value.hueStdDevDeg ?? 0))),
-  meanAngularSpeedDegPerSec: round6(mean(values.map((value) => value.angularSpeedMeanDegPerSec))),
-  maxAngularSpeedDegPerSec: round6(
-    values.length === 0 ? 0 : Math.max(...values.map((value) => value.angularSpeedMaxDegPerSec)),
-  ),
-  meanRestStrobeShare: round6(mean(values.map((value) => value.rest.strobeShare))),
+  ...aggregateFor(values),
+  cues: cueSummary(values),
+  mono: {
+    ...aggregateFor(monoValues),
+    cues: cueSummary(monoValues),
+  },
 };
 
 const payload = {
@@ -623,16 +751,20 @@ const payload = {
   patch: {
     source: options.patch ?? "reference",
     fixtures: patch.fixtures.length,
+    monoFixtures: monoPatch.fixtures.length,
   },
   corpus: { tracks: analyses.length },
   tools: { bun: Bun.version, node: process.version },
   tracks,
+  mono,
   aggregate,
 };
 
 mkdirSync(dirname(options.out), { recursive: true });
 writeFileSync(options.out, stableStringify(roundMetrics(payload)), "utf8");
 printTable(tracks);
+printCueSummary("multi", aggregate.cues);
+printCueSummary("mono", aggregate.mono.cues);
 process.stdout.write(`\n${options.out}\n`);
 
 function mean(values: readonly number[]): number {
