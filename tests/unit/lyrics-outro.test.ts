@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { buildEndingPlan, outroStateAt } from "../../src/core/lyrics";
-import { renderFrame } from "../../src/core/render";
+import { renderFrame, setFrameObserver } from "../../src/core/render";
 import { buildShowPlan } from "../../src/core/show";
 import { TrackView } from "../../src/core/view";
 import { DEFAULT_SETTINGS } from "../../src/types";
@@ -265,6 +265,38 @@ describe("noir final au rendu", () => {
       frame: 2400,
     });
     expect(operations).toContain("fillStyle:#000");
+  });
+
+  test("le rendu transmet la sortie au DMX jusqu'au noir", () => {
+    const data = analysis({ duration: 40, ending: decayEnding() });
+    const plan = buildShowPlan(data, false);
+    const end = plan.ending!;
+    const captured: number[] = [];
+    setFrameObserver((frame) => {
+      if (frame.outro !== undefined) captured.push(frame.outro);
+    });
+    try {
+      for (const time of [end.start, end.blackAt]) {
+        const { ctx } = fakeContext();
+        renderFrame({
+          ctx,
+          width: 640,
+          height: 360,
+          dpr: 1,
+          time,
+          view: new TrackView(data),
+          plan,
+          settings: DEFAULT_SETTINGS,
+          reducedMotion: false,
+          quality: 1,
+          frame: 2400,
+        });
+      }
+    } finally {
+      setFrameObserver(null);
+    }
+    expect(captured[0]).toBeCloseTo(1, 5);
+    expect(captured[1]).toBe(0);
   });
 
   test("avant la fin, aucun voile de sortie n'est ajouté", () => {

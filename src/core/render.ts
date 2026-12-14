@@ -1592,6 +1592,7 @@ export function renderFrame(input: RenderInput): void {
           ? 1.1 + liveAudio!.energy * 0.9 + liveAudio!.transient * 0.4
           : 1 + surge * 0.6 + beatDriveValue * 0.5),
     alpha: sceneFrozen ? 1 : sceneWeight(scene, t),
+    outro: sortie,
     reduced,
     hard,
     dynamic,

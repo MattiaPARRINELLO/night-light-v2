@@ -111,6 +111,13 @@ export function direct(input: DirectorInput): Uint8Array {
   // par identifiant pour que deux appels identiques donnent le même univers.
   const fixtures = [...input.patch.fixtures].sort((a, b) => compareIds(a.id, b.id));
   checkAddresses(fixtures);
+  // Sortie de fin de morceau : la salle suit la projection jusqu'au noir. Sans
+  // ce facteur, le plancher d'ambiance du directeur laisserait les appareils
+  // allumés après la dernière image.
+  const sortie =
+    input.frame.outro !== undefined && Number.isFinite(input.frame.outro)
+      ? clamp01(input.frame.outro)
+      : 1;
 
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
@@ -203,7 +210,7 @@ export function direct(input: DirectorInput): Uint8Array {
     // pourraient pas claquer.
     const strobeLevel = strobe.blackout
       ? 0
-      : strobe.intensity * (hardwareStrobe ? 1 : strobe.gate);
+      : strobe.intensity * (hardwareStrobe ? 1 : strobe.gate) * sortie;
     // Sans master dimmer, la couleur est la seule porte de sortie : le shutter
     // logiciel doit la découper, sinon un PAR RGBW reste blanc en continu.
     const dimmerSlot = findChannel(fixture, "dimmer");
@@ -215,7 +222,7 @@ export function direct(input: DirectorInput): Uint8Array {
 
     if (ambient) {
       if (dropSilence) {
-        const level = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
+        const level = (dropChoreo.phase === "blanc" ? dropChoreo.white : 0) * sortie;
         if (canApply(fixture, "couleur")) {
           if (level > 0) {
             // L'impact est un blinder : tous les canaux à fond donnent le
@@ -242,7 +249,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
         // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
         // du strobe pour que les extinctions soient réelles.
-        const colorLevel = dimmerSlot === undefined ? strobeLevel : 1;
+        const colorLevel = dimmerSlot === undefined ? strobeLevel : sortie > 0 ? 1 : 0;
         if (canApply(fixture, "couleur")) {
           if (white) {
             // Même règle que pour un accent : sans canal W, blanchir exige
@@ -407,7 +414,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // l'appareil. Sans master dimmer, ce niveau passe par la couleur, sinon
         // le flash d'accent serait perdu.
         const flash = accents.flash * (singleFixture ? TUNING.singleFlashGain : 1);
-        const outputLevel = clamp01(dimmer01 + flash);
+        const outputLevel = clamp01(dimmer01 + flash) * sortie;
 
         // Le canal W sert enfin au-delà des strobes : une montée délave la
         // teinte vers un blanc froid, et certains temps forts ou kicks doublés
@@ -424,7 +431,7 @@ export function direct(input: DirectorInput): Uint8Array {
             hue,
             saturation,
             lightness,
-            dimmerSlot === undefined ? outputLevel : dimmer01,
+            dimmerSlot === undefined ? outputLevel : dimmer01 * sortie,
             whiteMix,
           );
         }
@@ -436,8 +443,12 @@ export function direct(input: DirectorInput): Uint8Array {
       // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
       // sinon un appareil RGB sans canal blanc resterait noir.
       if (onStrobe) {
-        const level = clamp01(Math.max(perceptualDimmer(accents.punch), strobeLevel));
-        writeAccentColor(univers, fixture, dimmerSlot === undefined ? level : 1);
+        const level = clamp01(Math.max(perceptualDimmer(accents.punch), strobeLevel)) * sortie;
+        writeAccentColor(
+          univers,
+          fixture,
+          dimmerSlot === undefined ? level : sortie > 0 ? 1 : 0,
+        );
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
       } else {
         let punch = clamp01(
@@ -454,13 +465,13 @@ export function direct(input: DirectorInput): Uint8Array {
           const beatSide = input.frame.beatIndex % 2 === 0 ? -1 : 1;
           if (side !== beatSide) punch *= 0.12;
         }
-        const level = perceptualDimmer(clamp01(punch));
+        const level = perceptualDimmer(clamp01(punch)) * sortie;
         if (canApply(fixture, "couleur")) {
           // Sans master dimmer, l'enveloppe de la frappe passe par la couleur.
           writeAccentColor(
             univers,
             fixture,
-            dimmerSlot === undefined ? level : punch > 0 ? 1 : 0,
+            dimmerSlot === undefined ? level : punch > 0 && sortie > 0 ? 1 : 0,
           );
         }
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
@@ -477,7 +488,12 @@ export function direct(input: DirectorInput): Uint8Array {
           : onStrobe
             ? 0
             : accents.strobeDmx;
-      writeChannel(univers, findChannel(fixture, "strobe"), value);
+      // Pendant la sortie, plus aucun éclat : le strobe s'éteint dès la descente.
+      writeChannel(
+        univers,
+        findChannel(fixture, "strobe"),
+        sortie < 0.999 ? 0 : value,
+      );
     }
 
     if (canApply(fixture, "mouvement")) {
