@@ -171,7 +171,7 @@ export function fitSpatialTargetToLimits(
   target: { x: number; z: number },
   reachM: number,
   limits: MovementLimits,
-  cycleBeats = TUNING.movementCycleBeats,
+  cycleBeats: number = TUNING.movementCycleBeats,
 ): SpatialLimitFit {
   const x = clamp(finiteOr(target.x, 0), -1, 1);
   const z = clamp(finiteOr(target.z, 0), -1, 1);

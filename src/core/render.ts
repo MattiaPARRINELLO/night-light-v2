@@ -45,6 +45,7 @@ import type { TrackView } from "./view";
 import { type LiveAudioFeatures } from "./liveAudio";
 import { chorusIntensityAt, drawLyrics, outroStateAt } from "./lyrics";
 import type { LiveMusic } from "./liveDirector";
+import { buildLiveCue } from "./liveCue";
 
 /**
  * Observateur appelé une fois par image, après construction de `base`.
@@ -1650,8 +1651,21 @@ export function renderFrame(input: RenderInput): void {
       : liveAudio !== undefined
         ? 0
         : view.buildIntensity(featureTime)) * sortie;
-  // Cue courant de la partition (#270), absent des plans sans score.
-  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
+  // Cue courant : la partition programmée (#270) lit son cue par scène, le
+  // direct projette son état musical en cues simples partagés (#280).
+  const scoreCue =
+    liveMusic !== undefined
+      ? buildLiveCue({
+          music: liveMusic,
+          t: featureTime,
+          seed: plan.seed,
+          reduced,
+          capabilities: plan.score?.capabilities,
+          sceneIndex: scene.index,
+        })
+      : plan.score !== undefined
+        ? cueAt(plan.score, featureTime)
+        : undefined;
   // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
   // Le score les porte depuis #272 ; un plan sans score garde les siens.
   const restSource = plan.score !== undefined ? plan.score : plan;

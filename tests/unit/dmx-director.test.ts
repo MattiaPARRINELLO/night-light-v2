@@ -23,6 +23,8 @@ import { direct, type DirectorInput } from "../../src/core/dmx/director";
 import { lookForPhrase, type CueLookStep } from "../../src/core/dmx/looks";
 import { strobeFor } from "../../src/core/dmx/strobe";
 import type { ShowCue } from "../../src/core/score";
+import { buildLiveCue } from "../../src/core/liveCue";
+import { EMPTY_LIVE_MUSIC } from "../../src/core/liveDirector";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
@@ -1669,5 +1671,52 @@ describe("direct : look lu dans le cue de la partition", () => {
     expect([...second]).toEqual([...first]);
     expect(lookForPhrase(4, 0, 0).name).toBe("roue");
     expect(lookForPhrase(5, 0, 0).name).toBe("chenillard");
+  });
+
+  test("un cue simple du direct pilote la salle comme un cue de partition", () => {
+    const patch = patchWith(...washes());
+    const base = {
+      beatIndex: 4,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    };
+    const impact = buildLiveCue({
+      music: {
+        ...EMPTY_LIVE_MUSIC,
+        level: 0.6,
+        energy: 0.7,
+        drop: 0.8,
+        dropAge: 0.05,
+        impactStrength: 0.8,
+        beatIndex: 4,
+      },
+      t: 10,
+      seed: 2,
+    });
+    const respiration = buildLiveCue({
+      music: {
+        ...EMPTY_LIVE_MUSIC,
+        level: 0.1,
+        energy: 0.1,
+        breakdown: true,
+        beatIndex: 4,
+      },
+      t: 10,
+      seed: 2,
+    });
+    const withImpact = run({
+      patch,
+      frame: frame({ ...base, t: 10, live: true, cue: impact }),
+    });
+    const again = run({
+      patch,
+      frame: frame({ ...base, t: 10, live: true, cue: impact }),
+    });
+    const calm = run({
+      patch,
+      frame: frame({ ...base, t: 10, live: true, cue: respiration }),
+    });
+    expect([...again]).toEqual([...withImpact]);
+    expect([...calm]).not.toEqual([...withImpact]);
   });
 });

@@ -242,5 +242,7 @@ export function buildLivePlan(seedOverride?: number): ShowPlan {
   };
   // Le direct n'a pas d'analyse : sa partition retombe sur un cue par scène,
   // avec un geste unique, pour que l'écran et le DMX gardent la même lecture.
+  // À l'écran, les cues simples de `liveCue` remplacent ce cue de scène au fil
+  // de l'état musical, sans dépendre d'une analyse complète.
   return { ...plan, score: buildShowScore(plan, null) };
 }
