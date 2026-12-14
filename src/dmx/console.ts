@@ -72,6 +72,7 @@ export interface ConsoleState {
  *
  * Chaque appareil arrive avec son niveau à fond et ses canaux au minimum, sauf
  * le pointage qui part au centre. Rien ne s'allume avant le premier geste.
+ * Les canaux réservés n'ont pas de fader : la console ne les écrit jamais.
  */
 export function createConsoleState(patch: Patch): ConsoleState {
   return {
@@ -80,14 +81,16 @@ export function createConsoleState(patch: Patch): ConsoleState {
       id: fixture.id,
       name: fixture.name,
       level: 1,
-      channels: fixture.channels.map((channel) => {
-        const min = clampByte(channel.min ?? 0);
-        const max = clampByte(channel.max ?? 255);
-        const value = CENTERED_FUNCTIONS.has(channel.fn)
-          ? Math.round((min + max) / 2)
-          : min;
-        return { address: channel.address, fn: channel.fn, min, max, value };
-      }),
+      channels: fixture.channels
+        .filter((channel) => channel.fn !== "reserve")
+        .map((channel) => {
+          const min = clampByte(channel.min ?? 0);
+          const max = clampByte(channel.max ?? 255);
+          const value = CENTERED_FUNCTIONS.has(channel.fn)
+            ? Math.round((min + max) / 2)
+            : min;
+          return { address: channel.address, fn: channel.fn, min, max, value };
+        }),
     })),
   };
 }

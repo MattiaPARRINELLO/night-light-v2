@@ -69,6 +69,27 @@ describe("createConsoleState", () => {
     expect(state.fixtures[0]!.level).toBe(1);
   });
 
+  test("un canal réservé n'a pas de fader et reste hors de l'univers", () => {
+    const state = createConsoleState(
+      patchWith(
+        fixture("a", [
+          { address: 1, fn: "dimmer" },
+          { address: 2, fn: "reserve" },
+          { address: 3, fn: "rouge" },
+        ]),
+      ),
+    );
+
+    expect(state.fixtures[0]!.channels.map((channel) => channel.address)).toEqual([1, 3]);
+    expect(setChannel(state, "a", 2, 255)).toBe(false);
+
+    setChannel(state, "a", 3, 200);
+    const frame = universe();
+    frame[1] = 200;
+    writeUniverse(state, frame);
+    expect(Array.from(frame.slice(0, 3))).toEqual([0, 0, 200]);
+  });
+
   test("les bornes du patch sont reprises et ramenées dans 0..255", () => {
     const state = createConsoleState(
       patchWith(
