@@ -14,6 +14,7 @@
 
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
+import { dropProfileFor, type DropProfile } from "./drop";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
 import type { RigMode } from "./rig";
@@ -66,25 +67,43 @@ export function strobeFor(
   // Le budget calme le strobe sans l'éteindre tant qu'il reste des flashs : sans
   // ce plancher, un curseur à 30 % rendait les drops totalement muets.
   const force = TUNING.strobeBudgetFloor + (1 - TUNING.strobeBudgetFloor) * budget;
-  const drop = dropStrobe(frame, force);
-  const groove = dropGrooveStrobe(frame, force);
+  const profile = dropProfileFor(frame);
+  const drop = dropStrobe(frame, force, profile);
+  const groove = dropGrooveStrobe(frame, force, profile);
   const candidates: StrobeState[] = [];
   if (drop !== null) candidates.push(drop);
   if (groove !== null) candidates.push(groove);
-  const build = buildStrobe(frame, force);
-  if (build !== null) candidates.push(build);
-  const chorus = chorusStrobe(frame, force);
-  if (chorus !== null) candidates.push(chorus);
-  const explosive = explosiveStrobe(frame, force);
-  if (explosive !== null) candidates.push(explosive);
-  const pulse = pulseStrobe(frame, force);
-  if (pulse !== null) candidates.push(pulse);
-  const hats = hatStrobe(frame, force);
-  if (hats !== null) candidates.push(hats);
+  // Pendant un vrai drop mono, le groove tient la scène : les sources
+  // ordinaires ne viennent pas semer des blancs ou des coups hors grille dans
+  // les creux du groove. Hors impact réel, elles continuent de vivre.
+  const dropOwnsScene =
+    (frame.scene.role === "drop" || frame.scene.reason === "drop") &&
+    Number.isFinite(frame.dropAge) &&
+    frame.dropAge >= 0;
+  if (!dropOwnsScene) {
+    const build = buildStrobe(frame, force);
+    if (build !== null) candidates.push(build);
+    const chorus = chorusStrobe(frame, force);
+    if (chorus !== null) candidates.push(chorus);
+    const explosive = explosiveStrobe(frame, force);
+    if (explosive !== null) candidates.push(explosive);
+    const pulse = pulseStrobe(frame, force);
+    if (pulse !== null) candidates.push(pulse);
+    const hats = hatStrobe(frame, force);
+    if (hats !== null) candidates.push(hats);
+  }
 
   if (candidates.length === 0) return INACTIVE;
   candidates.sort((left, right) => right.intensity - left.intensity);
-  const best = candidates[0]!;
+  let best = candidates[0]!;
+
+  // Dans un drop, les sources ordinaires gardent leur puissance mais prennent
+  // la teinte : le blanc reste réservé à l'impact et aux rares pointes du
+  // groove de drop, au lieu de laver toute la section.
+  const inDrop = frame.scene.role === "drop" || frame.scene.reason === "drop";
+  if (inDrop && best !== drop && best !== groove && best.style === "blanc") {
+    best = { ...best, style: "couleur", color: "couleur" };
+  }
 
   // Une fenêtre de repos coupe les sources continues, jamais un drop ni son
   // groove : le grand moment ne doit pas tomber dans un trou de cadence. Le
@@ -99,9 +118,10 @@ export function strobeFor(
   }
 
   // Avec une seule tête, un strobe « côtés » n'a aucun sens : elle claque
-  // toujours, au centre. En duo et en troupe, l'alternance reste lisible.
+  // toujours, au centre, et sur la teinte plutôt qu'en blanc pour réserver le
+  // blanc aux pointes d'impact.
   if (mode === "solo" && best.style === "cotes") {
-    return { ...best, style: "blanc", color: "blanc", side: 0 };
+    return { ...best, style: "couleur", color: "couleur", side: 0 };
   }
   return best;
 }
@@ -148,14 +168,24 @@ export function strobeRestWindow(t: number, seed: number, sceneIndex: number): b
 }
 
 /** Strobe de drop : le grand moment, celui qui doit surprendre. */
-function dropStrobe(frame: FrameState, force: number): StrobeState | null {
+function dropStrobe(
+  frame: FrameState,
+  force: number,
+  profile: DropProfile,
+): StrobeState | null {
   if (!Number.isFinite(frame.dropAge)) return null;
 
-  // L'heure du drop entre dans le sel : deux drops de la même scène ne prennent
-  // pas forcément le même style.
+  // L'heure du drop, le rang et la force entrent dans le sel : deux drops de la
+  // même scène ne prennent ni le même style ni la même fréquence.
   const dropTime = Math.round(frame.t - frame.dropAge);
-  const variant = hash01(frame.seed, frame.scene.index, dropTime * 31 + 17);
-  const duration = TUNING.dropStrobeMinSec + variant * TUNING.dropStrobeSecSpan;
+  const variant = hash01(
+    frame.seed,
+    frame.scene.index,
+    dropTime * 31 + 17 + profile.rank * 101,
+  );
+  const duration =
+    (TUNING.dropStrobeMinSec + variant * TUNING.dropStrobeSecSpan) *
+    (0.75 + 0.25 * profile.strength);
   if (frame.dropAge > duration) return null;
 
   const drop = clamp01(frame.drop);
@@ -164,9 +194,18 @@ function dropStrobe(frame: FrameState, force: number): StrobeState | null {
   if (drop <= 0.04 && frame.dropAge > 0.2) return null;
 
   const fade = envelopeAt(frame.dropAge, { attackSec: 0, decaySec: duration });
-  const intensity = clamp01((0.35 + 0.65 * drop) * (0.5 + 0.5 * fade)) * force;
-  const style = dropStyle(variant);
-  return stateOf(frame, style, intensity, TUNING.dropStrobeBaseHz + variant * TUNING.dropStrobeHzSpan);
+  const intensity =
+    clamp01(
+      (0.35 + 0.65 * drop) *
+        (0.5 + 0.5 * fade) *
+        (0.75 + 0.25 * profile.strength),
+    ) * force;
+  return stateOf(
+    frame,
+    profile.strobeStyle,
+    intensity,
+    TUNING.dropStrobeBaseHz + variant * TUNING.dropStrobeHzSpan,
+  );
 }
 
 /**
@@ -177,7 +216,11 @@ function dropStrobe(frame: FrameState, force: number): StrobeState | null {
  * mesure de drop choisit une figure (contretemps, seconde moitié, tous les
  * temps) et le groove tient jusqu'à la sortie de la scène.
  */
-function dropGrooveStrobe(frame: FrameState, force: number): StrobeState | null {
+function dropGrooveStrobe(
+  frame: FrameState,
+  force: number,
+  profile: DropProfile,
+): StrobeState | null {
   const inDrop = frame.scene.role === "drop" || frame.scene.reason === "drop";
   if (!inDrop) return null;
   // Il faut un vrai impact déjà tombé, puis l'éclat initial garde la main
@@ -194,8 +237,10 @@ function dropGrooveStrobe(frame: FrameState, force: number): StrobeState | null 
     frame.barIndex !== undefined && Number.isFinite(frame.barIndex)
       ? Math.max(0, Math.floor(frame.barIndex))
       : Math.max(0, Math.floor(frame.beatIndex / beats));
-  const roll = hash01(frame.seed, frame.scene.index, barIndex + 701);
-  const figure = roll < 0.45 ? 0 : roll < 0.8 ? 1 : 2;
+  const rankSalt = profile.rank * 131;
+  const roll = hash01(frame.seed, frame.scene.index, barIndex + 701 + rankSalt);
+  const bias = (profile.strength - 0.5) * 0.18;
+  const figure = roll < 0.45 - bias ? 0 : roll < 0.8 - bias * 0.5 ? 1 : 2;
   const active =
     figure === 2
       ? true
@@ -205,16 +250,31 @@ function dropGrooveStrobe(frame: FrameState, force: number): StrobeState | null 
   if (!active) return null;
 
   const energy = clamp01(frame.energy);
+  const strengthFloor = TUNING.dropGrooveStrengthFloor;
+  const strengthScale = strengthFloor + (1 - strengthFloor) * profile.strength;
   const level = clamp01(
-    TUNING.dropGrooveLevel * (0.72 + 0.28 * energy) * (0.8 + 0.2 * clamp01(frame.beat)),
+    TUNING.dropGrooveLevel *
+      (0.72 + 0.28 * energy) *
+      (0.8 + 0.2 * clamp01(frame.beat)) *
+      strengthScale,
   );
-  const style: StrobeStyle =
-    hash01(frame.seed, frame.scene.index, barIndex + 811) < TUNING.dropGrooveWhiteShare
-      ? "blanc"
-      : "couleur";
+  const whiteChance =
+    TUNING.dropGrooveWhiteShare * (0.35 + 0.65 * profile.strength);
+  // Le blanc d'un groove reste une pointe brève : au plus le dernier temps d'une
+  // mesure choisie, jamais toute la mesure en blanc.
+  const white =
+    beatInBar === beats - 1 &&
+    hash01(frame.seed, frame.scene.index, barIndex + 811 + rankSalt) < whiteChance;
+  const style: StrobeStyle = white
+    ? "blanc"
+    : profile.strobeStyle === "coupe"
+      ? "couleur"
+      : profile.strobeStyle;
   const frequency =
     TUNING.dropGrooveBaseHz +
-    hash01(frame.seed, frame.scene.index, barIndex + 907) * TUNING.dropGrooveHzSpan;
+    (0.3 + 0.7 * profile.strength) *
+      hash01(frame.seed, frame.scene.index, barIndex + 907 + rankSalt) *
+      TUNING.dropGrooveHzSpan;
   return stateOf(frame, style, level * force, frequency);
 }
 
@@ -359,14 +419,6 @@ function hatStrobe(frame: FrameState, force: number): StrobeState | null {
   const intensity = clamp01(TUNING.hatStrobeGain * strength + 0.15 * level) * force;
   const style: StrobeStyle = chance < TUNING.hatStrobeChance * 0.4 ? "couleur" : "blanc";
   return stateOf(frame, style, intensity, TUNING.hatStrobeHz);
-}
-
-/** Style d'un drop, tiré de sa variation : aucun drop ne ressemble au précédent. */
-function dropStyle(variant: number): StrobeStyle {
-  if (variant < 0.3) return "blanc";
-  if (variant < 0.58) return "couleur";
-  if (variant < 0.82) return "cotes";
-  return "coupe";
 }
 
 function stateOf(

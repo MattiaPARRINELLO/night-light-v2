@@ -767,8 +767,13 @@ describe("diversite du spectacle", () => {
       const plan = buildShowPlan(data, false, seed * 97);
       const drops = plan.scenes.filter((scene) => scene.role === "drop");
       expect(drops.length).toBeGreaterThanOrEqual(3);
-      // La signature est complète sur chaque drop.
-      for (const drop of drops) expect(drop.drop).toBeDefined();
+      // La signature est complète sur chaque drop et garde sa force et son rang.
+      for (const [index, drop] of drops.entries()) {
+        expect(drop.drop).toBeDefined();
+        expect(drop.drop!.rank).toBe(index);
+        expect(drop.drop!.strength).toBeGreaterThan(0);
+        expect(drop.drop!.strength).toBeLessThanOrEqual(1);
+      }
       const signatures = drops.map(
         (drop) =>
           `${drop.family}|${drop.drop!.lyres}|${drop.drop!.barres}|${drop.drop!.blinders}|${drop.palette.hue.toFixed(3)}`,

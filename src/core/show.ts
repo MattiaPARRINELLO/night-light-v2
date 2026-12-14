@@ -136,6 +136,10 @@ export interface DropSignature {
   blinders: DropBlinders;
   strobes: DropStrobes;
   hue: DropHue;
+  /** Rang de l'impact dans le morceau, 0 pour le premier. */
+  rank?: number;
+  /** Force de l'impact, 0..1. */
+  strength?: number;
 }
 
 export const SCENE_ROLE_LABELS: Record<SceneRole, string> = {
@@ -1261,6 +1265,8 @@ export function dropSignature(
     blinders: pick(DROP_BLINDERS, "blinders"),
     strobes: pick(DROP_STROBES, "strobes"),
     hue: pick(DROP_HUES, "hue"),
+    rank,
+    strength: clamp01(strength),
   };
 }
 

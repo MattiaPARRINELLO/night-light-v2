@@ -120,7 +120,19 @@ export function direct(input: DirectorInput): Uint8Array {
   // strobes. Un appareil seul a besoin d'une séquence à lui.
   const dropChoreo: DropChoreography = singleFixture
     ? dropChoreography(input.frame, input.settings)
-    : { phase: "aucune", white: 0, accentMix: 0 };
+    : {
+        phase: "aucune",
+        white: 0,
+        hueMix: 0,
+        color: "accent",
+        glow: 0,
+        strobeStyle: "couleur",
+        strength: 0,
+        rank: 0,
+        blackoutSec: 0,
+        whiteSec: 0,
+        afterglowSec: 0,
+      };
   // Un accent n'a de sens que s'il y a une ambiance autour : un appareil seul
   // tient le fond de la salle, même si le patch le déclare en accent.
   const isAmbient = (fixture: Fixture): boolean =>
@@ -215,12 +227,16 @@ export function direct(input: DirectorInput): Uint8Array {
         }
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
       } else if (onStrobe) {
-        // Après le blanc, le strobe de drop reprend sur la teinte d'accent : le
-        // retour à la couleur de la salle se fait par une lumière qui claque,
-        // pas par un simple changement de teinte.
-        const accentMix = dropChoreo.phase === "accent" ? dropChoreo.accentMix : 0;
+        // Après le blanc, le strobe de drop reprend sur la teinte choisie par la
+        // signature : accent, thème ou bicolore. Le blanc reste rare et bref.
+        const accentMix = dropChoreo.phase === "accent" ? dropChoreo.hueMix : 0;
         const white = accentMix <= 0 && strobe.color === "blanc";
-        const baseHue = white ? 0 : screenHue;
+        const baseHue =
+          white
+            ? 0
+            : dropChoreo.color === "theme"
+              ? input.frame.palette.hue
+              : screenHue;
         const hue =
           accentMix > 0 ? mixHue(baseHue, input.frame.palette.accent, accentMix) : baseHue;
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
@@ -318,15 +334,29 @@ export function direct(input: DirectorInput): Uint8Array {
           attackSec: TUNING.envelopeAttackSec,
           decaySec: TUNING.accentHueDecaySec,
         });
+        const themeDrop =
+          dropChoreo.phase === "accent" && dropChoreo.color === "theme";
         const accentMix =
-          TUNING.accentHueDepth * clamp01(input.frame.drop) * clamp01(impactHue);
+          themeDrop
+            ? 0
+            : TUNING.accentHueDepth * clamp01(input.frame.drop) * clamp01(impactHue);
         if (accentMix > 0) {
           hue = mixHue(hue, input.frame.palette.accent, accentMix);
         }
-        // Le retour de la chorégraphie de drop tient l'accent plus franchement,
-        // puis s'efface pour rendre la salle à sa palette sans saut.
-        if (dropChoreo.phase === "accent" && dropChoreo.accentMix > 0) {
-          hue = mixHue(hue, input.frame.palette.accent, dropChoreo.accentMix);
+        // L'afterglow de drop tient sa teinte puis s'efface vers la palette.
+        if (dropChoreo.phase === "accent" && dropChoreo.hueMix > 0) {
+          hue = mixHue(
+            hue,
+            dropChoreo.color === "theme" ? input.frame.palette.hue : input.frame.palette.accent,
+            dropChoreo.hueMix,
+          );
+        }
+        // L'afterglow ajoute une nappe qui décroît sur la durée réelle de la
+        // section : l'impact retombe progressivement au lieu de couper net.
+        if (dropChoreo.glow > 0) {
+          dimmer01 = clamp01(
+            dimmer01 + dropChoreo.glow * TUNING.dropAfterglowGain,
+          );
         }
 
         // Le directeur suit le fondu de scène : une transition de la projection
@@ -358,7 +388,10 @@ export function direct(input: DirectorInput): Uint8Array {
         // paraissent vraiment bas au lieu de laver la salle.
         const rank = ambientRank.get(fixture.id) ?? 0;
         if (soloRank >= 0 && rank !== soloRank) dimmer01 *= TUNING.soloSourceDuck;
-        dimmer01 = perceptualDimmer(clamp01(dimmer01 * negativeFactor));
+        // L'afterglow du drop ajoute une nappe qui décroît sur toute la section,
+        // sous les flashes et les strobes qui gardent leur punch.
+        const afterglow = dropChoreo.glow * TUNING.dropAfterglowGain;
+        dimmer01 = perceptualDimmer(clamp01(dimmer01 * negativeFactor + afterglow));
 
         // Accents de transitoires : un hat éclaircit brièvement l'appareil et une
         // caisse claire ajoute un corps plus chaud. La teinte, elle, ne bouge

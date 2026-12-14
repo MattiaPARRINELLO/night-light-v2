@@ -13,7 +13,14 @@
  */
 
 import type { FrameState } from "../families/types";
-import type { Palette, Scene, SceneRole } from "../show";
+import {
+  dropSignature,
+  type DropHue,
+  type DropSignature,
+  type Palette,
+  type Scene,
+  type SceneRole,
+} from "../show";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../types";
 import { direct } from "./director";
 import { createEmptyPatch } from "./patch";
@@ -152,6 +159,15 @@ export const MONOLIGHT_SECTIONS: readonly MonolightSectionSpec[] = [
   },
 ];
 
+export interface MonolightDropOptions {
+  /** Rang du drop dans le morceau. */
+  rank?: number;
+  /** Force du drop, 0..1. */
+  strength?: number;
+  /** Teinte de signature imposée pour comparer deux variantes. */
+  hue?: DropHue;
+}
+
 export interface MonolightOptions {
   /** Graine du morceau simulé. */
   seed?: number;
@@ -161,6 +177,8 @@ export interface MonolightOptions {
   refreshHz?: number;
   /** Patch imposé. Défaut : un seul wash fixe RGBW. */
   patch?: Patch;
+  /** Signature du drop simulé, pour mesurer la gradation. */
+  drop?: MonolightDropOptions;
 }
 
 export interface MonolightFrameSample {
@@ -205,7 +223,7 @@ export function monolightFrames(options: MonolightOptions = {}): MonolightFrameS
   for (let index = 0; index < count; index += 1) {
     const time = index / refreshHz;
     const section = sectionAtTime(time);
-    const frame = frameFor(time, section, settings, seed, index);
+    const frame = frameFor(time, section, settings, seed, index, options.drop);
     samples.push({ time, section: section.name, frame });
   }
 
@@ -451,6 +469,7 @@ function frameFor(
   settings: RenderSettings,
   seed: number,
   frameIndex: number,
+  dropChoice: MonolightDropOptions | undefined,
 ): FrameState {
   const duration = Math.max(section.endSec - section.startSec, 0.001);
   const progress = clamp01((time - section.startSec) / duration);
@@ -484,6 +503,9 @@ function frameFor(
     role: section.role,
     reason: reasonFor(section),
   };
+  if (section.role === "drop") {
+    scene.drop = dropSignatureFor(seed, section, dropChoice);
+  }
 
   return {
     t: time,
@@ -525,6 +547,24 @@ function frameFor(
     flashes: settings.flashes,
     frame: frameIndex,
   };
+}
+
+/**
+ * Signature du drop de la timeline de mesure.
+ *
+ * Elle suit la même règle que le plan réel (graine, rang, force), avec une
+ * surcharge possible pour comparer deux variantes dans la même timeline.
+ */
+function dropSignatureFor(
+  seed: number,
+  section: MonolightSectionSpec,
+  choice: MonolightDropOptions | undefined,
+): DropSignature {
+  const rank = Number.isFinite(choice?.rank) ? Math.max(0, Math.floor(choice!.rank!)) : 0;
+  const strength = clamp01(choice?.strength ?? section.energyStart);
+  const signature = dropSignature(seed, rank, strength);
+  if (choice?.hue !== undefined) signature.hue = choice.hue;
+  return signature;
 }
 
 function hatAgeAt(time: number, section: MonolightSectionSpec): number {

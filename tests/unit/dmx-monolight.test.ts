@@ -266,7 +266,10 @@ describe("show monolight mesuré", () => {
   test("utilise le blanc des strobes et claque aux temps forts", () => {
     expect(normal.whiteShare).toBeGreaterThan(0.02);
     expect(normal.whiteShare).toBeLessThan(0.6);
-    expect(normal.whiteStrobeShare).toBeGreaterThan(0.5);
+    // Le groove de drop réserve désormais le blanc à de brèves pointes : le
+    // partage global baisse sans supprimer le blanc des autres sections.
+    expect(normal.whiteStrobeShare).toBeGreaterThan(0.3);
+    expect(normal.whiteStrobeShare).toBeLessThan(0.7);
     expect(normal.strobeEventsPerMinute).toBeGreaterThan(10);
     expect(normal.flashEventsPerMinute).toBeGreaterThan(5);
 
@@ -277,6 +280,24 @@ describe("show monolight mesuré", () => {
     expect(normal.alignment.peaks).toBeGreaterThan(20);
     expect(normal.alignment.onBeatShare).toBeGreaterThan(0.6);
     expect(normal.alignment.meanOffsetSec).toBeLessThan(0.08);
+  });
+
+  test("le groove de drop reste aligné sur les temps de la timeline", () => {
+    const drop = MONOLIGHT_SECTIONS.find((section) => section.name === "drop")!;
+    const observations = monolightObservations({ seed: 7 }).filter(
+      (sample) => sample.section === "drop" && sample.time < drop.endSec,
+    );
+    const starts: number[] = [];
+    let previous = false;
+    for (const sample of observations) {
+      if (sample.strobe && !previous) starts.push(sample.time);
+      previous = sample.strobe;
+    }
+    expect(starts.length).toBeGreaterThan(0);
+    for (const time of starts) {
+      const nearest = Math.round(time / MONOLIGHT_BEAT_SEC) * MONOLIGHT_BEAT_SEC;
+      expect(Math.abs(time - nearest)).toBeLessThanOrEqual(0.08 + 1e-9);
+    }
   });
 
   test("le mode réduit coupe flashes et strobe sans éteindre la salle", () => {
@@ -296,6 +317,49 @@ describe("show monolight mesuré", () => {
     expect(reduced.dimmer.mean).toBeGreaterThan(0.2);
     expect(reduced.hue.meanDeg).not.toBeNull();
     expect(reduced.hue.changeCount).toBeGreaterThanOrEqual(4);
+  });
+
+  test("le drop réserve le blanc aux pointes et garde son groove aligné", () => {
+    const drop = normal.sections.find((section) => section.name === "drop")!;
+    const intro = normal.sections.find((section) => section.name === "intro")!;
+    expect(drop.whiteShare).toBeLessThan(0.25);
+    expect(drop.whiteShare).toBeGreaterThan(0.02);
+    expect(drop.whiteStrobeShare).toBeLessThan(0.5);
+    expect(drop.strobeEventCount).toBeGreaterThan(0);
+    expect(drop.alignment.onBeatShare).toBeGreaterThan(0.6);
+    expect(drop.dimmer.mean).toBeGreaterThan(intro.dimmer.mean * 3);
+    expect(drop.alignment.peaks).toBeGreaterThan(0);
+  });
+
+  test("deux drops de force ou de rang différents mesurent des séquences distinctes", () => {
+    const dropOf = (choices: {
+      rank?: number;
+      strength?: number;
+      hue?: "accent" | "contraste" | "blanc" | "bicolore";
+    }) => {
+      const metrics = measureMonolight({ seed: 7, drop: choices });
+      return metrics.sections.find((section) => section.name === "drop")!;
+    };
+
+    const fort = dropOf({ rank: 0, strength: 1, hue: "contraste" });
+    const faible = dropOf({ rank: 0, strength: 0.4, hue: "contraste" });
+    const autreRang = dropOf({ rank: 2, strength: 1, hue: "contraste" });
+    const accent = dropOf({ rank: 0, strength: 1, hue: "accent" });
+
+    expect(Math.abs(fort.dimmer.mean - faible.dimmer.mean)).toBeGreaterThan(0.05);
+    expect(fort.whiteShare).not.toBeCloseTo(faible.whiteShare, 3);
+    expect(Math.abs(fort.dimmer.mean - autreRang.dimmer.mean)).toBeGreaterThan(0.005);
+    expect(accent.hue.meanDeg).not.toBeNull();
+    expect(fort.hue.meanDeg).not.toBeNull();
+    expect(circularDistance(accent.hue.meanDeg!, fort.hue.meanDeg!)).toBeGreaterThan(10);
+  });
+
+  test("un budget nul n'allume ni noir ni blanc d'impact dans le drop", () => {
+    const sansFlash = measureMonolight({ seed: 7, settings: { flashes: 0 } });
+    const drop = sansFlash.sections.find((section) => section.name === "drop")!;
+    expect(drop.flashEventCount).toBe(0);
+    expect(drop.strobeEventCount).toBe(0);
+    expect(drop.whiteShare).toBeLessThan(0.1);
   });
 
   test("le blackout garde une ambiance blanche stable", () => {
