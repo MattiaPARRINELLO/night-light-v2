@@ -208,7 +208,9 @@ describe("direct : strobes et impacts", () => {
 
 describe("direct : flash et mode réduit", () => {
   test("un impact déclenche un strobe sur une tête d'ambiance", () => {
-    const f = frame({ drop: 1, dropAge: 0, intensity: 1.2, energy: 0.8 });
+    // Âge choisi dans la phase d'accent : le noir et le blanc du drop sont
+    // passés, le strobe de drop a repris la main.
+    const f = frame({ drop: 1, dropAge: 0.3, intensity: 1.2, energy: 0.8 });
     const patch = patchWith(lyreWithStrobe());
 
     const sansFlash = run({ patch, frame: f, settings: settings({ flashes: 0 }) });
@@ -221,7 +223,14 @@ describe("direct : flash et mode réduit", () => {
   test("le dimmer ne dépasse jamais 255 malgré le flash", () => {
     const univers = run({
       patch: patchWith(lyreWithStrobe()),
-      frame: frame({ intensity: 1.5, energy: 1, chorus: 1, drop: 1, dropAge: 0, beatAge: 0 }),
+      frame: frame({
+        intensity: 1.5,
+        energy: 1,
+        chorus: 1,
+        drop: 1,
+        dropAge: TUNING.dropBlackoutSec + TUNING.dropWhiteSec / 2,
+        beatAge: 0,
+      }),
       settings: settings({ flashes: 1.5 }),
     });
 
@@ -239,7 +248,13 @@ describe("direct : flash et mode réduit", () => {
     const frames = [0, 0.025, 0.05, 0.075, 0.1].map((dt) =>
       run({
         patch: patchWith(par),
-        frame: frame({ t: 10 + dt, drop: 1, dropAge: 0.25, intensity: 1.2, energy: 0.8 }),
+        frame: frame({
+          t: 10 + dt,
+          drop: 1,
+          dropAge: TUNING.dropBlackoutSec + TUNING.dropWhiteSec + 0.05,
+          intensity: 1.2,
+          energy: 0.8,
+        }),
         settings: settings({ flashes: 1.5 }),
       }),
     );

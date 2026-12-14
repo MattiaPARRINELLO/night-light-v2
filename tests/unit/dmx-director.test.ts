@@ -923,7 +923,9 @@ describe("direct : strobe de drop", () => {
 
   test("un appareil sans canal strobe est haché au dimmer", () => {
     const patch = patchWith(strobeWash());
-    const base = dropFrame(0);
+    // Phase d'accent : le noir et le blanc du drop sont passés, le strobe bat.
+    const age = TUNING.dropBlackoutSec + TUNING.dropWhiteSec + 0.05;
+    const base = { ...dropFrame(0), dropAge: age };
     const state = strobeFor(base, settings({ flashes: 1.5 }));
     const open = run({ patch, frame: base, settings: settings({ flashes: 1.5 }) });
     expect(state.blackout).toBe(false);
@@ -931,9 +933,10 @@ describe("direct : strobe de drop", () => {
     const softwareHz = quantizeSoftwareFrequency(
       Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz),
     );
+    // L'âge avance avec le temps pour garder le même style de drop.
     const closed = run({
       patch,
-      frame: { ...base, t: 0.5 / softwareHz },
+      frame: { ...base, t: 0.5 / softwareHz, dropAge: age + 0.5 / softwareHz },
       settings: settings({ flashes: 1.5 }),
     });
     expect(closed[4]).toBe(0);
@@ -948,7 +951,7 @@ describe("direct : strobe de drop", () => {
     ]);
     const univers = run({
       patch: patchWith(rgb),
-      frame: dropFrame(0),
+      frame: { ...dropFrame(0), dropAge: TUNING.dropBlackoutSec + 0.05 },
       settings: settings({ flashes: 1.5 }),
     });
 
@@ -964,7 +967,10 @@ describe("direct : strobe de drop", () => {
     ]);
     const univers = run({
       patch: patchWith(lyre),
-      frame: dropFrame(0),
+      frame: {
+        ...dropFrame(0),
+        dropAge: TUNING.dropBlackoutSec + TUNING.dropWhiteSec + 0.05,
+      },
       settings: settings({ flashes: 1.5 }),
     });
 
