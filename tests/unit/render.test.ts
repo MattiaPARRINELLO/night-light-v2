@@ -2164,4 +2164,26 @@ describe("cue de partition dans la frame (issue #270)", () => {
     expect(vue).not.toBeNull();
     expect(vue!.cue).toBeUndefined();
   });
+
+  test("l'énergie cible du cue porte l'intensité rendue (#273)", () => {
+    const data = analysis();
+    const plan = buildShowPlan(data, false);
+    const withTarget = (energy: number) => ({
+      ...plan,
+      score: {
+        ...plan.score!,
+        cues: plan.score!.cues.map((cue) => ({
+          ...cue,
+          intent: { ...cue.intent, energy },
+        })),
+      },
+    });
+    const bas = renderWithObserver(data, withTarget(0.25), 10);
+    const haut = renderWithObserver(data, withTarget(0.9), 10);
+    expect(bas).not.toBeNull();
+    expect(haut).not.toBeNull();
+    expect(bas!.cue?.intent.energy).toBe(0.25);
+    expect(haut!.intensity).toBeGreaterThan(bas!.intensity);
+    expect(haut!.intensity / bas!.intensity).toBeCloseTo(0.9 / 0.25, 3);
+  });
 });
