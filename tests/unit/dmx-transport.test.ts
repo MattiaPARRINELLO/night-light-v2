@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { DmxTransport, REPLACED_CLOSE_CODE } from "../../src/core/dmx/transport";
+import { DmxTransport, MANUAL_TAKEOVER_CLOSE_CODE, REPLACED_CLOSE_CODE } from "../../src/core/dmx/transport";
 import type { TransportConfig } from "../../src/core/dmx/types";
 
 const CONFIG: TransportConfig = { protocol: "open-dmx", device: "/dev/ttyUSB0" };
@@ -212,6 +212,57 @@ describe("DmxTransport", () => {
       }),
     );
     transport.close();
+  });
+
+  test("une console se déclare comme telle dans configure", () => {
+    const transport = new DmxTransport({
+      now: () => clock,
+      url: "ws://test/ws/dmx",
+      source: "manual",
+    });
+    transport.connect(CONFIG);
+    const socket = FakeSocket.instances[FakeSocket.instances.length - 1]!;
+    socket.open();
+
+    expect(socket.sent[0]).toBe(
+      JSON.stringify({
+        type: "configure",
+        protocol: "open-dmx",
+        device: "/dev/ttyUSB0",
+        source: "manual",
+        channels: 512,
+      }),
+    );
+    transport.close();
+  });
+
+  test("un show délogé par une console revient après un délai lent", () => {
+    const pending: Array<{ handler: () => void; delay: number }> = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    globalThis.setTimeout = ((handler: () => void, delay = 0) => {
+      pending.push({ handler, delay });
+      return pending.length;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = (() => {}) as unknown as typeof clearTimeout;
+
+    try {
+      const { transport, socket } = connectOpen();
+
+      socket.drop(MANUAL_TAKEOVER_CLOSE_CODE);
+
+      // La salle n'est plus au show, mais le show garde l'intention de revenir.
+      expect(transport.status.error).toBe("contrôleur manuel aux commandes");
+      expect(pending).toHaveLength(1);
+      expect(pending[0]!.delay).toBeGreaterThanOrEqual(2000);
+
+      pending[0]!.handler();
+      expect(FakeSocket.instances).toHaveLength(2);
+      transport.close();
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
+    }
   });
 
   test("une copie intégrée se déclare en aperçu dans configure", () => {
