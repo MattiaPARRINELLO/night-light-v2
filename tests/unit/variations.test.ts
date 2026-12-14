@@ -41,13 +41,14 @@ describe("variations planifiées par cue", () => {
       const plan = buildShowPlan(track.analysis, false);
       const score = plan.score!;
       for (const cue of score.cues) {
-        if (cue.variation === null) continue;
-        expect(cue.variation.family).toBe(plan.scenes[cue.sceneIndex]!.variant);
-        expect(cue.variation.start).toBeGreaterThanOrEqual(cue.start - 0.002);
-        expect(cue.variation.end).toBeLessThanOrEqual(cue.end + 0.002);
-        expect(cue.variation.end).toBeGreaterThan(cue.variation.start);
-        expect(Object.keys(FAMILY_LABELS)).toContain(cue.variation.family);
-        expect(Number.isFinite(cue.variation.phraseIndex)).toBe(true);
+        const variation = cue.variation ?? null;
+        if (variation === null) continue;
+        expect(variation.family).toBe(plan.scenes[cue.sceneIndex]!.variant);
+        expect(variation.start).toBeGreaterThanOrEqual(cue.start - 0.002);
+        expect(variation.end).toBeLessThanOrEqual(cue.end + 0.002);
+        expect(variation.end).toBeGreaterThan(variation.start);
+        expect(Object.keys(FAMILY_LABELS)).toContain(variation.family);
+        expect(Number.isFinite(variation.phraseIndex)).toBe(true);
       }
     }
   });
@@ -60,7 +61,7 @@ describe("variations planifiées par cue", () => {
         const cue = score.cues[index]!;
         const scene = plan.scenes[cue.sceneIndex]!;
         if (scene.end - scene.start < MIN_VARIATION_SPAN) {
-          expect(cue.variation).toBeNull();
+          expect(cue.variation ?? null).toBeNull();
         }
       }
     }
@@ -72,9 +73,10 @@ describe("variations planifiées par cue", () => {
         const plan = buildShowPlan(track.analysis, false, seed);
         const allowed = boundariesOf(plan, track.analysis);
         for (const cue of plan.score!.cues) {
-          if (cue.variation === null) continue;
-          expect(isOnBoundary(cue.variation.start, allowed), track.name).toBe(true);
-          expect(isOnBoundary(cue.variation.end, allowed), track.name).toBe(true);
+          const variation = cue.variation ?? null;
+          if (variation === null) continue;
+          expect(isOnBoundary(variation.start, allowed), track.name).toBe(true);
+          expect(isOnBoundary(variation.end, allowed), track.name).toBe(true);
         }
       }
     }
@@ -86,7 +88,7 @@ describe("variations planifiées par cue", () => {
         const plan = buildShowPlan(track.analysis, false, seed);
         const score = plan.score!;
         for (const cue of score.cues) {
-          const variation = cue.variation;
+          const variation = cue.variation ?? null;
           if (variation === null) continue;
           for (const rest of plan.rests) {
             expect(
@@ -132,10 +134,11 @@ describe("variations planifiées par cue", () => {
       for (const seed of [1, 7, 42]) {
         const plan = buildShowPlan(track.analysis, false, seed);
         for (const cue of plan.score!.cues) {
-          if (cue.variation === null) continue;
-          familles.add(cue.variation.family);
+          const variation = cue.variation ?? null;
+          if (variation === null) continue;
+          familles.add(variation.family);
           signatures.add(
-            `${seed}|${cue.variation.family}|${cue.variation.start.toFixed(2)}|${cue.variation.end.toFixed(2)}`,
+            `${seed}|${variation.family}|${variation.start.toFixed(2)}|${variation.end.toFixed(2)}`,
           );
         }
       }
@@ -146,7 +149,7 @@ describe("variations planifiées par cue", () => {
 
   test("variationStrength suit la fenêtre du cue planifié et l'ancienne hors partition", () => {
     const plan = buildShowPlan(tracks[0]!.analysis, false, 3);
-    const cue = plan.score!.cues.find((candidate) => candidate.variation !== null);
+    const cue = plan.score!.cues.find((candidate) => (candidate.variation ?? null) !== null);
     expect(cue).toBeDefined();
     const variation = cue!.variation!;
     const scene = plan.scenes[cue!.sceneIndex]!;
@@ -174,7 +177,7 @@ describe("variations planifiées par cue", () => {
     };
     delete plan.score;
     const score = buildShowScore(plan, track.analysis);
-    const variation = score.cues[0]!.variation;
+    const variation = score.cues[0]!.variation ?? null;
     expect(variation).not.toBeNull();
     expect(variation!.start).toBeGreaterThanOrEqual(0);
     expect(variation!.end).toBeLessThanOrEqual(32);

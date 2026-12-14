@@ -81,6 +81,9 @@ function buildDuck(frame: FrameState): number {
  */
 export function plannedDuckDepth(frame: FrameState, reduced: boolean): number {
   if (reduced) return 0;
+  // Le repos et le retrait priment toujours, même si le cue porte un climax ou
+  // une relance : le creux reste effectif pendant toute la fenêtre planifiée
+  // (#267, #273). Sans repos ni retrait actif, il n'y a pas de creux planifié.
   const rest = clamp01(frame.rest ?? 0);
   const withdrawal = clamp01(frame.withdrawal ?? 0);
   return Math.max(
