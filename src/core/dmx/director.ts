@@ -520,7 +520,11 @@ function accentSideFor(
 
 /** Poids de l'accent pour un appareil, fondu entre les deux looks. */
 function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): number {
-  if (single) return 0;
+  // Une lampe seule reste mono-teinte, mais elle emprunte l'accent pendant un
+  // look d'opposition : la scène joue alors deux couleurs, la lampe prend la
+  // seconde au lieu de ne suivre que la teinte dominante du mur.
+  if (single) return singleAccentWeight(look);
+
   const side = fixtureSide(fixture.placement.position.x);
   if (side === 0) return 0;
 
@@ -532,6 +536,20 @@ function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): nu
   const currentWeight = current === side ? 1 : 0;
   const previousWeight = previous === side ? 1 : 0;
   return clamp01(previousWeight * (1 - look.mix) + currentWeight * look.mix);
+}
+
+/**
+ * Poids de l'accent d'une lampe seule, fondu entre les deux looks.
+ *
+ * L'accent ne se pose que sur un look d'opposition : c'est le moment où l'écran
+ * tient deux couleurs, donc celui où la lampe peut prendre la seconde sans
+ * trahir la scène. Le reste du temps elle garde la teinte du mur.
+ */
+function singleAccentWeight(look: LookState): number {
+  const current = look.current.color === "opposition" ? TUNING.singleAccentMix : 0;
+  if (look.mix >= 1 || look.previous === look.current) return clamp01(current);
+  const previous = look.previous.color === "opposition" ? TUNING.singleAccentMix : 0;
+  return clamp01(previous * (1 - look.mix) + current * look.mix);
 }
 
 /**

@@ -100,6 +100,16 @@ export const TUNING = {
    * drop, brièvement. Un accent permanent ferait diverger la salle de l'écran.
    */
   accentHueDepth: 0.6,
+  /**
+   * Part de l'accent de la palette dans la teinte d'une lampe seule.
+   *
+   * Une lampe unique ne peut pas tenir deux teintes à la fois : elle reste
+   * mono-teinte. Mais suivre la seule teinte dominante ne raconte qu'une moitié
+   * de la palette. Pendant un look d'opposition, où l'écran joue justement deux
+   * couleurs, la lampe prend donc l'accent de la scène au lieu de la teinte
+   * principale. Elle reste une seule couleur, mais traverse les deux du mur.
+   */
+  singleAccentMix: 1,
   /** Descente du virage vers l'accent après un impact, en secondes. */
   accentHueDecaySec: 0.45,
   /** Part de dimmer qui reste allumée au creux d'un chenillard. */
