@@ -11,7 +11,28 @@ import type { LightArc } from "../../src/core/dmx/arc";
 import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "../../src/core/dmx/duck";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
+import type { ScoreCue } from "../../src/core/score";
 import type { Palette, Scene } from "../../src/core/show";
+
+function scoreCue(overrides: Partial<ScoreCue> = {}): ScoreCue {
+  return {
+    index: 0,
+    start: 0,
+    end: 20,
+    section: null,
+    group: null,
+    role: "couplet",
+    mood: "pulse",
+    reason: "section",
+    intent: { energy: 0.8, contrast: 0.5, focus: "salle", color: "track" },
+    gestures: [],
+    safety: { flash: 0.5, strobe: 0, white: false, motion: true },
+    sceneIndex: 0,
+    transition: null,
+    moments: [],
+    ...overrides,
+  };
+}
 
 function palette(): Palette {
   return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6 };
@@ -173,6 +194,14 @@ describe("soloSourceRank", () => {
 
     expect(rang).toBeGreaterThanOrEqual(0);
     expect(rang).toBeLessThan(4);
+  });
+
+  test("un climax ou une relance annule le creux planifié", () => {
+    expect(plannedDuckDepth(frame({ rest: 1, cue: scoreCue({ peak: "climax" }) }), false)).toBe(0);
+    expect(
+      plannedDuckDepth(frame({ withdrawal: 1, cue: scoreCue({ moments: ["relance"] }) }), false),
+    ).toBe(0);
+    expect(plannedDuckDepth(frame({ rest: 1, cue: scoreCue() }), false)).toBeGreaterThan(0);
   });
 
   test("le choix ne dépend ni de l'ordre du patch ni du temps", () => {

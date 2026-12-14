@@ -81,6 +81,10 @@ function buildDuck(frame: FrameState): number {
  */
 export function plannedDuckDepth(frame: FrameState, reduced: boolean): number {
   if (reduced) return 0;
+  // Le climax et la relance rendent la lumière d'un coup : aucun creux
+  // planifié ne doit amortir l'instant où la salle se rallume (#273).
+  if (frame.cue?.peak === "climax") return 0;
+  if (frame.cue?.moments.includes("relance") === true) return 0;
   const rest = clamp01(frame.rest ?? 0);
   const withdrawal = clamp01(frame.withdrawal ?? 0);
   return Math.max(
