@@ -26,7 +26,7 @@ import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { negativeSpaceFor, soloSourceRank } from "./duck";
 import { envelopeAt } from "./envelope";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
-import { blendContrast, lookAtFrame, type LookState } from "./looks";
+import { blendContrast, lookAtFrame, type LookColorPolicy, type LookState } from "./looks";
 import { movementPoint, planMovement, type MovementLimits } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
 import { isMobile, rigProfile, type RigMode } from "./rig";
@@ -90,6 +90,10 @@ export function direct(input: DirectorInput): Uint8Array {
   const fixtures = [...input.patch.fixtures].sort((a, b) => compareIds(a.id, b.id));
   checkAddresses(fixtures);
 
+  // Une salle à un seul appareil : cet appareil est toute la lumière, son
+  // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
+  const singleFixture = fixtures.length === 1;
+
   // Les appareils mobiles se répartissent dans la figure : leur rang ne dépend
   // que du patch trié, jamais de l'ordre d'insertion.
   const mobileRank = new Map<string, number>();
@@ -121,9 +125,6 @@ export function direct(input: DirectorInput): Uint8Array {
   const negativeFactor = clamp01(
     1 - (1 - negativeSpace.factor) * contrast.negative,
   );
-  // Une salle à un seul appareil n'a pas de voisin pour porter l'ambiance : son
-  // repos baisse et ses frappes montent, sinon la salle reste tiède.
-  const singleFixture = fixtures.length === 1;
   const soloRank = soloSourceRank(
     input.frame,
     soloArc(arc, contrast.solo),
@@ -131,7 +132,7 @@ export function direct(input: DirectorInput): Uint8Array {
     ambientCount,
   );
 
-  fixtures.forEach((fixture, index) => {
+  fixtures.forEach((fixture) => {
     const ambient = fixture.role !== "accent";
     // Chaque appareil reçoit ses accents : un appareil d'accent n'a pas le même
     // budget qu'un appareil d'ambiance, même si la frame est commune.
@@ -156,11 +157,7 @@ export function direct(input: DirectorInput): Uint8Array {
     if (ambient) {
       if (onStrobe) {
         const white = strobe.color === "blanc";
-        const hue = white
-          ? 0
-          : strobe.side === -1
-            ? input.frame.palette.hue
-            : input.frame.palette.accent;
+        const hue = white ? 0 : input.frame.palette.hue;
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
         // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
         // du strobe pour que les extinctions soient réelles.
@@ -186,6 +183,8 @@ export function direct(input: DirectorInput): Uint8Array {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
         const chorus = clamp01(input.frame.chorus ?? 0);
+        // Une source unique est le seul fond de la salle : son plancher monte au
+        // lieu de descendre, sinon la pièce reste noire entre deux frappes.
         const floor =
           ambientFloor(arc.excitement) * (singleFixture ? TUNING.singleFloorScale : 1);
         const positionRatio = clamp01(
@@ -193,7 +192,6 @@ export function direct(input: DirectorInput): Uint8Array {
         );
         const ambientInput = {
           frame: input.frame,
-          fixtureIndex: index,
           positionRatio,
         };
         const ambient =
@@ -213,40 +211,40 @@ export function direct(input: DirectorInput): Uint8Array {
         let lightness = clamp01(
           TUNING.baseLightness + TUNING.lightnessGain * base + ambient.lightnessDelta,
         );
-        let saturation = clamp01(ambient.saturation);
-        // La palette se répartit par côté de la salle, pas par ordre du patch :
-        // les PAR de gauche prennent la teinte principale, ceux de droite
-        // l'accent. Un appareil au centre garde l'alternance de l'ambiance.
-        const x = fixture.placement.position.x;
-        const sideHue =
-          x < -TUNING.doubleKickSideMarginM
-            ? input.frame.palette.hue
-            : x > TUNING.doubleKickSideMarginM
-              ? input.frame.palette.accent
-              : ambient.hue;
-        const oppositionHue =
-          x <= 0
-            ? input.frame.palette.hue
-            : wrapHue(input.frame.palette.hue + 180);
-        const sideWeights = sideHueWeights(look);
+        const saturation = clamp01(ambient.saturation);
+        // La salle suit l'écran : une seule teinte de référence, celle de la
+        // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
+        // appareils, sur un côté, jamais sur les deux.
         let hue = ambient.hue;
-        if (sideWeights.palette > 0) hue = mixHue(hue, sideHue, sideWeights.palette);
-        if (sideWeights.opposition > 0) {
-          hue = mixHue(hue, oppositionHue, sideWeights.opposition);
+        const sideAccent = accentWeightFor(look, singleFixture, fixture);
+        if (sideAccent > 0) {
+          hue = mixHue(hue, input.frame.palette.accent, sideAccent);
+        }
+
+        // Sur un impact, la teinte d'accent marque le coup une demi-seconde,
+        // même en solo : c'est le seul moment où une seconde couleur prend sens
+        // avec un seul appareil.
+        const impactHue = envelopeAt(input.frame.dropAge, {
+          attackSec: TUNING.envelopeAttackSec,
+          decaySec: TUNING.accentHueDecaySec,
+        });
+        const accentMix =
+          TUNING.accentHueDepth * clamp01(input.frame.drop) * clamp01(impactHue);
+        if (accentMix > 0) {
+          hue = mixHue(hue, input.frame.palette.accent, accentMix);
         }
 
         // Le directeur suit le fondu de scène : une transition de la projection
         // ne laisse pas le DMX changer de couleur d'un coup.
         dimmer01 *= 0.35 + 0.65 * clamp01(input.frame.alpha);
 
-        // Kick doublé : le côté qui frappe prend un flash de couleur, l'autre
-        // reste dans son ambiance. Le côté gauche garde la teinte principale, le
-        // droit prend l'accent, pour que les deux côtés se répondent.
+        // Kick doublé : le côté qui frappe prend un flash de niveau, l'autre
+        // reste dans son ambiance. La teinte ne change pas : un flash de couleur
+        // à chaque temps ferait clignoter la salle.
         if (onKick) {
           const kickGain = singleFixture ? TUNING.singleKickGain : TUNING.doubleKickColorGain;
           dimmer01 = clamp01(dimmer01 + kick.strength * kickGain);
           lightness = clamp01(lightness + kick.strength * TUNING.doubleKickLightness);
-          hue = kick.side < 0 ? input.frame.palette.hue : input.frame.palette.accent;
         }
 
         // Une source unique doit battre avec le morceau : le niveau respire sur
@@ -267,14 +265,12 @@ export function direct(input: DirectorInput): Uint8Array {
         if (soloRank >= 0 && rank !== soloRank) dimmer01 *= TUNING.soloSourceDuck;
         dimmer01 = perceptualDimmer(clamp01(dimmer01 * negativeFactor));
 
-        // Accents de transitoires : un hat allume un tick court et froid, une
-        // caisse claire ajoute un corps plus chaud. Ils se posent sur la couleur
-        // et le dimmer d'ambiance, sans recréer un second strobe.
+        // Accents de transitoires : un hat éclaircit brièvement l'appareil et une
+        // caisse claire ajoute un corps plus chaud. La teinte, elle, ne bouge
+        // pas : la salle reste sur la couleur de l'écran.
         lightness = clamp01(lightness + accents.body * TUNING.snareBodyLightness);
         const cold = clamp01(accents.cold);
         if (cold > 0) {
-          hue = mixHue(hue, TUNING.hatColdHue, cold);
-          saturation += (TUNING.hatColdSaturation - saturation) * cold;
           lightness = clamp01(lightness + TUNING.hatColdLightness * cold);
         }
 
@@ -483,29 +479,37 @@ function soloArc(arc: LightArc, bias: number): LightArc {
 }
 
 /**
- * Poids des politiques de couleur par côté pendant le fondu.
+ * Côté qui porte la teinte d'accent pendant une phrase, ou 0 si aucun.
  *
- * `palette` sépare la teinte principale et l'accent à gauche et à droite.
- * `opposition` durcit le contraste en prenant la teinte complémentaire du côté
- * droit. Les poids suivent le fondu, pour qu'une transition depuis un look en
- * roue ne bascule pas la couleur d'un coup.
+ * Une salle à un seul appareil reste mono-teinte. Avec deux appareils ou plus,
+ * l'accent se pose sur un côté, et le côté change à chaque phrase : l'accent ne
+ * tient donc jamais un demi-salon en permanence. Un look mono-teinte n'en pose
+ * aucun, pour que la salle respire entre deux phrases colorées.
  */
-function sideHueWeights(look: LookState): { palette: number; opposition: number } {
-  return {
-    palette: clamp01(
-      (look.previous.color === "palette" ? 1 - look.mix : 0) +
-        (look.current.color === "palette" ? look.mix : 0),
-    ),
-    opposition: clamp01(
-      (look.previous.color === "opposition" ? 1 - look.mix : 0) +
-        (look.current.color === "opposition" ? look.mix : 0),
-    ),
-  };
+function accentSideFor(
+  policy: LookColorPolicy,
+  phraseIndex: number,
+  single: boolean,
+): -1 | 0 | 1 {
+  if (single || policy === "roue") return 0;
+  const flip = phraseIndex % 2 === 0 ? 1 : -1;
+  return (policy === "opposition" ? -flip : flip) as -1 | 1;
 }
 
-/** Ramène une teinte dans 0..360. */
-function wrapHue(hue: number): number {
-  return ((hue % 360) + 360) % 360;
+/** Poids de l'accent pour un appareil, fondu entre les deux looks. */
+function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): number {
+  if (single) return 0;
+  const side = fixtureSide(fixture.placement.position.x);
+  if (side === 0) return 0;
+
+  const current = accentSideFor(look.current.color, look.phraseIndex, single);
+  const previous =
+    look.previous === look.current
+      ? current
+      : accentSideFor(look.previous.color, look.phraseIndex - 1, single);
+  const currentWeight = current === side ? 1 : 0;
+  const previousWeight = previous === side ? 1 : 0;
+  return clamp01(previousWeight * (1 - look.mix) + currentWeight * look.mix);
 }
 
 /**

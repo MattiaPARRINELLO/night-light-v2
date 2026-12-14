@@ -250,7 +250,7 @@ describe("direct : flash et mode réduit", () => {
     expect(colors.some((values) => values.some((value) => value > 0))).toBe(true);
   });
 
-  test("une salle à un seul appareil s'éteint plus entre les frappes", () => {
+  test("une salle à un seul appareil garde un fond d'ambiance", () => {
     const seul = fixture("par", "wash-fixe", [
       { address: 1, fn: "rouge" },
       { address: 2, fn: "vert" },
@@ -288,28 +288,20 @@ describe("direct : flash et mode réduit", () => {
     const unSeul = niveau(run({ patch: patchWith(seul), frame: calme }));
     const deux = niveau(run({ patch: patchWith(seul, voisin), frame: calme }));
 
-    // La source unique baisse son repos pour que les frappes ressortent.
-    expect(unSeul).toBeLessThan(deux);
+    // La source unique est toute la lumière de la salle : elle tient un fond
+    // visible au lieu de s'éteindre, sinon la pièce paraît noire entre deux
+    // frappes et seuls les flashes se voient.
+    expect(unSeul).toBeGreaterThan(deux);
+    expect(unSeul).toBeGreaterThan(0);
   });
 
-  test("une source unique bat avec le temps", () => {
+  test("une source unique respire sur le temps sans s'éteindre", () => {
     const seul = fixture("par", "wash-fixe", [
       { address: 1, fn: "rouge" },
       { address: 2, fn: "vert" },
       { address: 3, fn: "bleu" },
       { address: 4, fn: "blanc" },
     ]);
-    const voisin = fixture(
-      "zz-par",
-      "wash-fixe",
-      [
-        { address: 5, fn: "rouge" },
-        { address: 6, fn: "vert" },
-        { address: 7, fn: "bleu" },
-        { address: 8, fn: "blanc" },
-      ],
-      "accent",
-    );
     const niveau = (univers: Uint8Array) =>
       univers.slice(0, 4).reduce((total, value) => total + value, 0);
     const auTemps = (beatAge: number) =>
@@ -330,11 +322,12 @@ describe("direct : flash et mode réduit", () => {
 
     const seulTemps = niveau(run({ patch: patchWith(seul), frame: auTemps(0) }));
     const seulCreux = niveau(run({ patch: patchWith(seul), frame: auTemps(0.3) }));
-    const deuxTemps = niveau(run({ patch: patchWith(seul, voisin), frame: auTemps(0) }));
-    const deuxCreux = niveau(run({ patch: patchWith(seul, voisin), frame: auTemps(0.3) }));
 
-    // La source unique descend plus bas entre deux temps : le pouls se voit.
-    expect(seulCreux / seulTemps).toBeLessThan(deuxCreux / deuxTemps);
+    // La source unique respire avec le morceau, mais son creux reste un creux :
+    // elle est la seule lumière de la salle, un pouls profond se lirait comme un
+    // clignotement.
+    expect(seulCreux).toBeLessThan(seulTemps);
+    expect(seulCreux / seulTemps).toBeGreaterThan(0.5);
   });
 
   test("le mode réduit éteint le strobe et n'ajoute aucun flash", () => {
@@ -514,7 +507,7 @@ describe("direct : transitoires de batterie", () => {
     });
   }
 
-  test("une attaque de hat allume un tick court et froid", () => {
+  test("une attaque de hat éclaircit sans changer la teinte", () => {
     // On choisit une graine où le strobe de hat ne part pas, pour isoler le
     // tick d'ambiance du strobe existant.
     let seed = 1;
@@ -530,11 +523,19 @@ describe("direct : transitoires de batterie", () => {
     const sans = run({ patch, frame: quietFrame({ seed }) });
     const avec = run({ patch, frame: quietFrame({ seed, hat: 1 }) });
 
-    // Le tick monte le dimmer, retire du rouge et ouvre le canal blanc : la
-    // couleur se refroidit au lieu de rester celle de la palette.
+    // Le tick monte le niveau et la luminosité, mais la teinte reste celle de
+    // l'écran : un virage au bleu ferait clignoter la salle hors palette.
     expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
-    expect(avec[0]).toBeLessThan(sans[0] ?? 0);
-    expect(avec[3]).toBeGreaterThan(sans[3] ?? 0);
+    const hue = (univers: Uint8Array): number => {
+      const [r = 0, g = 0, b = 0] = [univers[0], univers[1], univers[2]];
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      if (max === min) return -1;
+      const d = max - min;
+      const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      return (h * 60 + 360) % 360;
+    };
+    expect(hue(avec)).toBeCloseTo(hue(sans), -1);
   });
 
   test("une caisse claire ajoute un accent de corps", () => {

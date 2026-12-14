@@ -20,18 +20,29 @@ export const TUNING = {
   /** Gain du dimmer pendant un refrain chanté. */
   chorusBoost: 0.2,
   /**
-   * Part du plancher d'ambiance gardée quand la salle n'a qu'un appareil.
+   * Multiplicateur du plancher d'ambiance quand la salle n'a qu'un appareil.
    *
-   * Une seule source ne peut pas remplir la salle : baisser son repos fait
-   * ressortir les frappes au lieu de laisser une lueur constante.
+   * Une seule source est toute la lumière de la salle : elle doit tenir un vrai
+   * fond, pas s'éteindre entre deux frappes. On relève donc son repos au lieu de
+   * le baisser, sinon la salle paraît noire et seuls les flashes se voient.
    */
-  singleFloorScale: 0.55,
-  /** Gain des flashes d'accent quand la salle n'a qu'un appareil. */
-  singleFlashGain: 1.35,
+  singleFloorScale: 3.4,
+  /**
+   * Gain des flashes d'accent quand la salle n'a qu'un appareil.
+   *
+   * Le fond est déjà haut : amplifier les flashes les transformait en éclairs
+   * blancs sur une pièce éteinte. L'accent se contente de dépasser le fond.
+   */
+  singleFlashGain: 0.9,
   /** Gain du flash de kick quand la salle n'a qu'un appareil. */
-  singleKickGain: 0.62,
-  /** Profondeur du pouls de temps sur une source unique, 0..1. */
-  singlePumpDepth: 0.4,
+  singleKickGain: 0.4,
+  /**
+   * Profondeur du pouls de temps sur une source unique, 0..1.
+   *
+   * Une respiration légère, pas une coupure : la source est la seule lumière,
+   * un creux trop profond se lit comme un clignotement.
+   */
+  singlePumpDepth: 0.12,
   /** Descente du pouls de temps sur une source unique, en secondes. */
   singlePumpDecaySec: 0.18,
   /** Luminosité de base de la couleur. */
@@ -81,16 +92,17 @@ export const TUNING = {
   lookTransitionBeats: 1.5,
   /** Biais de solo à partir duquel un look impose une source unique. */
   soloBiasForce: 2,
-  /** Vitesse de roulement des couleurs, en degrés par seconde. */
-  colorRollDegPerSec: 14,
-  /** Décalage de teinte entre deux appareils dans un roulement, en degrés. */
-  colorRollSpreadDeg: 70,
-  /** Teinte gagnée par tour pendant un refrain chanté, en degrés. */
-  chorusColorSweepDeg: 120,
+  /**
+   * Profondeur du virage vers la teinte d'accent de l'écran sur un impact.
+   *
+   * La salle suit la teinte de la palette ; l'accent ne sert qu'à marquer un
+   * drop, brièvement. Un accent permanent ferait diverger la salle de l'écran.
+   */
+  accentHueDepth: 0.6,
+  /** Descente du virage vers l'accent après un impact, en secondes. */
+  accentHueDecaySec: 0.45,
   /** Part de dimmer qui reste allumée au creux d'un chenillard. */
   chaseFloor: 0.35,
-  /** Décalage de teinte d'un chenillard d'un bord à l'autre, en degrés. */
-  chaseSpreadDeg: 150,
   /** Part du show visée quand le refrain chante à plein, 0..1. */
   chorusShowBlend: 1,
   /** Part de la largeur d'écran couverte par les têtes réparties, 0..1. */
@@ -101,10 +113,27 @@ export const TUNING = {
   tiltDropDeg: 10,
   /** Constante de temps du lissage mécanique, en secondes. */
   smoothTauSec: 0.12,
+  /**
+   * Constante de temps du lissage de couleur, en secondes.
+   *
+   * Le directeur écrit la couleur à chaque image : un changement de palette ou
+   * de scène sautait d'un cran à l'autre. La montée des canaux reste rapide
+   * pour que les flashes claquent, la descente glisse pour poser la teinte.
+   */
+  colorSmoothTauSec: 0.06,
   /** Vitesse maximale du pan, en degrés par seconde. */
   panMaxSpeedDegPerSec: 180,
   /** Vitesse maximale du tilt, en degrés par seconde. */
   tiltMaxSpeedDegPerSec: 120,
+  /**
+   * Attaque du lissage de niveau, en secondes.
+   *
+   * Un flash doit encore claquer : l'attaque reste presque immédiate, seule la
+   * retombée est adoucie.
+   */
+  levelSmoothAttackSec: 0.02,
+  /** Retombée du lissage de niveau, en secondes. */
+  levelSmoothReleaseSec: 0.12,
   /** Fenêtre après un impact pendant laquelle le strobe est actif, en secondes. */
   dropStrobeWindowSec: 0.5,
   /** Fenêtre après un temps fort pendant laquelle le strobe pulse, en secondes. */
@@ -221,17 +250,13 @@ export const TUNING = {
   hatStrobeHz: 14,
   /** Intensité maximale d'un strobe de hats, 0..1. */
   hatStrobeGain: 0.5,
-  /** Descente du tick froid d'ambiance après une attaque aiguë, en secondes. */
+  /** Descente du tick d'ambiance après une attaque aiguë, en secondes. */
   hatTickDecaySec: 0.07,
-  /** Gain du tick froid sur le dimmer d'ambiance. */
+  /** Gain du tick d'ambiance sur le niveau, 0..1. */
   hatTickGain: 0.28,
-  /** Poids du virage vers le blanc froid pendant un tick de hat, 0..1. */
+  /** Poids du tick d'attaque aiguë dans l'éclaircissement d'ambiance, 0..1. */
   hatColdGain: 0.8,
-  /** Teinte du blanc froid des ticks de hat, en degrés. */
-  hatColdHue: 205,
-  /** Saturation du blanc froid des ticks de hat, 0..1. */
-  hatColdSaturation: 0.12,
-  /** Gain de luminosité du blanc froid, 0..1. */
+  /** Gain de luminosité du tick d'attaque aiguë, 0..1. */
   hatColdLightness: 0.12,
   /** Descente de l'accent de corps après une caisse claire, en secondes. */
   snareBodyDecaySec: 0.16,

@@ -30,11 +30,12 @@ export type LookName =
   | "mono";
 
 /**
- * Politique de couleur d'un look.
+ * Politique de couleur d'un look, pour les salles à plusieurs appareils.
  *
- * `palette` répartit la teinte principale et l'accent par côté de la salle,
- * `roue` laisse tourner la teinte, `opposition` oppose franchement les deux
- * côtés pour dessiner deux blocs de couleur.
+ * `palette` pose la teinte d'accent de l'écran sur un côté, `opposition` sur le
+ * côté opposé, et `roue` reste mono-teinte. Le côté change à chaque phrase, donc
+ * l'accent ne tient jamais un demi-salon en permanence. Une salle à un seul
+ * appareil ignore cette politique : elle n'a qu'une teinte.
  */
 export type LookColorPolicy = "palette" | "roue" | "opposition";
 
@@ -61,6 +62,7 @@ export interface Look {
   ambient: AmbientPattern;
   /** Figure appliquée aux têtes mobiles. */
   movement: MovementKind;
+  /** Où se pose la teinte d'accent, hors salle à un seul appareil. */
   color: LookColorPolicy;
   contrast: LookContrast;
 }
