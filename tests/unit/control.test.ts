@@ -15,6 +15,7 @@ describe("protocole de contrôle", () => {
     expect(state.mode).toBe("live");
     expect(state.controlled).toBe(false);
     expect(state.analysis).toBeNull();
+    expect(state.settings.eveningSeed).toBeNull();
     expect(state.effect).toBeNull();
     expect(state.dmxPresets).toEqual([]);
     expect(state.log).toEqual([]);
@@ -45,7 +46,7 @@ describe("protocole de contrôle", () => {
     const commands: DashboardCommand[] = [
       { type: "hello" },
       { type: "set-latency", ms: 200 },
-      { type: "set-settings", patch: { intensity: 0.8, noflash: true } },
+      { type: "set-settings", patch: { intensity: 0.8, noflash: true, eveningSeed: 11 } },
       { type: "capture", on: false },
       { type: "force-live" },
       { type: "force-show" },

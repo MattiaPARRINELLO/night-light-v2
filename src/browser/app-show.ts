@@ -7,7 +7,7 @@
 import type { App } from "./app";
 import { audioUrl } from "../core/api";
 import { clamp, formatTime } from "../core/series";
-import { buildShowPlan, type ShowPlan } from "../core/show";
+import { buildShowPlan, normalizeEveningSeed, type ShowPlan } from "../core/show";
 import { TrackView } from "../core/view";
 import { el, setPlaying, setShowError, setStatus, showScreen } from "./ui";
 import {
@@ -51,6 +51,13 @@ declare module "./app" {
   }
 }
 
+/** Graine de soirée saisie dans l'interface : vide ou invalide = mode par défaut. */
+function parseEveningSeed(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  return normalizeEveningSeed(Number(trimmed));
+}
+
 /**
  * Instant musical de la prochaine bascule de plan.
  *
@@ -83,6 +90,7 @@ export function installShow(Target: { prototype: App }): void {
       dramaturgy: true,
       hard: this.settings.hard,
       colorKey,
+      eveningSeed: this.settings.eveningSeed,
     });
     const durationMs = performance.now() - startedAt;
     this.debug("show", "plan de spectacle construit", {
@@ -131,6 +139,12 @@ export function installShow(Target: { prototype: App }): void {
       // Rend le clavier au show : sans ça, la touche H restait avalée par le
       // menu qui gardait le focus après le choix.
       hardMode.blur();
+      this.refreshPlan(true);
+    });
+    const eveningSeed = el<HTMLInputElement>("evening-seed");
+    this.settings.eveningSeed = parseEveningSeed(eveningSeed.value);
+    eveningSeed.addEventListener("change", () => {
+      this.settings.eveningSeed = parseEveningSeed(eveningSeed.value);
       this.refreshPlan(true);
     });
     el<HTMLInputElement>("chk-noflash").addEventListener("change", () => {

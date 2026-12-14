@@ -333,7 +333,24 @@ export interface Palette {
 
 export interface ShowPlan {
   duration: number;
+  /** Graine d'identité du morceau : palette, thèmes et structure. */
   seed: number;
+  /**
+   * Graine de soirée explicite, quand elle a été fournie (#281).
+   *
+   * Absente par défaut : le plan reste strictement déterministe, identique
+   * bit à bit à la même analyse. Fournie, elle ne touche ni la palette, ni les
+   * thèmes, ni les bornes des scènes : seuls les motifs, les rythmes de strobe
+   * et les variations d'écran changent.
+   */
+  eveningSeed?: number;
+  /**
+   * Graine effective des motifs, dérivée de `seed` et de `eveningSeed`.
+   *
+   * Absente quand aucune graine de soirée n'est fournie : les consommateurs
+   * retombent alors sur `seed`, ce qui garde le comportement historique.
+   */
+  motifSeed?: number;
   /**
    * Clé de palette du morceau, quand elle a été fournie (voir
    * `ShowPlanOptions.colorKey`).
@@ -1373,6 +1390,25 @@ export function dropSignature(
   };
 }
 
+/**
+ * Signature de drop à la graine de soirée : la forme du plateau, des lyres et
+ * du strobe suit la graine des motifs, mais la teinte reste celle du morceau
+ * pour ne pas déplacer sa palette.
+ */
+function dropSignatureForMotif(
+  identitySeed: number,
+  motifSeed: number,
+  rank: number,
+  strength: number,
+  attempt: number,
+  varyMotif: boolean,
+): DropSignature {
+  if (!varyMotif) return dropSignature(identitySeed, rank, strength, attempt);
+  const candidate = dropSignature(motifSeed, rank, strength, attempt);
+  const hue = dropSignature(identitySeed, rank, strength, attempt).hue;
+  return { ...candidate, hue };
+}
+
 /** Clé stable d'une signature, pour garantir l'unicité dans un plan et la lire dans les rapports. */
 export function dropSignatureKey(signature: DropSignature): string {
   return `${signature.plateau}/${signature.lyres}/${signature.barres}/${signature.blinders}/${signature.strobes}/${signature.hue}`;
@@ -1899,6 +1935,29 @@ export interface ShowPlanOptions {
    * couleurs à chaque lecture. Absente = la graine du plan fait foi.
    */
   colorKey?: string;
+  /**
+   * Graine de soirée optionnelle (#281).
+   *
+   * Une valeur finie mélange la graine des motifs, des rythmes de strobe et
+   * des variations d'écran sans changer la palette, les thèmes ni la
+   * structure. Absente ou non finie, le plan reste strictement déterministe.
+   */
+  eveningSeed?: number;
+}
+
+/** Plus grande graine de soirée acceptée. */
+export const EVENING_SEED_MAX = 4294967295;
+
+/**
+ * Normalise une graine de soirée : entier fini dans [0, EVENING_SEED_MAX].
+ *
+ * `null`, `undefined` ou une valeur non finie donnent `undefined`, c'est à dire
+ * le mode strictement déterministe par défaut. C'est la seule validation de la
+ * graine : le cœur, le pont de contrôle et l'interface passent tous par ici.
+ */
+export function normalizeEveningSeed(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.min(EVENING_SEED_MAX, Math.round(value)));
 }
 
 /**
@@ -1917,6 +1976,30 @@ export function buildShowPlan(
   seedOverride?: number,
   options: ShowPlanOptions = {},
 ): ShowPlan {
+  const eveningSeed = normalizeEveningSeed(options.eveningSeed);
+  // Le plan d'identité sert de référence stable à la graine de soirée : les
+  // thèmes gardent exactement la famille et la teinte qu'ils auraient sans
+  // elle, même si les scènes précédentes tirent d'autres motifs.
+  const reference =
+    eveningSeed === undefined
+      ? undefined
+      : composeShowPlan(analysis, reduced, seedOverride, {
+          ...options,
+          eveningSeed: undefined,
+        });
+  const normalizedOptions =
+    eveningSeed === undefined ? options : { ...options, eveningSeed };
+  const plan = composeShowPlan(analysis, reduced, seedOverride, normalizedOptions, reference);
+  return { ...plan, score: buildShowScore(plan, analysis, { reduced }) };
+}
+
+function composeShowPlan(
+  analysis: Analysis,
+  reduced: boolean,
+  seedOverride: number | undefined,
+  options: ShowPlanOptions,
+  reference?: ShowPlan,
+): ShowPlan {
   const dramaturgy = options.dramaturgy === true;
   // Le mode réduit est un mode de confort : il garde son vocabulaire calme,
   // même quand le réglage force le profil hard.
@@ -1926,6 +2009,12 @@ export function buildShowPlan(
   const seed =
     seedOverride ??
     hashString(`${analysis.duration.toFixed(2)}|${analysis.tempo.toFixed(3)}|${analysis.beats.length}`);
+  const eveningSeed = normalizeEveningSeed(options.eveningSeed);
+  // Graine des motifs : identique à la graine du morceau par défaut, pour que
+  // le plan reste le même bit à bit. Avec une graine de soirée explicite, elle
+  // s'en écarte sans jamais toucher la palette ni les thèmes.
+  const motifSeed =
+    eveningSeed === undefined ? seed : hashString(`${seed}|soir|${eveningSeed}`);
   const duration = Math.max(analysis.duration, 0.001);
   const beatPeriod = analysis.beatPeriod > 0 ? analysis.beatPeriod : 0.5;
   const grid = usableGrid(analysis);
@@ -2089,6 +2178,8 @@ export function buildShowPlan(
     // s'allume. On lui impose l'humeur explosive, comme un impact de montée.
     const mood = moods[index]!;
     const turn = scenes.length;
+    // Scène du plan d'identité au même rang : source stable des thèmes.
+    const referenceScene = reference?.scenes[turn];
     const role = roleFor(section, event.reason, turn, dramaturgy, refrainChante);
     // Identité stable d'un groupe : sert de graine partout où il faut retrouver
     // la même famille ou la même teinte d'une occurrence à l'autre.
@@ -2151,7 +2242,14 @@ export function buildShowPlan(
       // ne déploient pas la même scène, et l'impact ne reprend pas la famille
       // de la scène précédente (invariant P3).
       for (let attempt = 0; attempt < MAX_DROP_ATTEMPTS; attempt += 1) {
-        const candidate = dropSignature(seed, rank, strength, attempt);
+        const candidate = dropSignatureForMotif(
+          seed,
+          motifSeed,
+          rank,
+          strength,
+          attempt,
+          eveningSeed !== undefined,
+        );
         if (usedDropSignatures.has(dropSignatureKey(candidate))) continue;
         if (dynamic && candidate.plateau === previousDropPlateau) continue;
         if (dynamic && DROP_PLATEAU_FAMILIES[candidate.plateau] === previousFamily) continue;
@@ -2160,14 +2258,33 @@ export function buildShowPlan(
       }
       // Plan démesuré (plus de 256 drops) : on accepte la première signature
       // plutôt que de boucler. Le cas ne se produit pas sur un morceau réel.
-      signature ??= dropSignature(seed, rank, strength);
+      signature ??= dropSignatureForMotif(
+        seed,
+        motifSeed,
+        rank,
+        strength,
+        0,
+        eveningSeed !== undefined,
+      );
       usedDropSignatures.add(dropSignatureKey(signature));
       if (dynamic) previousDropPlateau = signature.plateau;
       dropRank += 1;
     }
     let family: FamilyId;
-    const cachedThemeFamily = themeKey !== null ? refrainFamilies.get(themeKey) : undefined;
-    const cachedFamily = grouped ? groupFamilies.get(group) : undefined;
+    const referenceTheme = referenceScene?.refrain;
+    const referenceGroupFamily =
+      referenceScene !== undefined &&
+      referenceScene.group !== undefined &&
+      referenceTheme === undefined
+        ? referenceScene.family
+        : undefined;
+    const cachedThemeFamily =
+      themeKey !== null
+        ? (referenceTheme?.family ?? refrainFamilies.get(themeKey))
+        : undefined;
+    const cachedFamily = grouped
+      ? (referenceGroupFamily ?? groupFamilies.get(group))
+      : undefined;
     const excluded: FamilyId[] = [];
     if (previousFamily !== undefined) excluded.push(previousFamily);
     if (beforePreviousFamily !== undefined) excluded.push(beforePreviousFamily);
@@ -2194,7 +2311,7 @@ export function buildShowPlan(
         family =
           themeKey !== null
             ? pickFamily(CONCERT_REFRAIN_FAMILIES, themeSeed, 0, [fond, ...excluded], familyUse)
-            : pickFamily(CONCERT_REFRAIN_FAMILIES, seed, turn, excluded, familyUse);
+            : pickFamily(CONCERT_REFRAIN_FAMILIES, motifSeed, turn, excluded, familyUse);
       } else {
         family = turn % 2 === 1 ? "lyres-suspendues" : "barres-led";
       }
@@ -2235,7 +2352,7 @@ export function buildShowPlan(
         : familyFor(
             caractere,
             reduced,
-            seed,
+            motifSeed,
             turn,
             role,
             [fond, ...excluded],
@@ -2261,7 +2378,7 @@ export function buildShowPlan(
           ? hashString(`${seed}|${group}|fond`)
           : themeKey !== null
             ? hashString(`${seed}|refrain|${themeKey}|fond`)
-            : seed * 17 + turn;
+            : motifSeed * 17 + turn;
       principale = memeClasse[Math.floor(hash01(pickSeed) * memeClasse.length)] ?? "waves";
     }
     if (themeKey !== null) refrainFamilies.set(themeKey, principale);
@@ -2283,14 +2400,14 @@ export function buildShowPlan(
       if (others.length === 0) {
         variantCandidate = principale;
       } else {
-        const variantSeed = hashString(`${seed}|refrain|${themeKey}|variante`);
+        const variantSeed = hashString(`${motifSeed}|refrain|${themeKey}|variante`);
         const base = Math.floor(hash01(variantSeed) * others.length);
         variantCandidate = others[(base + themeOccurrence - 1) % others.length] ?? principale;
       }
     } else {
       const others = pool.filter((candidate) => candidate !== family);
       variantCandidate =
-        others[(turn + Math.floor(hash01(seed * 7 + turn) * others.length)) % others.length] ??
+        others[(turn + Math.floor(hash01(motifSeed * 7 + turn) * others.length)) % others.length] ??
         family;
     }
     // Une scène courte n'a pas de variation : `variant` répète alors la
@@ -2318,8 +2435,19 @@ export function buildShowPlan(
           ? track.accent
           : track.hue;
     let hue: number;
-    const cachedThemeHue = themeKey !== null ? refrainHues.get(themeKey) : undefined;
-    const cachedHue = grouped ? groupHues.get(group) : undefined;
+    const cachedThemeHue =
+      themeKey !== null
+        ? (referenceTheme?.hue ?? refrainHues.get(themeKey))
+        : undefined;
+    const referenceGroupHue =
+      referenceScene !== undefined &&
+      referenceScene.group !== undefined &&
+      referenceTheme === undefined
+        ? referenceScene.palette.hue
+        : undefined;
+    const cachedHue = grouped
+      ? (referenceGroupHue ?? groupHues.get(group))
+      : undefined;
     if (cachedThemeHue !== undefined) {
       // L'identité d'un refrain prime : toutes ses occurrences partagent la
       // même teinte.
@@ -2496,6 +2624,7 @@ export function buildShowPlan(
   const plan: ShowPlan = {
     duration,
     seed,
+    ...(eveningSeed === undefined ? {} : { eveningSeed, motifSeed }),
     ...(colorKey === "" ? {} : { colorKey }),
     scenes,
     profile,
@@ -2509,7 +2638,7 @@ export function buildShowPlan(
     ending: buildEndingPlan(analysis),
     ...(analysis.coverage !== undefined ? { coverage: analysis.coverage } : {}),
   };
-  return { ...plan, score: buildShowScore(plan, analysis, { reduced }) };
+  return plan;
 }
 
 /**

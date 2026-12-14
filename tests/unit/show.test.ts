@@ -1168,6 +1168,167 @@ describe("répétition des passages (couplet / refrain)", () => {
   });
 });
 
+describe("graine de soirée (#281)", () => {
+  const morceau = () =>
+    analysis({
+      duration: 240,
+      beats: [],
+      sections: [
+        { start: 0, end: 30, label: "calme", energy: 0.2, group: "A", kind: "couplet", occurrence: 1 },
+        { start: 30, end: 60, label: "intense", energy: 0.9, group: "B", kind: "refrain", occurrence: 1 },
+        { start: 60, end: 90, label: "calme", energy: 0.25, group: "A", kind: "couplet", occurrence: 2 },
+        { start: 90, end: 120, label: "intense", energy: 0.9, group: "B", kind: "refrain", occurrence: 2 },
+        { start: 120, end: 160, label: "calme", energy: 0.2 },
+        { start: 160, end: 200, label: "intense", energy: 0.95 },
+        { start: 200, end: 240, label: "calme", energy: 0.3 },
+      ],
+      builds: [
+        { start: 156, end: 160, strength: 0.95 },
+        { start: 196, end: 200, strength: 0.7 },
+      ],
+    });
+
+  test("par défaut, le plan reste strictement identique bit à bit", () => {
+    const data = morceau();
+    const reference = buildShowPlan(data, false, 5);
+    const same = buildShowPlan(data, false, 5, {});
+    const absent = buildShowPlan(data, false, 5, { eveningSeed: undefined });
+    const invalide = buildShowPlan(data, false, 5, { eveningSeed: Number.NaN });
+    expect(JSON.stringify(same)).toBe(JSON.stringify(reference));
+    expect(JSON.stringify(absent)).toBe(JSON.stringify(reference));
+    expect(JSON.stringify(invalide)).toBe(JSON.stringify(reference));
+    expect(reference.eveningSeed).toBeUndefined();
+    expect(reference.motifSeed).toBeUndefined();
+  });
+
+  test("même graine de soirée redonne le même show, sans état caché", () => {
+    const data = morceau();
+    const options = { dramaturgy: true, hard: "dynamic" as const };
+    const first = buildShowPlan(data, false, 5, { ...options, eveningSeed: 11 });
+    const other = buildShowPlan(data, false, 5, { ...options, eveningSeed: 29 });
+    const again = buildShowPlan(data, false, 5, { ...options, eveningSeed: 11 });
+    expect(first.eveningSeed).toBe(11);
+    expect(first.motifSeed).toBeDefined();
+    expect(first.motifSeed).not.toBe(first.seed);
+    expect(other.motifSeed).not.toBe(first.motifSeed);
+    expect(JSON.stringify(again)).toBe(JSON.stringify(first));
+  });
+
+  test("palette, thèmes et structure restent identiques, motifs et variations changent", () => {
+    const data = morceau();
+    for (const hard of ["auto", "dynamic", "on"] as const) {
+      const base = buildShowPlan(data, false, 5, { dramaturgy: true, hard });
+      const first = buildShowPlan(data, false, 5, { dramaturgy: true, hard, eveningSeed: 11 });
+      const second = buildShowPlan(data, false, 5, { dramaturgy: true, hard, eveningSeed: 29 });
+
+      // Palette du morceau et palette de chaque scène : identiques.
+      expect(first.track).toEqual(base.track);
+      expect(second.track).toEqual(first.track);
+      expect(first.scenes.map((scene) => scene.palette)).toEqual(
+        base.scenes.map((scene) => scene.palette),
+      );
+      expect(second.scenes.map((scene) => scene.palette)).toEqual(
+        first.scenes.map((scene) => scene.palette),
+      );
+
+      // Structure : mêmes bornes, rôles, humeurs, raisons et groupes.
+      const structure = (plan: ShowPlan) =>
+        plan.scenes.map((scene) => [
+          scene.index,
+          scene.start,
+          scene.end,
+          scene.role,
+          scene.mood,
+          scene.reason,
+          scene.group,
+        ]);
+      expect(structure(first)).toEqual(structure(base));
+      expect(structure(second)).toEqual(structure(first));
+
+      // Thèmes de refrain : même famille signature, même teinte, même arrangement.
+      const themes = (plan: ShowPlan) => plan.scenes.map((scene) => scene.refrain);
+      expect(themes(second)).toEqual(themes(base));
+      expect(themes(second)).toEqual(themes(first));
+
+      // Motifs et variations : familles, variantes et signatures de drop changent.
+      expect(second.scenes.some((scene, index) => scene.family !== first.scenes[index]!.family)).toBe(true);
+      expect(second.scenes.some((scene, index) => scene.variant !== first.scenes[index]!.variant)).toBe(true);
+      expect(
+        second.scenes.some(
+          (scene, index) => JSON.stringify(scene.drop) !== JSON.stringify(first.scenes[index]!.drop),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test("familles signature des refrains et palette stables sur plusieurs analyses et graines", () => {
+    const autre = () =>
+      analysis({
+        duration: 180,
+        beats: [],
+        sections: [
+          { start: 0, end: 30, label: "calme", energy: 0.25, group: "A", kind: "couplet", occurrence: 1 },
+          { start: 30, end: 60, label: "intense", energy: 0.9, group: "B", kind: "refrain", occurrence: 1 },
+          { start: 60, end: 90, label: "montee", energy: 0.5 },
+          { start: 90, end: 120, label: "intense", energy: 0.9, kind: "refrain", occurrence: 1 },
+          { start: 120, end: 150, label: "calme", energy: 0.2, group: "A", kind: "couplet", occurrence: 2 },
+          { start: 150, end: 180, label: "intense", energy: 0.95, kind: "refrain", occurrence: 2 },
+        ],
+        builds: [{ start: 86, end: 90, strength: 0.85 }],
+      });
+    const morceaux = [morceau, autre];
+    const seedIdentite = [5, 17, 41, 77, 131];
+    const seedSoiree = [0, 11, 29, 57, 103];
+    const toutesFamilles = new Set<string>();
+    for (const fabrique of morceaux) {
+      const data = fabrique();
+      for (const hard of ["auto", "dynamic", "on"] as const) {
+        for (const seed of seedIdentite) {
+          const options = { dramaturgy: true, hard };
+          const reference = buildShowPlan(data, false, seed, options);
+          expect(reference.scenes.some((scene) => scene.refrain !== undefined)).toBe(true);
+          const palettes = new Set<string>();
+          for (const eveningSeed of seedSoiree) {
+            const plan = buildShowPlan(data, false, seed, { ...options, eveningSeed });
+            // Palette et thème de refrain strictement identiques au plan sans
+            // graine de soirée, même quand les scènes précédentes diffèrent.
+            expect(plan.track).toEqual(reference.track);
+            expect(plan.scenes.map((scene) => scene.palette)).toEqual(
+              reference.scenes.map((scene) => scene.palette),
+            );
+            expect(plan.scenes.map((scene) => scene.refrain ?? null)).toEqual(
+              reference.scenes.map((scene) => scene.refrain ?? null),
+            );
+            expect(plan.scenes.map((scene) => scene.role)).toEqual(
+              reference.scenes.map((scene) => scene.role),
+            );
+            // Les familles hors thème et les variantes changent, ce qui prouve
+            // que le contexte des scènes précédentes a bien bougé.
+            expect(
+              plan.scenes.every(
+                (scene, index) =>
+                  scene.refrain === undefined ||
+                  scene.refrain.family === reference.scenes[index]!.refrain!.family,
+              ),
+            ).toBe(true);
+            palettes.add(
+              plan.scenes
+                .filter((scene) => scene.refrain !== undefined)
+                .map((scene) => `${scene.refrain!.family}:${scene.palette.hue}`)
+                .join("|"),
+            );
+            toutesFamilles.add(plan.scenes.map((scene) => scene.family).join("|"));
+          }
+          expect(palettes.size).toBe(1);
+        }
+      }
+    }
+    // Les scènes hors thème ont bien tiré des motifs différents d'une graine
+    // de soirée à l'autre, sans jamais déplacer les thèmes.
+    expect(toutesFamilles.size).toBeGreaterThan(1);
+  });
+});
+
 describe("familles de lyres dans le tirage", () => {
   test("le refrain atteint les familles de lyres et le réservoir drop les contient", () => {
     const caractere = { energy: 0.9, density: 6, brightness: 0.3 };

@@ -1391,6 +1391,9 @@ export function buildShowScore(
   const allRests = (plan.rests ?? []).map(roundRest);
   const allWithdrawals = [...(plan.withdrawals ?? [])];
   const duration = Math.max(plan.duration, 0.001);
+  // Looks, motifs rythmiques et variations sont des motifs : ils suivent la
+  // graine de soirée quand le plan en porte une, sinon la graine du morceau.
+  const motifSeed = plan.motifSeed ?? plan.seed;
   const blocked: TimeWindow[] = [
     ...allRests.map((window) => ({ start: window.start, end: window.end })),
     ...allWithdrawals.map((cue) => ({ start: cue.start, end: cue.end })),
@@ -1509,7 +1512,7 @@ export function buildShowScore(
           starts,
           intent.energy,
         ),
-        looks: cueLooksFor(draft.scene, plan.seed, index, bounds, starts),
+        looks: cueLooksFor(draft.scene, motifSeed, index, bounds, starts),
         variation: cueVariationFor(
           draft.scene,
           index,
@@ -1519,10 +1522,10 @@ export function buildShowScore(
           starts,
           blocked,
           musicalBoundaries,
-          plan.seed,
+          motifSeed,
         ),
         safety: safetyFor(draft.scene, reduced, capabilities),
-        rhythm: rhythmFor(theme, plan.seed, draft.scene.index, span.startBar, span.bars),
+        rhythm: rhythmFor(theme, motifSeed, draft.scene.index, span.startBar, span.bars),
         rests: restsForCue(allRests, draft.start, draft.end),
       };
     }
@@ -1530,7 +1533,7 @@ export function buildShowScore(
     const fallbackChoice = {
       role: "intro" as const,
       mood: "pulse" as const,
-      seed: plan.seed,
+      seed: motifSeed,
       cueIndex: 0,
       phraseIndex: 0,
     };
@@ -1572,7 +1575,7 @@ export function buildShowScore(
       ],
       variation: null,
       safety: fallbackSafety,
-      rhythm: rhythmFor("repos", plan.seed, 0, 0, 1),
+      rhythm: rhythmFor("repos", motifSeed, 0, 0, 1),
       rests: restsForCue(allRests, draft.start, draft.end),
     };
   });

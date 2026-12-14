@@ -1782,7 +1782,7 @@ export function renderFrame(input: RenderInput): void {
     // dans le profil concert, sans passer par la noirceur du profil hard.
     live: isLive,
     quality,
-    seed: plan.seed,
+    seed: plan.motifSeed ?? plan.seed,
     haze,
     flashes: settings.flashes,
     frame,

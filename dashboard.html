@@ -552,7 +552,12 @@
                   <option value="black">Fondu noir</option>
                 </select>
               </label>
+              <label class="field">
+                <span>Graine de soirée</span>
+                <input id="evening-seed" type="number" min="0" max="4294967295" step="1" placeholder="défaut (déterministe)" />
+              </label>
             </div>
+            <p class="note">Vide, un morceau rejoue exactement le même show. Un nombre change motifs, strobes et variations sans toucher à la palette ni aux thèmes.</p>
             <hr class="sep" />
             <div class="latency-row">
               <label class="field field-text"><span>Latence (ms)</span><input id="latency" type="number" min="-500" max="1000" step="10" value="0" /></label>
