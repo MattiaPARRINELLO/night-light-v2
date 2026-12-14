@@ -1,4 +1,5 @@
 import type { Analysis, HardMode, Point, Section } from "../types";
+import { chorusRanges } from "./lyrics";
 import { clamp01, hash01, hashString, lowerBoundNumbers, sampleAt } from "./series";
 
 export type FamilyId =
@@ -138,6 +139,63 @@ export interface DropSignature {
   hue: DropHue;
 }
 
+/** Origine d'un thème de refrain : structure musicale ou paroles. */
+export type RefrainSource = "section" | "paroles";
+
+/** Motif d'arrangement d'une occurrence de refrain. */
+export type RefrainArrangement = "exposition" | "montee" | "dense" | "nue";
+
+/**
+ * Identité d'un refrain, tenue d'une occurrence à l'autre.
+ *
+ * Compromis assumé : la famille signature et la teinte restent identiques pour
+ * que le public reconnaisse le refrain, tandis que l'arrangement (et la
+ * variante et l'intensité qui en découlent) évolue à chaque occurrence. Deux
+ * refrains se ressemblent donc sans être une copie figée.
+ */
+export interface RefrainTheme {
+  /** Clé stable du matériau : groupe de sections ou refrain chanté. */
+  key: string;
+  /** Origine de la détection : section musicale ou paroles. */
+  source: RefrainSource;
+  /** Famille signature, commune à toutes les occurrences. */
+  family: FamilyId;
+  /** Teinte principale, commune à toutes les occurrences. */
+  hue: number;
+  /** Rang de l'occurrence dans le morceau (1 = exposition). */
+  occurrence: number;
+  /** Arrangement propre à cette occurrence. */
+  arrangement: RefrainArrangement;
+}
+
+export const REFRAIN_ARRANGEMENT_LABELS: Record<RefrainArrangement, string> = {
+  exposition: "exposition",
+  montee: "montée",
+  dense: "dense",
+  nue: "nue",
+};
+
+/**
+ * Arrangement d'une occurrence de refrain.
+ *
+ * L'exposition est sobre, la deuxième occurrence monte, puis on alterne une
+ * version dense et une version plus nue. La règle ne dépend que du rang, donc
+ * reste pure et lisible sans connaître les autres occurrences.
+ */
+export function refrainArrangementFor(occurrence: number): RefrainArrangement {
+  if (!Number.isFinite(occurrence) || occurrence <= 1) return "exposition";
+  if (occurrence === 2) return "montee";
+  return occurrence % 2 === 1 ? "dense" : "nue";
+}
+
+/** Multiplicateur d'intensité appliqué à l'arrangement d'un refrain. */
+const REFRAIN_ARRANGEMENT_INTENSITY: Record<RefrainArrangement, number> = {
+  exposition: 0.94,
+  montee: 1,
+  dense: 1.06,
+  nue: 0.86,
+};
+
 export const SCENE_ROLE_LABELS: Record<SceneRole, string> = {
   intro: "introduction",
   couplet: "couplet",
@@ -181,6 +239,8 @@ export interface Scene {
   role: SceneRole;
   /** Signature du drop ; absente sur les scènes qui n'en sont pas. */
   drop?: DropSignature;
+  /** Thème et arrangement du refrain ; absent hors refrain. */
+  refrain?: RefrainTheme;
   /** Ce qui, dans le morceau, a déclenché ce changement d'ambiance. */
   reason: SceneReason;
 }
@@ -1171,8 +1231,13 @@ function roleFor(
   reason: SceneReason,
   index: number,
   dramaturgy: boolean,
+  refrainChante = false,
 ): SceneRole {
   if (reason === "build" || reason === "drop") return "drop";
+  // Le refrain chanté est un signal local des paroles datées : il prime sur
+  // un rôle de couplet, même quand la structure musicale ne classe pas la
+  // section refrain.
+  if (refrainChante) return "refrain";
   if (dramaturgy) {
     if (section?.kind === "intro") return "intro";
     if (section?.kind === "refrain") return "refrain";
@@ -1429,9 +1494,12 @@ export function moodBranchFor(
   reduced: boolean,
   thresholds: MoodThresholds = DEFAULT_MOOD_THRESHOLDS,
   dramaturgy = false,
+  refrainChante = false,
 ): MoodBranch {
   if (reason === "build" || reason === "drop") return "build-explosif";
-  if (dramaturgy && !reduced && section?.kind === "refrain") return "refrain-explosif";
+  if (!reduced && (refrainChante || (dramaturgy && section?.kind === "refrain"))) {
+    return "refrain-explosif";
+  }
   const label = section?.label ?? "intense";
   if (dramaturgy && label === "silence") return "silence-sombre";
   if (dramaturgy && label === "montee") return "montee-pulse";
@@ -1449,8 +1517,11 @@ export function moodForScene(
   reduced: boolean,
   thresholds: MoodThresholds = DEFAULT_MOOD_THRESHOLDS,
   dramaturgy = false,
+  refrainChante = false,
 ): Mood {
-  return MOOD_OF_BRANCH[moodBranchFor(reason, section, caractere, reduced, thresholds, dramaturgy)];
+  return MOOD_OF_BRANCH[
+    moodBranchFor(reason, section, caractere, reduced, thresholds, dramaturgy, refrainChante)
+  ];
 }
 
 /** Segment mesuré avant décision d'humeur (instrumentation et production). */
@@ -1458,6 +1529,8 @@ export interface MoodSegment {
   reason: SceneReason;
   section: Section | null;
   caractere: Caractere;
+  /** Refrain détecté par les paroles hors section refrain classée. */
+  refrainChante?: boolean;
 }
 
 /**
@@ -1475,14 +1548,23 @@ export function resolveMoods(
   dramaturgy = false,
 ): Mood[] {
   const base = segments.map((segment) =>
-    moodForScene(segment.reason, segment.section, segment.caractere, reduced, thresholds, dramaturgy),
+    moodForScene(
+      segment.reason,
+      segment.section,
+      segment.caractere,
+      reduced,
+      thresholds,
+      dramaturgy,
+      segment.refrainChante === true,
+    ),
   );
   const moods = [...base];
   const adjusted = Array.from({ length: base.length }, () => false);
   const forced = (segment: MoodSegment) =>
     segment.reason === "build" ||
     segment.reason === "drop" ||
-    (dramaturgy && !reduced && segment.section?.kind === "refrain");
+    (!reduced &&
+      (segment.refrainChante === true || (dramaturgy && segment.section?.kind === "refrain")));
   for (let index = 1; index < segments.length; index += 1) {
     const current = segments[index]!;
     const previous = segments[index - 1]!;
@@ -1690,6 +1772,41 @@ function hueDelta(from: number, to: number): number {
   return ((to - from + 540) % 360) - 180;
 }
 
+/**
+ * Part minimale d'une scène couverte par un bloc de refrain chanté pour lui
+ * appliquer le sous-cue. Même seuil que le serveur quand il reporte le refrain
+ * des paroles sur les sections : on ne transforme pas un long couplet en
+ * refrain à cause d'une ligne chantée isolée.
+ */
+const MIN_CHORUS_OVERLAP = 0.4;
+
+/**
+ * Bloc de refrain chanté qui recouvre le plus la scène, ou `-1`.
+ *
+ * Un bloc correspond à une occurrence (des lignes de refrain fusionnées quand
+ * elles se suivent), ce qui donne le rang d'occurrence sans état accumulé.
+ */
+function chorusBlockAt(
+  blocks: readonly (readonly [number, number])[],
+  start: number,
+  end: number,
+): number {
+  const span = end - start;
+  if (span <= 0 || blocks.length === 0) return -1;
+  let best = -1;
+  let bestOverlap = 0;
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index];
+    if (block === undefined) continue;
+    const overlap = Math.min(end, block[1]) - Math.max(start, block[0]);
+    if (overlap > bestOverlap) {
+      bestOverlap = overlap;
+      best = index;
+    }
+  }
+  return bestOverlap / span >= MIN_CHORUS_OVERLAP ? best : -1;
+}
+
 /** Options du plan de spectacle. */
 export interface ShowPlanOptions {
   /**
@@ -1791,6 +1908,9 @@ export function buildShowPlan(
   const repeatedGroups = new Set(
     [...groupCounts.entries()].filter(([, count]) => count >= 2).map(([key]) => key),
   );
+  // Plages de refrain chanté d'après les paroles datées : elles servent de
+  // sous-cue quand la structure musicale ne classe pas la section refrain.
+  const chorusBlocks = chorusRanges(analysis.lyrics);
 
   const segments: Array<{
     event: (typeof events)[number];
@@ -1799,6 +1919,9 @@ export function buildShowPlan(
     caractere: Caractere;
     section: Section | null;
     group: string;
+    structureRefrain: boolean;
+    refrainChante: boolean;
+    refrainBlock: number;
   }> = [];
   for (let index = 0; index < events.length - 1; index += 1) {
     const event = events[index];
@@ -1815,7 +1938,20 @@ export function buildShowPlan(
     const section = localSectionAt(analysis, start);
     const rawGroup = section?.group?.trim() ?? "";
     const group = repeatedGroups.has(rawGroup) ? rawGroup : "";
-    segments.push({ event, start, end, caractere: caractereAt(analysis, start, end), section, group });
+    const structureRefrain = dramaturgy && section?.kind === "refrain";
+    const refrainBlock = structureRefrain ? -1 : chorusBlockAt(chorusBlocks, start, end);
+    const refrainChante = !structureRefrain && refrainBlock >= 0;
+    segments.push({
+      event,
+      start,
+      end,
+      caractere: caractereAt(analysis, start, end),
+      section,
+      group,
+      structureRefrain,
+      refrainChante,
+      refrainBlock,
+    });
   }
 
   // L'humeur se calibre sur la distribution d'énergie **du morceau** : le rang
@@ -1827,6 +1963,7 @@ export function buildShowPlan(
       reason: segment.event.reason,
       section: segment.section,
       caractere: segment.caractere,
+      refrainChante: segment.refrainChante,
     })),
     reduced,
     thresholds,
@@ -1839,6 +1976,12 @@ export function buildShowPlan(
   // famille et leur teinte à la première apparition et on les réutilise.
   const groupFamilies = new Map<string, FamilyId>();
   const groupHues = new Map<string, number>();
+  // Identité des refrains : famille signature et teinte tenues d'une occurrence
+  // à l'autre, arrangement variant par occurrence.
+  const refrainFamilies = new Map<string, FamilyId>();
+  const refrainHues = new Map<string, number>();
+  const refrainOccurrenceCounts = new Map<string, number>();
+  const refrainSectionOccurrences = new Map<string, number>();
   // Familles déjà affichées et leur nombre d'apparitions : le tirage privilégie
   // la plus rare, pour que toutes les familles sortent même sur un plan court.
   const familyUse = new Map<FamilyId, number>();
@@ -1854,16 +1997,65 @@ export function buildShowPlan(
 
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]!;
-    const { event, start, end, caractere, section, group } = segment;
+    const {
+      event,
+      start,
+      end,
+      caractere,
+      section,
+      group,
+      structureRefrain,
+      refrainChante,
+      refrainBlock,
+    } = segment;
     const grouped = group !== "";
     // Un refrain réclame de l'énergie : c'est là qu'on veut que la salle
     // s'allume. On lui impose l'humeur explosive, comme un impact de montée.
     const mood = moods[index]!;
     const turn = scenes.length;
-    const role = roleFor(section, event.reason, turn, dramaturgy);
+    const role = roleFor(section, event.reason, turn, dramaturgy, refrainChante);
     // Identité stable d'un groupe : sert de graine partout où il faut retrouver
     // la même famille ou la même teinte d'une occurrence à l'autre.
     const groupSeed = grouped ? hashString(`${seed}|${group}`) : 0;
+    // Thème de refrain : même clé pour toutes les occurrences d'un même
+    // refrain (groupe de sections ou refrain chanté), donc même famille
+    // signature et même teinte. L'arrangement, lui, suit le rang d'occurrence.
+    const themeKey =
+      role === "refrain"
+        ? structureRefrain
+          ? grouped
+            ? `groupe:${group}`
+            : "section:refrain"
+          : "paroles:refrain"
+        : null;
+    const themeSource: RefrainSource = structureRefrain ? "section" : "paroles";
+    let themeOccurrence = 1;
+    if (themeKey !== null) {
+      if (structureRefrain && section !== null) {
+        const given = section.occurrence ?? 0;
+        if (Number.isFinite(given) && given >= 1) {
+          themeOccurrence = given;
+          refrainOccurrenceCounts.set(
+            themeKey,
+            Math.max(refrainOccurrenceCounts.get(themeKey) ?? 0, given),
+          );
+        } else {
+          const sectionKey = `${themeKey}|${round3(section.start)}|${round3(section.end)}`;
+          const known = refrainSectionOccurrences.get(sectionKey);
+          if (known !== undefined) {
+            themeOccurrence = known;
+          } else {
+            themeOccurrence = (refrainOccurrenceCounts.get(themeKey) ?? 0) + 1;
+            refrainSectionOccurrences.set(sectionKey, themeOccurrence);
+            refrainOccurrenceCounts.set(themeKey, themeOccurrence);
+          }
+        }
+      } else if (refrainBlock >= 0) {
+        themeOccurrence = refrainBlock + 1;
+      }
+    }
+    const refrainArrangement =
+      themeKey !== null ? refrainArrangementFor(themeOccurrence) : undefined;
 
     // Un impact déploie le plateau complet, quelle que soit la famille du
     // groupe : c'est le moment où la scène doit se lire comme un vrai concert.
@@ -1898,16 +2090,21 @@ export function buildShowPlan(
       dropRank += 1;
     }
     let family: FamilyId;
+    const cachedThemeFamily = themeKey !== null ? refrainFamilies.get(themeKey) : undefined;
     const cachedFamily = grouped ? groupFamilies.get(group) : undefined;
     const excluded: FamilyId[] = [];
     if (previousFamily !== undefined) excluded.push(previousFamily);
     if (beforePreviousFamily !== undefined) excluded.push(beforePreviousFamily);
-    if (forceConcert) {
+    const themeSeed = themeKey !== null ? hashString(`${seed}|refrain|${themeKey}`) : 0;
+    if (cachedThemeFamily !== undefined) {
+      // La famille signature d'un refrain prime sur les tirages par rang :
+      // toutes ses occurrences déploient la même figure.
+      family = cachedThemeFamily;
+    } else if (forceConcert) {
       // Le plateau complet est réservé aux vrais impacts ; une montée plus
       // douce alterne lyres suspendues et barres LED. En profil concert, les
-      // refrains et les montées puisent dans tout le réservoir de scène : deux
-      // refrains ne déploient donc pas la même formation, et la salle ne
-      // ressasse pas les deux mêmes tableaux pendant tout le morceau.
+      // montées puisent dans tout le réservoir de scène ; un refrain garde sa
+      // famille signature d'une occurrence à l'autre.
       if (concertRole && dynamic && signature !== undefined) {
         family = DROP_PLATEAU_FAMILIES[signature.plateau];
       } else if (concertRole) {
@@ -1918,13 +2115,31 @@ export function buildShowPlan(
               ? "lyres-suspendues"
               : "barres-led";
       } else if (dynamic) {
-        family = pickFamily(CONCERT_REFRAIN_FAMILIES, seed, turn, excluded, familyUse);
+        family =
+          themeKey !== null
+            ? pickFamily(CONCERT_REFRAIN_FAMILIES, themeSeed, 0, [fond, ...excluded], familyUse)
+            : pickFamily(CONCERT_REFRAIN_FAMILIES, seed, turn, excluded, familyUse);
       } else {
         family = turn % 2 === 1 ? "lyres-suspendues" : "barres-led";
       }
     } else if (cachedFamily !== undefined) {
       // Un groupe est un matériau musical qui revient : il garde sa famille.
       family = cachedFamily;
+    } else if (themeKey !== null) {
+      // Première occurrence d'un refrain : on tire sa famille signature une
+      // fois, puis on la retrouvera à chaque retour du thème.
+      family = familyFor(
+        caractere,
+        reduced,
+        themeSeed,
+        Math.floor(hash01(themeSeed) * 997),
+        role,
+        [fond, ...excluded],
+        mood === "calme",
+        familyUse,
+        hard,
+        dynamic,
+      );
     } else {
       // Le parcours de la permutation dépend du rang ; la graine fixe l'ordre.
       // Un groupe tire une fois, puis sa famille est mémorisée.
@@ -1956,23 +2171,6 @@ export function buildShowPlan(
       if (grouped) groupFamilies.set(group, family);
     }
 
-    const calm = CALM_FAMILIES.includes(family);
-    const pool =
-      hard && !calm
-        ? HARD_FAMILIES
-        : dynamic && !calm
-          ? DYNAMIC_FAMILIES
-          : calm
-            ? ALL_FAMILIES
-            : CALM_FAMILIES;
-    const others = pool.filter((candidate) => candidate !== family);
-    const variantCandidate =
-      others[(turn + Math.floor(hash01(seed * 7 + turn) * others.length)) % others.length] ?? family;
-    // Une scène courte n'a pas de variation : `variant` répète alors la
-    // famille principale, donc aucune seconde figure ne surgit. Le rendu
-    // n'a pas besoin de connaître cette règle.
-    const variation = end - start >= MIN_VARIATION_SPAN;
-
     // La couche de fond est la même pour tout le morceau (voir `fond`) : si la
     // scène tombe dessus, elle prendrait sa place et il ne resterait aucun
     // élément commun avec les autres scènes. On reste dans la même classe — une
@@ -1982,9 +2180,48 @@ export function buildShowPlan(
       const memeClasse = (hard ? HARD_FAMILIES : dynamic ? DYNAMIC_FAMILIES : CALM_FAMILIES).filter(
         (candidate) => candidate !== fond,
       );
-      const pickSeed = grouped ? hashString(`${seed}|${group}|fond`) : seed * 17 + turn;
+      const pickSeed =
+        grouped && themeKey === null
+          ? hashString(`${seed}|${group}|fond`)
+          : themeKey !== null
+            ? hashString(`${seed}|refrain|${themeKey}|fond`)
+            : seed * 17 + turn;
       principale = memeClasse[Math.floor(hash01(pickSeed) * memeClasse.length)] ?? "waves";
     }
+    if (themeKey !== null) refrainFamilies.set(themeKey, principale);
+
+    const calm = CALM_FAMILIES.includes(family);
+    const pool =
+      hard && !calm
+        ? HARD_FAMILIES
+        : dynamic && !calm
+          ? DYNAMIC_FAMILIES
+          : calm
+            ? ALL_FAMILIES
+            : CALM_FAMILIES;
+    let variantCandidate: FamilyId;
+    if (themeKey !== null) {
+      // L'arrangement change la figure secondaire à chaque occurrence, sans
+      // toucher à la famille signature `principale`.
+      const others = pool.filter((candidate) => candidate !== principale && candidate !== family);
+      if (others.length === 0) {
+        variantCandidate = principale;
+      } else {
+        const variantSeed = hashString(`${seed}|refrain|${themeKey}|variante`);
+        const base = Math.floor(hash01(variantSeed) * others.length);
+        variantCandidate = others[(base + themeOccurrence - 1) % others.length] ?? principale;
+      }
+    } else {
+      const others = pool.filter((candidate) => candidate !== family);
+      variantCandidate =
+        others[(turn + Math.floor(hash01(seed * 7 + turn) * others.length)) % others.length] ??
+        family;
+    }
+    // Une scène courte n'a pas de variation : `variant` répète alors la
+    // famille principale, donc aucune seconde figure ne surgit. Le rendu
+    // n'a pas besoin de connaître cette règle.
+    const variation = end - start >= MIN_VARIATION_SPAN;
+
     // Ce que l'on vient réellement d'afficher : c'est cette famille, et pas
     // celle du réservoir avant substitution du fond, que la scène suivante
     // doit éviter.
@@ -1995,7 +2232,7 @@ export function buildShowPlan(
     // La couleur secondaire reste un accent : elle est réservée aux vrais
     // impacts et aux refrains identifiés. Le reste du morceau tient sa couleur
     // principale, au lieu de changer de teinte à chaque scène énergique.
-    const fort = role === "drop" || section?.kind === "refrain";
+    const fort = role === "drop" || role === "refrain" || section?.kind === "refrain";
     const ancre =
       signature?.hue === "contraste"
         ? fort
@@ -2005,9 +2242,14 @@ export function buildShowPlan(
           ? track.accent
           : track.hue;
     let hue: number;
+    const cachedThemeHue = themeKey !== null ? refrainHues.get(themeKey) : undefined;
     const cachedHue = grouped ? groupHues.get(group) : undefined;
-    if (cachedHue !== undefined) {
-      // L'identité d'un groupe prime : deux refrains portent la même teinte.
+    if (cachedThemeHue !== undefined) {
+      // L'identité d'un refrain prime : toutes ses occurrences partagent la
+      // même teinte.
+      hue = cachedThemeHue;
+    } else if (cachedHue !== undefined) {
+      // L'identité d'un groupe prime : deux passages portent la même teinte.
       hue = cachedHue;
     } else {
       // En concert, les scènes hors impact alternent les couleurs du morceau :
@@ -2024,11 +2266,17 @@ export function buildShowPlan(
       }
       if (grouped) groupHues.set(group, hue);
     }
+    if (themeKey !== null) {
+      refrainHues.set(themeKey, hue);
+      if (grouped) groupHues.set(group, hue);
+    }
     const compAccent =
       track.colors?.find((candidate) => candidate !== hue) ?? (hue === track.hue ? track.accent : track.hue);
     const tertiary = track.colors?.find(
       (candidate) => candidate !== hue && candidate !== compAccent,
     );
+    const arrangementFactor =
+      refrainArrangement !== undefined ? REFRAIN_ARRANGEMENT_INTENSITY[refrainArrangement] : 1;
 
     scenes.push({
       index: turn,
@@ -2047,8 +2295,9 @@ export function buildShowPlan(
         ...(tertiary !== undefined ? { tertiary } : {}),
       },
       intensity: clamp01(
-        moodIntensity(mood, caractere.energy) +
-          (hard && mood !== "calme" ? 0.06 : dynamic && mood !== "calme" ? 0.08 : 0),
+        (moodIntensity(mood, caractere.energy) +
+          (hard && mood !== "calme" ? 0.06 : dynamic && mood !== "calme" ? 0.08 : 0)) *
+          arrangementFactor,
       ),
       fadeIn:
         event.reason === "drop"
@@ -2070,6 +2319,18 @@ export function buildShowPlan(
           }
         : {}),
       ...(signature !== undefined ? { drop: signature } : {}),
+      ...(themeKey !== null && refrainArrangement !== undefined
+        ? {
+            refrain: {
+              key: themeKey,
+              source: themeSource,
+              family: principale,
+              hue,
+              occurrence: themeOccurrence,
+              arrangement: refrainArrangement,
+            },
+          }
+        : {}),
     });
   }
 
@@ -2080,6 +2341,9 @@ export function buildShowPlan(
     const scene = scenes[index];
     const previous = scenes[index - 1];
     if (scene === undefined || previous === undefined) continue;
+    // Un refrain garde sa teinte signature : le saut de teinte après un calme
+    // ne doit pas faire diverger deux occurrences du même thème.
+    if (scene.refrain !== undefined) continue;
     if (previous.mood !== "calme" || scene.mood === "calme") continue;
     const previousHue = previous.palette.hue;
     const colors = track.colors ?? [track.hue, track.accent];

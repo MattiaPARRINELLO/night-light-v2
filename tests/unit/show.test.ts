@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { barStarts, buildShowPlan, caractereAt, FAMILY_BRANCH_RESERVOIRS, FAMILY_LABELS, familyFor, RHYTHMIC_FAMILIES, sceneAt, sceneCadence, sceneWeight, trackColorKey, type FamilyId, type ShowPlan } from "../../src/core/show";
+import { barStarts, buildShowPlan, caractereAt, FAMILY_BRANCH_RESERVOIRS, FAMILY_LABELS, familyFor, refrainArrangementFor, RHYTHMIC_FAMILIES, sceneAt, sceneCadence, sceneWeight, trackColorKey, type FamilyId, type ShowPlan } from "../../src/core/show";
 import { hslToRgb, shiftHue, shorthand } from "../../src/core/color";
 import { flashAlpha } from "../../src/core/render";
 import type { FrameState } from "../../src/core/render";
@@ -1043,6 +1043,96 @@ describe("répétition des passages (couplet / refrain)", () => {
     // En mode réduit, on ne force pas : l'énergie mesurée reprend la main.
     const reduit = scenesIn(buildShowPlan(timide, true), 20, 40);
     for (const scene of reduit) expect(scene.mood).not.toBe("explosif");
+  });
+
+  test("deux occurrences du même refrain partagent famille signature et teinte", () => {
+    for (const hard of ["off", "dynamic"] as const) {
+      const plan = buildShowPlan(morceau(), false, undefined, { dramaturgy: true, hard });
+      const refrains = [...scenesIn(plan, 20, 40), ...scenesIn(plan, 60, 80)];
+      expect(refrains.length).toBeGreaterThan(1);
+      for (const scene of refrains) {
+        expect(scene.role).toBe("refrain");
+        expect(scene.refrain).toBeDefined();
+        expect(scene.refrain!.key).toBe("groupe:B");
+        expect(scene.refrain!.source).toBe("section");
+        expect(scene.family).toBe(scene.refrain!.family);
+        expect(scene.palette.hue).toBe(scene.refrain!.hue);
+      }
+      // Une seule identité perçue : même famille et même teinte partout.
+      expect(new Set(refrains.map((scene) => scene.family)).size).toBe(1);
+      expect(new Set(refrains.map((scene) => scene.palette.hue)).size).toBe(1);
+      expect(new Set(refrains.map((scene) => scene.refrain!.occurrence))).toEqual(new Set([1, 2]));
+    }
+  });
+
+  test("l'arrangement d'un refrain varie par occurrence sans changer son identité", () => {
+    const plan = buildShowPlan(morceau(), false, undefined, { dramaturgy: true });
+    const refrains = [...scenesIn(plan, 20, 40), ...scenesIn(plan, 60, 80)];
+    const first = refrains.find((scene) => scene.refrain!.occurrence === 1)!;
+    const second = refrains.find((scene) => scene.refrain!.occurrence === 2)!;
+    expect(first.refrain!.arrangement).toBe("exposition");
+    expect(second.refrain!.arrangement).toBe("montee");
+    expect(second.family).toBe(first.family);
+    expect(second.palette.hue).toBe(first.palette.hue);
+    expect(second.variant).not.toBe(first.variant);
+    expect(second.intensity).toBeGreaterThan(first.intensity);
+    expect([1, 2, 3, 4, 5].map(refrainArrangementFor)).toEqual([
+      "exposition",
+      "montee",
+      "dense",
+      "nue",
+      "dense",
+    ]);
+  });
+
+  test("un refrain chanté hors section refrain reçoit le même thème", () => {
+    const lyrics = {
+      recordId: 1,
+      wordSynced: false,
+      keywords: [],
+      chorusLines: [0, 1, 2, 3],
+      source: "heuristic" as const,
+      lines: [
+        { text: "refrain un", startMs: 20_000, endMs: 30_000, words: [] },
+        { text: "refrain deux", startMs: 30_500, endMs: 40_000, words: [] },
+        { text: "refrain un", startMs: 70_000, endMs: 80_000, words: [] },
+        { text: "refrain deux", startMs: 80_500, endMs: 90_000, words: [] },
+      ],
+    };
+    const data = analysis({
+      duration: 120,
+      lyrics,
+      sections: [{ start: 0, end: 120, label: "intense", energy: 0.6, kind: "couplet" }],
+    });
+    // Sans dramaturgie, la section globale ne donne aucun refrain : seule la
+    // parole datée déclenche le sous-cue.
+    const plan = buildShowPlan(data, false);
+    const sung = plan.scenes.filter((scene) => scene.refrain?.key === "paroles:refrain");
+    const first = sung.filter((scene) => scene.refrain?.occurrence === 1);
+    const second = sung.filter((scene) => scene.refrain?.occurrence === 2);
+    expect(first.length).toBeGreaterThan(0);
+    expect(second.length).toBeGreaterThan(0);
+    for (const scene of sung) {
+      expect(scene.role).toBe("refrain");
+      expect(scene.refrain?.source).toBe("paroles");
+      expect(scene.family).toBe(scene.refrain!.family);
+      expect(scene.palette.hue).toBe(scene.refrain!.hue);
+    }
+    expect(new Set(sung.map((scene) => scene.family)).size).toBe(1);
+    expect(new Set(sung.map((scene) => scene.palette.hue)).size).toBe(1);
+    expect(new Set(first.map((scene) => scene.refrain!.arrangement))).toEqual(
+      new Set(["exposition"]),
+    );
+    expect(new Set(second.map((scene) => scene.refrain!.arrangement))).toEqual(new Set(["montee"]));
+    // Une scène qui ne recouvre qu'une petite part du bloc de refrain garde
+    // son rôle de couplet : le seuil évite de transformer tout un morceau.
+    const partielle = plan.scenes.find((scene) => scene.start === 15)!;
+    expect(partielle.role).toBe("couplet");
+    expect(partielle.refrain).toBeUndefined();
+    // Hors refrain chanté, aucune scène ne revendique le thème.
+    for (const scene of plan.scenes) {
+      if (scene.refrain === undefined) expect(scene.role).not.toBe("refrain");
+    }
   });
 });
 
