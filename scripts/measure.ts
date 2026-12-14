@@ -35,6 +35,25 @@ import {
 import { createTrackView } from "../src/core/view";
 import { DEFAULT_SETTINGS, type Analysis, type RenderSettings } from "../src/types";
 import type { FrameState } from "../src/core/families";
+import {
+  boundaryAlignment,
+  brightnessBySection,
+  DEFAULT_BOUNDARY_TOLERANCE_SEC,
+  DEFAULT_REPETITION_DISTANCE_SEC,
+  repetitionAtDistance,
+  restShare,
+  roleContrast,
+  sectionBrightnessRange,
+  themeIdentity,
+  type BoundaryAlignment,
+  type BrightnessFrame,
+  type RepetitionMetrics,
+  type RestShare,
+  type RoleContrast,
+  type SectionBrightness,
+  type ThemeIdentityMetrics,
+} from "../tests/support/dramaturgy_metrics";
+import { DRAMA_CORPUS_DIR, loadDramaCorpusAnalyses } from "../tests/support/drama_corpus";
 
 const ROOT = resolve(import.meta.dir, "..");
 const CORPUS_DIR = join(ROOT, "tests/fixtures/corpus");
@@ -129,7 +148,28 @@ function nullContext(width: number, height: number): CanvasRenderingContext2D {
   }) as unknown as CanvasRenderingContext2D;
 }
 
+function roundNumbers<T>(value: T): T {
+  if (typeof value === "number") return round6(value) as T;
+  if (Array.isArray(value)) return value.map(roundNumbers) as T;
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      out[key] = roundNumbers((value as Record<string, unknown>)[key]);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 /* --------------------------------------------------------------- plan */
+
+interface PlanDramaturgyMeasure {
+  roleContrast: RoleContrast;
+  rests: RestShare;
+  repetition: RepetitionMetrics;
+  themeIdentity: ThemeIdentityMetrics;
+  boundaryAlignment: BoundaryAlignment;
+}
 
 interface PlanMetrics {
   sceneCount: number;
@@ -146,6 +186,7 @@ interface PlanMetrics {
   adjacentHueGapMinDeg: number;
   adjacentHueGapMedianDeg: number;
   hueWindowDeg: number;
+  dramaturgy: PlanDramaturgyMeasure;
 }
 
 function planMetrics(analysis: Analysis, plan: ReturnType<typeof buildShowPlan>): PlanMetrics {
@@ -172,6 +213,35 @@ function planMetrics(analysis: Analysis, plan: ReturnType<typeof buildShowPlan>)
     (scene) => caractereAt(analysis, scene.start, scene.end).brightness,
   );
   const drops = scenes.filter((scene) => scene.role === "drop");
+  const palette = plan.track.colors ?? [plan.track.hue, plan.track.accent];
+  const dramaturgy: PlanDramaturgyMeasure = {
+    roleContrast: roleContrast(
+      scenes.map((scene) => ({ role: scene.role, value: scene.intensity })),
+    ),
+    rests: restShare(plan.rests, plan.withdrawals, plan.duration),
+    repetition: repetitionAtDistance(
+      scenes.map((scene) => ({
+        start: scene.start,
+        end: scene.end,
+        motif: scene.family,
+        themeKey: scene.refrain?.key ?? null,
+      })),
+      DEFAULT_REPETITION_DISTANCE_SEC,
+    ),
+    themeIdentity: themeIdentity(
+      scenes.map((scene) => ({
+        key: scene.refrain?.key ?? null,
+        family: scene.refrain?.family ?? scene.family,
+        hue: scene.refrain?.hue ?? scene.palette.hue,
+      })),
+      palette,
+    ),
+    boundaryAlignment: boundaryAlignment(
+      scenes.slice(1).map((scene) => ({ time: scene.start, reason: scene.reason })),
+      plan.barStarts,
+      DEFAULT_BOUNDARY_TOLERANCE_SEC,
+    ),
+  };
 
   return {
     sceneCount: scenes.length,
@@ -188,6 +258,7 @@ function planMetrics(analysis: Analysis, plan: ReturnType<typeof buildShowPlan>)
     adjacentHueGapMinDeg: round6(gaps.length === 0 ? 360 : Math.min(...gaps)),
     adjacentHueGapMedianDeg: round6(median(gaps)),
     hueWindowDeg: round6(hues.length === 0 ? 0 : Math.max(...hues) - Math.min(...hues)),
+    dramaturgy: roundNumbers(dramaturgy),
   };
 }
 
@@ -217,6 +288,12 @@ interface RenderMetrics {
   rawEnergyBelowFloorShare: number;
   /** Fraction d'images où l'énergie VISIBLE est sous le plancher (doit rester 0). */
   visibleEnergyBelowFloorShare: number;
+  /** Luminosité du fond par section musicale de l'analyse. */
+  brightnessBySection: SectionBrightness[];
+  /** Écart de luminosité moyenne entre la section la plus claire et la plus sombre. */
+  sectionBrightnessRange: number;
+  /** Luminosité moyenne du fond par rôle de scène, et contraste entre rôles. */
+  roleBrightness: RoleContrast;
 }
 
 /**
@@ -242,6 +319,8 @@ function renderMetrics(
   const hueDeltasOutside: number[] = [];
   const drifts: number[] = [];
   const background: number[] = [];
+  const brightnessFrames: BrightnessFrame[] = [];
+  const roleBrightness: Array<{ role: string; value: number }> = [];
   let rawBelowFloor = 0;
   let visibleBelowFloor = 0;
   const events: FlashEvent[] = [];
@@ -307,7 +386,10 @@ function renderMetrics(
     // luminosité HSL. Le fond est opaque, donc l'alpha ne dit rien : c'est la
     // luminosité qui révèle un écran noir.
     const glow = 0.02 + energy * 0.05 + view.bassAt(t) * 0.05;
-    background.push((0.035 + glow * 0.5 + 0.05 + glow) / 2);
+    const lightness = (0.035 + glow * 0.5 + 0.05 + glow) / 2;
+    background.push(lightness);
+    brightnessFrames.push({ time: t, lightness });
+    roleBrightness.push({ role: scene.role, value: lightness });
 
     const started = performance.now();
     renderFrameCall(ctx, analysis, plan, view, t, frames);
@@ -333,6 +415,16 @@ function renderMetrics(
   const dropEvents = events.filter((event) => event.drop);
   const ordinaryEvents = events.filter((event) => !event.drop);
   const minutes = Math.max(analysis.duration / 60, 1e-9);
+  const sections = brightnessBySection(
+    brightnessFrames,
+    analysis.sections.map((section) => ({
+      label: section.label,
+      kind: section.kind ?? null,
+      start: section.start,
+      end: section.end,
+    })),
+  );
+  const brightnessRoles = roleContrast(roleBrightness);
   return {
     metrics: {
       frames,
@@ -351,6 +443,9 @@ function renderMetrics(
       backgroundLightnessMax: round6(background.length === 0 ? 0 : Math.max(...background)),
       rawEnergyBelowFloorShare: round6(rawBelowFloor / Math.max(frames, 1)),
       visibleEnergyBelowFloorShare: round6(visibleBelowFloor / Math.max(frames, 1)),
+      brightnessBySection: roundNumbers(sections),
+      sectionBrightnessRange: round6(sectionBrightnessRange(sections)),
+      roleBrightness: roundNumbers(brightnessRoles),
     },
     timing: {
       medianMs: round6(median(samples)),
@@ -386,22 +481,25 @@ function renderFrameCall(
 
 /* -------------------------------------------------------------- corpus */
 
-function generateCorpus(): void {
-  const existing = existsSync(CORPUS_DIR) ? readdirSync(CORPUS_DIR).filter((name) => name.endsWith(".wav")) : [];
+function generateCorpus(directory = CORPUS_DIR): void {
+  const existing = existsSync(directory)
+    ? readdirSync(directory).filter((name) => name.endsWith(".wav"))
+    : [];
   if (existing.length >= 10) return;
   process.stderr.write("corpus absent : génération (tests/support/make_fixture.py)...\n");
-  const result = spawnSync("uv", ["run", "python", "tests/support/make_fixture.py", "corpus", CORPUS_DIR], {
-    cwd: ROOT,
-    stdio: "inherit",
-  });
+  const result = spawnSync(
+    "uv",
+    ["run", "python", "tests/support/make_fixture.py", "corpus", directory],
+    { cwd: ROOT, stdio: "inherit" },
+  );
   if (result.status !== 0) throw new Error("génération du corpus impossible");
 }
 
-function corpusHash(): string {
+function corpusHash(directory = CORPUS_DIR): string {
   const hash = createHash("sha256");
-  for (const name of readdirSync(CORPUS_DIR).filter((entry) => entry.endsWith(".wav")).sort()) {
+  for (const name of readdirSync(directory).filter((entry) => entry.endsWith(".wav")).sort()) {
     hash.update(name);
-    hash.update(readFileSync(join(CORPUS_DIR, name)));
+    hash.update(readFileSync(join(directory, name)));
   }
   return hash.digest("hex");
 }
@@ -411,12 +509,12 @@ interface CorpusAnalyses {
   analysis: Analysis;
 }
 
-function analyzeCorpus(): CorpusAnalyses[] {
-  const directory = mkdtempSync(join(tmpdir(), "night-light-measure-"));
-  const out = join(directory, "analyses.json");
+function analyzeCorpus(directory = CORPUS_DIR): CorpusAnalyses[] {
+  const temporary = mkdtempSync(join(tmpdir(), "night-light-measure-"));
+  const out = join(temporary, "analyses.json");
   const result = spawnSync(
     "uv",
-    ["run", "python", "scripts/analyze_corpus.py", "--corpus", CORPUS_DIR, "--out", out],
+    ["run", "python", "scripts/analyze_corpus.py", "--corpus", directory, "--out", out],
     { cwd: ROOT, stdio: "inherit" },
   );
   if (result.status !== 0) throw new Error("analyse du corpus impossible");
@@ -429,13 +527,17 @@ const args = process.argv.slice(2);
 let label = "baseline";
 let outPath = "";
 let fps = FPS;
+let corpusKind = "reference";
 for (let index = 0; index < args.length; index += 1) {
   const arg = args[index];
   if (arg === "--label") label = args[++index] ?? label;
   else if (arg === "--out") outPath = args[++index] ?? outPath;
   else if (arg === "--fps") fps = Number(args[++index] ?? fps);
+  else if (arg === "--corpus") corpusKind = args[++index] ?? corpusKind;
   else if (arg === "--help" || arg === "-h") {
-    process.stdout.write("usage : bun scripts/measure.ts [--label baseline|A|B|fusion] [--out fichier.json] [--fps 30]\n");
+    process.stdout.write(
+      "usage : bun scripts/measure.ts [--label baseline|A|B|fusion] [--out fichier.json] [--fps 30] [--corpus reference|drama]\n",
+    );
     process.exit(0);
   }
 }
@@ -445,8 +547,12 @@ if (fps !== FPS) {
 }
 const destination = outPath || join(ROOT, "docs/metrics", `${label}.json`);
 
-generateCorpus();
-const analyses = analyzeCorpus();
+const useDrama = corpusKind === "drama";
+const corpusDirectory = useDrama ? DRAMA_CORPUS_DIR : resolve(ROOT, corpusKind === "reference" ? CORPUS_DIR : corpusKind);
+if (!useDrama) generateCorpus(corpusDirectory);
+const analyses = useDrama
+  ? loadDramaCorpusAnalyses(DRAMA_CORPUS_DIR)
+  : analyzeCorpus(corpusDirectory);
 const tracks: Record<string, unknown> = {};
 
 for (const { name, analysis } of analyses) {
@@ -471,23 +577,38 @@ for (const { name, analysis } of analyses) {
 }
 
 const values = Object.values(tracks) as Array<Record<string, any>>;
+const meanOf = (pick: (track: Record<string, any>) => number): number =>
+  round6(mean(values.map(pick)));
 const aggregate = {
   trackCount: values.length,
-  meanSceneCount: round6(mean(values.map((track) => track.plan.sceneCount))),
-  meanTopFamilyShare: round6(mean(values.map((track) => track.plan.topFamilyShare))),
-  meanBrightSceneShare: round6(mean(values.map((track) => track.plan.brightSceneShare))),
-  meanFlashesPerMinute: round6(mean(values.map((track) => track.render.flashesPerMinute))),
-  meanMaxHueDeltaDeg: round6(mean(values.map((track) => track.render.maxHueDeltaDeg))),
-  meanMaxDriftFromSceneHueDeg: round6(mean(values.map((track) => track.render.maxDriftFromSceneHueDeg))),
-  meanBackgroundLightness: round6(mean(values.map((track) => track.render.backgroundLightnessMean))),
+  meanSceneCount: meanOf((track) => track.plan.sceneCount),
+  meanTopFamilyShare: meanOf((track) => track.plan.topFamilyShare),
+  meanBrightSceneShare: meanOf((track) => track.plan.brightSceneShare),
+  meanFlashesPerMinute: meanOf((track) => track.render.flashesPerMinute),
+  meanMaxHueDeltaDeg: meanOf((track) => track.render.maxHueDeltaDeg),
+  meanMaxDriftFromSceneHueDeg: meanOf((track) => track.render.maxDriftFromSceneHueDeg),
+  meanBackgroundLightness: meanOf((track) => track.render.backgroundLightnessMean),
   totalDeadVisibleFrames: values.reduce((total, track) => total + track.render.visibleEnergyBelowFloorShare, 0),
+  meanRoleContrast: meanOf((track) => track.plan.dramaturgy.roleContrast.range),
+  meanRestShare: meanOf((track) => track.plan.dramaturgy.rests.restShare),
+  meanWithdrawalShare: meanOf((track) => track.plan.dramaturgy.rests.withdrawalShare),
+  meanRepeatedSceneShare: meanOf((track) => track.plan.dramaturgy.repetition.repeatedSceneShare),
+  meanThemeHueConsistency: meanOf((track) => track.plan.dramaturgy.themeIdentity.hueConsistency ?? 0),
+  meanThemeFamilyConsistency: meanOf(
+    (track) => track.plan.dramaturgy.themeIdentity.familyConsistency ?? 0,
+  ),
+  meanPaletteShare: meanOf((track) => track.plan.dramaturgy.themeIdentity.paletteShare),
+  meanBarAlignedShare: meanOf((track) => track.plan.dramaturgy.boundaryAlignment.barAlignedShare),
+  meanEventShare: meanOf((track) => track.plan.dramaturgy.boundaryAlignment.eventShare),
+  meanSectionBrightnessRange: meanOf((track) => track.render.sectionBrightnessRange),
+  meanRoleBrightnessContrast: meanOf((track) => track.render.roleBrightness.range),
 };
 
 const payload = {
   label,
   harness: "scripts/measure.ts",
   fps,
-  corpus: { hash: corpusHash(), tracks: analyses.length },
+  corpus: { hash: corpusHash(corpusDirectory), tracks: analyses.length, kind: corpusKind },
   tools: { bun: Bun.version, node: process.version },
   tracks,
   aggregate,

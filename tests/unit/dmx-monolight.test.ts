@@ -14,8 +14,11 @@ import {
   MONOLIGHT_SECTIONS,
   createMonolightPatch,
   measureMonolight,
+  measureMonolightByCue,
   monolightFrames,
   monolightObservations,
+  monolightSectionCues,
+  reduceMonolightByCue,
   reduceMonolightMetrics,
   type MonolightObservation,
 } from "../../src/core/dmx/monolight";
@@ -176,6 +179,51 @@ describe("réducteur monolight", () => {
     expect(metrics.dimmer.mean).toBeCloseTo(0.25, 6);
     expect(metrics.hue.meanDeg).toBeNull();
     for (const value of collectNumbers(metrics)) expect(Number.isFinite(value)).toBe(true);
+  });
+
+  test("rapport par cue : fenêtre demi-ouverte, rôle et cue vide", () => {
+    const samples = [
+      obs(0, { section: "intro", dimmer: 0.2 }),
+      obs(1, { section: "intro", dimmer: 0.2 }),
+      obs(2, { section: "drop", dimmer: 0.9, strobe: true }),
+      obs(2.05, { section: "drop", dimmer: 0.9, strobe: true }),
+      obs(3, { section: "drop", dimmer: 0.9 }),
+    ];
+
+    const cues = reduceMonolightByCue(samples, [
+      { cue: "drop", role: "drop", startSec: 2, endSec: 4 },
+      { cue: "intro", role: "intro", startSec: 0, endSec: 2 },
+      { cue: "vide", role: "repos", startSec: 10, endSec: 12 },
+    ]);
+
+    expect(cues.map((cue) => cue.cue)).toEqual(["intro", "drop", "vide"]);
+    expect(cues[0]).toMatchObject({ role: "intro", startSec: 0, endSec: 2 });
+    expect(cues[0]!.metrics.frames).toBe(2);
+    expect(cues[0]!.metrics.dimmer.mean).toBeCloseTo(0.2, 6);
+    expect(cues[0]!.metrics.strobeEventCount).toBe(0);
+    expect(cues[1]!.metrics.dimmer.mean).toBeCloseTo(0.9, 6);
+    expect(cues[1]!.metrics.strobeEventCount).toBe(1);
+    expect(cues[2]!.metrics.frames).toBe(0);
+    expect(cues[2]!.metrics.dimmer.mean).toBe(0);
+    for (const value of collectNumbers(cues)) expect(Number.isFinite(value)).toBe(true);
+  });
+
+  test("rapport monolight par cue de section", () => {
+    const cues = monolightSectionCues();
+    expect(cues.map((cue) => cue.cue)).toEqual(MONOLIGHT_SECTIONS.map((section) => section.name));
+    expect(cues.map((cue) => cue.role)).toEqual(
+      MONOLIGHT_SECTIONS.map((section) => section.role),
+    );
+
+    const first = measureMonolightByCue({ seed: 7 });
+    const second = measureMonolightByCue({ seed: 7 });
+    expect(second).toEqual(first);
+    const byName = new Map(first.map((cue) => [cue.cue, cue]));
+    expect(byName.get("intro")!.metrics.dimmer.mean).toBeLessThan(
+      byName.get("drop")!.metrics.dimmer.mean,
+    );
+    expect(byName.get("drop")!.metrics.strobeEventCount).toBeGreaterThan(0);
+    expect(byName.get("intro")!.metrics.strobeEventCount).toBe(0);
   });
 });
 

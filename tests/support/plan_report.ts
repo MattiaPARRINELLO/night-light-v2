@@ -35,6 +35,20 @@ import {
   dropSignatureKey,
 } from "../../src/core/show";
 import type { Analysis, Section } from "../../src/types";
+import {
+  boundaryAlignment,
+  DEFAULT_BOUNDARY_TOLERANCE_SEC,
+  DEFAULT_REPETITION_DISTANCE_SEC,
+  repetitionAtDistance,
+  restShare,
+  roleContrast,
+  themeIdentity,
+  type BoundaryAlignment,
+  type RepetitionMetrics,
+  type RestShare,
+  type RoleContrast,
+  type ThemeIdentityMetrics,
+} from "./dramaturgy_metrics";
 import type { PlanTrack } from "./plan_corpus";
 
 // --- Branches de décision ---------------------------------------------------
@@ -160,6 +174,20 @@ export interface SceneMeasure {
   /** `direct` quand la famille appartient au réservoir calculé. */
   provenance: "direct" | "groupe-ou-fond" | "fond";
   grouped: boolean;
+  /** Clé du thème de refrain, si la scène en porte un. */
+  themeKey: string | null;
+  themeFamily: FamilyId | null;
+  themeHue: number | null;
+  themeOccurrence: number | null;
+}
+
+/** Métriques de dramaturgie d'une piste. */
+export interface PlanDramaturgy {
+  roleContrast: RoleContrast;
+  rests: RestShare;
+  repetition: RepetitionMetrics;
+  themeIdentity: ThemeIdentityMetrics;
+  boundaryAlignment: BoundaryAlignment;
 }
 
 export interface TrackMeasure {
@@ -172,6 +200,7 @@ export interface TrackMeasure {
   /** Durée des scènes : min / médiane / p90, en secondes. */
   sceneSpans: Stats;
   sceneCounts: Record<string, number>;
+  dramaturgy: PlanDramaturgy;
 }
 
 export interface Incoherence {
@@ -248,6 +277,8 @@ export interface PlanMeasureReport {
       moodBranches: Record<string, number>;
     };
   };
+  /** Moyenne pondérée des métriques de dramaturgie sur le corpus. */
+  dramaturgy: PlanDramaturgy;
 }
 
 function countBy<T extends string>(values: readonly T[]): Record<string, number> {
@@ -308,6 +339,10 @@ function measurePlan(track: PlanTrack, reduced: boolean): SceneMeasure[] {
       reservoir: reservoirKind(familyBranch),
       provenance: familyProvenance(scene.family, familyBranch, grouped),
       grouped,
+      themeKey: scene.refrain?.key ?? null,
+      themeFamily: scene.refrain?.family ?? null,
+      themeHue: scene.refrain?.hue ?? null,
+      themeOccurrence: scene.refrain?.occurrence ?? null,
     };
   });
 }
@@ -338,6 +373,202 @@ function charactersOf(rows: readonly SceneMeasure[]): PlanMeasureReport["charact
   };
 }
 
+/** Distance minimale entre deux occurrences d'un même motif répété, en secondes. */
+export const DRAMATURGY_REPETITION_DISTANCE_SEC = DEFAULT_REPETITION_DISTANCE_SEC;
+/** Tolérance d'alignement d'une frontière de scène sur un début de mesure, en secondes. */
+export const DRAMATURGY_BOUNDARY_TOLERANCE_SEC = DEFAULT_BOUNDARY_TOLERANCE_SEC;
+
+function planDramaturgyFor(
+  plan: ReturnType<typeof buildShowPlan>,
+  measured: readonly SceneMeasure[],
+): PlanDramaturgy {
+  const palette = plan.track.colors ?? [plan.track.hue, plan.track.accent];
+  return {
+    roleContrast: roleContrast(
+      measured.map((scene) => ({ role: scene.role, value: scene.intensity })),
+    ),
+    rests: restShare(plan.rests, plan.withdrawals, plan.duration),
+    repetition: repetitionAtDistance(
+      measured.map((scene) => ({
+        start: scene.start,
+        end: scene.end,
+        motif: scene.family,
+        themeKey: scene.themeKey,
+      })),
+      DRAMATURGY_REPETITION_DISTANCE_SEC,
+    ),
+    themeIdentity: themeIdentity(
+      measured.map((scene) => ({
+        key: scene.themeKey,
+        family: scene.themeFamily ?? scene.family,
+        hue: scene.themeHue ?? scene.hue,
+      })),
+      palette,
+    ),
+    boundaryAlignment: boundaryAlignment(
+      measured.slice(1).map((scene) => ({ time: scene.start, reason: scene.reason })),
+      plan.barStarts,
+      DRAMATURGY_BOUNDARY_TOLERANCE_SEC,
+    ),
+  };
+}
+
+/** Agrège les métriques de dramaturgie de plusieurs pistes. */
+export function aggregateDramaturgy(
+  entries: ReadonlyArray<{ dramaturgy: PlanDramaturgy; duration: number }>,
+): PlanDramaturgy {
+  if (entries.length === 0) {
+    return {
+      roleContrast: roleContrast([]),
+      rests: restShare([], [], 0),
+      repetition: repetitionAtDistance([], DRAMATURGY_REPETITION_DISTANCE_SEC),
+      themeIdentity: themeIdentity([]),
+      boundaryAlignment: boundaryAlignment([], [], DRAMATURGY_BOUNDARY_TOLERANCE_SEC),
+    };
+  }
+
+  const totalDuration = entries.reduce(
+    (total, entry) => total + (Number.isFinite(entry.duration) && entry.duration > 0 ? entry.duration : 0),
+    0,
+  );
+  const roleObservations: Array<{ role: string; value: number }> = [];
+  const roleValues = new Map<string, { total: number; count: number }>();
+  for (const entry of entries) {
+    for (const [role, value] of Object.entries(entry.dramaturgy.roleContrast.roles)) {
+      const slot = roleValues.get(role) ?? { total: 0, count: 0 };
+      slot.total += value;
+      slot.count += 1;
+      roleValues.set(role, slot);
+    }
+  }
+  for (const role of [...roleValues.keys()].sort()) {
+    const slot = roleValues.get(role)!;
+    roleObservations.push({ role, value: slot.total / slot.count });
+  }
+
+  const restCount = entries.reduce((total, entry) => total + entry.dramaturgy.rests.restCount, 0);
+  const restDurationSec = entries.reduce(
+    (total, entry) => total + entry.dramaturgy.rests.restDurationSec,
+    0,
+  );
+  const withdrawalCount = entries.reduce(
+    (total, entry) => total + entry.dramaturgy.rests.withdrawalCount,
+    0,
+  );
+  const withdrawalDurationSec = entries.reduce(
+    (total, entry) => total + entry.dramaturgy.rests.withdrawalDurationSec,
+    0,
+  );
+  const meanDepthFor = (
+    pick: (dramaturgy: PlanDramaturgy) => { count: number; depth: number },
+  ): number => {
+    const values = entries
+      .map((entry) => pick(entry.dramaturgy))
+      .filter((entry) => entry.count > 0)
+      .map((entry) => entry.depth);
+    return values.length === 0 ? 0 : values.reduce((total, value) => total + value, 0) / values.length;
+  };
+
+  let pairCount = 0;
+  let repeatedSceneCount = 0;
+  let sceneCount = 0;
+  let gapWeighted = 0;
+  let maxGapSec = 0;
+  let themeReturnCount = 0;
+  for (const entry of entries) {
+    const repetition = entry.dramaturgy.repetition;
+    pairCount += repetition.pairCount;
+    repeatedSceneCount += repetition.repeatedSceneCount;
+    sceneCount += repetition.scenes;
+    gapWeighted += repetition.meanGapSec * repetition.pairCount;
+    maxGapSec = Math.max(maxGapSec, repetition.maxGapSec);
+    themeReturnCount += repetition.themeReturnCount;
+  }
+
+  let themedScenes = 0;
+  let themeCount = 0;
+  let hueTotal = 0;
+  let hueCount = 0;
+  let familyTotal = 0;
+  let familyCount = 0;
+  let paletteShareTotal = 0;
+  for (const entry of entries) {
+    const theme = entry.dramaturgy.themeIdentity;
+    themedScenes += theme.themedScenes;
+    themeCount += theme.themeCount;
+    if (theme.hueConsistency !== null) {
+      hueTotal += theme.hueConsistency;
+      hueCount += 1;
+    }
+    if (theme.familyConsistency !== null) {
+      familyTotal += theme.familyConsistency;
+      familyCount += 1;
+    }
+    paletteShareTotal += theme.paletteShare;
+  }
+
+  let boundaries = 0;
+  let alignedWeighted = 0;
+  let eventsWeighted = 0;
+  let beatWeighted = 0;
+  let offsetWeighted = 0;
+  let toleranceTotal = 0;
+  for (const entry of entries) {
+    const alignment = entry.dramaturgy.boundaryAlignment;
+    boundaries += alignment.boundaries;
+    alignedWeighted += alignment.barAlignedShare * alignment.boundaries;
+    eventsWeighted += alignment.eventShare * alignment.boundaries;
+    beatWeighted += alignment.beatShare * alignment.boundaries;
+    offsetWeighted += alignment.meanBarOffsetSec * alignment.boundaries;
+    toleranceTotal += alignment.toleranceSec;
+  }
+
+  return {
+    roleContrast: roleContrast(roleObservations),
+    rests: {
+      restCount,
+      restDurationSec,
+      restShare: totalDuration > 0 ? restDurationSec / totalDuration : 0,
+      meanRestDepth: meanDepthFor((dramaturgy) => ({
+        count: dramaturgy.rests.restCount,
+        depth: dramaturgy.rests.meanRestDepth,
+      })),
+      withdrawalCount,
+      withdrawalDurationSec,
+      withdrawalShare: totalDuration > 0 ? withdrawalDurationSec / totalDuration : 0,
+      meanWithdrawalDepth: meanDepthFor((dramaturgy) => ({
+        count: dramaturgy.rests.withdrawalCount,
+        depth: dramaturgy.rests.meanWithdrawalDepth,
+      })),
+    },
+    repetition: {
+      minDistanceSec: entries[0]!.dramaturgy.repetition.minDistanceSec,
+      pairCount,
+      repeatedSceneCount,
+      scenes: sceneCount,
+      repeatedSceneShare: sceneCount === 0 ? 0 : repeatedSceneCount / sceneCount,
+      meanGapSec: pairCount === 0 ? 0 : gapWeighted / pairCount,
+      maxGapSec,
+      themeReturnCount,
+    },
+    themeIdentity: {
+      themedScenes,
+      themeCount,
+      hueConsistency: hueCount === 0 ? null : hueTotal / hueCount,
+      familyConsistency: familyCount === 0 ? null : familyTotal / familyCount,
+      paletteShare: paletteShareTotal / entries.length,
+    },
+    boundaryAlignment: {
+      boundaries,
+      barAlignedShare: boundaries === 0 ? 0 : alignedWeighted / boundaries,
+      eventShare: boundaries === 0 ? 0 : eventsWeighted / boundaries,
+      beatShare: boundaries === 0 ? 0 : beatWeighted / boundaries,
+      meanBarOffsetSec: boundaries === 0 ? 0 : offsetWeighted / boundaries,
+      toleranceSec: toleranceTotal / entries.length,
+    },
+  };
+}
+
 export function buildReport(tracks: ReadonlyArray<PlanTrack>): PlanMeasureReport {
   const scenes: SceneMeasure[] = [];
   const trackMeasures: TrackMeasure[] = [];
@@ -356,6 +587,7 @@ export function buildReport(tracks: ReadonlyArray<PlanTrack>): PlanMeasureReport
       drops: measured.filter((scene) => scene.role === "drop").length,
       sceneSpans: stats(measured.map((scene) => scene.end - scene.start)),
       sceneCounts: countBy(measured.map((scene) => String(scene.index))),
+      dramaturgy: planDramaturgyFor(plan, measured),
     });
     reducedScenes.push(...measurePlan(track, true));
   }
@@ -432,6 +664,9 @@ export function buildReport(tracks: ReadonlyArray<PlanTrack>): PlanMeasureReport
         moodBranches: countBy(scenesReduced.map((scene) => scene.moodBranch)),
       },
     },
+    dramaturgy: aggregateDramaturgy(
+      trackMeasures.map((track) => ({ dramaturgy: track.dramaturgy, duration: track.duration })),
+    ),
   };
 }
 
@@ -457,6 +692,43 @@ function formatList<T extends string>(values: readonly T[]): string {
   return values.length === 0 ? "aucune" : values.join(", ");
 }
 
+function percent(value: number): string {
+  return `${(value * 100).toFixed(1)} %`;
+}
+
+function optionalPercent(value: number | null): string {
+  return value === null ? "n/a" : percent(value);
+}
+
+function formatDramaturgyLines(dramaturgy: PlanDramaturgy): string[] {
+  const contrast = dramaturgy.roleContrast;
+  const rests = dramaturgy.rests;
+  const repetition = dramaturgy.repetition;
+  const theme = dramaturgy.themeIdentity;
+  const boundaries = dramaturgy.boundaryAlignment;
+  const roles = Object.entries(contrast.roles)
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .map(([role, value]) => `${role} ${value.toFixed(2)}`)
+    .join(" · ");
+  return [
+    `contraste rôles : amplitude ${contrast.range.toFixed(3)} · écart-type ${contrast.stdDev.toFixed(3)}` +
+      (roles === "" ? "" : ` (${roles})`),
+    `repos          : ${percent(rests.restShare)} · ${rests.restCount} fenêtre(s) · ` +
+      `${rests.restDurationSec.toFixed(1)} s · profondeur ${rests.meanRestDepth.toFixed(2)}`,
+    `retraits       : ${percent(rests.withdrawalShare)} · ${rests.withdrawalCount} retrait(s) · ` +
+      `${rests.withdrawalDurationSec.toFixed(1)} s · profondeur ${rests.meanWithdrawalDepth.toFixed(2)}`,
+    `répétition     : ${repetition.pairCount} paire(s) à >= ${repetition.minDistanceSec} s · ` +
+      `${percent(repetition.repeatedSceneShare)} des scènes · écart moyen ${repetition.meanGapSec.toFixed(1)} s · ` +
+      `${repetition.themeReturnCount} retour(s) de thème`,
+    `thèmes         : ${theme.themeCount} thème(s) sur ${theme.themedScenes} scène(s) · ` +
+      `teinte ${optionalPercent(theme.hueConsistency)} · famille ${optionalPercent(theme.familyConsistency)} · ` +
+      `palette ${percent(theme.paletteShare)}`,
+    `frontières     : ${boundaries.boundaries} frontière(s) · ${percent(boundaries.barAlignedShare)} sur mesure · ` +
+      `écart moyen ${boundaries.meanBarOffsetSec.toFixed(3)} s · ` +
+      `événement ${percent(boundaries.eventShare)} · coupure beat ${percent(boundaries.beatShare)}`,
+  ];
+}
+
 export function formatReport(report: PlanMeasureReport): string {
   const lines: string[] = [];
   const total = report.scenes.length;
@@ -469,6 +741,21 @@ export function formatReport(report: PlanMeasureReport): string {
         `${track.sceneSpans.min.toFixed(2)} / ${track.sceneSpans.median.toFixed(2)} / ` +
         `${track.sceneSpans.p90.toFixed(2)} s`,
     );
+  }
+  lines.push("\n=== Dramaturgie par piste ===");
+  lines.push("piste        contrast  repos   répét.  thème   frontières");
+  for (const track of report.tracks) {
+    const d = track.dramaturgy;
+    lines.push(
+      `${track.name.padEnd(12)} ${d.roleContrast.range.toFixed(3).padStart(8)} ` +
+        `${percent(d.rests.restShare).padStart(7)} ${percent(d.repetition.repeatedSceneShare).padStart(7)} ` +
+        `${optionalPercent(d.themeIdentity.hueConsistency).padStart(7)} ` +
+        `${percent(d.boundaryAlignment.barAlignedShare).padStart(10)}`,
+    );
+  }
+  if (report.dramaturgy !== undefined) {
+    lines.push("\n=== Dramaturgie (agrégat corpus) ===");
+    lines.push(...formatDramaturgyLines(report.dramaturgy));
   }
   lines.push(`\n=== Distributions (plan normal, n=${total}) ===`);
   lines.push(`rôles           : ${formatCounts(report.distributions.roles, total)}`);
@@ -564,6 +851,78 @@ function diffStats(label: string, before: Stats, after: Stats): string[] {
   return lines;
 }
 
+function diffNumber(label: string, before: number, after: number): string[] {
+  if (Math.abs(before - after) <= 0.0005) return [];
+  return [`  ${label} : ${before.toFixed(3)} → ${after.toFixed(3)}`];
+}
+
+function diffOptionalNumber(
+  label: string,
+  before: number | null,
+  after: number | null,
+): string[] {
+  if (before === null && after === null) return [];
+  if (before === null) return [`  ${label} : n/a → ${after!.toFixed(3)}`];
+  if (after === null) return [`  ${label} : ${before.toFixed(3)} → n/a`];
+  return diffNumber(label, before, after);
+}
+
+function diffDramaturgy(
+  before: PlanDramaturgy | undefined,
+  after: PlanDramaturgy | undefined,
+): string[] {
+  if (before === undefined || after === undefined) return [];
+  const lines: string[] = [];
+  lines.push(
+    ...diffNumber("contraste rôles (amplitude)", before.roleContrast.range, after.roleContrast.range),
+    ...diffNumber("contraste rôles (écart-type)", before.roleContrast.stdDev, after.roleContrast.stdDev),
+    ...diffNumber("part de repos", before.rests.restShare, after.rests.restShare),
+    ...diffNumber("durée de repos", before.rests.restDurationSec, after.rests.restDurationSec),
+    ...diffNumber("part de retraits", before.rests.withdrawalShare, after.rests.withdrawalShare),
+    ...diffNumber("paires répétées", before.repetition.pairCount, after.repetition.pairCount),
+    ...diffNumber(
+      "part de scènes répétées",
+      before.repetition.repeatedSceneShare,
+      after.repetition.repeatedSceneShare,
+    ),
+    ...diffNumber("écart moyen de répétition", before.repetition.meanGapSec, after.repetition.meanGapSec),
+    ...diffNumber(
+      "retours de thème",
+      before.repetition.themeReturnCount,
+      after.repetition.themeReturnCount,
+    ),
+    ...diffNumber("thèmes (nb)", before.themeIdentity.themeCount, after.themeIdentity.themeCount),
+    ...diffOptionalNumber(
+      "cohérence de teinte",
+      before.themeIdentity.hueConsistency,
+      after.themeIdentity.hueConsistency,
+    ),
+    ...diffOptionalNumber(
+      "cohérence de famille",
+      before.themeIdentity.familyConsistency,
+      after.themeIdentity.familyConsistency,
+    ),
+    ...diffNumber("adhérence palette", before.themeIdentity.paletteShare, after.themeIdentity.paletteShare),
+    ...diffNumber(
+      "frontières alignées mesure",
+      before.boundaryAlignment.barAlignedShare,
+      after.boundaryAlignment.barAlignedShare,
+    ),
+    ...diffNumber(
+      "frontières événement",
+      before.boundaryAlignment.eventShare,
+      after.boundaryAlignment.eventShare,
+    ),
+    ...diffNumber("frontières coupure beat", before.boundaryAlignment.beatShare, after.boundaryAlignment.beatShare),
+    ...diffNumber(
+      "écart moyen de frontière",
+      before.boundaryAlignment.meanBarOffsetSec,
+      after.boundaryAlignment.meanBarOffsetSec,
+    ),
+  );
+  return lines;
+}
+
 /** Diff lisible entre deux rapports JSON (voir `tools/plan-report --diff`). */
 export function diffReports(before: PlanMeasureReport, after: PlanMeasureReport): string[] {
   const lines: string[] = [];
@@ -623,6 +982,12 @@ export function diffReports(before: PlanMeasureReport, after: PlanMeasureReport)
     lines.push(
       ...diffStats("durées", before.withoutDrops.sceneSpans, after.withoutDrops.sceneSpans),
     );
+  }
+
+  const dramaturgyLines = diffDramaturgy(before.dramaturgy, after.dramaturgy);
+  if (dramaturgyLines.length > 0) {
+    lines.push("\n=== Dramaturgie ===");
+    lines.push(...dramaturgyLines);
   }
 
   lines.push("\n=== Caractères ===");

@@ -21,6 +21,7 @@ tests/fixtures/corpus/
 tests/fixtures/analyses/
 tests/fixtures/long/
 tests/fixtures/reference-shots/
+tests/fixtures/drama-corpus/
 
 # Le projet utilise bun (bun.lock) : le lock npm n'est qu'un artefact.
 package-lock.json

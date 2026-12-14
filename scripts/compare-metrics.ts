@@ -62,6 +62,95 @@ const METRICS: MetricSpec[] = [
     direction: "down",
     unit: "%",
   },
+  {
+    path: "plan.dramaturgy.roleContrast.range",
+    label: "contraste entre rôles (amplitude)",
+    direction: "up",
+  },
+  {
+    path: "plan.dramaturgy.roleContrast.stdDev",
+    label: "contraste entre rôles (écart-type)",
+    direction: "up",
+  },
+  {
+    path: "plan.dramaturgy.rests.restShare",
+    label: "part de repos planifiés",
+    direction: "neutral",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.rests.withdrawalShare",
+    label: "part de retraits planifiés",
+    direction: "neutral",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.repetition.pairCount",
+    label: "paires de motifs répétés à distance",
+    direction: "neutral",
+  },
+  {
+    path: "plan.dramaturgy.repetition.repeatedSceneShare",
+    label: "part de scènes qui répètent un motif",
+    direction: "neutral",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.repetition.themeReturnCount",
+    label: "retours de thème de refrain",
+    direction: "neutral",
+  },
+  {
+    path: "plan.dramaturgy.themeIdentity.hueConsistency",
+    label: "cohérence de teinte des thèmes",
+    direction: "up",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.themeIdentity.familyConsistency",
+    label: "cohérence de famille des thèmes",
+    direction: "up",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.themeIdentity.paletteShare",
+    label: "adhérence des scènes à la palette",
+    direction: "up",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.boundaryAlignment.barAlignedShare",
+    label: "frontières alignées sur la mesure",
+    direction: "up",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.boundaryAlignment.eventShare",
+    label: "frontières issues d'un événement musical",
+    direction: "up",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.boundaryAlignment.beatShare",
+    label: "frontières forcées par la coupure beat",
+    direction: "down",
+    unit: "%",
+  },
+  {
+    path: "plan.dramaturgy.boundaryAlignment.meanBarOffsetSec",
+    label: "écart moyen d'une frontière à la mesure",
+    direction: "down",
+  },
+  {
+    path: "render.sectionBrightnessRange",
+    label: "écart de luminosité entre sections",
+    direction: "neutral",
+  },
+  {
+    path: "render.roleBrightness.range",
+    label: "contraste de luminosité entre rôles",
+    direction: "neutral",
+  },
 ];
 
 function get(data: unknown, path: string): unknown {
