@@ -91,6 +91,7 @@ class AnalysisResult:
     builds: list[dict]
     pulses: list[float] = field(default_factory=list)
     drops: list[dict] = field(default_factory=list)
+    ending: dict | None = None
     coverage: tuple[float, float] | None = None
     phase_timings: dict[str, float] = field(default_factory=dict)
 
@@ -878,6 +879,124 @@ def detect_builds(
     return merged
 
 
+# ------------------------------------------------------------------- fin
+
+# Seuil de silence sur la courbe d'énergie normalisée (son plancher vaut 0,05).
+ENDING_SILENCE_LEVEL = 0.1
+# Un silence final plus court qu'un demi-temps n'est pas une queue.
+ENDING_MIN_SILENCE_SEC = 0.4
+# Fenêtres de comparaison pour distinguer une décroissance d'une fin abrupte.
+ENDING_RECENT_WINDOW_SEC = 5.0
+ENDING_FINAL_WINDOW_SEC = 1.0
+# L'énergie finale doit être nettement sous le niveau récent pour parler de décroissance.
+ENDING_DECAY_RATIO = 0.7
+# Retour au niveau récent pour situer le début de la décroissance.
+ENDING_DECAY_RETURN_RATIO = 0.8
+
+
+def _median_in_window(times: list[float], values: list[float], start: float, end: float) -> float:
+    """Médiane des valeurs de la courbe dans `[start, end]`, 0 si vide."""
+    inside = [value for time, value in zip(times, values, strict=False) if start <= time <= end]
+    if not inside:
+        return 0.0
+    return float(np.median(inside))
+
+
+def detect_ending(
+    energy_points: list[list[float]],
+    duration: float,
+    beats: list[float],
+    onsets: list[float],
+    pulses: list[float],
+) -> dict:
+    """Décrit la queue de fin : dernier temps fort, dernier onset, décroissance, silence.
+
+    Le rendu s'en sert pour sortir proprement sans inventer de longue queue sur
+    une fin abrupte : une fin qui garde son énergie jusqu'au bout est marquée
+    `abrupt`, une fin qui décroît ou s'achève sur un silence `decay`. Le début de
+    la décroissance et la fin de la matière musicale bornent l'extinction.
+    """
+    points = sorted(
+        (float(point[0]), float(point[1]))
+        for point in energy_points
+        if len(point) >= 2 and np.isfinite(point[0]) and np.isfinite(point[1])
+    )
+    if not points or duration <= 0 or not np.isfinite(duration):
+        return {
+            "lastBeat": 0.0,
+            "lastOnset": 0.0,
+            "lastPulse": 0.0,
+            "decayStart": 0.0,
+            "musicEnd": round(max(duration, 0.0), 3),
+            "kind": "abrupt",
+        }
+
+    times = [point[0] for point in points]
+    values = [point[1] for point in points]
+
+    # Silence final : dernière suite continue sous le seuil qui va jusqu'à la fin.
+    last_above = -1
+    for index in range(len(values) - 1, -1, -1):
+        if values[index] > ENDING_SILENCE_LEVEL:
+            last_above = index
+            break
+    silence_start: float | None = None
+    if last_above >= 0 and last_above < len(values) - 1:
+        candidate = times[last_above + 1]
+        if duration - candidate >= ENDING_MIN_SILENCE_SEC:
+            silence_start = candidate
+    elif last_above < 0 and duration >= ENDING_MIN_SILENCE_SEC:
+        # Un morceau entièrement silencieux : le silence tient dès le début.
+        silence_start = 0.0
+
+    activity_end = silence_start if silence_start is not None else duration
+    recent = _median_in_window(
+        times,
+        values,
+        max(0.0, activity_end - ENDING_RECENT_WINDOW_SEC),
+        max(0.0, activity_end - ENDING_FINAL_WINDOW_SEC),
+    )
+    final = _median_in_window(
+        times,
+        values,
+        max(0.0, activity_end - ENDING_FINAL_WINDOW_SEC),
+        activity_end,
+    )
+    decay = recent >= 0.12 and final <= recent * ENDING_DECAY_RATIO
+
+    music_end = silence_start if silence_start is not None else duration
+    if decay:
+        threshold = max(final, recent * ENDING_DECAY_RETURN_RATIO)
+        decay_start = activity_end
+        for time, value in reversed(points):
+            if time > activity_end:
+                continue
+            if value >= threshold:
+                decay_start = time
+                break
+        decay_start = min(decay_start, music_end)
+        kind = "decay"
+    else:
+        decay_start = music_end
+        kind = "abrupt"
+
+    def last_before(events: list[float], limit: float) -> float:
+        usable = [float(event) for event in events if np.isfinite(event) and 0.0 <= event <= limit]
+        return round(max(usable), 3) if usable else 0.0
+
+    ending: dict = {
+        "lastBeat": last_before(beats, music_end),
+        "lastOnset": last_before(onsets, music_end),
+        "lastPulse": last_before(pulses, music_end),
+        "decayStart": round(max(0.0, decay_start), 3),
+        "musicEnd": round(max(0.0, music_end), 3),
+        "kind": kind,
+    }
+    if silence_start is not None:
+        ending["silenceStart"] = round(max(0.0, silence_start), 3)
+    return ending
+
+
 # Cache disque de numba (librosa y compile ses noyaux) : l'API et le worker
 # d'analyse y écrivent tous les deux au démarrage. Deux compilations
 # simultanées peuvent laisser un index pointant les octets d'une autre
@@ -1145,6 +1264,13 @@ def analyze_file(
     # drop : le flash naît sur l'impact, pas sur la fin de la montée.
     builds = align_builds_to_drops(builds, drops)
     progress(phases[3], 1.0, f"{len(drops)} reprises repérées")
+    # La queue de fin ne se déduit que d'une analyse complète : une analyse
+    # fenêtrée ne connaît ni la décroissance finale ni un éventuel silence.
+    ending = (
+        detect_ending(energy_points, full_duration, beats, onsets, pulses)
+        if coverage is None
+        else None
+    )
     progress(phases[4], 1.0, "données du spectacle prêtes")
     phase_timings["mfccChromaSec"] = phase_timings["structureSec"]
 
@@ -1164,6 +1290,7 @@ def analyze_file(
         builds=builds,
         pulses=pulses,
         drops=drops,
+        ending=ending,
         coverage=coverage,
         phase_timings=phase_timings,
     )

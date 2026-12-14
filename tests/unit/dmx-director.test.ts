@@ -1343,3 +1343,47 @@ describe("repos et retraits planifiés dans le directeur", () => {
     expect(blackout[0]).toBeGreaterThan(0);
   });
 });
+
+describe("sortie de fin de morceau", () => {
+  test("la salle s'éteint avec la sortie de la projection", () => {
+    const ambient = rgbwWash("ambiance", 1);
+    const accent = rgbwWash("accent", 11);
+    accent.role = "accent";
+    const patch = patchWith(ambient, accent);
+    const light = (f: FrameState): Uint8Array =>
+      direct({
+        frame: f,
+        patch,
+        settings: settings({ flashes: 1.5 }),
+      });
+    const full = light(frame({ outro: 1, energy: 0.8, intensity: 1.2, drop: 0.6 }));
+    const half = light(frame({ outro: 0.5, energy: 0.8, intensity: 1.2, drop: 0.6 }));
+    const dark = light(frame({ outro: 0, energy: 0.8, intensity: 1.2, drop: 0.6 }));
+
+    const dimmerIndex = (fixture: Fixture): number =>
+      (fixture.channels.find((channel) => channel.fn === "dimmer")?.address ?? 1) - 1;
+    expect(half[dimmerIndex(ambient)]).toBeGreaterThan(0);
+    expect(half[dimmerIndex(ambient)]!).toBeLessThan(full[dimmerIndex(ambient)]!);
+    expect(dark[dimmerIndex(ambient)]).toBe(0);
+    expect(dark[dimmerIndex(accent)]).toBe(0);
+    for (const fixture of patch.fixtures) {
+      for (const channel of fixture.channels) {
+        expect(dark[channel.address - 1], `${fixture.id}/${channel.fn}`).toBe(0);
+      }
+    }
+  });
+
+  test("le strobe s'arrête dès le début de la descente", () => {
+    const template = TEMPLATES.find((item) => item.id === "strobe-2ch");
+    if (template === undefined) throw new Error("gabarit strobe absent");
+    const strobe = instantiateTemplate(template, 1, "strobe");
+    const ambient = rgbwWash("ambiance", 11);
+    const patch = patchWith(strobe, ambient);
+    const f = frame({ outro: 0.5, drop: 1, dropAge: 0, beat: 1 });
+    const univers = direct({ frame: f, patch, settings: settings({ flashes: 1.5 }) });
+    const strobeIndex = (strobe.channels.find((channel) => channel.fn === "strobe")?.address ?? 2) - 1;
+    expect(univers[strobeIndex]).toBe(0);
+    const dimmerIndex = (ambient.channels.find((channel) => channel.fn === "dimmer")?.address ?? 15) - 1;
+    expect(univers[dimmerIndex]).toBeGreaterThan(0);
+  });
+});

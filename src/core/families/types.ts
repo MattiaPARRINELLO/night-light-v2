@@ -67,6 +67,11 @@ export interface FrameState {
   intensity: number;
   /** Poids de la scène dans le fondu, 0..1. */
   alpha: number;
+  /**
+   * Lumière restante de la sortie de fin de morceau, 1 = plein, 0 = noir.
+   * Absente hors fin de morceau (traitée comme 1).
+   */
+  outro?: number;
   reduced: boolean;
   /** Profil esthétique du morceau : les familles peuvent durcir leur geste. */
   hard?: boolean;

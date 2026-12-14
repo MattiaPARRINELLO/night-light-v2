@@ -1,5 +1,5 @@
 import type { Analysis, HardMode, Point, Section } from "../types";
-import { chorusRanges } from "./lyrics";
+import { buildEndingPlan, chorusRanges, type EndingPlan } from "./lyrics";
 import { clamp01, hash01, hashString, lowerBoundNumbers, sampleAt } from "./series";
 import {
   detectRestWindows,
@@ -338,6 +338,11 @@ export interface ShowPlan {
   profile: ShowProfile;
   /** Fenêtre analysée disponible ; absente pour une analyse complète. */
   coverage?: [number, number];
+  /**
+   * Phase de queue : fenêtre de tenue, d'extinction et de noir final.
+   * Optionnelle pour les plans construits hors `buildShowPlan`.
+   */
+  ending?: EndingPlan;
   /** Barres de mesure détectées dans le morceau, en secondes. */
   barStarts: number[];
   /** Fenêtres de repos planifiées, de 1 à 4 mesures, alignées sur la grille. */
@@ -2453,6 +2458,7 @@ export function buildShowPlan(
     midAttacks: bandAttacks(analysis.mid, SNARE_ATTACKS),
     track,
     backdrop: fond,
+    ending: buildEndingPlan(analysis),
     ...(analysis.coverage !== undefined ? { coverage: analysis.coverage } : {}),
   };
 }

@@ -506,13 +506,15 @@ export function installSync(Target: { prototype: App }): void {
       if (this.gapHold === null) {
         this.gapHold = startTrackGap(now);
         this.debug("sync", "fin de morceau · attente de la piste suivante");
+      } else if (trackGapExpired(this.gapHold, now)) {
+        this.gapHold = null;
+        this.debug("sync", "fin de morceau · retour au direct en fondu");
+        this.backToDrop({ fade: true, reason: "fin de morceau" });
         return;
       }
-      if (!trackGapExpired(this.gapHold, now)) return;
-      this.gapHold = null;
-      this.debug("sync", "fin de morceau · retour au direct en fondu");
-      this.backToDrop({ fade: true, reason: "fin de morceau" });
-      return;
+      // L'image finale est redessinée à la fin exacte du morceau : elle porte
+      // le noir de sortie, y compris pendant l'attente avant la piste suivante
+      // ou l'enchaînement direct, au lieu de figer la dernière image allumée.
     }
     const coverage = plan.coverage;
     const outside = coverage !== undefined && (time < coverage[0] || time > coverage[1]);
