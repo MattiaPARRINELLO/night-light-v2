@@ -125,6 +125,15 @@ export function direct(input: DirectorInput): Uint8Array {
     input.frame.outro !== undefined && Number.isFinite(input.frame.outro)
       ? clamp01(input.frame.outro)
       : 1;
+  // Veilleuse entre deux morceaux : plancher d'éclairage continu, pas une
+  // sortie partielle. Dès qu'elle prend le relais (sortie nulle ou inférieure),
+  // elle remplace tous les effets, accents et strobes, y compris le strobe
+  // logiciel des appareils sans canal dédié, et n'émet qu'à son faible niveau.
+  const veilleuse =
+    input.frame.veilleuse !== undefined && Number.isFinite(input.frame.veilleuse)
+      ? clamp01(input.frame.veilleuse)
+      : 0;
+  const veilleuseActive = veilleuse > 0.001 && veilleuse >= sortie;
 
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
@@ -250,7 +259,23 @@ export function direct(input: DirectorInput): Uint8Array {
     const dropSilence = dropChoreo.phase === "noir" || dropChoreo.phase === "blanc";
     const whiteSlot = findChannel(fixture, "blanc");
 
-    if (ambient) {
+    if (veilleuseActive) {
+      // Mode veilleuse : lumière fixe dans la teinte affichée, sans flash, sans
+      // accent et sans hachage de strobe logiciel. Le canal strobe matériel est
+      // laissé à zéro plus bas par la garde de sortie.
+      if (canApply(fixture, "couleur")) {
+        writeColor(
+          univers,
+          fixture,
+          screenHue,
+          clamp01(input.frame.palette.saturation),
+          0.5,
+          veilleuse,
+          0,
+        );
+      }
+      writeChannel(univers, dimmerSlot, Math.round(255 * veilleuse));
+    } else if (ambient) {
       if (dropSilence) {
         const level = (dropChoreo.phase === "blanc" ? dropChoreo.white : 0) * sortie;
         if (canApply(fixture, "couleur")) {

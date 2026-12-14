@@ -1373,6 +1373,64 @@ describe("sortie de fin de morceau", () => {
     }
   });
 
+  test("la veilleuse tient la salle à faible niveau sans rallumer le strobe", () => {
+    const template = TEMPLATES.find((item) => item.id === "strobe-2ch");
+    if (template === undefined) throw new Error("gabarit strobe absent");
+    const strobe = instantiateTemplate(template, 11, "strobe");
+    const ambient = rgbwWash("ambiance", 1);
+    const patch = patchWith(strobe, ambient);
+    const eteint = direct({
+      frame: frame({ outro: 0, veilleuse: 0 }),
+      patch,
+      settings: settings({ flashes: 1.5 }),
+    });
+    const veille = direct({
+      frame: frame({ outro: 0, veilleuse: 0.12, drop: 1, dropAge: 0, beat: 1 }),
+      patch,
+      settings: settings({ flashes: 1.5 }),
+    });
+    const dimmerIndex = (ambient.channels.find((channel) => channel.fn === "dimmer")?.address ?? 5) - 1;
+    const strobeIndex = (strobe.channels.find((channel) => channel.fn === "strobe")?.address ?? 2) - 1;
+    expect(eteint[dimmerIndex]).toBe(0);
+    expect(veille[dimmerIndex]).toBeGreaterThan(0);
+    expect(veille[dimmerIndex]).toBeLessThan(255);
+    expect(veille[strobeIndex]).toBe(0);
+  });
+
+  test("la veilleuse coupe le strobe logiciel d'un appareil sans canal strobe", () => {
+    const wash = rgbwWash("ambiance", 1);
+    const patch = patchWith(wash);
+    const scene = {
+      ...frame().scene,
+      role: "drop",
+      reason: "drop",
+      mood: "explosif",
+    } as FrameState["scene"];
+    const echantillon = (t: number): FrameState =>
+      frame({
+        t,
+        outro: 0,
+        veilleuse: 0.12,
+        drop: 1,
+        dropAge: 0.05,
+        beat: 1,
+        bass: 1,
+        energy: 1,
+        beatPhase: 0,
+        scene,
+      });
+    const reglages = settings({ flashes: 1.5 });
+    // Précondition : sans veilleuse, ce morceau déclenche bien un strobe.
+    expect(strobeFor(echantillon(0.02), reglages).active).toBe(true);
+    const dimmerIndex = (wash.channels.find((channel) => channel.fn === "dimmer")?.address ?? 5) - 1;
+    // Sur plusieurs instants dont certains tombent porte fermée, le niveau reste
+    // celui, fixe, de la veilleuse : aucun hachage de strobe logiciel.
+    for (const t of [0.02, 0.04, 0.06, 0.08, 0.1]) {
+      const univers = direct({ frame: echantillon(t), patch, settings: reglages });
+      expect(univers[dimmerIndex]).toBe(Math.round(255 * 0.12));
+    }
+  });
+
   test("le strobe s'arrête dès le début de la descente", () => {
     const template = TEMPLATES.find((item) => item.id === "strobe-2ch");
     if (template === undefined) throw new Error("gabarit strobe absent");
