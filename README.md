@@ -789,7 +789,8 @@ src/
     api.ts              client HTTP de l'API
     nowPlaying.ts       détection du morceau joué par un lecteur externe (pur)
     liveAudio.ts        caractéristiques audio live (normalisation, lissage)
-    liveDirector.ts     direction musicale du direct (beats, impacts, montées)
+    liveDirector.ts     direction musicale du direct (beats, impacts, montées, breakdown)
+    liveCue.ts          cues simples du direct (pouls, montée, impact, respiration, reprise)
     livePlan.ts         plan de scènes du direct (familles et palettes tournantes)
     playback.ts         position du lecteur, dérive, corrélation (purs)
     debug.ts            journal de debug partagé (console + overlay)
