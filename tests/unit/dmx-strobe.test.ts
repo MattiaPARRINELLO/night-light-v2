@@ -19,7 +19,8 @@ import {
   type StrobeStyle,
 } from "../../src/core/dmx/strobe";
 import type { FrameState } from "../../src/core/families/types";
-import type { DropSignature, Palette, Scene } from "../../src/core/show";
+import { buildShowPlan, type DropSignature, type Palette, type Scene } from "../../src/core/show";
+import type { Analysis } from "../../src/types";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
 
 function palette(): Palette {
@@ -585,5 +586,52 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(strobeFor(continu, settings({ flashes: 1.5 })).active).toBe(false);
     const impact = drop({ t: repos, seed: 1, rest: 1 });
     expect(strobeFor(impact, settings({ flashes: 1.5 })).active).toBe(true);
+  });
+
+  test("la graine de soirée change le rythme du strobe de drop, pas sa palette", () => {
+    const data: Analysis = {
+      schema: 2,
+      duration: 60,
+      tempo: 120,
+      beatCount: 120,
+      beatPeriod: 0.5,
+      beats: [],
+      onsets: [],
+      energy: [
+        [0, 0.2],
+        [60, 0.9],
+      ],
+      bass: [
+        [0, 0.9],
+        [60, 0.9],
+      ],
+      mid: [
+        [0, 0.4],
+        [60, 0.6],
+      ],
+      high: [
+        [0, 0.2],
+        [60, 0.8],
+      ],
+      sections: [
+        { start: 0, end: 20, label: "calme", energy: 0.3 },
+        { start: 20, end: 40, label: "montee", energy: 0.6 },
+        { start: 40, end: 60, label: "intense", energy: 0.9 },
+      ],
+      builds: [{ start: 18, end: 22, strength: 0.8 }],
+    };
+    const first = buildShowPlan(data, false, 7, { eveningSeed: 11 });
+    const again = buildShowPlan(data, false, 7, { eveningSeed: 11 });
+    const second = buildShowPlan(data, false, 7, { eveningSeed: 29 });
+    expect(first.track).toEqual(second.track);
+    expect(first.motifSeed).toBeDefined();
+    const etat = (seed: number) =>
+      strobeFor(drop({ seed, beatIndex: 3 }), settings({ flashes: 1.5 }));
+    const a = etat(first.motifSeed!);
+    expect(etat(again.motifSeed!)).toEqual(a);
+    const b = etat(second.motifSeed!);
+    expect(a.active).toBe(true);
+    expect(b.active).toBe(true);
+    expect(b.frequencyHz).not.toBe(a.frequencyHz);
   });
 });
