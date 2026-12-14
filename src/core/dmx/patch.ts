@@ -317,12 +317,11 @@ function rangeIsFree(start: number, count: number, occupied: Set<number>): boole
 }
 
 /**
- * Nombre de slots DMX réellement occupés par le patch, de 1 à 512.
+ * Dernière adresse occupée par le patch, de 1 à 512.
  *
- * La ligne ne paie que les canaux qui existent : un univers plein coûte 22,5 ms
- * à 250 kbaud, plus le break, et la cadence de 40 Hz n'y tient pas. Une salle de
- * 60 canaux envoie 60 slots. Le plancher est 1 pour garder une trame valide
- * même sur un patch vide.
+ * Sert à l'affichage (moniteur de la console, nombre de canaux du patch). Le
+ * câble, lui, reçoit toujours l'univers complet : une trame tronquée n'est pas
+ * fiable sur tous les appareils.
  */
 export function universeExtent(patch: Patch): number {
   let extent = 0;

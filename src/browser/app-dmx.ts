@@ -18,7 +18,7 @@ import {
   motorDegreesToDmx16,
   smoothCoordinate,
 } from "../core/dmx/aim";
-import { loadPatch, PATCH_STORAGE_KEY, universeExtent } from "../core/dmx/patch";
+import { loadPatch, PATCH_STORAGE_KEY, UNIVERSE_SIZE } from "../core/dmx/patch";
 import {
   loadActivePreset,
   loadPresets,
@@ -45,6 +45,9 @@ type MoveAxis = "pan" | "tilt";
 
 const SMOOTHED_AXES: readonly MoveAxis[] = ["pan", "tilt"];
 
+/** Univers noir, partagé : un patch vide doit éteindre la salle, pas la figer. */
+const BLACKOUT_FRAME = new Uint8Array(UNIVERSE_SIZE);
+
 /** Pont minimal vers le rendu : la seule chose dont `AppDmx` a besoin. */
 export interface AppDmxRender {
   setFrameObserver(observer: ((frame: FrameState) => void) | null): void;
@@ -60,8 +63,6 @@ export interface DmxSink {
   connect(config: TransportConfig): void;
   send(frame: Uint8Array): void;
   close(): void;
-  /** Déclare l'étendue du patch. Facultatif : un faux transport peut l'ignorer. */
-  setExtent?(channels: number): void;
 }
 
 export interface AppDmxOptions {
@@ -91,8 +92,6 @@ export class AppDmx {
   private readonly readActivePreset: () => ActivePreset | null;
   private readonly releasePreset: () => void;
   private patch: Patch | null = null;
-  /** Dernière étendue annoncée au transport, pour ne pas répéter le message. */
-  private publishedExtent = 0;
   private lastComputeAt = -Infinity;
   /** Dernier angle lissé de chaque axe, par appareil. */
   private readonly smoothed = new Map<string, number>();
@@ -125,7 +124,6 @@ export class AppDmx {
   /** Charge le patch, ouvre le transport et branche l'observateur d'image. */
   start(): void {
     this.patch = this.load();
-    this.publishExtent(this.patch);
     if (typeof window !== "undefined") {
       window.addEventListener("storage", this.onStorage);
     }
@@ -148,29 +146,21 @@ export class AppDmx {
     this.releaseStartedAt = null;
   }
 
-  /**
-   * Annonce l'étendue du patch au transport, sans répéter un message inutile.
-   *
-   * Un transport de test peut ne pas connaître `setExtent` : la méthode reste
-   * facultative et le DMX ne bloque jamais le spectacle.
-   */
-  private publishExtent(patch: Patch): void {
-    const extent = universeExtent(patch);
-    if (extent === this.publishedExtent) return;
-    this.publishedExtent = extent;
-    this.transport.setExtent?.(extent);
-  }
-
   private onFrame(frame: FrameState): void {
     try {
       // Patch absent en mémoire : premier démarrage ou changement signalé par
       // un autre onglet. Le rendu, lui, n'attend jamais ce chargement.
       if (this.patch === null) {
         this.patch = this.load();
-        this.publishExtent(this.patch);
       }
       const patch = this.patch;
-      if (patch.fixtures.length === 0) return;
+      if (patch.fixtures.length === 0) {
+        // Patch vide : la salle doit s'éteindre. Sans trame, le serveur
+        // maintiendrait l'ancien univers, donc les derniers projecteurs
+        // resteraient allumés après la suppression du dernier appareil.
+        this.transport.send(BLACKOUT_FRAME);
+        return;
+      }
 
       const now = this.now();
       if (now - this.lastComputeAt < COMPUTE_INTERVAL_MS) return;
