@@ -114,6 +114,31 @@ export interface LyricsCues {
   model?: string;
 }
 
+/**
+ * Queue de fin détectée par une analyse complète.
+ *
+ * `abrupt` signale une fin qui garde son énergie jusqu'au bout (ou s'arrête net
+ * avant un silence) : le show coupe court sans inventer de longue queue.
+ * `decay` signale une décroissance finale ou un silence après la musique : le
+ * show tient un court instant puis s'éteint sur deux à quatre secondes.
+ */
+export interface EndingDetection {
+  /** Dernier temps fort musical, en secondes. */
+  lastBeat: number;
+  /** Dernier onset musical, en secondes. */
+  lastOnset: number;
+  /** Dernier coup grave, en secondes (optionnel pour les analyses anciennes). */
+  lastPulse?: number;
+  /** Début de la décroissance finale, ou fin de la matière si la fin est abrupte. */
+  decayStart: number;
+  /** Fin effective de la matière musicale, avant un éventuel silence. */
+  musicEnd: number;
+  /** Nature de la fin de morceau. */
+  kind: "decay" | "abrupt";
+  /** Début du silence final, absent s'il n'y en a pas. */
+  silenceStart?: number;
+}
+
 export interface Analysis {
   schema: typeof ANALYSIS_SCHEMA;
   /** Durée du morceau, en secondes. */
@@ -159,6 +184,12 @@ export interface Analysis {
   builds: Build[];
   /** Reprises de production détectées (drops), optionnelles. */
   drops?: DropEvent[];
+  /**
+   * Queue de fin détectée sur une analyse complète. Absente sur une analyse
+   * fenêtrée ou une analyse antérieure : le plan retombe alors sur un repli
+   * borné en fin de morceau.
+   */
+  ending?: EndingDetection;
   /**
    * Paroles et mots marquants, optionnels : un serveur sans LyricsService ou
    * un morceau sans paroles renvoie simplement ce champ absent.

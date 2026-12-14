@@ -161,6 +161,8 @@ def test_cycle_complet(client: TestClient, tmp_path: Path) -> None:
     assert analysis["beatCount"] > 5
     assert len(analysis["energy"]) > 20
     assert len(analysis["sections"]) >= 1
+    assert analysis["ending"]["kind"] in ("abrupt", "decay")
+    assert analysis["ending"]["musicEnd"] <= analysis["duration"] + 0.01
     # Extensions additives du schéma 2 : courbes présentes et alignées.
     for key in ("bass", "mid", "midLow", "midHigh", "high"):
         assert key in analysis, f"courbe {key} absente du schéma"

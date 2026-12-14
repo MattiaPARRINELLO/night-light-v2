@@ -1,4 +1,12 @@
-import type { KeywordCue, LyricLine, LyricsCues, LyricWord, Section } from "../types";
+import type {
+  Analysis,
+  EndingDetection,
+  KeywordCue,
+  LyricLine,
+  LyricsCues,
+  LyricWord,
+  Section,
+} from "../types";
 import { clamp01 } from "./series";
 import type { Palette } from "./show";
 
@@ -171,20 +179,46 @@ export function chorusIntensityAt(
   return 0;
 }
 
-/** En dessous de cette queue de morceau, il n'y a pas la place de s'éteindre. */
-const OUTRO_MIN_TAIL_SEC = 0.5;
-/** Durée minimale de la descente : en dessous, elle se lit comme une coupure. */
-const OUTRO_MIN_FADE_SEC = 6;
+/** En dessous de cette queue, on coupe court au lieu d'inventer une extinction. */
+const ABRUPT_TAIL_SEC = 0.75;
+/** Durée minimale d'une extinction rapide sur une queue de fin. */
+const OUTRO_MIN_FADE_SEC = 2;
+/** Durée maximale de l'extinction rapide décidée en #263. */
+const OUTRO_MAX_FADE_SEC = 4;
+/** Tenue courte de la scène pleine après la fin de la matière musicale. */
+const OUTRO_HOLD_SEC = 0.5;
+/** Noir tenu bref avant la fin quand la queue laisse la place. */
+const OUTRO_BLACK_HOLD_SEC = 0.8;
 /** Respiration laissée après la dernière parole avant de commencer à baisser. */
 const OUTRO_GRACE_SEC = 0.6;
-/** Durée maximale du noir tenu avant la fin du morceau. */
-const OUTRO_MAX_HOLD_SEC = 0.8;
+/** Repli borné quand l'analyse ne fournit pas de queue de fin. */
+const OUTRO_FALLBACK_SEC = 3;
+/** Extinction très courte d'une fin abrupte, pour couper proprement. */
+const OUTRO_ABRUPT_FADE_SEC = 0.35;
 /** Écart minimal avant une ligne finale courte pour y voir des mots isolés. */
 const TRAILING_GAP_SEC = 3.5;
 /** Une ligne finale d'au plus ces mots est un rappel, pas une phrase chantée. */
 const TRAILING_MAX_WORDS = 3;
 
-/** État d'extinction de fin de morceau, calculé depuis les paroles. */
+/** Origine de la fenêtre de sortie retenue par le plan. */
+export type EndingSource = "analyse" | "paroles" | "repli";
+
+/**
+ * Phase de queue du plan : quand la scène se fige, quand elle s'éteint et quand
+ * le noir est complet.
+ */
+export interface EndingPlan {
+  kind: "decay" | "abrupt" | "fallback";
+  source: EndingSource;
+  /** Fin de la matière retenue pour la sortie, en secondes. */
+  contentEnd: number;
+  /** Instant où la scène se fige et où la lumière commence à descendre. */
+  start: number;
+  /** Instant où le noir est complet. */
+  blackAt: number;
+}
+
+/** État d'extinction de fin de morceau, calculé depuis le plan. */
 export interface OutroState {
   /** Lumière restante, 1 = scène normale, 0 = noir complet. */
   fade: number;
@@ -194,66 +228,151 @@ export interface OutroState {
   start: number;
 }
 
+interface LyricEndingInfo {
+  lastStart: number;
+  lastEnd: number;
+  previousEnd: number;
+  trailing: boolean;
+}
+
+function lyricEndingInfo(lyrics: LyricsCues | undefined): LyricEndingInfo | null {
+  if (lyrics === undefined || lyrics.lines.length === 0) return null;
+  const voiced = lyrics.lines.filter((line) => line.text.trim().length > 0 && line.endMs > 0);
+  const last = voiced[voiced.length - 1];
+  if (last === undefined) return null;
+  const before = voiced[voiced.length - 2];
+  const lastEnd = lyricLineEndSec(last);
+  const previousEnd = before === undefined ? lastEnd : lyricLineEndSec(before);
+  const lastStart = last.startMs / 1000;
+  const trailing =
+    before !== undefined &&
+    lastStart - previousEnd >= TRAILING_GAP_SEC &&
+    wordCount(last) <= TRAILING_MAX_WORDS;
+  return { lastStart, lastEnd, previousEnd, trailing };
+}
+
+/** Fenêtre de sortie pour une fin décroissante ou un repli borné. */
+function decayingTimeline(
+  kind: EndingPlan["kind"],
+  source: EndingSource,
+  contentEnd: number,
+  duration: number,
+): EndingPlan {
+  const boundedEnd = Math.max(0, Math.min(contentEnd, duration));
+  const tail = duration - boundedEnd;
+  if (tail <= ABRUPT_TAIL_SEC) return abruptTimeline(source, boundedEnd, duration);
+  const hold = Math.min(OUTRO_HOLD_SEC, tail * 0.15);
+  const blackReserve =
+    tail > hold + OUTRO_MIN_FADE_SEC + 0.3
+      ? Math.min(OUTRO_BLACK_HOLD_SEC, tail * 0.15)
+      : 0;
+  const fade = Math.min(OUTRO_MAX_FADE_SEC, Math.max(0.25, tail - hold - blackReserve));
+  const start = boundedEnd + hold;
+  const blackAt = Math.min(duration, start + fade);
+  return { kind, source, contentEnd: boundedEnd, start, blackAt };
+}
+
+/** Coupe rapide d'une fin abrupte, sans inventer de longue queue. */
+function abruptTimeline(source: EndingSource, contentEnd: number, duration: number): EndingPlan {
+  const boundedEnd = Math.max(0, Math.min(contentEnd, duration));
+  if (boundedEnd >= duration) {
+    // La dernière image doit déjà être noire : la coupe occupe la fraction de
+    // seconde qui précède la fin, jamais une longue queue inventée.
+    const start = Math.max(0, duration - OUTRO_ABRUPT_FADE_SEC);
+    return { kind: "abrupt", source, contentEnd: boundedEnd, start, blackAt: duration };
+  }
+  const start = boundedEnd;
+  const blackAt = Math.min(duration, start + OUTRO_ABRUPT_FADE_SEC);
+  return { kind: "abrupt", source, contentEnd: boundedEnd, start, blackAt };
+}
+
+function endingPlanFrom(
+  lyrics: LyricsCues | undefined,
+  ending: EndingDetection | undefined,
+  durationSec: number,
+): EndingPlan {
+  const duration = Math.max(durationSec, 0.001);
+  const info = lyricEndingInfo(lyrics);
+
+  if (info !== null && info.trailing) {
+    // Un dernier mot isolé après un silence : l'extinction se termine avant la
+    // fin du mot et une seule lyre reste allumée pendant ce rappel.
+    const blackAt = Math.max(0, Math.min(info.lastEnd, duration));
+    const start = Math.max(
+      Math.min(info.previousEnd + OUTRO_GRACE_SEC, blackAt),
+      blackAt - OUTRO_MAX_FADE_SEC,
+    );
+    return {
+      kind: "decay",
+      source: "paroles",
+      contentEnd: info.previousEnd,
+      start: Math.max(0, Math.min(start, blackAt)),
+      blackAt,
+    };
+  }
+
+  const lyricEnd = info === null ? 0 : info.lastEnd;
+  if (ending !== undefined) {
+    if (ending.kind === "decay") {
+      const contentEnd = Math.max(ending.decayStart, lyricEnd);
+      return decayingTimeline("decay", "analyse", contentEnd, duration);
+    }
+    const contentEnd = Math.max(ending.musicEnd, lyricEnd);
+    return abruptTimeline("analyse", contentEnd, duration);
+  }
+
+  if (info !== null) {
+    const tail = duration - info.lastEnd;
+    if (tail > ABRUPT_TAIL_SEC) {
+      return decayingTimeline("decay", "paroles", info.lastEnd, duration);
+    }
+    return abruptTimeline("paroles", duration, duration);
+  }
+
+  // Analyse ancienne ou fenêtrée : repli borné sur les dernières secondes.
+  const contentEnd = Math.max(0, duration - OUTRO_FALLBACK_SEC);
+  return decayingTimeline("fallback", "repli", contentEnd, duration);
+}
+
+/** Phase de queue d'un morceau, dérivée de l'analyse complète et des paroles. */
+export function buildEndingPlan(analysis: Analysis): EndingPlan {
+  return endingPlanFrom(analysis.lyrics, analysis.ending, analysis.duration);
+}
+
 /**
- * Extinction de fin de morceau, dès que les paroles sont terminées.
+ * Extinction de fin de morceau.
  *
- * Une fois la dernière ligne chantée, la salle descend progressivement jusqu'au
- * noir complet avant la fin du morceau : le morceau suivant repart ainsi d'une
- * scène noire, sans rester sur les lumières du précédent. La descente porte sur
- * toute la queue instrumentale, avec un noir tenu sur les dernières secondes.
- * Elle dure au moins quelques secondes, quitte à commencer pendant la fin de la
- * dernière ligne, pour ne jamais se lire comme une coupure.
+ * Une fin avec queue (décroissance ou silence) tient brièvement la scène puis
+ * s'éteint en deux à quatre secondes, avant un noir tenu bref. Une fin abrupte
+ * coupe en moins d'une demi-seconde sans inventer de longue queue. Le calcul
+ * est une fonction pure du temps et du plan.
  *
  * Si la ligne finale n'est qu'un mot ou deux, lancés après un vrai silence, on
- * la traite comme un rappel : l'extinction commence avant elle, et une seule
- * lyre reste allumée pendant ces derniers mots. `lyre` vaut alors 0..1 ; le
- * rendu s'en sert pour dessiner cette unique tête.
- *
- * Sans paroles, ou quand le morceau se termine sur la voix, rien ne change.
+ * la traite comme un rappel : l'extinction se termine avant elle, et une seule
+ * lyre reste allumée pendant ces derniers mots. `lyre` vaut alors 0..1.
  */
 export function outroStateAt(
   lyrics: LyricsCues | undefined,
   timeSec: number,
   durationSec: number,
+  ending?: EndingPlan,
 ): OutroState {
-  const none: OutroState = { fade: 1, lyre: 0, start: 0 };
-  if (lyrics === undefined || lyrics.lines.length === 0) return none;
-  const voiced = lyrics.lines.filter((line) => line.text.trim().length > 0 && line.endMs > 0);
-  const last = voiced[voiced.length - 1];
-  if (last === undefined) return none;
-  const before = voiced[voiced.length - 2];
-  const lastEnd = lyricLineEndSec(last);
-  const previousEnd = before === undefined ? lastEnd : lyricLineEndSec(before);
-  const duration = Math.max(durationSec, 0.001);
-  const tail = duration - lastEnd;
-  if (tail <= OUTRO_MIN_TAIL_SEC) return none;
+  const plan = ending ?? endingPlanFrom(lyrics, undefined, durationSec);
+  const span = plan.blackAt - plan.start;
+  let fade: number;
+  if (timeSec < plan.start) fade = 1;
+  else if (timeSec >= plan.blackAt) fade = 0;
+  else fade = 1 - clamp01(span <= 0 ? 1 : (timeSec - plan.start) / span);
 
-  // Un dernier mot isolé après un silence : c'est un rappel. L'extinction
-  // commence alors avant lui, pas après, pour qu'il ne rallume pas la salle.
+  const info = lyricEndingInfo(lyrics);
   const trailing =
-    before !== undefined &&
-    last.startMs / 1000 - previousEnd >= TRAILING_GAP_SEC &&
-    wordCount(last) <= TRAILING_MAX_WORDS;
-  const contentEnd = trailing ? previousEnd : lastEnd;
-  const hold = Math.min(OUTRO_MAX_HOLD_SEC, tail * 0.15);
-  const blackAt = Math.min(duration, Math.max(lastEnd, duration - hold));
-  // La descente dure au moins quelques secondes, quitte à commencer pendant la
-  // fin de la dernière ligne : une extinction trop courte se lit comme une
-  // suite de paliers, pas comme un fondu.
-  const start = Math.max(0, Math.min(contentEnd + OUTRO_GRACE_SEC, blackAt - OUTRO_MIN_FADE_SEC));
-  if (blackAt <= start) return none;
-
-  const progress = clamp01((timeSec - start) / (blackAt - start));
-  // Descente linéaire : la luminosité baisse du même pas à chaque image, sans
-  // accélération au milieu qui donnerait l'impression de sauter.
-  const fade = 1 - progress;
-  // Le rappel suit la fin de la ligne finale, jamais au-delà du noir tenu.
-  const inTrailing = trailing && timeSec >= last.startMs / 1000 && timeSec <= lastEnd;
-  // La lyre monte à mesure que la salle s'éteint : elle ne prend le relais que
-  // lorsque le reste de la scène a déjà beaucoup perdu.
+    info !== null &&
+    info.trailing &&
+    timeSec >= info.lastStart &&
+    timeSec <= info.lastEnd;
   const lyre =
-    inTrailing && fade > 0.02 ? clamp01((1 - fade) / 0.5) * clamp01(fade / 0.04) : 0;
-  return { fade, lyre, start };
+    trailing && fade > 0.02 ? clamp01((1 - fade) / 0.5) * clamp01(fade / 0.04) : 0;
+  return { fade, lyre, start: plan.start };
 }
 
 /** Fin d'une ligne, en secondes, en tenant compte des timings de mots. */
