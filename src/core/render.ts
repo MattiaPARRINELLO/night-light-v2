@@ -1673,6 +1673,10 @@ export function renderFrame(input: RenderInput): void {
   // Le score les porte depuis #272 ; un plan sans score garde les siens.
   const restSource = plan.score !== undefined ? plan.score : plan;
   const restCue = restCueAt(restSource, featureTime);
+  // L'énergie cible du cue porte l'arc dramatique (#273) : l'écran et le DMX
+  // lisent la même courbe plutôt qu'une intensité plate de scène.
+  const targetIntensity =
+    scoreCue !== undefined ? scoreCue.intent.energy : scene.intensity;
   const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
   const snareHit = transientAt(plan.midAttacks ?? [], featureTime, SNARE_DECAY_SEC);
 
@@ -1717,7 +1721,7 @@ export function renderFrame(input: RenderInput): void {
     dropAge,
     surge,
     intensity:
-      scene.intensity *
+      targetIntensity *
       settings.intensity *
       (dynamic ? 1.12 : 1) *
       (liveMusic !== undefined
