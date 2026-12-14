@@ -327,7 +327,24 @@ export interface Palette {
 
 export interface ShowPlan {
   duration: number;
+  /** Graine d'identité du morceau : palette, thèmes et structure. */
   seed: number;
+  /**
+   * Graine de soirée explicite, quand elle a été fournie (#281).
+   *
+   * Absente par défaut : le plan reste strictement déterministe, identique
+   * bit à bit à la même analyse. Fournie, elle ne touche ni la palette, ni les
+   * thèmes, ni les bornes des scènes : seuls les motifs, les rythmes de strobe
+   * et les variations d'écran changent.
+   */
+  eveningSeed?: number;
+  /**
+   * Graine effective des motifs, dérivée de `seed` et de `eveningSeed`.
+   *
+   * Absente quand aucune graine de soirée n'est fournie : les consommateurs
+   * retombent alors sur `seed`, ce qui garde le comportement historique.
+   */
+  motifSeed?: number;
   /**
    * Clé de palette du morceau, quand elle a été fournie (voir
    * `ShowPlanOptions.colorKey`).
@@ -1411,6 +1428,25 @@ export function dropSignature(
   };
 }
 
+/**
+ * Signature de drop à la graine de soirée : la forme du plateau, des lyres et
+ * du strobe suit la graine des motifs, mais la teinte reste celle du morceau
+ * pour ne pas déplacer sa palette.
+ */
+function dropSignatureForMotif(
+  identitySeed: number,
+  motifSeed: number,
+  rank: number,
+  strength: number,
+  attempt: number,
+  varyMotif: boolean,
+): DropSignature {
+  if (!varyMotif) return dropSignature(identitySeed, rank, strength, attempt);
+  const candidate = dropSignature(motifSeed, rank, strength, attempt);
+  const hue = dropSignature(identitySeed, rank, strength, attempt).hue;
+  return { ...candidate, hue };
+}
+
 /** Clé stable d'une signature, pour garantir l'unicité dans un plan et la lire dans les rapports. */
 export function dropSignatureKey(signature: DropSignature): string {
   return `${signature.plateau}/${signature.lyres}/${signature.barres}/${signature.blinders}/${signature.strobes}/${signature.hue}`;
@@ -1937,6 +1973,14 @@ export interface ShowPlanOptions {
    * couleurs à chaque lecture. Absente = la graine du plan fait foi.
    */
   colorKey?: string;
+  /**
+   * Graine de soirée optionnelle (#281).
+   *
+   * Une valeur finie mélange la graine des motifs, des rythmes de strobe et
+   * des variations d'écran sans changer la palette, les thèmes ni la
+   * structure. Absente ou non finie, le plan reste strictement déterministe.
+   */
+  eveningSeed?: number;
 }
 
 /**
@@ -1964,6 +2008,15 @@ export function buildShowPlan(
   const seed =
     seedOverride ??
     hashString(`${analysis.duration.toFixed(2)}|${analysis.tempo.toFixed(3)}|${analysis.beats.length}`);
+  const eveningSeed =
+    options.eveningSeed !== undefined && Number.isFinite(options.eveningSeed)
+      ? options.eveningSeed
+      : undefined;
+  // Graine des motifs : identique à la graine du morceau par défaut, pour que
+  // le plan reste le même bit à bit. Avec une graine de soirée explicite, elle
+  // s'en écarte sans jamais toucher la palette ni les thèmes.
+  const motifSeed =
+    eveningSeed === undefined ? seed : hashString(`${seed}|soir|${eveningSeed}`);
   const duration = Math.max(analysis.duration, 0.001);
   const beatPeriod = analysis.beatPeriod > 0 ? analysis.beatPeriod : 0.5;
   const grid = usableGrid(analysis);
@@ -2189,7 +2242,14 @@ export function buildShowPlan(
       // ne déploient pas la même scène, et l'impact ne reprend pas la famille
       // de la scène précédente (invariant P3).
       for (let attempt = 0; attempt < MAX_DROP_ATTEMPTS; attempt += 1) {
-        const candidate = dropSignature(seed, rank, strength, attempt);
+        const candidate = dropSignatureForMotif(
+          seed,
+          motifSeed,
+          rank,
+          strength,
+          attempt,
+          eveningSeed !== undefined,
+        );
         if (usedDropSignatures.has(dropSignatureKey(candidate))) continue;
         if (dynamic && candidate.plateau === previousDropPlateau) continue;
         if (dynamic && DROP_PLATEAU_FAMILIES[candidate.plateau] === previousFamily) continue;
@@ -2198,7 +2258,14 @@ export function buildShowPlan(
       }
       // Plan démesuré (plus de 256 drops) : on accepte la première signature
       // plutôt que de boucler. Le cas ne se produit pas sur un morceau réel.
-      signature ??= dropSignature(seed, rank, strength);
+      signature ??= dropSignatureForMotif(
+        seed,
+        motifSeed,
+        rank,
+        strength,
+        0,
+        eveningSeed !== undefined,
+      );
       usedDropSignatures.add(dropSignatureKey(signature));
       if (dynamic) previousDropPlateau = signature.plateau;
       dropRank += 1;
@@ -2232,7 +2299,7 @@ export function buildShowPlan(
         family =
           themeKey !== null
             ? pickFamily(CONCERT_REFRAIN_FAMILIES, themeSeed, 0, [fond, ...excluded], familyUse)
-            : pickFamily(CONCERT_REFRAIN_FAMILIES, seed, turn, excluded, familyUse);
+            : pickFamily(CONCERT_REFRAIN_FAMILIES, motifSeed, turn, excluded, familyUse);
       } else {
         family = turn % 2 === 1 ? "lyres-suspendues" : "barres-led";
       }
@@ -2273,7 +2340,7 @@ export function buildShowPlan(
         : familyFor(
             caractere,
             reduced,
-            seed,
+            motifSeed,
             turn,
             role,
             [fond, ...excluded],
@@ -2299,7 +2366,7 @@ export function buildShowPlan(
           ? hashString(`${seed}|${group}|fond`)
           : themeKey !== null
             ? hashString(`${seed}|refrain|${themeKey}|fond`)
-            : seed * 17 + turn;
+            : motifSeed * 17 + turn;
       principale = memeClasse[Math.floor(hash01(pickSeed) * memeClasse.length)] ?? "waves";
     }
     if (themeKey !== null) refrainFamilies.set(themeKey, principale);
@@ -2321,14 +2388,14 @@ export function buildShowPlan(
       if (others.length === 0) {
         variantCandidate = principale;
       } else {
-        const variantSeed = hashString(`${seed}|refrain|${themeKey}|variante`);
+        const variantSeed = hashString(`${motifSeed}|refrain|${themeKey}|variante`);
         const base = Math.floor(hash01(variantSeed) * others.length);
         variantCandidate = others[(base + themeOccurrence - 1) % others.length] ?? principale;
       }
     } else {
       const others = pool.filter((candidate) => candidate !== family);
       variantCandidate =
-        others[(turn + Math.floor(hash01(seed * 7 + turn) * others.length)) % others.length] ??
+        others[(turn + Math.floor(hash01(motifSeed * 7 + turn) * others.length)) % others.length] ??
         family;
     }
     // Une scène courte n'a pas de variation : `variant` répète alors la
@@ -2534,6 +2601,7 @@ export function buildShowPlan(
   const plan: ShowPlan = {
     duration,
     seed,
+    ...(eveningSeed === undefined ? {} : { eveningSeed, motifSeed }),
     ...(colorKey === "" ? {} : { colorKey }),
     scenes,
     profile,
