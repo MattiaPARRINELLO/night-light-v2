@@ -7,7 +7,7 @@
 import type { App } from "./app";
 import { audioUrl } from "../core/api";
 import { clamp, formatTime } from "../core/series";
-import { buildShowPlan, type ShowPlan } from "../core/show";
+import { buildShowPlan, normalizeEveningSeed, type ShowPlan } from "../core/show";
 import { TrackView } from "../core/view";
 import { el, setPlaying, setShowError, setStatus, showScreen } from "./ui";
 import {
@@ -51,21 +51,19 @@ declare module "./app" {
   }
 }
 
+/** Graine de soirée saisie dans l'interface : vide ou invalide = mode par défaut. */
+function parseEveningSeed(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  return normalizeEveningSeed(Number(trimmed));
+}
+
 /**
  * Instant musical de la prochaine bascule de plan.
  *
  * On vise un impact s'il tombe dans les 1,4 s, sinon le temps fort suivant :
  * le fondu démarre ainsi sur la musique, jamais au milieu d'un temps.
  */
-/** Graine de soirée saisie dans l'interface : vide ou invalide = mode par défaut. */
-function parseEveningSeed(raw: string): number | undefined {
-  const trimmed = raw.trim();
-  if (trimmed === "") return undefined;
-  const value = Number(trimmed);
-  if (!Number.isFinite(value)) return undefined;
-  return Math.max(0, Math.min(4294967295, Math.round(value)));
-}
-
 function nextRaveSwitchTime(view: TrackView, now: number): number {
   const impacts = [
     ...(view.analysis.drops ?? []).map((drop) => drop.time),

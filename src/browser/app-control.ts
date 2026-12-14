@@ -8,7 +8,7 @@ import type { App } from "./app";
 import { dbgLog, debugLog } from "../core/debug";
 import { loadActivePreset, loadPresets, saveActivePreset } from "../core/dmx/presets";
 import { estimatePlayerPositionMs } from "../core/playback";
-import { FAMILY_LABELS, trackColorKey } from "../core/show";
+import { FAMILY_LABELS, normalizeEveningSeed, trackColorKey } from "../core/show";
 import { ControlLink, type DashboardCommand, type ShowMode, type ShowState } from "../shared/control";
 import { num, seconds } from "./format";
 
@@ -176,10 +176,9 @@ export function installControl(Target: { prototype: App }): void {
     if (patch.hard !== undefined) this.settings.hard = patch.hard;
     if (patch.blackout !== undefined) this.settings.blackout = patch.blackout;
     if (patch.eveningSeed !== undefined) {
-      if (patch.eveningSeed === null) delete this.settings.eveningSeed;
-      else if (Number.isFinite(patch.eveningSeed)) {
-        this.settings.eveningSeed = Math.max(0, Math.min(4294967295, Math.round(patch.eveningSeed)));
-      }
+      const normalized = normalizeEveningSeed(patch.eveningSeed);
+      if (normalized === undefined) delete this.settings.eveningSeed;
+      else this.settings.eveningSeed = normalized;
     }
     if (patch.noflash !== undefined) {
       this.noflash = patch.noflash;

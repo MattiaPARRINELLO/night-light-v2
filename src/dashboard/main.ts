@@ -16,6 +16,7 @@ import {
   uploadAndAnalyze,
   type Limits,
 } from "../core/api";
+import { normalizeEveningSeed } from "../core/show";
 import { displayRemoteUrl, fetchRemoteTicket, remoteQrSrc } from "../shared/remote-ticket";
 import {
   ControlLink,
@@ -1823,12 +1824,9 @@ class Dashboard {
         this.send({ type: "set-settings", patch: { eveningSeed: null } });
         return;
       }
-      const value = Number(raw);
-      if (Number.isFinite(value)) {
-        this.send({
-          type: "set-settings",
-          patch: { eveningSeed: Math.max(0, Math.min(4294967295, Math.round(value))) },
-        });
+      const value = normalizeEveningSeed(Number(raw));
+      if (value !== undefined) {
+        this.send({ type: "set-settings", patch: { eveningSeed: value } });
       }
     });
 

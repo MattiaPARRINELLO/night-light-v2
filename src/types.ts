@@ -265,7 +265,8 @@ export interface RenderSettings {
   blackout: boolean;
   /**
    * Graine de soirée optionnelle (#281) : absente, le show est strictement
-   * déterministe ; fournie, elle ne change que motifs, strobes et variations.
+   * déterministe. Fournie, elle est normalisée par le cœur (`normalizeEveningSeed`)
+   * et ne change que motifs, strobes et variations.
    */
   eveningSeed?: number;
 }
