@@ -132,6 +132,16 @@ export const TUNING = {
    * pour que les flashes claquent, la descente glisse pour poser la teinte.
    */
   colorSmoothTauSec: 0.06,
+  /**
+   * Constante de temps du lissage de la teinte mesurée sur le mur, en secondes.
+   *
+   * Le mur peut afficher deux couleurs dominantes et faire basculer la mesure
+   * d'un bord à l'autre plus vite que le filtre des canaux (60 ms). On lisse
+   * donc la teinte elle-même, en circulant sur le cercle, pour que la lampe
+   * glisse au lieu de sauter. Les frappes blanches et le strobe ne passent pas
+   * par cette mesure : ils ne sont pas retardés.
+   */
+  screenHueSmoothTauSec: 0.35,
   /** Vitesse maximale du pan, en degrés par seconde. */
   panMaxSpeedDegPerSec: 180,
   /** Vitesse maximale du tilt, en degrés par seconde. */
