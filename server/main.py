@@ -1953,6 +1953,13 @@ def mount_frontend() -> None:
         async def dmx_page() -> FileResponse:
             return FileResponse(dmx)
 
+    controler = dist / "controler-dmx.html"
+    if controler.is_file():
+
+        @app.get("/controler-dmx", include_in_schema=False)
+        async def controler_page() -> FileResponse:
+            return FileResponse(controler)
+
     remote = dist / "remote.html"
     if remote.is_file():
 
