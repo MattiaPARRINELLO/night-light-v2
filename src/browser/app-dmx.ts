@@ -18,7 +18,7 @@ import {
   motorDegreesToDmx16,
   smoothCoordinate,
 } from "../core/dmx/aim";
-import { loadPatch, PATCH_STORAGE_KEY } from "../core/dmx/patch";
+import { loadPatch, PATCH_STORAGE_KEY, UNIVERSE_SIZE } from "../core/dmx/patch";
 import {
   loadActivePreset,
   loadPresets,
@@ -44,6 +44,9 @@ const PRESET_FADE_OUT_SEC = 0.4;
 type MoveAxis = "pan" | "tilt";
 
 const SMOOTHED_AXES: readonly MoveAxis[] = ["pan", "tilt"];
+
+/** Univers noir, partagé : un patch vide doit éteindre la salle, pas la figer. */
+const BLACKOUT_FRAME = new Uint8Array(UNIVERSE_SIZE);
 
 /** Pont minimal vers le rendu : la seule chose dont `AppDmx` a besoin. */
 export interface AppDmxRender {
@@ -151,7 +154,13 @@ export class AppDmx {
         this.patch = this.load();
       }
       const patch = this.patch;
-      if (patch.fixtures.length === 0) return;
+      if (patch.fixtures.length === 0) {
+        // Patch vide : la salle doit s'éteindre. Sans trame, le serveur
+        // maintiendrait l'ancien univers, donc les derniers projecteurs
+        // resteraient allumés après la suppression du dernier appareil.
+        this.transport.send(BLACKOUT_FRAME);
+        return;
+      }
 
       const now = this.now();
       if (now - this.lastComputeAt < COMPUTE_INTERVAL_MS) return;
