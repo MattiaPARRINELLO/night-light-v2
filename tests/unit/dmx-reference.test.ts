@@ -100,8 +100,9 @@ describe("univers de référence", () => {
     expect(univers.length).toBe(512);
     // Phrase 1, graine 42 : la salle n'a qu'un appareil, il joue donc le look
     // solo pouls. La teinte reste celle de la palette, le niveau bat avec le
-    // temps, et le strobe reste à zéro sur cette frame.
-    expect(Array.from(univers.slice(0, 6))).toEqual([27, 59, 92, 11, 118, 0]);
+    // temps sous le plancher rééquilibré de la lampe seule, et le strobe reste
+    // à zéro sur cette frame.
+    expect(Array.from(univers.slice(0, 6))).toEqual([15, 33, 51, 6, 66, 0]);
     expect(univers.slice(6).every((value) => value === 0)).toBe(true);
   });
 

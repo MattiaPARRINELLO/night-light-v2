@@ -228,6 +228,7 @@ export function direct(input: DirectorInput): Uint8Array {
           frame: input.frame,
           hue: screenHue,
           positionRatio,
+          solo: singleFixture,
         };
         // Un seul appareil joue le vocabulaire solo : les motifs multi-appareils
         // (chenillard décalé, opposition de côtés) n'ont plus de sens et

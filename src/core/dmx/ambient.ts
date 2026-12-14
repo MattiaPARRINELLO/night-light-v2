@@ -39,6 +39,15 @@ export interface AmbientLookInput {
   hue?: number;
   /** Position de l'appareil sur la largeur, de 0 (gauche) à 1 (droite). */
   positionRatio: number;
+  /**
+   * Vrai quand l'appareil est seul dans la salle.
+   *
+   * Un chenillard à plusieurs appareils décale l'onde selon l'emplacement. Seul,
+   * ce décalage n'a plus de sens : l'appareil tomberait à contretemps du temps
+   * fort s'il n'est pas au centre. Un appareil seul pulse donc sur le temps, où
+   * qu'il soit placé.
+   */
+  solo?: boolean;
   pattern: AmbientPattern;
 }
 
@@ -124,8 +133,11 @@ export function ambientLook(input: AmbientLookInput): AmbientLook {
 
     case "chenillard": {
       // L'onde de dimmer parcourt la largeur : chaque appareil s'allume quand
-      // la crête l'atteint. Au centre, elle tombe pile sur le temps fort.
-      const pulse = 0.5 + 0.5 * Math.cos(2 * Math.PI * (clamp01(frame.beatPhase) - (positionRatio - 0.5)));
+      // la crête l'atteint. Au centre, elle tombe pile sur le temps fort. Un
+      // appareil seul n'a pas de voisin à devancer : sa crête reste sur le temps,
+      // sinon il pulse à contretemps selon l'endroit où il est posé.
+      const anchor = input.solo === true ? 0.5 : positionRatio;
+      const pulse = 0.5 + 0.5 * Math.cos(2 * Math.PI * (clamp01(frame.beatPhase) - (anchor - 0.5)));
       return {
         hue,
         saturation,
