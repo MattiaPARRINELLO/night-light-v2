@@ -286,6 +286,94 @@ def test_montee_eloignee_du_drop_garde_sa_fin() -> None:
     assert align_builds_to_drops(builds, []) == builds
 
 
+def _group_curves() -> dict[str, np.ndarray]:
+    """A B A : deux passages du même matériau séparés par un bloc distinct."""
+    duration = 150.0
+    times = np.arange(0.0, duration, 1.0 / 20.0)
+    energy = np.full_like(times, 0.15)
+    bass = np.full_like(times, 0.05)
+    chroma = np.ones((12, times.size))
+    mfcc = np.ones((13, times.size))
+    for start, end, value, low, chroma_value, mfcc_value in [
+        (20.0, 45.0, 0.80, 0.60, 1.0, 1.0),
+        (55.0, 80.0, 0.55, 0.40, 2.0, 2.5),
+        (90.0, 115.0, 0.80, 0.60, 1.0, 1.0),
+    ]:
+        window = (times >= start) & (times < end)
+        energy[window] = value
+        bass[window] = low
+        chroma[:, window] = chroma_value
+        mfcc[:, window] = mfcc_value
+    return {
+        "times": times,
+        "beats": np.arange(0.0, duration, 0.5),
+        "energy": energy,
+        "bass": bass,
+        "onsets": np.arange(0.0, duration, 2.0),
+        "chroma": chroma,
+        "mfcc": mfcc,
+        "duration": duration,
+    }
+
+
+def _detect(data: dict[str, np.ndarray]):
+    return detect_structure(
+        [],
+        [],
+        data["times"],
+        data["energy"],
+        data["bass"],
+        data["beats"],
+        data["onsets"],
+        data["chroma"],
+        data["mfcc"],
+        data["duration"],
+    )
+
+
+def test_sections_repetees_partagent_un_groupe_et_une_occurrence_croissante() -> None:
+    structure = _detect(_group_curves())
+    repeated = [section for section in structure.sections if section["group"] != ""]
+    assert len(repeated) >= 2
+    assert len({section["group"] for section in repeated}) == 1
+    assert [section["occurrence"] for section in repeated] == list(range(1, len(repeated) + 1))
+    # Les sections sans répétition gardent les champs de repli.
+    assert all(
+        section["occurrence"] == 0 for section in structure.sections if section["group"] == ""
+    )
+
+
+def test_groupe_stable_entre_deux_analyses_identiques() -> None:
+    first = _detect(_group_curves())
+    second = _detect(_group_curves())
+    assert [(s["group"], s["occurrence"]) for s in first.sections] == [
+        (s["group"], s["occurrence"]) for s in second.sections
+    ]
+
+
+def test_texture_continue_sans_repetition_ne_cree_aucun_groupe() -> None:
+    """Même timbre et énergie partout (Gymnopédie) : aucun faux groupe."""
+    duration = 120.0
+    times = np.arange(0.0, duration, 1.0 / 20.0)
+    energy = np.full_like(times, 0.60)
+    bass = np.full_like(times, 0.45)
+    for start, end, value in [(20.0, 45.0, 0.62), (55.0, 80.0, 0.61), (90.0, 110.0, 0.62)]:
+        energy[(times >= start) & (times < end)] = value
+    data = {
+        "times": times,
+        "beats": np.arange(0.0, duration, 0.5),
+        "energy": energy,
+        "bass": bass,
+        "onsets": np.arange(0.0, duration, 2.0),
+        "chroma": np.ones((12, times.size)),
+        "mfcc": np.ones((13, times.size)),
+        "duration": duration,
+    }
+    structure = _detect(data)
+    assert all(section["group"] == "" for section in structure.sections)
+    assert all(section["occurrence"] == 0 for section in structure.sections)
+
+
 def test_montee_jamais_prolongee_sur_la_mont_e_suivante() -> None:
     """Le recalage ne crée pas de chevauchement entre deux montées."""
     builds = [
