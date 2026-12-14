@@ -376,9 +376,30 @@ describe("direct : appareils d'accent", () => {
     );
   }
 
+  /**
+   * Voisin d'ambiance de l'accent, sur les adresses 7 à 11.
+   *
+   * Un accent n'existe que s'il y a une ambiance autour de lui : un appareil
+   * seul tient le fond de la salle, quel que soit son rôle dans le patch.
+   */
+  function companion(): Fixture {
+    return fixture(
+      "voisin",
+      "wash-fixe",
+      [
+        { address: 7, fn: "rouge" },
+        { address: 8, fn: "vert" },
+        { address: 9, fn: "bleu" },
+        { address: 10, fn: "blanc" },
+        { address: 11, fn: "dimmer" },
+      ],
+      "ambiance",
+    );
+  }
+
   test("reste éteint sans impact ni temps fort", () => {
     const univers = run({
-      patch: patchWith(accentWash()),
+      patch: patchWith(accentWash(), companion()),
       frame: frame({ drop: 0, beat: 0, dropAge: Infinity, beatAge: Infinity }),
     });
 
@@ -388,7 +409,7 @@ describe("direct : appareils d'accent", () => {
 
   test("s'allume en blanc pur sur un impact, quelle que soit la palette", () => {
     const univers = run({
-      patch: patchWith(accentWash()),
+      patch: patchWith(accentWash(), companion()),
       frame: frame({ drop: 1, dropAge: 0, palette: palette() }),
       settings: settings({ flashes: 1.5 }),
     });
@@ -402,7 +423,7 @@ describe("direct : appareils d'accent", () => {
   });
 
   test("le budget de flashs calme le strobe mais n'éteint pas le blanc", () => {
-    const patch = patchWith(accentWash());
+    const patch = patchWith(accentWash(), companion());
     const sansStrobe = run({ patch, frame: frame({ drop: 1, dropAge: 0 }), settings: settings({ flashes: 0 }) });
     const plein = run({ patch, frame: frame({ drop: 1, dropAge: 0 }), settings: settings({ flashes: 1.5 }) });
 
@@ -416,7 +437,7 @@ describe("direct : appareils d'accent", () => {
 
   test("claque un micro-strobe sur les temps forts", () => {
     const univers = run({
-      patch: patchWith(accentWash()),
+      patch: patchWith(accentWash(), companion()),
       frame: frame({ beat: 1, beatAge: 0, drop: 0, dropAge: Infinity }),
       settings: settings(),
     });
@@ -427,7 +448,7 @@ describe("direct : appareils d'accent", () => {
 
   test("reste un vrai blanc avec le budget de flashs par défaut", () => {
     const univers = run({
-      patch: patchWith(accentWash()),
+      patch: patchWith(accentWash(), companion()),
       frame: frame({ drop: 1, dropAge: 0 }),
       settings: settings(),
     });
@@ -448,7 +469,7 @@ describe("direct : appareils d'accent", () => {
       "accent",
     );
     const univers = run({
-      patch: patchWith(rgbOnly),
+      patch: patchWith(rgbOnly, companion()),
       frame: frame({ drop: 1, dropAge: 0 }),
       settings: settings({ flashes: 0 }),
     });
@@ -461,7 +482,7 @@ describe("direct : appareils d'accent", () => {
 
   test("le mode réduit l'éteint", () => {
     const univers = run({
-      patch: patchWith(accentWash()),
+      patch: patchWith(accentWash(), companion()),
       frame: frame({ drop: 1 }),
       settings: settings({ flashes: 1.5, reduced: true }),
     });

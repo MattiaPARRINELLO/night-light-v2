@@ -340,6 +340,22 @@ describe("direct : couleur et dimmer", () => {
     expect(hueOf(run({ frame: f, patch: patchWith(seule) }), 0)).toBeCloseTo(0, 0);
   });
 
+  test("la teinte du mur l'emporte sur la palette de la scène", () => {
+    const f = frame({
+      beatIndex: 3,
+      seed: 2,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const univers = run({
+      frame: f,
+      patch: patchWith(rgbwWash("a", 1)),
+      screenHue: 240,
+    });
+
+    // La palette dit rouge, le mur affiche du bleu : la salle suit le mur.
+    expect(hueOf(univers, 0)).toBeCloseTo(240, 0);
+  });
+
   test("un appareil sans canal de couleur écrit quand même son dimmer", () => {
     const stable = frame({ beatIndex: 24, seed: 2 });
     const univers = run({

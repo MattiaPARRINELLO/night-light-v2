@@ -32,6 +32,8 @@ export const AMBIENT_PATTERNS: readonly AmbientPattern[] = [
 
 export interface AmbientLookInput {
   frame: FrameState;
+  /** Teinte imposée, quand le show mesure celle du mur. Sinon la palette. */
+  hue?: number;
   /** Position de l'appareil sur la largeur, de 0 (gauche) à 1 (droite). */
   positionRatio: number;
   pattern: AmbientPattern;
@@ -88,7 +90,11 @@ export function ambientLook(input: AmbientLookInput): AmbientLook {
   const beats = frame.beatIndex + clamp01(frame.beatPhase);
   // Une seule teinte pour toute la salle : celle de l'écran. La teinte
   // d'accent ne sert qu'à marquer un impact, jamais de fond permanent.
-  const hue = wrapHue(frame.palette.hue);
+  const hue = wrapHue(
+    input.hue !== undefined && Number.isFinite(input.hue)
+      ? input.hue
+      : frame.palette.hue,
+  );
   const saturation = clamp01(frame.palette.saturation);
 
   switch (pattern) {

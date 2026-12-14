@@ -47,6 +47,14 @@ export interface DirectorInput {
   patch: Patch;
   /** Univers imposé par un effet manuel, prioritaire. Voir #152. */
   override?: Uint8Array | null;
+  /**
+   * Teinte réellement affichée par la projection, en degrés.
+   *
+   * Absente ou aberrante, le directeur retombe sur `frame.palette.hue`. Le
+   * navigateur la mesure sur le canvas : c'est ce qui garantit que la salle
+   * suive le mur, y compris quand la scène affiche son accent.
+   */
+  screenHue?: number | null;
 }
 
 /** Univers complet de 512 octets. Index 0 = adresse 1. */
@@ -93,6 +101,19 @@ export function direct(input: DirectorInput): Uint8Array {
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
   const singleFixture = fixtures.length === 1;
+  // Un accent n'a de sens que s'il y a une ambiance autour : un appareil seul
+  // tient le fond de la salle, même si le patch le déclare en accent.
+  const isAmbient = (fixture: Fixture): boolean =>
+    fixture.role !== "accent" || singleFixture;
+  // Teinte que la salle doit suivre : ce que le mur affiche vraiment, quand le
+  // navigateur a pu le mesurer. Sinon la palette de la scène, qui reste la
+  // meilleure intention connue du directeur.
+  const screenHue =
+    input.screenHue !== undefined &&
+    input.screenHue !== null &&
+    Number.isFinite(input.screenHue)
+      ? input.screenHue
+      : input.frame.palette.hue;
 
   // Les appareils mobiles se répartissent dans la figure : leur rang ne dépend
   // que du patch trié, jamais de l'ordre d'insertion.
@@ -105,7 +126,7 @@ export function direct(input: DirectorInput): Uint8Array {
       mobileRank.set(fixture.id, mobileCount);
       mobileCount += 1;
     }
-    if (fixture.role !== "accent") {
+    if (isAmbient(fixture)) {
       ambientRank.set(fixture.id, ambientCount);
       ambientCount += 1;
     }
@@ -133,7 +154,7 @@ export function direct(input: DirectorInput): Uint8Array {
   );
 
   fixtures.forEach((fixture) => {
-    const ambient = fixture.role !== "accent";
+    const ambient = isAmbient(fixture);
     // Chaque appareil reçoit ses accents : un appareil d'accent n'a pas le même
     // budget qu'un appareil d'ambiance, même si la frame est commune.
     const accents = accentsFor(input.frame, input.settings, ambient);
@@ -157,7 +178,7 @@ export function direct(input: DirectorInput): Uint8Array {
     if (ambient) {
       if (onStrobe) {
         const white = strobe.color === "blanc";
-        const hue = white ? 0 : input.frame.palette.hue;
+        const hue = white ? 0 : screenHue;
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
         // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
         // du strobe pour que les extinctions soient réelles.
@@ -192,6 +213,7 @@ export function direct(input: DirectorInput): Uint8Array {
         );
         const ambientInput = {
           frame: input.frame,
+          hue: screenHue,
           positionRatio,
         };
         const ambient =

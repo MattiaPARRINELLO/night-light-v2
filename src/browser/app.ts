@@ -40,6 +40,7 @@ import { el, setStatus, setUploadState, showScreen } from "./ui";
 import { detectRenderBackend, type RenderBackend } from "./renderBackend";
 import { watchWindowFocus } from "./windowFocus";
 import { AppDmx } from "./app-dmx";
+import { createScreenHueSampler } from "./screenHue";
 import { setFrameObserver } from "../core/render";
 
 import { installControl } from "./app-control";
@@ -372,6 +373,10 @@ export class App {
           { setFrameObserver },
           {
             settings: () => this.settings,
+            // La salle suit la teinte réellement projetée, pas l'intention de
+            // la scène : une scène qui affiche son accent ne laisse plus les
+            // projecteurs sur une autre couleur.
+            screenHue: createScreenHueSampler(canvas),
             transport:
               options.embed === true ? new DmxTransport({ source: "preview" }) : undefined,
           },

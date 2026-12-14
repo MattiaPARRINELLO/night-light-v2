@@ -30,12 +30,13 @@ export const TUNING = {
   /**
    * Gain des flashes d'accent quand la salle n'a qu'un appareil.
    *
-   * Le fond est déjà haut : amplifier les flashes les transformait en éclairs
-   * blancs sur une pièce éteinte. L'accent se contente de dépasser le fond.
+   * Le fond est déjà haut : le flash n'a plus besoin d'être seul à éclairer,
+   * mais il doit encore frapper au-dessus du fond, sinon la lampe paraît
+   * éteinte entre deux temps.
    */
-  singleFlashGain: 0.9,
+  singleFlashGain: 1.25,
   /** Gain du flash de kick quand la salle n'a qu'un appareil. */
-  singleKickGain: 0.4,
+  singleKickGain: 0.55,
   /**
    * Profondeur du pouls de temps sur une source unique, 0..1.
    *
