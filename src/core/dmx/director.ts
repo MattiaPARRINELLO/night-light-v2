@@ -206,7 +206,9 @@ export function direct(input: DirectorInput): Uint8Array {
         const level = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
         if (canApply(fixture, "couleur")) {
           if (level > 0) {
-            writeAccentColor(univers, fixture, level);
+            // L'impact est un blinder : tous les canaux à fond donnent le
+            // maximum de lumière sur le mur, pas le seul canal blanc.
+            writeBlinderColor(univers, fixture, level);
           } else {
             writeColor(univers, fixture, 0, 0, 0, 0);
           }
@@ -839,6 +841,29 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
   if (edge1 <= edge0) return value >= edge1 ? 1 : 0;
   const ratio = clamp01((value - edge0) / (edge1 - edge0));
   return ratio * ratio * (3 - 2 * ratio);
+}
+
+/**
+ * Blanc d'impact : tous les canaux de couleur à fond, y compris le W.
+ *
+ * Un PAR RGBW poussé sur le seul canal W est plus maigre qu'un mélange des
+ * quatre diodes. Pour l'éclat d'impact, on ouvre tout ce que l'appareil a.
+ */
+function writeBlinderColor(univers: Uint8Array, fixture: Fixture, level: number): void {
+  const rouge = findChannel(fixture, "rouge");
+  const vert = findChannel(fixture, "vert");
+  const bleu = findChannel(fixture, "bleu");
+  const blanc = findChannel(fixture, "blanc");
+  if (rouge === undefined && vert === undefined && bleu === undefined && blanc === undefined) {
+    writeAccentColor(univers, fixture, level);
+    return;
+  }
+
+  const full = Math.round(255 * clamp01(level));
+  writeChannel(univers, rouge, full);
+  writeChannel(univers, vert, full);
+  writeChannel(univers, bleu, full);
+  writeChannel(univers, blanc, full);
 }
 
 /**
