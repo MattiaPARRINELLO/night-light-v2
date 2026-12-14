@@ -899,21 +899,43 @@ describe("partition de show : looks et mouvements par cue", () => {
     expect(ROLE_MOVEMENTS.intro).toContain(cue.looks[0]!.movement);
   });
 
-  test("la graine de soirée change les looks sans toucher à la partition", () => {
+  test("la graine de soirée change looks, motifs rythmiques et variations sans toucher à la partition", () => {
     const data = griddedAnalysis();
+    const reference = buildShowPlan(data, false, 5);
     const first = buildShowPlan(data, false, 5, { eveningSeed: 11 });
     const again = buildShowPlan(data, false, 5, { eveningSeed: 11 });
     const second = buildShowPlan(data, false, 5, { eveningSeed: 29 });
     expect(first.score!.seed).toBe(first.seed);
     expect(again.score).toEqual(first.score);
-    expect(second.score!.cues.map((cue) => cue.looks)).not.toEqual(
-      first.score!.cues.map((cue) => cue.looks),
+
+    const looks = (plan: typeof first) => plan.score!.cues.map((cue) => cue.looks);
+    const rhythms = (plan: typeof first) => plan.score!.cues.map((cue) => cue.rhythm);
+    const variations = (plan: typeof first) => plan.score!.cues.map((cue) => cue.variation ?? null);
+    expect(looks(second)).not.toEqual(looks(first));
+    expect(rhythms(second)).not.toEqual(rhythms(first));
+    expect(rhythms(second)).not.toEqual(rhythms(reference));
+    expect(variations(second)).not.toEqual(variations(first));
+
+    // Palette, thèmes de refrain et structure de partition restent stables.
+    expect(first.track).toEqual(reference.track);
+    expect(second.track).toEqual(reference.track);
+    expect(first.scenes.map((scene) => scene.palette)).toEqual(
+      reference.scenes.map((scene) => scene.palette),
+    );
+    expect(second.scenes.map((scene) => scene.palette)).toEqual(
+      reference.scenes.map((scene) => scene.palette),
+    );
+    expect(second.scenes.map((scene) => scene.refrain ?? null)).toEqual(
+      first.scenes.map((scene) => scene.refrain ?? null),
     );
     expect(second.score!.cues.map((cue) => [cue.start, cue.end, cue.role, cue.intent])).toEqual(
       first.score!.cues.map((cue) => [cue.start, cue.end, cue.role, cue.intent]),
     );
     expect(second.score!.cues.map((cue) => cue.colors)).toEqual(
       first.score!.cues.map((cue) => cue.colors),
+    );
+    expect(second.score!.cues.map((cue) => cue.rhythm.theme)).toEqual(
+      first.score!.cues.map((cue) => cue.rhythm.theme),
     );
   });
 });
