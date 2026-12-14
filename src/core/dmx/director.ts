@@ -36,10 +36,13 @@ import { hash01 } from "./hash";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
 import {
   blendContrast,
+  lookAtCue,
   lookAtFrame,
+  soloLookAtCue,
   soloLookAtFrame,
   type LookColorPolicy,
   type LookState,
+  type SoloLookState,
 } from "./looks";
 import { movementPoint, planMovement, type MovementLimits } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
@@ -195,7 +198,7 @@ export function direct(input: DirectorInput): Uint8Array {
   // Un look tient la phrase : il décide à la fois de l'effet d'ambiance et de
   // la figure de mouvement, pour que la salle ne dérive pas sur deux rythmes
   // différents. Le fondu d'entrée mélange le look précédent et le courant.
-  const look = lookAtFrame(input.frame);
+  const look = lookForFrame(input.frame);
   // Plusieurs appareils : la primitive spatiale du look module chaque dimmer
   // selon sa position réelle. Un appareil seul n'en reçoit aucune.
   const spatialColorDevices = singleFixture
@@ -210,7 +213,7 @@ export function direct(input: DirectorInput): Uint8Array {
         beatPhase: input.frame.beatPhase,
         cycleBeats: TUNING.ambientPatternBeats,
       });
-  const soloLook = singleFixture ? soloLookAtFrame(input.frame) : null;
+  const soloLook = singleFixture ? soloLookForFrame(input.frame) : null;
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
@@ -578,6 +581,23 @@ export function direct(input: DirectorInput): Uint8Array {
   });
 
   return univers;
+}
+
+/**
+ * Look courant d'une frame : lu dans le cue de la partition quand il existe,
+ * sinon retiré au hachage comme avant (#271).
+ */
+function lookForFrame(frame: FrameState): LookState {
+  const cue = frame.cue;
+  if (cue === undefined || cue.looks.length === 0) return lookAtFrame(frame);
+  return lookAtCue(cue, frame.t, beatPeriodSec(frame));
+}
+
+/** Look solo courant de la frame, avec le même repli sans partition. */
+function soloLookForFrame(frame: FrameState): SoloLookState {
+  const cue = frame.cue;
+  if (cue === undefined || cue.looks.length === 0) return soloLookAtFrame(frame);
+  return soloLookAtCue(cue, frame.t, beatPeriodSec(frame));
 }
 
 /**

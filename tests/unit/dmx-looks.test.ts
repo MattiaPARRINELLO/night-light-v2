@@ -10,13 +10,27 @@ import { describe, expect, test } from "bun:test";
 
 import {
   blendContrast,
+  CALM_LOOKBOOK,
+  CALM_SOLO_LOOKBOOK,
   LOOKS,
   LOOK_NAMES,
   lookAt,
+  lookAtCue,
+  lookByName,
   lookForPhrase,
   lookIndexAt,
+  lookNameForRole,
+  lookbookForRole,
+  ROLE_LOOKBOOKS,
+  soloLookAtCue,
+  soloLookNameForRole,
+  soloLookbookForRole,
+  SOLO_LOOKBOOKS,
+  SOLO_LOOK_NAMES,
+  type CueLookStep,
   type LookInput,
 } from "../../src/core/dmx/looks";
+import type { SceneRole } from "../../src/core/show";
 import { TUNING } from "../../src/core/dmx/tuning";
 
 function input(overrides: Partial<LookInput> = {}): LookInput {
@@ -126,5 +140,164 @@ describe("vocabulaire des looks", () => {
     expect(milieu).toEqual({ negative: 1, solo: 1, accentWhite: 1 });
     expect(blendContrast(previous, current, 0)).toEqual(previous);
     expect(blendContrast(previous, current, 1)).toEqual(current);
+  });
+});
+
+describe("looks par rôle et par cue", () => {
+  const ROLES: readonly SceneRole[] = [
+    "intro",
+    "couplet",
+    "montee",
+    "refrain",
+    "drop",
+    "finale",
+  ];
+  const REST_LOOKS = ["nappe", "respiration", "mono"] as const;
+
+  test("chaque rôle a un lookbook multi et solo valide", () => {
+    for (const role of ROLES) {
+      expect(ROLE_LOOKBOOKS[role].length).toBeGreaterThan(0);
+      for (const name of ROLE_LOOKBOOKS[role]) expect(LOOK_NAMES).toContain(name);
+      expect(SOLO_LOOKBOOKS[role].length).toBeGreaterThan(0);
+      for (const name of SOLO_LOOKBOOKS[role]) expect(SOLO_LOOK_NAMES).toContain(name);
+    }
+  });
+
+  test("un cue de refrain ou de drop ne reçoit jamais un look de repos", () => {
+    for (const role of ["refrain", "drop"] as const) {
+      for (let seed = 0; seed < 40; seed += 1) {
+        for (let phraseIndex = 0; phraseIndex < 12; phraseIndex += 1) {
+          const name = lookNameForRole({
+            role,
+            seed,
+            cueIndex: phraseIndex % 5,
+            phraseIndex,
+          });
+          expect(ROLE_LOOKBOOKS[role]).toContain(name);
+          expect(REST_LOOKS).not.toContain(name);
+        }
+      }
+    }
+  });
+
+  test("un couplet calme prend le lookbook de repos", () => {
+    expect(lookbookForRole("couplet", "calme")).toEqual(CALM_LOOKBOOK);
+    expect(soloLookbookForRole("couplet", "sombre")).toEqual(CALM_SOLO_LOOKBOOK);
+    expect(lookbookForRole("couplet", "pulse")).toEqual(ROLE_LOOKBOOKS.couplet);
+    expect(lookbookForRole("refrain", "calme")).toEqual(ROLE_LOOKBOOKS.refrain);
+  });
+
+  test("le tirage par rôle est déterministe et ne répète jamais le look précédent", () => {
+    for (const role of ROLES) {
+      let previous: string | null = null;
+      let previousSolo: string | null = null;
+      for (let phraseIndex = 0; phraseIndex < 30; phraseIndex += 1) {
+        const input = { role, mood: "pulse" as const, seed: 7, cueIndex: 3, phraseIndex };
+        const name = lookNameForRole(input);
+        const solo = soloLookNameForRole(input);
+        expect(lookNameForRole(input)).toBe(name);
+        expect(soloLookNameForRole(input)).toBe(solo);
+        if (previous !== null) expect(name).not.toBe(previous);
+        if (previousSolo !== null) expect(solo).not.toBe(previousSolo);
+        previous = name;
+        previousSolo = solo;
+      }
+    }
+  });
+
+  test("les lookbooks se varient dans le temps", () => {
+    for (const role of ROLES) {
+      const seen = new Set<string>();
+      for (let phraseIndex = 0; phraseIndex < 40; phraseIndex += 1) {
+        seen.add(lookNameForRole({ role, seed: 11, cueIndex: 2, phraseIndex }));
+      }
+      expect(seen.size).toBeGreaterThan(1);
+    }
+  });
+
+  test("lookAtCue suit la séquence du cue et fond depuis l'étape précédente", () => {
+    const steps: CueLookStep[] = [
+      {
+        start: 10,
+        end: 14,
+        phraseIndex: 4,
+        look: "nappe",
+        solo: "pose",
+        movement: "balayage",
+      },
+      {
+        start: 14,
+        end: 18,
+        phraseIndex: 5,
+        look: "coupe",
+        solo: "bascule",
+        movement: "cercle",
+      },
+    ];
+    const cue = { start: 10, end: 18, looks: steps };
+
+    const first = lookAtCue(cue, 12, 0.5);
+    expect(first.current.name).toBe("nappe");
+    expect(first.previous.name).toBe("nappe");
+    expect(first.mix).toBe(1);
+    expect(first.phraseIndex).toBe(4);
+
+    const debut = lookAtCue(cue, 14, 0.5);
+    expect(debut.current.name).toBe("coupe");
+    expect(debut.current.movement).toBe("cercle");
+    expect(debut.previous.name).toBe("nappe");
+    expect(debut.mix).toBe(0);
+    expect(debut.beatInPhrase).toBe(0);
+
+    const milieu = lookAtCue(
+      cue,
+      14 + (TUNING.lookTransitionBeats * 0.5) / 2,
+      0.5,
+    );
+    expect(milieu.mix).toBeCloseTo(0.5, 9);
+    expect(lookAtCue(cue, 17, 0.5).mix).toBe(1);
+    expect(lookAtCue(cue, 17, 0.5)).toEqual(lookAtCue(cue, 17, 0.5));
+  });
+
+  test("soloLookAtCue suit sa propre séquence solo", () => {
+    const cue = {
+      start: 0,
+      end: 8,
+      looks: [
+        {
+          start: 0,
+          end: 4,
+          phraseIndex: 0,
+          look: "nappe",
+          solo: "pose",
+          movement: "balayage",
+        },
+        {
+          start: 4,
+          end: 8,
+          phraseIndex: 1,
+          look: "coupe",
+          solo: "bascule",
+          movement: "vague",
+        },
+      ] as CueLookStep[],
+    };
+
+    expect(soloLookAtCue(cue, 2, 0.5).current.name).toBe("pose");
+    const transition = soloLookAtCue(cue, 4, 0.5);
+    expect(transition.current.name).toBe("bascule");
+    expect(transition.previous.name).toBe("pose");
+    expect(transition.mix).toBe(0);
+    expect(soloLookAtCue(cue, 7, 0.5).mix).toBe(1);
+  });
+
+  test("un cue sans looks lève une erreur explicite", () => {
+    expect(() => lookAtCue({ start: 0, end: 2, looks: [] }, 1)).toThrow();
+    expect(() => soloLookAtCue({ start: 0, end: 2, looks: [] }, 1)).toThrow();
+  });
+
+  test("lookByName retrouve un look du vocabulaire", () => {
+    expect(lookByName("mono").name).toBe("mono");
+    expect(LOOKS.every((look) => lookByName(look.name).name === look.name)).toBe(true);
   });
 });

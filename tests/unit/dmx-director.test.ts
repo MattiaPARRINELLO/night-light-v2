@@ -20,8 +20,9 @@ import {
 import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
-import { lookForPhrase } from "../../src/core/dmx/looks";
+import { lookForPhrase, type CueLookStep } from "../../src/core/dmx/looks";
 import { strobeFor } from "../../src/core/dmx/strobe";
+import type { ShowCue } from "../../src/core/score";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
@@ -1443,5 +1444,118 @@ describe("sortie de fin de morceau", () => {
     expect(univers[strobeIndex]).toBe(0);
     const dimmerIndex = (ambient.channels.find((channel) => channel.fn === "dimmer")?.address ?? 15) - 1;
     expect(univers[dimmerIndex]).toBeGreaterThan(0);
+  });
+});
+
+describe("direct : look lu dans le cue de la partition", () => {
+  function cueOf(steps: CueLookStep[], role: ShowCue["role"] = "refrain"): ShowCue {
+    return {
+      index: 0,
+      start: steps[0]?.start ?? 0,
+      end: steps[steps.length - 1]?.end ?? 20,
+      section: null,
+      group: null,
+      role,
+      mood: "explosif",
+      reason: "ouverture",
+      intent: { energy: 0.8, contrast: 0.7, focus: "ecran", color: "accent" },
+      gestures: [],
+      looks: steps,
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      sceneIndex: 0,
+    };
+  }
+
+  function cueStep(overrides: Partial<CueLookStep> = {}): CueLookStep {
+    return {
+      start: 0,
+      end: 20,
+      phraseIndex: 0,
+      look: "coupe",
+      solo: "pose",
+      movement: "balayage",
+      ...overrides,
+    };
+  }
+
+  function washes(): [Fixture, Fixture] {
+    const left = rgbwWash("gauche", 1);
+    const right = rgbwWash("droite", 11);
+    left.placement = { ...left.placement, position: { x: -3, y: 3, z: -4 } };
+    right.placement = { ...right.placement, position: { x: 3, y: 3, z: -4 } };
+    return [left, right];
+  }
+
+  test("le cue remplace le tirage par graine pour le look d'ambiance", () => {
+    const patch = patchWith(...washes());
+    const cue = cueOf([cueStep({ look: "coupe" })]);
+    const premier = run({ frame: frame({ seed: 1, cue }), patch });
+    const second = run({ frame: frame({ seed: 2, cue }), patch });
+
+    expect([...second]).toEqual([...premier]);
+    expect([...premier].some((value) => value !== 0)).toBe(true);
+  });
+
+  test("deux looks du cue donnent deux univers différents", () => {
+    const patch = patchWith(...washes());
+    const coupe = run({ frame: frame({ cue: cueOf([cueStep({ look: "coupe" })]) }), patch });
+    const respiration = run({
+      frame: frame({ cue: cueOf([cueStep({ look: "respiration" })]) }),
+      patch,
+    });
+
+    expect([...coupe]).not.toEqual([...respiration]);
+  });
+
+  test("la figure lue dans le cue pilote le mouvement des têtes", () => {
+    const aimedPlacement: Fixture["placement"] = {
+      position: { x: 0, y: 3, z: -4 },
+      orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      invert: { pan: false, tilt: false },
+    };
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], { placement: aimedPlacement });
+    const patch = patchWith(lyre);
+    const balayage = run({
+      frame: frame({ beatIndex: 4, cue: cueOf([cueStep({ look: "nappe", movement: "balayage" })]) }),
+      patch,
+    });
+    const cercle = run({
+      frame: frame({ beatIndex: 4, cue: cueOf([cueStep({ look: "nappe", movement: "cercle" })]) }),
+      patch,
+    });
+
+    expect([balayage[0], balayage[1]]).not.toEqual([cercle[0], cercle[1]]);
+  });
+
+  test("une lampe seule lit son look solo dans le cue", () => {
+    const seule = rgbwWash("seule", 1);
+    seule.placement = { ...seule.placement, position: { x: -3, y: 3, z: -4 } };
+    const patch = patchWith(seule);
+    const base = frame({
+      beatIndex: 4,
+      beatPhase: 0,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const pose = run({ patch, frame: { ...base, cue: cueOf([cueStep({ solo: "pose" })]) } });
+    const bascule = run({
+      patch,
+      frame: { ...base, cue: cueOf([cueStep({ solo: "bascule" })]) },
+    });
+
+    expect(hueOf(pose, 0)).toBeCloseTo(0, 0);
+    expect(hueOf(bascule, 0)).toBeCloseTo(120, 0);
+  });
+
+  test("sans cue, le tirage par phrase reste le comportement par défaut", () => {
+    const patch = patchWith(...washes());
+    const first = run({ frame: frame({ seed: 5, beatIndex: 3 }), patch });
+    const second = run({ frame: frame({ seed: 5, beatIndex: 3 }), patch });
+
+    expect([...second]).toEqual([...first]);
+    expect(lookForPhrase(4, 0, 0).name).toBe("roue");
+    expect(lookForPhrase(5, 0, 0).name).toBe("chenillard");
   });
 });

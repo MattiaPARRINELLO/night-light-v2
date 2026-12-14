@@ -10,6 +10,13 @@
 
 import { describe, expect, test } from "bun:test";
 
+import {
+  CALM_LOOKBOOK,
+  CALM_SOLO_LOOKBOOK,
+  ROLE_LOOKBOOKS,
+  SOLO_LOOKBOOKS,
+} from "../../src/core/dmx/looks";
+import { CALM_MOVEMENTS, ROLE_MOVEMENTS } from "../../src/core/dmx/movements";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { TEMPLATES, instantiateTemplate } from "../../src/core/dmx/templates";
 import type { Patch } from "../../src/core/dmx/types";
@@ -146,6 +153,18 @@ function expectContinuous(score: ShowScore, duration: number): void {
       expect(gesture.start).toBeGreaterThanOrEqual(cue.start - 0.002);
       expect(gesture.end).toBeLessThanOrEqual(cue.end + 0.002);
     }
+    expect(cue.looks.length).toBeGreaterThan(0);
+    for (let stepIndex = 0; stepIndex < cue.looks.length; stepIndex += 1) {
+      const step = cue.looks[stepIndex]!;
+      expect(step.end).toBeGreaterThan(step.start);
+      expect(step.start).toBeGreaterThanOrEqual(cue.start - 0.002);
+      expect(step.end).toBeLessThanOrEqual(cue.end + 0.002);
+      if (stepIndex > 0) {
+        expect(step.start).toBeCloseTo(cue.looks[stepIndex - 1]!.end, 3);
+      }
+    }
+    expect(cue.looks[0]!.start).toBeCloseTo(cue.start, 2);
+    expect(cue.looks[cue.looks.length - 1]!.end).toBeCloseTo(cue.end, 2);
     if (cue.gestures.length > 0) {
       expect(cue.gestures[0]!.start).toBeCloseTo(cue.start, 2);
       expect(cue.gestures[cue.gestures.length - 1]!.end).toBeCloseTo(cue.end, 2);
@@ -451,4 +470,61 @@ describe("partition de show : lecture du cue courant", () => {
     },
     30_000,
   );
+});
+
+describe("partition de show : looks et mouvements par cue", () => {
+  test("chaque cue tire ses looks et figures dans le vocabulaire de son rôle", () => {
+    const plan = buildShowPlan(griddedAnalysis(), false);
+    const score = plan.score!;
+    for (const cue of score.cues) {
+      const calm = cue.role === "couplet" && (cue.mood === "calme" || cue.mood === "sombre");
+      const looks = calm ? CALM_LOOKBOOK : ROLE_LOOKBOOKS[cue.role];
+      const solos = calm ? CALM_SOLO_LOOKBOOK : SOLO_LOOKBOOKS[cue.role];
+      const movements = calm ? CALM_MOVEMENTS : ROLE_MOVEMENTS[cue.role];
+      for (const step of cue.looks) {
+        expect(looks).toContain(step.look);
+        expect(solos).toContain(step.solo);
+        expect(movements).toContain(step.movement);
+      }
+      if (cue.role === "refrain" || cue.role === "drop") {
+        for (const step of cue.looks) {
+          expect(["nappe", "respiration", "mono"]).not.toContain(step.look);
+        }
+      }
+    }
+  });
+
+  test("un long cue de refrain change de look par phrase sans sortir de son rôle", () => {
+    const data = griddedAnalysis();
+    const base = buildShowPlan(data, false);
+    const scene = {
+      ...base.scenes[0]!,
+      role: "refrain" as const,
+      mood: "explosif" as const,
+      start: 0,
+      end: 64,
+    };
+    const plan: ShowPlan = { ...base, scenes: [scene] };
+    const score = buildShowScore(plan, data);
+    const cue = score.cues[0]!;
+    expect(cue.looks.length).toBeGreaterThan(1);
+    const noms = new Set(cue.looks.map((step) => step.look));
+    expect(noms.size).toBeGreaterThan(1);
+    for (const step of cue.looks) {
+      expect(ROLE_LOOKBOOKS.refrain).toContain(step.look);
+      expect(ROLE_MOVEMENTS.refrain).toContain(step.movement);
+      expect(["nappe", "respiration", "mono"]).not.toContain(step.look);
+    }
+    expect(buildShowScore(plan, data).cues[0]!.looks).toEqual(cue.looks);
+  });
+
+  test("le cue de repli porte aussi un look et un mouvement cohérents", () => {
+    const plan: ShowPlan = { ...buildShowPlan(griddedAnalysis(), false), scenes: [] };
+    delete plan.score;
+    const score = buildShowScore(plan, griddedAnalysis());
+    const cue = score.cues[0]!;
+    expect(cue.looks).toHaveLength(1);
+    expect(ROLE_LOOKBOOKS.intro).toContain(cue.looks[0]!.look);
+    expect(ROLE_MOVEMENTS.intro).toContain(cue.looks[0]!.movement);
+  });
 });

@@ -13,6 +13,12 @@
 
 import type { Analysis, PhraseMeasures } from "../types";
 import { patchSupports } from "./dmx/capabilities";
+import {
+  lookNameForRole,
+  soloLookNameForRole,
+  type CueLookStep,
+} from "./dmx/looks";
+import { movementForRole } from "./dmx/movements";
 import { rigProfile, type RigMode } from "./dmx/rig";
 import type { Patch } from "./dmx/types";
 import {
@@ -32,7 +38,7 @@ import type {
 } from "./show";
 
 /** Version du format de partition. À incrémenter si la forme change. */
-export const SCORE_VERSION = 1;
+export const SCORE_VERSION = 2;
 
 /** Politique de couleur d'un cue. */
 export type ColorPolicy = "track" | "accent" | "contrast" | "white";
@@ -127,6 +133,8 @@ export interface ShowCue {
   reason: SceneReason;
   intent: CueIntent;
   gestures: CueGesture[];
+  /** Séquence de looks et de mouvements par phrase du cue (#271). */
+  looks: CueLookStep[];
   safety: CueSafety;
   /** Scène du plan projetée par ce cue (équivalence fonctionnelle). */
   sceneIndex: number;
@@ -313,6 +321,76 @@ function gestureKindFor(scene: Scene, first: boolean, ratio: number): PhraseGest
   return "tenir";
 }
 
+/** Bornes des portions de phrase d'un cue, coupées aux débuts de phrases intérieurs. */
+function phraseBoundsFor(
+  start: number,
+  end: number,
+  phraseStarts: readonly number[],
+): number[] {
+  const cuts = phraseStarts.filter((time) => time > start + 1e-6 && time < end - 1e-6);
+  return [start, ...cuts, end];
+}
+
+/** Rang global de la phrase active à `time`, pour l'alternance des côtés. */
+function globalPhraseIndexAt(time: number, phraseStarts: readonly number[]): number {
+  let index = -1;
+  for (let candidate = 0; candidate < phraseStarts.length; candidate += 1) {
+    if (phraseStarts[candidate]! <= time + 1e-6) index = candidate;
+    else break;
+  }
+  return Math.max(0, index);
+}
+
+/**
+ * Séquence de looks et de mouvements d'un cue, une entrée par portion de phrase.
+ *
+ * Le lookbook et les figures viennent du rôle et de l'humeur du cue, pas d'un
+ * tirage global : un refrain ne peut pas recevoir un look de repos.
+ */
+function cueLooksFor(
+  scene: Scene,
+  seed: number,
+  cueIndex: number,
+  bounds: readonly number[],
+  phraseStarts: readonly number[],
+): CueLookStep[] {
+  const steps: CueLookStep[] = [];
+  for (let index = 0; index < bounds.length - 1; index += 1) {
+    const from = bounds[index]!;
+    const to = bounds[index + 1]!;
+    if (to <= from) continue;
+    const choice = {
+      role: scene.role,
+      mood: scene.mood,
+      seed,
+      cueIndex,
+      phraseIndex: index,
+    };
+    steps.push({
+      start: round3(from),
+      end: round3(to),
+      phraseIndex: globalPhraseIndexAt(from, phraseStarts),
+      look: lookNameForRole(choice),
+      solo: soloLookNameForRole(choice),
+      movement: movementForRole(choice),
+    });
+  }
+  if (steps.length === 0) {
+    const start = bounds[0] ?? 0;
+    const end = bounds[bounds.length - 1] ?? start;
+    const choice = { role: scene.role, mood: scene.mood, seed, cueIndex, phraseIndex: 0 };
+    steps.push({
+      start: round3(start),
+      end: round3(end),
+      phraseIndex: globalPhraseIndexAt(start, phraseStarts),
+      look: lookNameForRole(choice),
+      solo: soloLookNameForRole(choice),
+      movement: movementForRole(choice),
+    });
+  }
+  return steps;
+}
+
 function gesturesFor(
   scene: Scene,
   start: number,
@@ -323,8 +401,7 @@ function gesturesFor(
 ): CueGesture[] {
   // On découpe le cue aux débuts de phrases strictement intérieurs : les gestes
   // couvrent ainsi exactement le cue, sans trou ni débordement.
-  const cuts = phraseStarts.filter((time) => time > start + 1e-6 && time < end - 1e-6);
-  const bounds = [start, ...cuts, end];
+  const bounds = phraseBoundsFor(start, end, phraseStarts);
   const gestures: CueGesture[] = [];
   const span = Math.max(end - start, 1e-6);
   for (let index = 0; index < bounds.length - 1; index += 1) {
@@ -389,6 +466,7 @@ export function buildShowScore(
     const intent = intentFor(scene, plan.profile);
     const section = cueSectionFor(analysis, start);
     const group = section?.group?.trim() ? section.group.trim() : null;
+    const bounds = phraseBoundsFor(cueStart, cueEnd, starts);
     cues.push({
       index: cues.length,
       start: cueStart,
@@ -400,6 +478,7 @@ export function buildShowScore(
       reason: scene.reason,
       intent,
       gestures: gesturesFor(scene, cueStart, cueEnd, phraseLevel, starts, intent.energy),
+      looks: cueLooksFor(scene, plan.seed, cues.length, bounds, starts),
       safety: safetyFor(scene, reduced, capabilities),
       sceneIndex: scene.index,
     });
@@ -407,6 +486,13 @@ export function buildShowScore(
   }
   if (cues.length === 0) {
     const fallbackEnd = round3(duration);
+    const fallbackChoice = {
+      role: "intro" as const,
+      mood: "pulse" as const,
+      seed: plan.seed,
+      cueIndex: 0,
+      phraseIndex: 0,
+    };
     cues.push({
       index: 0,
       start: 0,
@@ -429,6 +515,16 @@ export function buildShowScore(
           end: fallbackEnd,
           kind: "tenir",
           intensity: 0.32,
+        },
+      ],
+      looks: [
+        {
+          start: 0,
+          end: fallbackEnd,
+          phraseIndex: 0,
+          look: lookNameForRole(fallbackChoice),
+          solo: soloLookNameForRole(fallbackChoice),
+          movement: movementForRole(fallbackChoice),
         },
       ],
       safety: reduced
