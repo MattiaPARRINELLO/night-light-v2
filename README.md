@@ -791,6 +791,7 @@ src/
     liveAudio.ts        caractéristiques audio live (normalisation, lissage)
     liveDirector.ts     direction musicale du direct (beats, impacts, montées, breakdown)
     liveCue.ts          cues simples du direct (pouls, montée, impact, respiration, reprise)
+                        seuils et justification : docs/live-cues.md
     livePlan.ts         plan de scènes du direct (familles et palettes tournantes)
     playback.ts         position du lecteur, dérive, corrélation (purs)
     debug.ts            journal de debug partagé (console + overlay)
