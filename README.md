@@ -335,6 +335,7 @@ Réellement calculé par librosa sur les échantillons décodés (22 050 Hz, STF
 | --- | --- |
 | tempo, temps forts | `onset_strength` + `beat_track` (recherche de phase) |
 | métrique | autocorrélation de l'accentuation des temps forts : 3 ou 4 temps, repli à 4 si le signal n'est pas concluant |
+| grille (`grid`) | phase de mesure (downbeat) estimée par accentuation des temps et débuts de section ; mesures et phrases de 4, 8 et 16 mesures avec confiance ; le spectacle retombe sur l'ancienne grille ancrée sur le premier temps si le tempo est instable ou la confiance faible |
 | attaques | `onset_detect`, corrigé du retard de groupe de la STFT |
 | basses / médiums / aigus | énergie des bandes 30–150, 150–2000, 2000–10 000 Hz, lissée puis normalisée ; `midLow` (150–600 Hz) et `midHigh` (600–2500 Hz) subdivisent le médium |
 | queue de fin | dernier temps fort, dernier onset, décroissance finale et silence éventuel : le plan tient brièvement puis éteint le show en 2 à 4 s avec un noir bref, ou coupe court sur une fin abrupte |
