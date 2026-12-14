@@ -92,16 +92,17 @@ export const TUNING = {
   lookTransitionBeats: 1.5,
   /** Biais de solo à partir duquel un look impose une source unique. */
   soloBiasForce: 2,
-  /** Vitesse de roulement des couleurs, en degrés par seconde. */
-  colorRollDegPerSec: 14,
-  /** Décalage de teinte entre deux appareils dans un roulement, en degrés. */
-  colorRollSpreadDeg: 70,
-  /** Teinte gagnée par tour pendant un refrain chanté, en degrés. */
-  chorusColorSweepDeg: 120,
+  /**
+   * Profondeur du virage vers la teinte d'accent de l'écran sur un impact.
+   *
+   * La salle suit la teinte de la palette ; l'accent ne sert qu'à marquer un
+   * drop, brièvement. Un accent permanent ferait diverger la salle de l'écran.
+   */
+  accentHueDepth: 0.6,
+  /** Descente du virage vers l'accent après un impact, en secondes. */
+  accentHueDecaySec: 0.45,
   /** Part de dimmer qui reste allumée au creux d'un chenillard. */
   chaseFloor: 0.35,
-  /** Décalage de teinte d'un chenillard d'un bord à l'autre, en degrés. */
-  chaseSpreadDeg: 150,
   /** Part du show visée quand le refrain chante à plein, 0..1. */
   chorusShowBlend: 1,
   /** Part de la largeur d'écran couverte par les têtes réparties, 0..1. */
@@ -232,17 +233,13 @@ export const TUNING = {
   hatStrobeHz: 14,
   /** Intensité maximale d'un strobe de hats, 0..1. */
   hatStrobeGain: 0.5,
-  /** Descente du tick froid d'ambiance après une attaque aiguë, en secondes. */
+  /** Descente du tick d'ambiance après une attaque aiguë, en secondes. */
   hatTickDecaySec: 0.07,
-  /** Gain du tick froid sur le dimmer d'ambiance. */
+  /** Gain du tick d'ambiance sur le niveau, 0..1. */
   hatTickGain: 0.28,
-  /** Poids du virage vers le blanc froid pendant un tick de hat, 0..1. */
+  /** Poids du tick d'attaque aiguë dans l'éclaircissement d'ambiance, 0..1. */
   hatColdGain: 0.8,
-  /** Teinte du blanc froid des ticks de hat, en degrés. */
-  hatColdHue: 205,
-  /** Saturation du blanc froid des ticks de hat, 0..1. */
-  hatColdSaturation: 0.12,
-  /** Gain de luminosité du blanc froid, 0..1. */
+  /** Gain de luminosité du tick d'attaque aiguë, 0..1. */
   hatColdLightness: 0.12,
   /** Descente de l'accent de corps après une caisse claire, en secondes. */
   snareBodyDecaySec: 0.16,

@@ -30,15 +30,6 @@ export type LookName =
   | "mono";
 
 /**
- * Politique de couleur d'un look.
- *
- * `palette` répartit la teinte principale et l'accent par côté de la salle,
- * `roue` laisse tourner la teinte, `opposition` oppose franchement les deux
- * côtés pour dessiner deux blocs de couleur.
- */
-export type LookColorPolicy = "palette" | "roue" | "opposition";
-
-/**
  * Biais de contraste d'un look.
  *
  * Ces valeurs ne remplacent pas les modules existants : elles pondèrent ce
@@ -61,7 +52,6 @@ export interface Look {
   ambient: AmbientPattern;
   /** Figure appliquée aux têtes mobiles. */
   movement: MovementKind;
-  color: LookColorPolicy;
   contrast: LookContrast;
 }
 
@@ -71,49 +61,42 @@ export const LOOKS: readonly Look[] = [
     name: "nappe",
     ambient: "palette",
     movement: "balayage",
-    color: "palette",
     contrast: { negative: 1.1, solo: 0.7, accentWhite: 0.85 },
   },
   {
     name: "roue",
     ambient: "roule",
     movement: "cercle",
-    color: "roue",
     contrast: { negative: 0.85, solo: 0.5, accentWhite: 1 },
   },
   {
     name: "chenillard",
     ambient: "chenillard",
     movement: "vague",
-    color: "opposition",
     contrast: { negative: 1.15, solo: 0.35, accentWhite: 1.1 },
   },
   {
     name: "respiration",
     ambient: "respiration",
     movement: "croisement",
-    color: "palette",
     contrast: { negative: 1.35, solo: 1.2, accentWhite: 0.75 },
   },
   {
     name: "poursuite",
     ambient: "roule",
     movement: "vague",
-    color: "roue",
     contrast: { negative: 0.9, solo: 0.45, accentWhite: 1.2 },
   },
   {
     name: "coupe",
     ambient: "palette",
     movement: "croisement",
-    color: "opposition",
     contrast: { negative: 1.7, solo: 0.2, accentWhite: 1.4 },
   },
   {
     name: "mono",
     ambient: "respiration",
     movement: "balayage",
-    color: "palette",
     contrast: { negative: 1.5, solo: 2.2, accentWhite: 0.6 },
   },
 ];

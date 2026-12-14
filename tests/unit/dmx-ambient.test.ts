@@ -82,7 +82,6 @@ function frame(overrides: Partial<FrameState> = {}): FrameState {
 function look(pattern: AmbientPattern, overrides: Partial<Parameters<typeof ambientLook>[0]> = {}) {
   return ambientLook({
     frame: frame(),
-    fixtureIndex: 0,
     positionRatio: 0.5,
     pattern,
     ...overrides,
@@ -115,28 +114,27 @@ describe("ambientPatternFor", () => {
 });
 
 describe("ambientLook", () => {
-  test("la palette alterne teinte principale et accent", () => {
-    const first = look("palette", { fixtureIndex: 0 });
-    const second = look("palette", { fixtureIndex: 1 });
+  test("toutes les figures gardent la teinte de l'écran", () => {
+    for (const pattern of AMBIENT_PATTERNS) {
+      const result = look(pattern);
 
-    expect(first.hue).toBe(200);
-    expect(second.hue).toBe(20);
+      expect(result.hue).toBe(200);
+      expect(result.saturation).toBeGreaterThan(0);
+    }
   });
 
-  test("le roulement fait tourner la teinte avec le temps, même seul", () => {
+  test("le roulement ne fait pas tourner la teinte avec le temps", () => {
     const at10 = look("roule", { frame: frame({ t: 10, beatIndex: 2 }), positionRatio: 0 });
     const at20 = look("roule", { frame: frame({ t: 20, beatIndex: 2 }), positionRatio: 0 });
-    const expected = ((200 + 10 * TUNING.colorRollDegPerSec) % 360 + 360) % 360;
 
-    expect(at10.hue).toBeCloseTo(expected, 6);
-    expect(at20.hue).not.toBeCloseTo(at10.hue, 3);
+    expect(at10.hue).toBeCloseTo(at20.hue, 6);
   });
 
-  test("le roulement décale les appareils par leur position", () => {
+  test("le roulement ne décale plus la teinte des appareils par leur position", () => {
     const left = look("roule", { positionRatio: 0 });
     const right = look("roule", { positionRatio: 1 });
 
-    expect(right.hue).not.toBe(left.hue);
+    expect(right.hue).toBe(left.hue);
   });
 
   test("le chenillard allume les appareils à tour de rôle", () => {

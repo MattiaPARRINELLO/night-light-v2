@@ -3,9 +3,13 @@
  *
  * Un appareil fixe n'a que sa couleur et son dimmer : sans effet dédié, il ne
  * fait que varier en intensité. Ce module donne aux appareils d'ambiance une
- * vraie vie lumineuse (roulement de couleurs, chenillard le long de la salle,
- * respiration) et se sert de la position de chacun dans la pièce pour décaler
- * les phases. Une seule tête mobile en profite déjà : elle roule ses couleurs.
+ * vraie vie lumineuse (respiration, chenillard le long de la salle) et se sert
+ * de la position de chacun dans la pièce pour décaler les phases.
+ *
+ * La couleur, elle, ne vient pas d'ici : la salle suit la palette de l'écran.
+ * Une figure d'ambiance ne change donc que le niveau et la luminosité, jamais
+ * la teinte. Un effet de couleur locale ferait diverger la salle de la
+ * projection, qui reste la référence.
  *
  * Tout est une fonction pure de la frame : `t`, `beatPhase` et l'énergie, sans
  * aléa ni horloge.
@@ -28,8 +32,6 @@ export const AMBIENT_PATTERNS: readonly AmbientPattern[] = [
 
 export interface AmbientLookInput {
   frame: FrameState;
-  /** Rang de l'appareil dans la salle, pour alterner les teintes de palette. */
-  fixtureIndex: number;
   /** Position de l'appareil sur la largeur, de 0 (gauche) à 1 (droite). */
   positionRatio: number;
   pattern: AmbientPattern;
@@ -80,31 +82,34 @@ export function ambientFloor(excitement: number): number {
 
 /** Couleur et dimmer d'un appareil d'ambiance pour la frame courante. */
 export function ambientLook(input: AmbientLookInput): AmbientLook {
-  const { frame, fixtureIndex, positionRatio, pattern } = input;
+  const { frame, positionRatio, pattern } = input;
   const chorus = clamp01(frame.chorus ?? 0);
   const energy = clamp01(frame.energy);
   const beats = frame.beatIndex + clamp01(frame.beatPhase);
+  // Une seule teinte pour toute la salle : celle de l'écran. La teinte
+  // d'accent ne sert qu'à marquer un impact, jamais de fond permanent.
+  const hue = wrapHue(frame.palette.hue);
+  const saturation = clamp01(frame.palette.saturation);
 
   switch (pattern) {
     case "palette":
       return {
-        hue: fixtureIndex % 2 === 0 ? frame.palette.hue : frame.palette.accent,
-        saturation: clamp01(frame.palette.saturation),
+        hue,
+        saturation,
         lightnessDelta: 0,
         dimmerScale: 1,
       };
 
     case "roule": {
-      // Le temps fait défiler la teinte, la position décale les appareils : une
-      // seule tête roule déjà, plusieurs forment un arc-en-ciel qui tourne.
-      const drift = finiteOr(frame.t, 0) * TUNING.colorRollDegPerSec;
-      const spread = positionRatio * TUNING.colorRollSpreadDeg;
-      const chorusSweep = chorus * TUNING.chorusColorSweepDeg;
+      // Le roulement ne tourne plus la teinte : il fait seulement passer la
+      // salle par une respiration de luminosité, pour que le regard suive un
+      // mouvement sans quitter la couleur de l'écran.
+      const breath = 0.5 + 0.5 * Math.cos((2 * Math.PI * beats) / TUNING.ambientPatternBeats);
       return {
-        hue: wrapHue(frame.palette.hue + drift + spread + chorusSweep),
-        saturation: clamp01(frame.palette.saturation),
+        hue,
+        saturation,
         lightnessDelta: 0.05 * chorus,
-        dimmerScale: 1,
+        dimmerScale: 0.82 + 0.18 * breath,
       };
     }
 
@@ -112,10 +117,9 @@ export function ambientLook(input: AmbientLookInput): AmbientLook {
       // L'onde de dimmer parcourt la largeur : chaque appareil s'allume quand
       // la crête l'atteint. Au centre, elle tombe pile sur le temps fort.
       const pulse = 0.5 + 0.5 * Math.cos(2 * Math.PI * (clamp01(frame.beatPhase) - (positionRatio - 0.5)));
-      const hue = frame.palette.hue + positionRatio * TUNING.chaseSpreadDeg;
       return {
-        hue: wrapHue(hue),
-        saturation: clamp01(frame.palette.saturation),
+        hue,
+        saturation,
         lightnessDelta: 0,
         dimmerScale: TUNING.chaseFloor + (1 - TUNING.chaseFloor) * pulse,
       };
@@ -125,8 +129,8 @@ export function ambientLook(input: AmbientLookInput): AmbientLook {
       // Un souffle lent sur la durée de l'effet, plus lumineux avec l'énergie.
       const breath = 0.5 + 0.5 * Math.cos((2 * Math.PI * beats) / TUNING.ambientPatternBeats);
       return {
-        hue: wrapHue(frame.palette.hue),
-        saturation: clamp01(frame.palette.saturation * 0.85),
+        hue,
+        saturation: clamp01(saturation * 0.85),
         lightnessDelta: 0.1 * energy,
         dimmerScale: 0.7 + 0.3 * breath,
       };
@@ -159,10 +163,6 @@ export function mixHue(from: number, to: number, mix: number): number {
 
 function wrapHue(hue: number): number {
   return ((hue % 360) + 360) % 360;
-}
-
-function finiteOr(value: number, fallback: number): number {
-  return Number.isFinite(value) ? value : fallback;
 }
 
 function clamp01(value: number): number {

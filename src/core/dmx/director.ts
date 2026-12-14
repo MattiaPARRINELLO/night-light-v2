@@ -132,7 +132,7 @@ export function direct(input: DirectorInput): Uint8Array {
     ambientCount,
   );
 
-  fixtures.forEach((fixture, index) => {
+  fixtures.forEach((fixture) => {
     const ambient = fixture.role !== "accent";
     // Chaque appareil reçoit ses accents : un appareil d'accent n'a pas le même
     // budget qu'un appareil d'ambiance, même si la frame est commune.
@@ -157,11 +157,7 @@ export function direct(input: DirectorInput): Uint8Array {
     if (ambient) {
       if (onStrobe) {
         const white = strobe.color === "blanc";
-        const hue = white
-          ? 0
-          : strobe.side === -1
-            ? input.frame.palette.hue
-            : input.frame.palette.accent;
+        const hue = white ? 0 : input.frame.palette.hue;
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
         // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
         // du strobe pour que les extinctions soient réelles.
@@ -196,7 +192,6 @@ export function direct(input: DirectorInput): Uint8Array {
         );
         const ambientInput = {
           frame: input.frame,
-          fixtureIndex: index,
           positionRatio,
         };
         const ambient =
@@ -216,40 +211,33 @@ export function direct(input: DirectorInput): Uint8Array {
         let lightness = clamp01(
           TUNING.baseLightness + TUNING.lightnessGain * base + ambient.lightnessDelta,
         );
-        let saturation = clamp01(ambient.saturation);
-        // La palette se répartit par côté de la salle, pas par ordre du patch :
-        // les PAR de gauche prennent la teinte principale, ceux de droite
-        // l'accent. Un appareil au centre garde l'alternance de l'ambiance.
-        const x = fixture.placement.position.x;
-        const sideHue =
-          x < -TUNING.doubleKickSideMarginM
-            ? input.frame.palette.hue
-            : x > TUNING.doubleKickSideMarginM
-              ? input.frame.palette.accent
-              : ambient.hue;
-        const oppositionHue =
-          x <= 0
-            ? input.frame.palette.hue
-            : wrapHue(input.frame.palette.hue + 180);
-        const sideWeights = sideHueWeights(look);
+        const saturation = clamp01(ambient.saturation);
+        // La salle suit l'écran : une seule teinte, celle de la palette de la
+        // scène. L'accent de l'écran ne sert qu'à marquer un impact, jamais de
+        // fond permanent, sinon la salle part dans des couleurs que la
+        // projection n'affiche pas.
         let hue = ambient.hue;
-        if (sideWeights.palette > 0) hue = mixHue(hue, sideHue, sideWeights.palette);
-        if (sideWeights.opposition > 0) {
-          hue = mixHue(hue, oppositionHue, sideWeights.opposition);
+        const impactHue = envelopeAt(input.frame.dropAge, {
+          attackSec: TUNING.envelopeAttackSec,
+          decaySec: TUNING.accentHueDecaySec,
+        });
+        const accentMix =
+          TUNING.accentHueDepth * clamp01(input.frame.drop) * clamp01(impactHue);
+        if (accentMix > 0) {
+          hue = mixHue(hue, input.frame.palette.accent, accentMix);
         }
 
         // Le directeur suit le fondu de scène : une transition de la projection
         // ne laisse pas le DMX changer de couleur d'un coup.
         dimmer01 *= 0.35 + 0.65 * clamp01(input.frame.alpha);
 
-        // Kick doublé : le côté qui frappe prend un flash de couleur, l'autre
-        // reste dans son ambiance. Le côté gauche garde la teinte principale, le
-        // droit prend l'accent, pour que les deux côtés se répondent.
+        // Kick doublé : le côté qui frappe prend un flash de niveau, l'autre
+        // reste dans son ambiance. La teinte ne change pas : un flash de couleur
+        // à chaque temps ferait clignoter la salle.
         if (onKick) {
           const kickGain = singleFixture ? TUNING.singleKickGain : TUNING.doubleKickColorGain;
           dimmer01 = clamp01(dimmer01 + kick.strength * kickGain);
           lightness = clamp01(lightness + kick.strength * TUNING.doubleKickLightness);
-          hue = kick.side < 0 ? input.frame.palette.hue : input.frame.palette.accent;
         }
 
         // Une source unique doit battre avec le morceau : le niveau respire sur
@@ -270,14 +258,12 @@ export function direct(input: DirectorInput): Uint8Array {
         if (soloRank >= 0 && rank !== soloRank) dimmer01 *= TUNING.soloSourceDuck;
         dimmer01 = perceptualDimmer(clamp01(dimmer01 * negativeFactor));
 
-        // Accents de transitoires : un hat allume un tick court et froid, une
-        // caisse claire ajoute un corps plus chaud. Ils se posent sur la couleur
-        // et le dimmer d'ambiance, sans recréer un second strobe.
+        // Accents de transitoires : un hat éclaircit brièvement l'appareil et une
+        // caisse claire ajoute un corps plus chaud. La teinte, elle, ne bouge
+        // pas : la salle reste sur la couleur de l'écran.
         lightness = clamp01(lightness + accents.body * TUNING.snareBodyLightness);
         const cold = clamp01(accents.cold);
         if (cold > 0) {
-          hue = mixHue(hue, TUNING.hatColdHue, cold);
-          saturation += (TUNING.hatColdSaturation - saturation) * cold;
           lightness = clamp01(lightness + TUNING.hatColdLightness * cold);
         }
 
@@ -483,32 +469,6 @@ function soloArc(arc: LightArc, bias: number): LightArc {
     return { ...arc, excitement: 0, focus: "sol" };
   }
   return { ...arc, excitement: clamp01(arc.excitement / bias) };
-}
-
-/**
- * Poids des politiques de couleur par côté pendant le fondu.
- *
- * `palette` sépare la teinte principale et l'accent à gauche et à droite.
- * `opposition` durcit le contraste en prenant la teinte complémentaire du côté
- * droit. Les poids suivent le fondu, pour qu'une transition depuis un look en
- * roue ne bascule pas la couleur d'un coup.
- */
-function sideHueWeights(look: LookState): { palette: number; opposition: number } {
-  return {
-    palette: clamp01(
-      (look.previous.color === "palette" ? 1 - look.mix : 0) +
-        (look.current.color === "palette" ? look.mix : 0),
-    ),
-    opposition: clamp01(
-      (look.previous.color === "opposition" ? 1 - look.mix : 0) +
-        (look.current.color === "opposition" ? look.mix : 0),
-    ),
-  };
-}
-
-/** Ramène une teinte dans 0..360. */
-function wrapHue(hue: number): number {
-  return ((hue % 360) + 360) % 360;
 }
 
 /**

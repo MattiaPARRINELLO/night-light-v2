@@ -507,7 +507,7 @@ describe("direct : transitoires de batterie", () => {
     });
   }
 
-  test("une attaque de hat allume un tick court et froid", () => {
+  test("une attaque de hat éclaircit sans changer la teinte", () => {
     // On choisit une graine où le strobe de hat ne part pas, pour isoler le
     // tick d'ambiance du strobe existant.
     let seed = 1;
@@ -523,11 +523,19 @@ describe("direct : transitoires de batterie", () => {
     const sans = run({ patch, frame: quietFrame({ seed }) });
     const avec = run({ patch, frame: quietFrame({ seed, hat: 1 }) });
 
-    // Le tick monte le dimmer, retire du rouge et ouvre le canal blanc : la
-    // couleur se refroidit au lieu de rester celle de la palette.
+    // Le tick monte le niveau et la luminosité, mais la teinte reste celle de
+    // l'écran : un virage au bleu ferait clignoter la salle hors palette.
     expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
-    expect(avec[0]).toBeLessThan(sans[0] ?? 0);
-    expect(avec[3]).toBeGreaterThan(sans[3] ?? 0);
+    const hue = (univers: Uint8Array): number => {
+      const [r = 0, g = 0, b = 0] = [univers[0], univers[1], univers[2]];
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      if (max === min) return -1;
+      const d = max - min;
+      const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      return (h * 60 + 360) % 360;
+    };
+    expect(hue(avec)).toBeCloseTo(hue(sans), -1);
   });
 
   test("une caisse claire ajoute un accent de corps", () => {

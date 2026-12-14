@@ -226,8 +226,8 @@ describe("direct : sécurité et override", () => {
 });
 
 describe("direct : couleur et dimmer", () => {
-  test("l'indice 0 reçoit la teinte principale, l'indice 1 l'accent", () => {
-    // Phrase 0, graine 2 : le look nappe joue la palette par appareil.
+  test("tous les appareils reçoivent la teinte de l'écran", () => {
+    // Phrase 0, graine 2 : le look nappe joue la palette de la scène.
     const f = frame({ beatIndex: 3, seed: 2, palette: palette({ hue: 0, accent: 120, saturation: 1 }) });
     const univers = run({
       frame: f,
@@ -236,17 +236,13 @@ describe("direct : couleur et dimmer", () => {
 
     const dimmer01 = expectedDimmer01(f, false);
     const primary = hslToRgbw(0, 1, TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale));
-    const accent = hslToRgbw(120, 1, TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale));
 
-    expect(univers[0]).toBe(Math.round(primary.r * dimmer01));
-    expect(univers[1]).toBe(Math.round(primary.g * dimmer01));
-    expect(univers[2]).toBe(Math.round(primary.b * dimmer01));
-    expect(univers[3]).toBe(Math.round(primary.w * dimmer01));
-
-    expect(univers[10]).toBe(Math.round(accent.r * dimmer01));
-    expect(univers[11]).toBe(Math.round(accent.g * dimmer01));
-    expect(univers[12]).toBe(Math.round(accent.b * dimmer01));
-    expect(univers[13]).toBe(Math.round(accent.w * dimmer01));
+    for (const offset of [0, 10]) {
+      expect(univers[offset]).toBe(Math.round(primary.r * dimmer01));
+      expect(univers[offset + 1]).toBe(Math.round(primary.g * dimmer01));
+      expect(univers[offset + 2]).toBe(Math.round(primary.b * dimmer01));
+      expect(univers[offset + 3]).toBe(Math.round(primary.w * dimmer01));
+    }
   });
 
   test("une hausse d'énergie ne fait jamais baisser le dimmer", () => {
@@ -265,7 +261,7 @@ describe("direct : couleur et dimmer", () => {
     expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
   });
 
-  test("la palette se répartit par côté de la salle", () => {
+  test("les deux côtés partagent la teinte de l'écran", () => {
     const f = frame({
       beatIndex: 3,
       seed: 2,
@@ -280,10 +276,9 @@ describe("direct : couleur et dimmer", () => {
     const dimmer01 = expectedDimmer01(f, false);
     const lightness = TUNING.baseLightness + TUNING.lightnessGain * (f.intensity / TUNING.intensityScale);
     const primary = hslToRgbw(0, 1, lightness);
-    const accent = hslToRgbw(120, 1, lightness);
 
     expect(univers[0]).toBe(Math.round(primary.r * dimmer01));
-    expect(univers[10]).toBe(Math.round(accent.r * dimmer01));
+    expect(univers[10]).toBe(Math.round(primary.r * dimmer01));
   });
 
   test("un appareil sans canal de couleur écrit quand même son dimmer", () => {
@@ -642,13 +637,26 @@ describe("direct : effets d'ambiance", () => {
     expect(univers[4]).not.toBe(univers[23]);
   });
 
-  test("une seule tête fixe roule quand même ses couleurs", () => {
+  test("une seule tête fixe garde la teinte de l'écran au fil du temps", () => {
     const patch = patchWith(staticWash("seule", 1, 0));
-    // Graine 4, phrase 0 : le look roue fait tourner la teinte avec le temps.
     const early = run({ patch, frame: frame({ t: 10, beatIndex: 2, seed: 4 }) });
     const later = run({ patch, frame: frame({ t: 20, beatIndex: 2, seed: 4 }) });
 
-    expect([early[0], early[1], early[2]]).not.toEqual([later[0], later[1], later[2]]);
+    // Le niveau peut respirer, la teinte reste celle de l'écran.
+    const hueOf = (univers: Uint8Array): number => {
+      const [r = 0, g = 0, b = 0] = [univers[0], univers[1], univers[2]];
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      if (max === min) return -1;
+      const d = max - min;
+      let h = 0;
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      return (h * 60 + 360) % 360;
+    };
+
+    expect(hueOf(early)).toBeCloseTo(hueOf(later), 0);
   });
 
   test("un moment calme ne garde qu'une source allumée", () => {
