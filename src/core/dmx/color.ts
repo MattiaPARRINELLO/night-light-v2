@@ -16,21 +16,44 @@ export interface Rgbw {
   w: number;
 }
 
-/** HSL vers RGBW, chaque composante 0 à 255, avant application du dimmer. */
-export function hslToRgbw(hue: number, saturation: number, lightness: number): Rgbw {
+/**
+ * HSL vers RGBW, chaque composante 0 à 255, avant application du dimmer.
+ *
+ * `whiteMix`, de 0 à 1, délave volontairement la teinte en déplaçant une part
+ * des trois canaux vers le canal blanc. Sans lui, une couleur saturée ne laisse
+ * presque rien dans W : le blanc d'un appareil RGBW ne servait donc qu'aux
+ * frappes. Un flash ou une montée peut désormais blanchir l'appareil lui-même.
+ */
+export function hslToRgbw(
+  hue: number,
+  saturation: number,
+  lightness: number,
+  whiteMix = 0,
+): Rgbw {
   const { r, g, b } = hslToRgb(hue, saturation, lightness);
 
   // Le blanc est la part commune aux trois canaux. On ne la retire pas toute :
   // une couleur saturée ne doit pas être délavée par le canal W. La part blanche
   // est donc pondérée par l'absence de saturation, et une teinte pleine garde
   // ses trois composantes intactes.
-  const white = Math.min(r, g, b) * (1 - clamp01(saturation));
-  const w = Math.round(white);
+  const naturalWhite = Math.min(r, g, b) * (1 - clamp01(saturation));
+  const tint = { r: r - naturalWhite, g: g - naturalWhite, b: b - naturalWhite };
+
+  // La part demandée s'ajoute au blanc naturel et retire d'autant les trois
+  // composantes colorées. Le rouge part le plus vite et le bleu le moins : la
+  // teinte résiduelle se refroidit au lieu de virer au gris neutre. À 1,
+  // l'appareil n'émet presque plus que son canal blanc.
+  const mix = clamp01(whiteMix);
+  const moved = {
+    r: tint.r * mix * TUNING.whiteColdRed,
+    g: tint.g * mix * TUNING.whiteColdGreen,
+    b: tint.b * mix * TUNING.whiteColdBlue,
+  };
   return {
-    r: Math.round(r - white),
-    g: Math.round(g - white),
-    b: Math.round(b - white),
-    w,
+    r: Math.round(tint.r - moved.r),
+    g: Math.round(tint.g - moved.g),
+    b: Math.round(tint.b - moved.b),
+    w: Math.round(Math.min(255, naturalWhite + moved.r + moved.g + moved.b)),
   };
 }
 
