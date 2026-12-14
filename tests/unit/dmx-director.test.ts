@@ -341,6 +341,21 @@ describe("direct : couleur et dimmer", () => {
     expect(hueOf(run({ frame: f, patch: patchWith(seule) }), 0)).toBeCloseTo(0, 0);
   });
 
+  test("une lampe seule garde la teinte principale hors de son look bascule", () => {
+    // Graine 1, phrase 0 : le look multi-appareils oppose deux couleurs, mais
+    // la lampe seule joue son propre vocabulaire et garde la teinte principale.
+    // C'est le look solo bascule qui emprunte l'accent à la palette.
+    const f = frame({
+      beatIndex: 3,
+      seed: 1,
+      palette: palette({ hue: 0, accent: 120, saturation: 1 }),
+    });
+    const seule = rgbwWash("seule", 1);
+    seule.placement = { ...seule.placement, position: { x: -3, y: 3, z: -4 } };
+
+    expect(hueOf(run({ frame: f, patch: patchWith(seule) }), 0)).toBeCloseTo(0, 0);
+  });
+
   test("la teinte du mur l'emporte sur la palette de la scène", () => {
     const f = frame({
       beatIndex: 3,

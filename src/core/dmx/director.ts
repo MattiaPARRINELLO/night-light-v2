@@ -557,7 +557,10 @@ function accentSideFor(
 
 /** Poids de l'accent pour un appareil, fondu entre les deux looks. */
 function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): number {
+  // Une lampe seule ne reçoit pas d'accent de côté : son vocabulaire solo
+  // (bascule) prend déjà l'accent de la palette quand la scène en joue deux.
   if (single) return 0;
+
   const side = fixtureSide(fixture.placement.position.x);
   if (side === 0) return 0;
 
