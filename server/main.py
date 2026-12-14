@@ -842,6 +842,7 @@ def to_schema(result: AnalysisResult) -> dict[str, Any]:
         "drops": result.drops,
         **({"ending": result.ending} if result.ending is not None else {}),
         **({"coverage": list(result.coverage)} if result.coverage is not None else {}),
+        **({"grid": result.grid} if result.grid is not None else {}),
     }
 
 
