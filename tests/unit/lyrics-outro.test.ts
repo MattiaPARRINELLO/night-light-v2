@@ -131,8 +131,9 @@ describe("extinction de fin de morceau", () => {
     });
     const plan = buildEndingPlan(abrupt);
     expect(plan.kind).toBe("abrupt");
-    expect(plan.start).toBeCloseTo(40, 5);
+    expect(plan.start).toBeGreaterThan(39.5);
     expect(plan.blackAt).toBeCloseTo(40, 5);
+    expect(plan.blackAt - plan.start).toBeLessThanOrEqual(0.5);
     expect(outroStateAt(undefined, 39, 40, plan).fade).toBe(1);
     expect(outroStateAt(undefined, 40, 40, plan).fade).toBe(0);
   });
@@ -297,6 +298,33 @@ describe("noir final au rendu", () => {
     }
     expect(captured[0]).toBeCloseTo(1, 5);
     expect(captured[1]).toBe(0);
+  });
+
+  test("une fin abrupte rend une image noire à la durée exacte", () => {
+    const data = analysis({
+      duration: 40,
+      ending: decayEnding({
+        kind: "abrupt",
+        decayStart: 40,
+        musicEnd: 40,
+        silenceStart: undefined,
+      }),
+    });
+    const { ctx, operations } = fakeContext();
+    renderFrame({
+      ctx,
+      width: 640,
+      height: 360,
+      dpr: 1,
+      time: 40,
+      view: new TrackView(data),
+      plan: buildShowPlan(data, false),
+      settings: DEFAULT_SETTINGS,
+      reducedMotion: false,
+      quality: 1,
+      frame: 2400,
+    });
+    expect(operations).toContain("fillStyle:#000");
   });
 
   test("avant la fin, aucun voile de sortie n'est ajouté", () => {

@@ -274,9 +274,16 @@ function decayingTimeline(
 
 /** Coupe rapide d'une fin abrupte, sans inventer de longue queue. */
 function abruptTimeline(source: EndingSource, contentEnd: number, duration: number): EndingPlan {
-  const start = Math.max(0, Math.min(contentEnd, duration));
+  const boundedEnd = Math.max(0, Math.min(contentEnd, duration));
+  if (boundedEnd >= duration) {
+    // La dernière image doit déjà être noire : la coupe occupe la fraction de
+    // seconde qui précède la fin, jamais une longue queue inventée.
+    const start = Math.max(0, duration - OUTRO_ABRUPT_FADE_SEC);
+    return { kind: "abrupt", source, contentEnd: boundedEnd, start, blackAt: duration };
+  }
+  const start = boundedEnd;
   const blackAt = Math.min(duration, start + OUTRO_ABRUPT_FADE_SEC);
-  return { kind: "abrupt", source, contentEnd: start, start, blackAt };
+  return { kind: "abrupt", source, contentEnd: boundedEnd, start, blackAt };
 }
 
 function endingPlanFrom(
