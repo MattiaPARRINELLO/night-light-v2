@@ -228,6 +228,8 @@ export function buildLivePlan(seedOverride?: number): ShowPlan {
     // strobes sur les vrais impacts. Le mode `hard` reste disponible par réglage.
     profile: "dynamic",
     barStarts: [],
+    rests: [],
+    withdrawals: [],
     track: {
       name: LIVE_PALETTES[0]!.name,
       hue: LIVE_PALETTES[0]!.hue,
