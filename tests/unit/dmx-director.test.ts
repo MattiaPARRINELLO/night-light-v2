@@ -28,6 +28,7 @@ import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
+import type { ScoreCue } from "../../src/core/score";
 import type { Palette } from "../../src/core/show";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
 
@@ -1447,6 +1448,88 @@ describe("sortie de fin de morceau", () => {
   });
 });
 
+describe("direct : plafonds de la partition (#272)", () => {
+  function flatCue(flash: number): ScoreCue {
+    return {
+      index: 0,
+      start: 0,
+      end: 20,
+      section: null,
+      group: null,
+      role: "couplet",
+      mood: "pulse",
+      reason: "cycle",
+      intent: { energy: 0.8, contrast: 0.5, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 20, role: "dominante" }],
+      gestures: [],
+      looks: [],
+      safety: { flash, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "couplet", motifs: ["silence"], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
+    };
+  }
+
+  test("le plafond de flash du cue calme les accents de la salle", () => {
+    const fixture = rgbwWash("w", 1);
+    const base = frame({
+      beat: 1,
+      bass: 0.8,
+      beatAge: 0,
+      dropAge: Infinity,
+      beatGap: Infinity,
+    });
+    const full = run({
+      patch: patchWith(fixture),
+      frame: { ...base, cue: flatCue(1) },
+      settings: settings({ flashes: 1.5 }),
+    });
+    const calm = run({
+      patch: patchWith(fixture),
+      frame: { ...base, cue: flatCue(0.25) },
+      settings: settings({ flashes: 1.5 }),
+    });
+    expect(full[4]).toBeGreaterThan(calm[4] ?? 0);
+    expect(calm[4]).toBeGreaterThanOrEqual(0);
+  });
+
+  test("un cue sans strobe garde le canal strobe éteint", () => {
+    const stroboscope = fixture("s", "strobe", [{ address: 1, fn: "strobe" }]);
+    const base = frame({
+      beat: 1,
+      beatAge: 0,
+      beatInBar: 0,
+      barIndex: 0,
+      beatPhase: 0,
+      chorus: 1,
+      dropAge: Infinity,
+      beatGap: Infinity,
+    });
+    const full = run({
+      patch: patchWith(stroboscope),
+      frame: {
+        ...base,
+        cue: { ...flatCue(1), rhythm: { theme: "refrain", motifs: ["kick"], startBar: 0 } },
+      },
+      settings: settings({ flashes: 1.5 }),
+    });
+    const blocked = run({
+      patch: patchWith(stroboscope),
+      frame: {
+        ...base,
+        cue: {
+          ...flatCue(1),
+          safety: { flash: 1, strobe: 0, white: false, motion: false },
+          rhythm: { theme: "refrain", motifs: ["kick"], startBar: 0 },
+        },
+      },
+      settings: settings({ flashes: 1.5 }),
+    });
+    expect(full[0]).toBeGreaterThan(0);
+    expect(blocked[0]).toBe(0);
+  });
+});
+
 describe("direct : look lu dans le cue de la partition", () => {
   function cueOf(steps: CueLookStep[], role: ShowCue["role"] = "refrain"): ShowCue {
     return {
@@ -1462,7 +1545,10 @@ describe("direct : look lu dans le cue de la partition", () => {
       colors: [{ start: 0, end: 20, role: "accent" }],
       gestures: [],
       looks: steps,
+      variation: null,
       safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "refrain", motifs: ["kick"], startBar: 0 },
+      rests: [],
       sceneIndex: 0,
     };
   }

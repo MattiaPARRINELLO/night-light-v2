@@ -20,7 +20,13 @@ import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
 import { gridPhraseStarts, usableGrid } from "./grid";
 import { restCueAt } from "./rests";
-import { cueAt, cueColorAt, type ScoreCue } from "./score";
+import { cueAt, cueColorAt, type CueVariation, type ScoreCue } from "./score";
+import {
+  cueFlashCap,
+  cueStrobeCap,
+  cueWhiteAllowed,
+  rhythmHitAt,
+} from "./dmx/patterns";
 import {
   HAT_DECAY_SEC,
   SNARE_DECAY_SEC,
@@ -273,10 +279,32 @@ export function concertFlashBurst(
   // Réservé aux passages qui portent : un couplet mou ne claque pas.
   const gate = smoothstep(0.3, 0.72, f.energy);
   if (gate <= 0.01) return AUCUN_FLASH;
+  const rhythm = rhythmHitAt(f);
+  if (rhythm !== null) {
+    if (!rhythm.active) return AUCUN_FLASH;
+    const age = f.beatAge;
+    if (!Number.isFinite(age) || age < 0 || age > 0.24) return AUCUN_FLASH;
+    const envelope = Math.exp(-age / 0.11);
+    const white =
+      cueWhiteAllowed(f) && (rhythm.bar + rhythm.step) % 3 === 0;
+    const hue = white
+      ? null
+      : (rhythm.bar + rhythm.step) % 2 === 0
+        ? f.palette.hue
+        : f.palette.accent;
+    const plafond = white ? 0.42 : 0.54;
+    const alpha =
+      envelope *
+      gate *
+      Math.min(settings.flashes, 1.5) *
+      plafond *
+      cueFlashCap(f);
+    return { alpha: clamp01(alpha), hue };
+  }
   const beat = Math.max(0, Math.floor(f.beatIndex));
   const local = beat % 8;
   const phrase = Math.floor(beat / 8);
-  // Un peu moins d'une phrase sur deux porte une série.
+  // Un peu moins d'une phrase sur deux porte une série (repli hors partition).
   const tirage = hash01(f.seed * 7919 + phrase * 131 + f.scene.index * 977 + 41);
   if (tirage > 0.42) return AUCUN_FLASH;
   // La série tombe sur le premier ou le troisième temps de la phrase, jamais
@@ -821,17 +849,36 @@ export function surgeAlpha(f: FrameState, settings: RenderSettings): number {
 }
 
 /**
- * Force de la variation d'une phrase : 0 au début et à la fin, 1 autour des
- * deux tiers. Fenêtre large et bords doux, donc jamais un coup de ciseaux.
+ * Enveloppe d'un cue de variation planifié : 0 aux bords et hors fenêtre, 1 au
+ * milieu. Les bornes du cue sont déjà calées sur la phrase ou la mesure.
  */
+export function cueVariationStrength(variation: CueVariation | null, t: number): number {
+  if (variation === null) return 0;
+  const span = variation.end - variation.start;
+  if (span <= 0) return 0;
+  const ratio = (t - variation.start) / span;
+  if (ratio <= 0 || ratio >= 1) return 0;
+  const wave = Math.sin(ratio * Math.PI);
+  return clamp01(wave * wave);
+}
+
 /**
  * Force de la variation d'une phrase : 0 au début et à la fin, 1 au milieu.
  *
+ * Avec un cue planifié (#275), la fenêtre vient du cue et vaut 0 hors de ses
+ * bornes. Sans partition (studio d'effets, plan manuel), on retombe sur
+ * l'ancienne fenêtre proportionnelle à la scène.
+ *
  * Les bords doivent valoir exactement 0 : l'ancienne version gardait un plancher
  * de 0,15, donc la variation apparaissait et disparaissait d'un coup en pleine
- * scène — un élément qui « saute » au milieu du morceau.
+ * scène, un élément qui « saute » au milieu du morceau.
  */
-export function variationStrength(scene: Scene, t: number): number {
+export function variationStrength(
+  scene: Scene,
+  t: number,
+  planned?: CueVariation | null,
+): number {
+  if (planned !== undefined) return cueVariationStrength(planned, t);
   const span = scene.end - scene.start;
   if (span <= 0.5) return 0;
   const ratio = (t - scene.start) / span;
@@ -958,6 +1005,9 @@ export function screenCueWhite(
   reduced: boolean,
 ): number {
   if (reduced || settings.flashes <= 0 || cue === undefined) return 0;
+  if (!cue.safety.white) return 0;
+  const flashCap = clamp01(cue.safety.flash);
+  if (flashCap <= 0) return 0;
   if (cueColorAt(cue, t) !== "blanc") return 0;
   const step = cue.colors.find(
     (candidate) => candidate.role === "blanc" && t >= candidate.start && t < candidate.end,
@@ -966,7 +1016,7 @@ export function screenCueWhite(
   const span = Math.max(step.end - step.start, 1e-6);
   const progress = clamp01((t - step.start) / span);
   const envelope = (1 - progress) * (1 - progress);
-  return FLASH_CEILING * Math.min(settings.flashes, 1.5) * 0.5 * envelope;
+  return FLASH_CEILING * Math.min(settings.flashes, 1.5) * 0.5 * envelope * flashCap;
 }
 
 /**
@@ -1600,15 +1650,27 @@ export function renderFrame(input: RenderInput): void {
       : liveAudio !== undefined
         ? 0
         : view.buildIntensity(featureTime)) * sortie;
-  const variation = reduced ? 0 : variationStrength(scene, featureTime) * sortie;
+  // Cue courant de la partition (#270), absent des plans sans score.
+  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
+  // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
+  // Le score les porte depuis #272 ; un plan sans score garde les siens.
+  const restSource = plan.score !== undefined ? plan.score : plan;
+  const restCue = restCueAt(restSource, featureTime);
+  const variation = reduced
+    ? 0
+    : variationStrength(
+        scene,
+        featureTime,
+        scoreCue !== undefined ? scoreCue.variation : undefined,
+      ) *
+      sortie *
+      (restCue.rest > 0 || restCue.withdrawal > 0 ? 0 : 1);
   const surge =
     (liveMusic !== undefined
       ? liveMusic.surge
       : liveAudio !== undefined
         ? liveAudio.transient
         : view.energyTrend(featureTime, 1.2)) * sortie;
-  // Cue courant de la partition (#270), absent des plans sans score.
-  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
   const anchor = sceneAnchor(scene, plan.track);
   const scenePaletteHue = sceneHue(scene, featureTime, drop, variation, reduced, anchor);
   // Rôle de couleur du cue (#274) : l'accent ne remplace la dominante que
@@ -1638,8 +1700,6 @@ export function renderFrame(input: RenderInput): void {
   // mesure et les attaques aiguës, sans état accumulé. Tout se recalcule depuis
   // le plan et le temps musical.
   const grid = musicalGridAt(plan, view.analysis, featureTime);
-  // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
-  const restCue = restCueAt(plan, featureTime);
   // L'énergie cible du cue porte l'arc dramatique (#273) : l'écran et le DMX
   // lisent la même courbe plutôt qu'une intensité plate de scène.
   const targetIntensity =
@@ -1808,7 +1868,7 @@ export function renderFrame(input: RenderInput): void {
       alpha: base.alpha * variation * 0.8,
       intensity: base.intensity * (0.7 + 0.6 * variation),
     };
-    drawFamily(ctx, variationState, view, scene.variant);
+    drawFamily(ctx, variationState, view, scoreCue?.variation?.family ?? scene.variant);
   }
   if (camera !== null) ctx.restore();
 
@@ -1861,9 +1921,14 @@ export function renderFrame(input: RenderInput): void {
   // qui s'allumait en bas à chaque montée faisait « vu-mètre » et jurait avec le
   // reste ; l'impact se lit désormais par le lavage, le wash et la lumière de la
   // scène, qui porte déjà la couleur du morceau.
+  // Plafonds et blanc autorisé viennent du cue courant (#272) : la partition
+  // garde la priorité sur les flashs et le strobe de l'écran.
+  const flashCap = cueFlashCap(base);
+  const strobeCap = cueStrobeCap(base);
+  const whiteAllowed = cueWhiteAllowed(base);
   let whiteWashAlpha = 0;
   if (drop > 0.02 && !reduced) {
-    const ceiling = FLASH_CEILING * Math.min(settings.flashes, 1.5);
+    const ceiling = FLASH_CEILING * Math.min(settings.flashes, 1.5) * flashCap;
     // Seul un vrai drop de l'analyse, ou un impact réel du direct, ouvre le
     // lavage blanc : le pulsage de secours sur les temps forts éclaire la scène,
     // il ne blanchit pas l'écran. Sinon un morceau sans montée clignoterait à
@@ -1882,7 +1947,7 @@ export function renderFrame(input: RenderInput): void {
       // salle, et reste dans les deux couleurs du morceau. La signature du drop
       // peut demander un blanc franc ou un dégradé entre les deux pôles.
       const washHue = dynamic ? base.scene.drop?.hue : undefined;
-      if (washHue === "blanc") {
+      if (washHue === "blanc" && whiteAllowed) {
         whiteWashAlpha = washAlpha;
         ctx.fillStyle = `rgba(255,255,255,${washAlpha.toFixed(3)})`;
       } else if (washHue === "bicolore") {
@@ -1891,7 +1956,7 @@ export function renderFrame(input: RenderInput): void {
         gradient.addColorStop(1, paint(base.palette.accent, 1, 0.62, washAlpha));
         ctx.fillStyle = gradient;
       } else {
-        if (hard || dynamic) {
+        if (hard || dynamic || !whiteAllowed) {
           ctx.fillStyle = paint(contrastHue(base), 1, 0.62, washAlpha);
         } else {
           whiteWashAlpha = washAlpha;
@@ -1974,8 +2039,8 @@ export function renderFrame(input: RenderInput): void {
   // suit en revanche le cadrage caméra, pour rester accrochée au pont.
   ctx.globalCompositeOperation = "lighter";
   if (camera !== null) applyCamera(ctx, camera, width, height);
-  dessinerBlinders(ctx, permanent, view, settings.flashes * sortie);
-  dessinerGrosBlinders(ctx, permanent, view, settings.flashes * sortie);
+  dessinerBlinders(ctx, permanent, view, settings.flashes * sortie * flashCap);
+  dessinerGrosBlinders(ctx, permanent, view, settings.flashes * sortie * flashCap);
   if (camera !== null) ctx.restore();
 
   // Bordure LED : dessinée APRÈS la vignette (plus bas), pour ne pas être
@@ -1985,7 +2050,7 @@ export function renderFrame(input: RenderInput): void {
 
   const fullStrobeAllowed = !hard || hardStrobeAllowsFull(base);
   const flash = fullStrobeAllowed
-    ? Math.max(flashAlpha(base, settings), surgeAlpha(base, settings)) * sortie
+    ? Math.max(flashAlpha(base, settings), surgeAlpha(base, settings)) * sortie * flashCap
     : 0;
   // En direct, il n'y a pas de grille de temps forts dans la vue : c'est la
   // direction musicale qui dit si un flash peut naître (impact toujours, temps
@@ -1998,7 +2063,7 @@ export function renderFrame(input: RenderInput): void {
     // Flash de temps fort rave ou concert : la couleur principale du morceau,
     // jamais du blanc, et jamais une alternance d'une image à l'autre.
     ctx.fillStyle =
-      hard || dynamic
+      hard || dynamic || !whiteAllowed
         ? paint(base.palette.hue, 1, 0.6, strength)
         : `rgba(255,255,255,${strength.toFixed(3)})`;
     ctx.fillRect(0, 0, width, height);
@@ -2007,18 +2072,20 @@ export function renderFrame(input: RenderInput): void {
     // Un flash de série prend tout l'écran, en blanc ou dans une des couleurs
     // du morceau. Il remplace le flash de temps fort de la même image pour ne
     // pas empiler deux voiles clairs.
-    const strength = clamp01(burst.alpha * sortie);
+    const strength = clamp01(burst.alpha * sortie * flashCap);
     ctx.fillStyle =
-      burst.hue === null
+      burst.hue === null && whiteAllowed
         ? `rgba(255,255,255,${strength.toFixed(3)})`
-        : paint(burst.hue, 1, 0.62, strength);
+        : paint(burst.hue ?? base.palette.hue, 1, 0.62, strength);
     ctx.fillRect(0, 0, width, height);
   }
   // Stroboscope hard ou concert : la couche qui fait vraiment « clignoter » le
   // profil. Elle s'ajoute au flash de temps fort, sans dépendre de
   // `flashAdmitted`, car elle bat plusieurs fois à l'intérieur d'un même temps.
   const strobe =
-    Math.max(hardStrobeAlpha(base, settings, drop), dynamicStrobeAlpha(base, settings, drop)) * sortie;
+    Math.max(hardStrobeAlpha(base, settings, drop), dynamicStrobeAlpha(base, settings, drop)) *
+    sortie *
+    strobeCap;
   if (strobe > 0.002) {
     // Un seul éclat, une seule couleur : la couleur principale du morceau. On
     // ne bascule plus sur la complémentaire à chaque flash, sinon la teinte
@@ -2053,7 +2120,7 @@ export function renderFrame(input: RenderInput): void {
     ctx,
     permanent,
     view,
-    frontBlindersBudget(settings.flashes, sortie, cueDim),
+    frontBlindersBudget(settings.flashes * flashCap, sortie, cueDim),
   );
   if (camera !== null) ctx.restore();
 

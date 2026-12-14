@@ -19,17 +19,25 @@ import {
   type CueLookStep,
 } from "./dmx/looks";
 import { movementForRole } from "./dmx/movements";
+import {
+  planRhythm,
+  rhythmThemeFor,
+  type CueRhythm,
+  type RhythmTheme,
+} from "./dmx/patterns";
 import { rigProfile, type RigMode } from "./dmx/rig";
 import type { Patch } from "./dmx/types";
 import {
   GRID_CONFIDENCE_THRESHOLD,
   gridPhraseConfidence,
   gridPhraseStarts,
+  gridPositionAt,
   usableGrid,
 } from "./grid";
-import { clamp01 } from "./series";
-import { measureBoundaries } from "./rests";
+import { clamp01, hash01 } from "./series";
+import { measureBoundaries, type RestWindow, type WithdrawalCue } from "./rests";
 import type {
+  FamilyId,
   Mood,
   Scene,
   SceneReason,
@@ -41,10 +49,11 @@ import type {
 /**
  * Version du format de partition. À incrémenter si la forme change.
  *
- * Version 4 : arc dramatique (#273) et histoire de couleur, looks et
- * mouvements par cue (#271, #274) fusionnés dans la même partition.
+ * Version 6 : variations planifiées par cue (#275), en plus des motifs
+ * rythmiques et repos (#272), de l'arc (#273), des couleurs (#274) et des looks
+ * par cue (#271).
  */
-export const SCORE_VERSION = 4;
+export const SCORE_VERSION = 6;
 
 /** Seuil d'écart brut en dessous duquel un morceau est traité comme linéaire. */
 export const LINEAR_SPREAD_MAX = 0.16;
@@ -237,6 +246,21 @@ export interface ScoreArc {
   moments: DramaturgyMoment[];
 }
 
+/**
+ * Cue de variation d'une scène : une seconde famille surgit brièvement dans
+ * une fenêtre calée sur une phrase et hors des repos et retraits.
+ */
+export interface CueVariation {
+  /** Famille choisie dans le pool thématique de la scène. */
+  family: FamilyId;
+  /** Début de la fenêtre, sur une frontière de phrase, de mesure ou de cue. */
+  start: number;
+  /** Fin de la fenêtre, sur une frontière de phrase, de mesure ou de cue. */
+  end: number;
+  /** Rang global de la phrase musicale qui porte la variation. */
+  phraseIndex: number;
+}
+
 /** Un cue de la partition. */
 export interface ShowCue {
   index: number;
@@ -255,7 +279,13 @@ export interface ShowCue {
   gestures: CueGesture[];
   /** Séquence de looks et de mouvements par phrase du cue (#271). */
   looks: CueLookStep[];
+  /** Variation planifiée de la scène, ou `null` si elle n'a pas lieu (#275). */
+  variation?: CueVariation | null;
   safety: CueSafety;
+  /** Motifs rythmiques planifiés mesure par mesure pour ce cue (#272). */
+  rhythm: CueRhythm;
+  /** Fenêtres de repos planifiées qui traversent ce cue (#272). */
+  rests: RestWindow[];
   /** Scène du plan projetée par ce cue (équivalence fonctionnelle). */
   sceneIndex: number;
   /** Rang du cue dans les sommets, absent hors climax ou sommet secondaire. */
@@ -278,6 +308,10 @@ export interface ShowScore {
   /** Niveau de phrase retenu pour les gestes. */
   phraseLevel: PhraseMeasures;
   cues: ShowCue[];
+  /** Fenêtres de repos planifiées, reprises du plan (#272). */
+  rests: RestWindow[];
+  /** Retraits planifiés avant les grands moments (#272). */
+  withdrawals: WithdrawalCue[];
   capabilities: ScoreCapabilities;
   /** Arc global du morceau (#273). */
   arc: ScoreArc;
@@ -440,6 +474,8 @@ function safetyFor(
   const roleFactor =
     scene.role === "drop" ? 1 : scene.role === "refrain" ? 0.85 : scene.role === "montee" ? 0.7 : 1;
   const flash = round3(clamp01(base * roleFactor));
+  // Les couplets gardent la présence de base historique (pouls, hats, coups
+  // isolés) : un budget nul rendrait leurs motifs inopérants.
   const strobeBase =
     scene.role === "drop" || scene.role === "refrain"
       ? 1
@@ -447,11 +483,19 @@ function safetyFor(
         ? 0.7
         : scene.mood === "explosif"
           ? 0.6
-          : 0;
+          : scene.mood === "pulse"
+            ? 0.5
+            : scene.mood === "aerien"
+              ? 0.35
+              : 0.2;
   // Sans canal de strobe matériel, la salle peut encore hachurer son dimmer :
   // le budget reste ouvert, mais plafonné plus bas.
   const strobe = round3(clamp01(strobeBase * (capabilities.strobe ? 1 : 0.75)));
-  const white = scene.mood === "explosif" || scene.role === "drop" || scene.role === "refrain";
+  const white =
+    scene.mood === "explosif" ||
+    scene.role === "drop" ||
+    scene.role === "refrain" ||
+    scene.role === "finale";
   const motion =
     capabilities.movement && scene.mood !== "calme" && scene.mood !== "sombre";
   return { flash, strobe, white, motion };
@@ -524,6 +568,154 @@ function globalPhraseIndexAt(time: number, phraseStarts: readonly number[]): num
     else break;
   }
   return Math.max(0, index);
+}
+
+/** En deçà de cette durée, une scène ne porte pas de variation (#275). */
+export const MIN_VARIATION_SPAN = 8;
+
+/**
+ * Durée minimale d'une fenêtre de variation après retrait des repos et
+ * retraits. En deçà, la seconde figure n'aurait pas le temps de se lire.
+ */
+export const MIN_VARIATION_WINDOW = 1.5;
+
+/** Intervalle de temps fermé à gauche et ouvert à droite. */
+interface TimeWindow {
+  start: number;
+  end: number;
+}
+
+/**
+ * Retire des fenêtres bloquées d'un intervalle, sans jamais couper au hasard :
+ * les bornes restantes sont celles de l'intervalle ou des fenêtres bloquées,
+ * donc des débuts de phrase ou de mesure.
+ */
+function subtractWindows(
+  start: number,
+  end: number,
+  blocked: readonly TimeWindow[],
+): TimeWindow[] {
+  let spans: TimeWindow[] = [{ start, end }];
+  for (const block of blocked) {
+    if (block.end <= start || block.start >= end) continue;
+    const next: TimeWindow[] = [];
+    for (const span of spans) {
+      if (block.end <= span.start || block.start >= span.end) {
+        next.push(span);
+        continue;
+      }
+      if (block.start > span.start) next.push({ start: span.start, end: block.start });
+      if (block.end < span.end) next.push({ start: block.end, end: span.end });
+    }
+    spans = next;
+  }
+  return spans.filter((span) => span.end > span.start);
+}
+
+/** Première frontière musicale à `time` ou après, dans une liste triée. */
+function firstBoundaryAtOrAfter(
+  boundaries: readonly number[],
+  time: number,
+): number | null {
+  let low = 0;
+  let high = boundaries.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const value = boundaries[mid]!;
+    if (value < time - 1e-6) low = mid + 1;
+    else high = mid;
+  }
+  return boundaries[low] ?? null;
+}
+
+/** Dernière frontière musicale à `time` ou avant, dans une liste triée. */
+function lastBoundaryAtOrBefore(
+  boundaries: readonly number[],
+  time: number,
+): number | null {
+  let low = 0;
+  let high = boundaries.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const value = boundaries[mid]!;
+    if (value <= time + 1e-6) low = mid + 1;
+    else high = mid;
+  }
+  return low > 0 ? boundaries[low - 1]! : null;
+}
+
+/**
+ * Variation planifiée d'un cue : une seule fenêtre par scène, choisie parmi les
+ * portions de phrase libres de tout repos et retrait, puis resserrée sur des
+ * frontières de phrase ou de mesure. Le tirage de la portion dépend de la
+ * graine et du rang du cue, donc varie d'une phrase à l'autre sans sortir du
+ * déterminisme.
+ */
+function cueVariationFor(
+  scene: Scene,
+  cueIndex: number,
+  cueStart: number,
+  cueEnd: number,
+  bounds: readonly number[],
+  phraseStarts: readonly number[],
+  blocked: readonly TimeWindow[],
+  musicalBoundaries: readonly number[],
+  seed: number,
+): CueVariation | null {
+  if (scene.variant === scene.family) return null;
+  if (cueEnd - cueStart < MIN_VARIATION_SPAN) return null;
+  const candidates: Array<TimeWindow & { phraseIndex: number }> = [];
+  for (let index = 0; index < bounds.length - 1; index += 1) {
+    const from = bounds[index]!;
+    const to = bounds[index + 1]!;
+    if (to <= from) continue;
+    for (const free of subtractWindows(from, to, blocked)) {
+      const firstStart = firstBoundaryAtOrAfter(musicalBoundaries, free.start);
+      const firstEnd = lastBoundaryAtOrBefore(musicalBoundaries, free.end);
+      if (
+        firstStart === null ||
+        firstEnd === null ||
+        firstEnd - firstStart < MIN_VARIATION_WINDOW - 1e-6
+      ) {
+        continue;
+      }
+      // Laisse au moins une mesure libre à chaque bord quand la place le
+      // permet : deux variations voisines ne se collent pas, et la variation
+      // reste un geste intérieur au cue.
+      let start = firstStart;
+      let end = firstEnd;
+      let firstIndex = musicalBoundaries.indexOf(firstStart);
+      let lastIndex = musicalBoundaries.indexOf(firstEnd);
+      if (firstIndex >= 0 && lastIndex - firstIndex >= 2) {
+        const innerStart = musicalBoundaries[firstIndex + 1]!;
+        if (end - innerStart >= MIN_VARIATION_WINDOW - 1e-6) {
+          start = innerStart;
+          firstIndex += 1;
+        }
+      }
+      if (firstIndex >= 0 && lastIndex - firstIndex >= 2) {
+        const innerEnd = musicalBoundaries[lastIndex - 1]!;
+        if (innerEnd - start >= MIN_VARIATION_WINDOW - 1e-6) {
+          end = innerEnd;
+          lastIndex -= 1;
+        }
+      }
+      candidates.push({
+        start,
+        end,
+        phraseIndex: globalPhraseIndexAt(start, phraseStarts),
+      });
+    }
+  }
+  if (candidates.length === 0) return null;
+  const pick = Math.floor(hash01(seed * 101 + cueIndex * 13 + 7) * candidates.length);
+  const chosen = candidates[Math.min(Math.max(pick, 0), candidates.length - 1)]!;
+  return {
+    family: scene.variant,
+    start: round3(chosen.start),
+    end: round3(chosen.end),
+    phraseIndex: chosen.phraseIndex,
+  };
 }
 
 /**
@@ -1068,6 +1260,94 @@ function computeArc(
   return { energies: targets, arc, peaks, transitions, moments, momentsByCue };
 }
 
+/** Débuts de mesure du morceau, ou grille régulière de repli sans analyse. */
+function scoreBarBoundaries(plan: ShowPlan, analysis: Analysis | null | undefined): number[] {
+  const duration = Math.max(plan.duration, 0.001);
+  let step = duration;
+  const bars = plan.barStarts;
+  if (bars.length >= 2) {
+    const delta = (bars[1] ?? 0) - (bars[0] ?? 0);
+    // `barStarts` du plan marque un début de phrase de quatre mesures.
+    if (delta > 0.001) step = delta / 4;
+  } else if (analysis?.beatPeriod !== undefined && analysis.beatPeriod > 0) {
+    const meter = analysis.meter === 3 ? 3 : 4;
+    step = analysis.beatPeriod * meter;
+  }
+  const clamped = Math.max(0.1, Math.min(step, duration));
+  const boundaries: number[] = [];
+  for (let time = 0; time < duration - 1e-4 && boundaries.length < 4096; time += clamped) {
+    boundaries.push(Number(time.toFixed(6)));
+  }
+  if (boundaries.length === 0 || boundaries[0]! > 1e-3) boundaries.unshift(0);
+  const last = boundaries[boundaries.length - 1] ?? 0;
+  if (duration > last + 1e-4) boundaries.push(duration);
+  return boundaries;
+}
+
+/** Mesures couvertes par un cue sur la grille réelle du rendu. */
+function cueGridBarSpan(
+  plan: ShowPlan,
+  analysis: Analysis,
+  start: number,
+  end: number,
+): { startBar: number; bars: number } {
+  const startBar = gridPositionAt(plan.barStarts, analysis, start).barIndex;
+  const lastBar = gridPositionAt(
+    plan.barStarts,
+    analysis,
+    Math.max(start, end - 1e-4),
+  ).barIndex;
+  return { startBar, bars: Math.max(1, lastBar - startBar + 1) };
+}
+
+/** Mesures couvertes par un cue : première mesure et nombre de mesures. */
+function cueBarSpan(
+  boundaries: readonly number[],
+  start: number,
+  end: number,
+): { startBar: number; bars: number } {
+  if (boundaries.length < 2) return { startBar: 0, bars: 1 };
+  let index = 0;
+  while (index < boundaries.length - 2 && (boundaries[index + 1] ?? 0) <= start + 1e-6) {
+    index += 1;
+  }
+  let bars = 0;
+  for (let cursor = index; cursor < boundaries.length - 1; cursor += 1) {
+    if ((boundaries[cursor] ?? 0) >= end - 1e-6) break;
+    bars += 1;
+  }
+  return { startBar: index, bars: Math.max(1, bars) };
+}
+
+/** Motifs planifiés d'un cue selon son thème. */
+function rhythmFor(
+  theme: RhythmTheme,
+  seed: number,
+  sceneIndex: number,
+  startBar: number,
+  bars: number,
+): CueRhythm {
+  return {
+    theme,
+    motifs: planRhythm(theme, seed, sceneIndex, bars),
+    startBar,
+  };
+}
+
+function roundRest(window: RestWindow): RestWindow {
+  return { ...window, start: round3(window.start), end: round3(window.end) };
+}
+
+function restsForCue(
+  rests: readonly RestWindow[],
+  start: number,
+  end: number,
+): RestWindow[] {
+  return rests
+    .filter((window) => window.start < end - 1e-6 && window.end > start + 1e-6)
+    .map((window) => ({ ...window }));
+}
+
 /**
  * Projette un plan en partition : un cue par scène, aux mêmes bornes.
  *
@@ -1087,10 +1367,29 @@ export function buildShowScore(
     options.capabilities ?? scoreCapabilities(options.patch ?? null);
   const phraseLevel = scorePhraseLevel(analysis);
   const starts = phraseStartsFor(plan, analysis, phraseLevel);
+  const hasGrid = analysis !== undefined && analysis !== null;
+  const barBoundaries = hasGrid ? [] : scoreBarBoundaries(plan, analysis);
+  const allRests = (plan.rests ?? []).map(roundRest);
+  const allWithdrawals = [...(plan.withdrawals ?? [])];
   const duration = Math.max(plan.duration, 0.001);
-  // Les looks sont des motifs : ils suivent la graine de soirée quand le plan
-  // en porte une, sinon la graine du morceau comme avant.
-  const lookSeed = plan.motifSeed ?? plan.seed;
+  // Looks, motifs rythmiques et variations sont des motifs : ils suivent la
+  // graine de soirée quand le plan en porte une, sinon la graine du morceau.
+  const motifSeed = plan.motifSeed ?? plan.seed;
+  const blocked: TimeWindow[] = [
+    ...allRests.map((window) => ({ start: window.start, end: window.end })),
+    ...allWithdrawals.map((cue) => ({ start: cue.start, end: cue.end })),
+  ];
+  // Frontières autorisées pour une variation : débuts de phrase, repères du
+  // plan et débuts de mesure. On y ajoute les bornes du morceau.
+  const musicalSet = new Set<number>([0, round3(duration)]);
+  for (const time of starts) musicalSet.add(round3(time));
+  for (const time of plan.barStarts ?? []) musicalSet.add(round3(time));
+  if (analysis !== undefined && analysis !== null) {
+    for (const time of measureBoundaries(analysis)) musicalSet.add(round3(time));
+  }
+  const musicalBoundaries = [...musicalSet]
+    .filter((time) => time >= 0 && time <= round3(duration) + 1e-6)
+    .sort((left, right) => left - right);
   interface Draft {
     scene: Scene | null;
     start: number;
@@ -1177,6 +1476,11 @@ export function buildShowScore(
     if (draft.scene !== null) {
       const intent = { ...intentFor(draft.scene, plan.profile), energy: targetEnergy };
       const bounds = phraseBoundsFor(draft.start, draft.end, starts);
+      const theme = rhythmThemeFor(draft.scene);
+      const span =
+        analysis !== undefined && analysis !== null
+          ? cueGridBarSpan(plan, analysis, draft.start, draft.end)
+          : cueBarSpan(barBoundaries, draft.start, draft.end);
       return {
         ...baseFields,
         intent,
@@ -1189,15 +1493,28 @@ export function buildShowScore(
           starts,
           intent.energy,
         ),
-        looks: cueLooksFor(draft.scene, lookSeed, index, bounds, starts),
+        looks: cueLooksFor(draft.scene, motifSeed, index, bounds, starts),
+        variation: cueVariationFor(
+          draft.scene,
+          index,
+          draft.start,
+          draft.end,
+          bounds,
+          starts,
+          blocked,
+          musicalBoundaries,
+          motifSeed,
+        ),
         safety: safetyFor(draft.scene, reduced, capabilities),
+        rhythm: rhythmFor(theme, motifSeed, draft.scene.index, span.startBar, span.bars),
+        rests: restsForCue(allRests, draft.start, draft.end),
       };
     }
     const fallbackEnd = draft.end;
     const fallbackChoice = {
       role: "intro" as const,
       mood: "pulse" as const,
-      seed: lookSeed,
+      seed: motifSeed,
       cueIndex: 0,
       phraseIndex: 0,
     };
@@ -1237,7 +1554,10 @@ export function buildShowScore(
           movement: movementForRole(fallbackChoice),
         },
       ],
+      variation: null,
       safety: fallbackSafety,
+      rhythm: rhythmFor("repos", motifSeed, 0, 0, 1),
+      rests: restsForCue(allRests, draft.start, draft.end),
     };
   });
 
@@ -1248,6 +1568,8 @@ export function buildShowScore(
     seed: plan.seed,
     phraseLevel,
     cues,
+    rests: allRests,
+    withdrawals: allWithdrawals,
     capabilities,
     arc: arcResult.arc,
   };

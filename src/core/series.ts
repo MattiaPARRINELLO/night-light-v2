@@ -20,7 +20,7 @@ export function lowerBound(points: Point[], t: number): number {
 }
 
 /** Recherche binaire sur un tableau de nombres triés : index du dernier élément <= x. */
-export function lowerBoundNumbers(values: number[], x: number): number {
+export function lowerBoundNumbers(values: readonly number[], x: number): number {
   let lo = 0;
   let hi = values.length - 1;
   let found = -1;

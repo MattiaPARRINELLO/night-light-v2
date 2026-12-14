@@ -1,5 +1,11 @@
 import type { Analysis, HardMode, PhraseMeasures, Point, Section } from "../types";
-import { GRID_CONFIDENCE_THRESHOLD, gridPhraseStarts, snapToGrid, usableGrid } from "./grid";
+import {
+  GRID_CONFIDENCE_THRESHOLD,
+  gridPhraseStarts,
+  gridPositionAt,
+  snapToGrid,
+  usableGrid,
+} from "./grid";
 import { buildEndingPlan, chorusRanges, type EndingPlan } from "./lyrics";
 import { clamp01, hash01, hashString, lowerBoundNumbers, sampleAt } from "./series";
 import {
@@ -9,7 +15,7 @@ import {
   type WithdrawalCue,
   type WithdrawalMoment,
 } from "./rests";
-import { buildShowScore, type ShowScore } from "./score";
+import { buildShowScore, MIN_VARIATION_SPAN, type ShowScore } from "./score";
 
 export {
   measureBoundaries,
@@ -802,13 +808,6 @@ const MIN_SCENE_SPAN = 5;
  */
 export const CUE_SNAP_TOLERANCE_BEATS = 0.25;
 /**
- * En deçà de cette durée, une scène ne porte pas de variation : le second
- * passage d'une figure n'a pas le temps de se lire et se confond avec un
- * changement de scène raté.
- */
-const MIN_VARIATION_SPAN = 8;
-
-/**
  * Mesures du profil hard, sur les fenêtres fortes du morceau.
  *
  * Les bandes `bass` et `high` sont normalisées indépendamment par l'analyseur :
@@ -1056,46 +1055,9 @@ export interface MusicalGrid {
   phraseBeats: number;
 }
 
-/**
- * Nombre de temps forts écoulés depuis `start` jusqu'à `time`.
- *
- * Aux bornes près : `time <= start` vaut 0, et un temps pile sur `start` ne
- * compte pas. Le comptage se fait sur les indices de la grille réelle, pas sur
- * une division par la période, pour rester juste sur un tempo irrégulier.
- */
-function beatsSince(analysis: Analysis, start: number, time: number): number {
-  if (time <= start) return 0;
-  if (analysis.beats.length > 0) {
-    const from = lowerBoundNumbers(analysis.beats, start);
-    const to = lowerBoundNumbers(analysis.beats, time);
-    if (to < 0) return 0;
-    return Math.max(0, to - Math.max(from, -1));
-  }
-  const period = analysis.beatPeriod > 0 ? analysis.beatPeriod : 0;
-  if (period <= 0) return 0;
-  return Math.max(0, Math.floor((time - start) / period + 1e-9));
-}
-
 /** Grille musicale à l'instant `t`, pure et sûre même sans analyse. */
 export function musicalGridAt(plan: ShowPlan, analysis: Analysis, t: number): MusicalGrid {
-  const meterBeats = meterOf(analysis);
-  const phraseBeats = meterBeats * BARS_PER_CYCLE;
-  const time = Number.isFinite(t) ? Math.max(0, t) : 0;
-  const anchorIndex = lowerBoundNumbers(plan.barStarts, time);
-  const anchor = anchorIndex >= 0 ? plan.barStarts[anchorIndex]! : 0;
-  const since = beatsSince(analysis, anchor, time);
-  const phraseOffset = Math.floor(since / phraseBeats);
-  const beatInPhrase = since - phraseOffset * phraseBeats;
-  const phraseIndex = Math.max(anchorIndex, 0) + phraseOffset;
-  const barInPhrase = Math.floor(beatInPhrase / meterBeats);
-  return {
-    meterBeats,
-    barIndex: phraseIndex * BARS_PER_CYCLE + barInPhrase,
-    beatInBar: beatInPhrase - barInPhrase * meterBeats,
-    phraseIndex,
-    beatInPhrase,
-    phraseBeats,
-  };
+  return gridPositionAt(plan.barStarts, analysis, t);
 }
 
 /** Seuils de détection d'une attaque sur une courbe de bande. */
