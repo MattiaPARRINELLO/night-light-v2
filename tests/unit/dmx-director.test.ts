@@ -1459,6 +1459,7 @@ describe("direct : look lu dans le cue de la partition", () => {
       mood: "explosif",
       reason: "ouverture",
       intent: { energy: 0.8, contrast: 0.7, focus: "ecran", color: "accent" },
+      colors: [{ start: 0, end: 20, role: "accent" }],
       gestures: [],
       looks: steps,
       safety: { flash: 1, strobe: 1, white: true, motion: true },
