@@ -337,6 +337,7 @@ Réellement calculé par librosa sur les échantillons décodés (22 050 Hz, STF
 | métrique | autocorrélation de l'accentuation des temps forts : 3 ou 4 temps, repli à 4 si le signal n'est pas concluant |
 | attaques | `onset_detect`, corrigé du retard de groupe de la STFT |
 | basses / médiums / aigus | énergie des bandes 30–150, 150–2000, 2000–10 000 Hz, lissée puis normalisée ; `midLow` (150–600 Hz) et `midHigh` (600–2500 Hz) subdivisent le médium |
+| queue de fin | dernier temps fort, dernier onset, décroissance finale et silence éventuel : le plan tient brièvement puis éteint le show en 2 à 4 s avec un noir bref, ou coupe court sur une fin abrupte |
 | énergie globale | RMS + bandes, normalisation logarithmique (reste lisible dans les passages modérés) |
 | section | un découpage local par nouveauté (chroma + timbre) : `intro`, `couplet`, `refrain`, `pont`, `outro` ; un refrain est un matériau répété corroboré par une reprise de production, ou répété au moins trois fois et contrasté avec ses voisins (R7) |
 | montées | dérivée de la courbe d'énergie, filtrée sur l'amplitude gagnée ; un cut de 150–450 ms avant l'impact est enjambé pour caler le drop sur le premier onset qui suit le silence |
