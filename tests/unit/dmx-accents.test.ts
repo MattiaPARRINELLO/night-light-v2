@@ -567,3 +567,64 @@ describe("direct : transitoires de batterie", () => {
     expect(avec[4]).toBeGreaterThan(sans[4] ?? 0);
   });
 });
+
+describe("direct : strobe de montée sur un seul wash fixe", () => {
+  function seuleLampe(): Fixture {
+    return fixture("par", "wash-fixe", [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "blanc" },
+      { address: 5, fn: "dimmer" },
+    ]);
+  }
+
+  test("la montée fait claquer la lampe en blanc, avec de vrais noirs entre les éclats", () => {
+    const patch = patchWith(seuleLampe());
+    const buildFrame = (seed: number, t: number) =>
+      frame({
+        t,
+        seed,
+        build: 0.95,
+        beat: 0,
+        beatAge: Infinity,
+        high: 0.5,
+        beatIndex: 3,
+        beatInBar: 3,
+        scene: {
+          ...frame().scene,
+          role: "montee",
+          reason: "build",
+        },
+      });
+
+    // Cherche une graine qui donne un strobe blanc et deux instants de la
+    // grille 40 Hz : un shutter ouvert, un shutter fermé.
+    let ouvert: Uint8Array | null = null;
+    let ferme: Uint8Array | null = null;
+    for (let seed = 1; seed <= 40 && (ouvert === null || ferme === null); seed += 1) {
+      for (let trame = 0; trame < TUNING.dmxRefreshHz && (ouvert === null || ferme === null); trame += 1) {
+        const t = trame / TUNING.dmxRefreshHz;
+        const f = buildFrame(seed, t);
+        const state = strobeFor(f, settings({ flashes: 1.5 }), "solo");
+        if (!state.active || state.color !== "blanc") continue;
+        // `strobeFor` applique déjà les fenêtres de repos du garde-fou.
+        const univers = run({ frame: f, settings: settings({ flashes: 1.5 }), patch });
+        if (state.gate === 1 && (univers[4] ?? 0) > 0) ouvert = univers;
+        if (state.gate === 0 && (univers[4] ?? 0) === 0) ferme = univers;
+      }
+    }
+
+    expect(ouvert).not.toBeNull();
+    expect(ferme).not.toBeNull();
+    if (ouvert === null || ferme === null) return;
+
+    // Blanc plein sur les canaux couleur, canal W allumé, dimmer fort.
+    expect([ouvert[0], ouvert[1], ouvert[2]]).toEqual([0, 0, 0]);
+    expect(ouvert[3]).toBe(255);
+    expect(ouvert[4] ?? 0).toBeGreaterThan(150);
+
+    // Shutter fermé : le dimmer tombe à zéro, la lampe est vraiment éteinte.
+    expect(ferme[4] ?? 0).toBe(0);
+  });
+});
