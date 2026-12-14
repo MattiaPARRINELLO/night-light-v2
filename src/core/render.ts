@@ -1640,6 +1640,10 @@ export function renderFrame(input: RenderInput): void {
   const grid = musicalGridAt(plan, view.analysis, featureTime);
   // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
   const restCue = restCueAt(plan, featureTime);
+  // L'énergie cible du cue porte l'arc dramatique (#273) : l'écran et le DMX
+  // lisent la même courbe plutôt qu'une intensité plate de scène.
+  const targetIntensity =
+    scoreCue !== undefined ? scoreCue.intent.energy : scene.intensity;
   const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
   const snareHit = transientAt(plan.midAttacks ?? [], featureTime, SNARE_DECAY_SEC);
 
@@ -1684,7 +1688,7 @@ export function renderFrame(input: RenderInput): void {
     dropAge,
     surge,
     intensity:
-      scene.intensity *
+      targetIntensity *
       settings.intensity *
       (dynamic ? 1.12 : 1) *
       (liveMusic !== undefined

@@ -11,7 +11,30 @@ import type { LightArc } from "../../src/core/dmx/arc";
 import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "../../src/core/dmx/duck";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
+import type { ScoreCue } from "../../src/core/score";
 import type { Palette, Scene } from "../../src/core/show";
+
+function scoreCue(overrides: Partial<ScoreCue> = {}): ScoreCue {
+  return {
+    index: 0,
+    start: 0,
+    end: 20,
+    section: null,
+    group: null,
+    role: "couplet",
+    mood: "pulse",
+    reason: "section",
+    intent: { energy: 0.8, contrast: 0.5, focus: "salle", color: "track" },
+    colors: [{ start: 0, end: 20, role: "dominante" }],
+    gestures: [],
+    looks: [],
+    safety: { flash: 0.5, strobe: 0, white: false, motion: true },
+    sceneIndex: 0,
+    transition: null,
+    moments: [],
+    ...overrides,
+  };
+}
 
 function palette(): Palette {
   return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6 };
@@ -173,6 +196,25 @@ describe("soloSourceRank", () => {
 
     expect(rang).toBeGreaterThanOrEqual(0);
     expect(rang).toBeLessThan(4);
+  });
+
+  test("le creux planifié reste effectif pendant un repos ou un retrait, climax ou relance compris", () => {
+    const reposClimax = plannedDuckDepth(
+      frame({ rest: 0.9, cue: scoreCue({ peak: "climax" }) }),
+      false,
+    );
+    const retraitRelance = plannedDuckDepth(
+      frame({ withdrawal: 0.9, cue: scoreCue({ moments: ["relance"] }) }),
+      false,
+    );
+    expect(reposClimax).toBeGreaterThan(0);
+    expect(retraitRelance).toBeGreaterThan(0);
+    expect(reposClimax).toBeCloseTo(plannedDuckDepth(frame({ rest: 0.9 }), false), 6);
+    expect(retraitRelance).toBeCloseTo(
+      plannedDuckDepth(frame({ withdrawal: 0.9 }), false),
+      6,
+    );
+    expect(plannedDuckDepth(frame({ cue: scoreCue({ peak: "climax" }) }), false)).toBe(0);
   });
 
   test("le choix ne dépend ni de l'ordre du patch ni du temps", () => {

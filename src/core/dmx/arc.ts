@@ -7,9 +7,14 @@
  */
 
 import type { FrameState } from "../families/types";
+import type { ScoreCue } from "../score";
 
 /** Où la lumière doit regarder. */
 export type LightFocus = "sol" | "ecran" | "salle";
+
+/** Facteurs de modulation de l'arc par l'énergie cible d'un cue (#273). */
+export const CUE_EXCITEMENT_FLOOR = 0.45;
+export const CUE_MOTION_FLOOR = 0.6;
 
 export interface LightArc {
   /** Excitation générale, 0..1. */
@@ -22,16 +27,35 @@ export interface LightArc {
 
 /** Arc de la frame courante. */
 export function lightArc(frame: FrameState, reduced = frame.reduced === true): LightArc {
-  const arc = rawLightArc(frame);
-  if (reduced) return arc;
-  if (frame.scene.role === "drop" || frame.scene.reason === "drop") return arc;
+  const raw = rawLightArc(frame);
+  if (reduced) return raw;
+  const isDrop = frame.scene.role === "drop" || frame.scene.reason === "drop";
+  // Un impact garde toute sa puissance, même si sa cible d'arc est plus basse.
+  const cued = isDrop || frame.cue === undefined ? raw : applyCueTarget(raw, frame.cue);
+  if (isDrop) return cued;
   const calm = Math.max(clamp01(frame.rest ?? 0), clamp01(frame.withdrawal ?? 0));
-  if (calm <= 0) return arc;
+  if (calm <= 0) return cued;
   const factor = clamp01(1 - 0.55 * calm);
   return {
-    excitement: clamp01(arc.excitement * factor),
-    motion: clamp01(arc.motion * factor),
-    focus: calm > 0.55 && arc.focus === "ecran" ? "sol" : arc.focus,
+    excitement: clamp01(cued.excitement * factor),
+    motion: clamp01(cued.motion * factor),
+    focus: calm > 0.55 && cued.focus === "ecran" ? "sol" : cued.focus,
+  };
+}
+
+/**
+ * Ajuste l'arc selon l'énergie cible du cue : un cue calme tire l'excitation
+ * vers le bas, un cue de climax la laisse monter. Le focus reste porté par le
+ * rôle de la scène, pour ne pas changer la direction de la lumière.
+ */
+function applyCueTarget(arc: LightArc, cue: ScoreCue): LightArc {
+  const target = clamp01(cue.intent.energy);
+  const excitementFactor = CUE_EXCITEMENT_FLOOR + (1 - CUE_EXCITEMENT_FLOOR) * target;
+  const motionFactor = CUE_MOTION_FLOOR + (1 - CUE_MOTION_FLOOR) * target;
+  return {
+    ...arc,
+    excitement: clamp01(arc.excitement * excitementFactor),
+    motion: clamp01(arc.motion * motionFactor),
   };
 }
 
