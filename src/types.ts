@@ -263,6 +263,11 @@ export interface RenderSettings {
   hard: HardMode;
   /** Coupe instantanément toute la lumière : écran noir tant que c'est actif. */
   blackout: boolean;
+  /**
+   * Graine de soirée optionnelle (#281) : absente, le show est strictement
+   * déterministe ; fournie, elle ne change que motifs, strobes et variations.
+   */
+  eveningSeed?: number;
 }
 
 export const DEFAULT_SETTINGS: RenderSettings = {

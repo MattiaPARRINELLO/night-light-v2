@@ -57,6 +57,15 @@ declare module "./app" {
  * On vise un impact s'il tombe dans les 1,4 s, sinon le temps fort suivant :
  * le fondu démarre ainsi sur la musique, jamais au milieu d'un temps.
  */
+/** Graine de soirée saisie dans l'interface : vide ou invalide = mode par défaut. */
+function parseEveningSeed(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.min(4294967295, Math.round(value)));
+}
+
 function nextRaveSwitchTime(view: TrackView, now: number): number {
   const impacts = [
     ...(view.analysis.drops ?? []).map((drop) => drop.time),
@@ -83,6 +92,7 @@ export function installShow(Target: { prototype: App }): void {
       dramaturgy: true,
       hard: this.settings.hard,
       colorKey,
+      eveningSeed: this.settings.eveningSeed,
     });
     const durationMs = performance.now() - startedAt;
     this.debug("show", "plan de spectacle construit", {
@@ -131,6 +141,12 @@ export function installShow(Target: { prototype: App }): void {
       // Rend le clavier au show : sans ça, la touche H restait avalée par le
       // menu qui gardait le focus après le choix.
       hardMode.blur();
+      this.refreshPlan(true);
+    });
+    const eveningSeed = el<HTMLInputElement>("evening-seed");
+    this.settings.eveningSeed = parseEveningSeed(eveningSeed.value);
+    eveningSeed.addEventListener("change", () => {
+      this.settings.eveningSeed = parseEveningSeed(eveningSeed.value);
       this.refreshPlan(true);
     });
     el<HTMLInputElement>("chk-noflash").addEventListener("change", () => {

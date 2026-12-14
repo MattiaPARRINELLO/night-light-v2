@@ -175,6 +175,12 @@ export function installControl(Target: { prototype: App }): void {
     }
     if (patch.hard !== undefined) this.settings.hard = patch.hard;
     if (patch.blackout !== undefined) this.settings.blackout = patch.blackout;
+    if (patch.eveningSeed !== undefined) {
+      if (patch.eveningSeed === null) delete this.settings.eveningSeed;
+      else if (Number.isFinite(patch.eveningSeed)) {
+        this.settings.eveningSeed = Math.max(0, Math.min(4294967295, Math.round(patch.eveningSeed)));
+      }
+    }
     if (patch.noflash !== undefined) {
       this.noflash = patch.noflash;
       // Le garde-fou « sans flashs » gagne sur toute télécommande : il coupe
@@ -183,12 +189,19 @@ export function installControl(Target: { prototype: App }): void {
     }
     const blackoutBox = document.getElementById("chk-blackout");
     if (blackoutBox instanceof HTMLInputElement) blackoutBox.checked = this.settings.blackout;
+    const eveningInput = document.getElementById("evening-seed");
+    if (eveningInput instanceof HTMLInputElement && document.activeElement !== eveningInput) {
+      eveningInput.value =
+        this.settings.eveningSeed === undefined ? "" : String(this.settings.eveningSeed);
+    }
     if (patch.transition !== undefined) {
       this.transitionMode = patch.transition === "black" ? "black" : "crossfade";
       localStorage.setItem("night-light-transition", this.transitionMode);
     }
     this.syncFlashes();
-    this.refreshPlan(patch.hard !== undefined || patch.reduced !== undefined);
+    this.refreshPlan(
+      patch.hard !== undefined || patch.reduced !== undefined || patch.eveningSeed !== undefined,
+    );
   };
 
   /**
@@ -297,6 +310,7 @@ export function installControl(Target: { prototype: App }): void {
         hard: this.settings.hard,
         blackout: this.settings.blackout,
         transition: this.transitionMode,
+        eveningSeed: this.settings.eveningSeed ?? null,
       },
       strobeBoost: this.currentStrobeBoost(),
       limits: this.limits === null ? null : { ...this.limits },

@@ -1183,6 +1183,11 @@ class Dashboard {
     if (document.activeElement !== intensityInput) intensityInput.value = String(Math.round(state.settings.intensity * 100));
     const flashesInput = el<HTMLInputElement>("flashes");
     if (document.activeElement !== flashesInput) flashesInput.value = String(Math.round(state.settings.flashes * 100));
+    const eveningSeedInput = el<HTMLInputElement>("evening-seed");
+    if (document.activeElement !== eveningSeedInput) {
+      eveningSeedInput.value =
+        state.settings.eveningSeed === null ? "" : String(state.settings.eveningSeed);
+    }
     el<HTMLElement>("intensity-value").textContent = `${Math.round(state.settings.intensity * 100)} %`;
     el<HTMLElement>("flashes-value").textContent = `${Math.round(state.settings.flashes * 100)} %`;
     if (document.activeElement !== reduced) reduced.checked = state.settings.reduced;
@@ -1741,6 +1746,7 @@ class Dashboard {
     const noflash = el<HTMLInputElement>("chk-noflash");
     const transition = el<HTMLSelectElement>("transition-mode");
     const hardMode = el<HTMLSelectElement>("hard-mode");
+    const eveningSeed = el<HTMLInputElement>("evening-seed");
     const latency = el<HTMLInputElement>("latency");
 
     el<HTMLButtonElement>("hard-toggle").addEventListener("click", () => this.toggleHard());
@@ -1809,6 +1815,21 @@ class Dashboard {
     hardMode.addEventListener("change", () => {
       this.send({ type: "set-settings", patch: { hard: hardMode.value as HardMode } });
       hardMode.blur();
+    });
+
+    eveningSeed.addEventListener("change", () => {
+      const raw = eveningSeed.value.trim();
+      if (raw === "") {
+        this.send({ type: "set-settings", patch: { eveningSeed: null } });
+        return;
+      }
+      const value = Number(raw);
+      if (Number.isFinite(value)) {
+        this.send({
+          type: "set-settings",
+          patch: { eveningSeed: Math.max(0, Math.min(4294967295, Math.round(value))) },
+        });
+      }
     });
 
     transition.addEventListener("change", () => {

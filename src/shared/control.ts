@@ -220,6 +220,8 @@ export interface ShowState {
     blackout: boolean;
     /** Entrée dans le show : voile noir historique ou fondu enchaîné. */
     transition: "black" | "crossfade";
+    /** Graine de soirée optionnelle, `null` pour le mode déterministe par défaut. */
+    eveningSeed: number | null;
   };
   /** Boost de strobe momentané en cours, `null` quand il est éteint. */
   strobeBoost: StrobeBoostState | null;
@@ -521,7 +523,7 @@ export function emptyShowState(): ShowState {
       audioOffsetMs: null,
     },
     analysis: null,
-    settings: { intensity: 1, flashes: 0.9, reduced: false, noflash: false, hard: "auto", blackout: false, transition: "crossfade" },
+    settings: { intensity: 1, flashes: 0.9, reduced: false, noflash: false, hard: "auto", blackout: false, transition: "crossfade", eveningSeed: null },
     strobeBoost: null,
     limits: null,
     debugOverlay: false,
