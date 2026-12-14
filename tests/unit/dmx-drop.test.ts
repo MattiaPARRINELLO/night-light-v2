@@ -164,10 +164,9 @@ describe("direct : chorégraphie de drop sur un seul wash fixe", () => {
     expect(noir.slice(0, 5).every((value) => value === 0)).toBe(true);
     expect(noir[5]).toBe(0);
 
-    // Blanc : marqué, canal W plein, aucune composante colorée.
+    // Blanc : blinder plein, tous les canaux ouverts pour éclairer le mur.
     const blanc = run(TUNING.dropBlackoutSec + TUNING.dropWhiteSec / 2);
-    expect(blanc[3]).toBe(255);
-    expect([blanc[0], blanc[1], blanc[2]]).toEqual([0, 0, 0]);
+    expect([blanc[0], blanc[1], blanc[2], blanc[3]]).toEqual([255, 255, 255, 255]);
     expect(blanc[4]).toBe(255);
     expect(blanc[5]).toBe(0);
 
@@ -186,6 +185,16 @@ describe("direct : chorégraphie de drop sur un seul wash fixe", () => {
     if (accent === null) return;
     expect(accent[4]).toBeGreaterThan(0);
     expect(hueOf(accent)).toBeCloseTo(palette().accent, 0);
+  });
+
+  test("l'éclat blanc d'impact est plein avec le budget de flashs par défaut", () => {
+    const univers = direct({
+      frame: frame({ dropAge: TUNING.dropBlackoutSec + TUNING.dropWhiteSec / 2 }),
+      settings: { ...DEFAULT_SETTINGS },
+      patch: patch(),
+    });
+
+    expect(Array.from(univers.slice(0, 5))).toEqual([255, 255, 255, 255, 255]);
   });
 
   test("le mode réduit ne plonge pas la salle dans le noir", () => {

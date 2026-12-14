@@ -59,7 +59,7 @@ export function dropChoreography(
 
   const whiteEnd = TUNING.dropBlackoutSec + TUNING.dropWhiteSec;
   if (frame.dropAge < whiteEnd) {
-    return { phase: "blanc", white: whiteLevel(settings.flashes), accentMix: 0 };
+    return { phase: "blanc", white: whiteLevel(), accentMix: 0 };
   }
 
   // Le retour se fait progressivement : la teinte d'accent tient le début de la
@@ -73,13 +73,15 @@ export function dropChoreography(
   return { phase: "accent", white: 0, accentMix };
 }
 
-/** Niveau du blanc de drop, adouci par le budget de flashs comme le strobe. */
-function whiteLevel(flashes: number): number {
-  // Même plancher que `strobeFor` : un budget partiel garde un éclat lisible,
-  // un budget nul est déjà filtré plus haut.
-  const budget = clamp01(flashes / 1.5);
-  const force = TUNING.strobeBudgetFloor + (1 - TUNING.strobeBudgetFloor) * budget;
-  return clamp01(TUNING.dropWhiteLevel * force);
+/**
+ * Niveau du blanc de drop.
+ *
+ * L'éclat est unique par impact : tant qu'il reste du budget, il part à pleine
+ * puissance. Le budget de flashs règle le strobe qui suit, pas ce moment-là.
+ * Un budget nul ou le mode réduit sont déjà filtrés plus haut.
+ */
+function whiteLevel(): number {
+  return clamp01(TUNING.dropWhiteLevel);
 }
 
 function clamp01(value: number): number {

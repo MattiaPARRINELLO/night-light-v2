@@ -211,9 +211,9 @@ export const TUNING = {
    * luminosité : il lui faut une séquence lisible. Le noir bref coupe la salle,
    * l'éclat blanc marque l'impact, puis le strobe repart sur la teinte d'accent.
    */
-  dropBlackoutSec: 0.1,
+  dropBlackoutSec: 0.16,
   /** Durée de l'éclat blanc qui suit le noir de drop, en secondes. */
-  dropWhiteSec: 0.16,
+  dropWhiteSec: 0.32,
   /** Durée du retour sur la teinte d'accent, en secondes. */
   dropAccentSec: 0.7,
   /** Niveau de l'éclat blanc du drop, avant application du budget de flashs. */
@@ -249,9 +249,9 @@ export const TUNING = {
   /** Durée du creux d'ambiance au changement de scène, en secondes. */
   duckSceneSec: 0.35,
   /** Montée à partir de laquelle la salle commence à s'éteindre avant l'impact. */
-  duckBuildStart: 0.5,
+  duckBuildStart: 0.45,
   /** Profondeur du creux au sommet d'une montée, 0..1. */
-  duckBuildDepth: 0.7,
+  duckBuildDepth: 0.86,
   /** Excitation en dessous de laquelle une seule source éclaire, 0..1. */
   soloSourceExcitement: 0.35,
   /** Part du dimmer gardée par les sources éteintes d'un moment solo. */

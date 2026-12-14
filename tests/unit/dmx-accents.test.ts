@@ -210,7 +210,12 @@ describe("direct : flash et mode réduit", () => {
   test("un impact déclenche un strobe sur une tête d'ambiance", () => {
     // Âge choisi dans la phase d'accent : le noir et le blanc du drop sont
     // passés, le strobe de drop a repris la main.
-    const f = frame({ drop: 1, dropAge: 0.3, intensity: 1.2, energy: 0.8 });
+    const f = frame({
+      drop: 1,
+      dropAge: TUNING.dropBlackoutSec + TUNING.dropWhiteSec + 0.05,
+      intensity: 1.2,
+      energy: 0.8,
+    });
     const patch = patchWith(lyreWithStrobe());
 
     const sansFlash = run({ patch, frame: f, settings: settings({ flashes: 0 }) });
