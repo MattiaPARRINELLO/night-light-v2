@@ -204,6 +204,22 @@ export const TUNING = {
   dropFlashGain: 0.35,
   /** Gain de flash sur le dimmer lors d'un temps fort. */
   beatFlashGain: 0.12,
+  /**
+   * Chorégraphie de drop du monolight, en secondes.
+   *
+   * Un seul appareil ne peut pas raconter un drop par un simple regain de
+   * luminosité : il lui faut une séquence lisible. Le noir bref coupe la salle,
+   * l'éclat blanc marque l'impact, puis le strobe repart sur la teinte d'accent.
+   */
+  dropBlackoutSec: 0.1,
+  /** Durée de l'éclat blanc qui suit le noir de drop, en secondes. */
+  dropWhiteSec: 0.16,
+  /** Durée du retour sur la teinte d'accent, en secondes. */
+  dropAccentSec: 0.7,
+  /** Niveau de l'éclat blanc du drop, avant application du budget de flashs. */
+  dropWhiteLevel: 1,
+  /** Drop en dessous duquel la chorégraphie ne se déclenche pas, 0..1. */
+  dropChoreographyMin: 0.04,
   /** Gain du blanc d'accent sur un impact (appareil de rôle accent). */
   accentDropGain: 1.35,
   /** Gain du blanc d'accent sur un temps fort, pour le micro-strobe. */

@@ -29,6 +29,7 @@ import {
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
+import { dropChoreography, type DropChoreography } from "./drop";
 import { negativeSpaceFor, soloSourceRank } from "./duck";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
@@ -114,6 +115,12 @@ export function direct(input: DirectorInput): Uint8Array {
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
   const singleFixture = fixtures.length === 1;
+  // Une chorégraphie de drop n'a de sens qu'avec une seule lampe : avec
+  // plusieurs appareils, un impact se lit déjà par le jeu des côtés et des
+  // strobes. Un appareil seul a besoin d'une séquence à lui.
+  const dropChoreo: DropChoreography = singleFixture
+    ? dropChoreography(input.frame, input.settings)
+    : { phase: "aucune", white: 0, accentMix: 0 };
   // Un accent n'a de sens que s'il y a une ambiance autour : un appareil seul
   // tient le fond de la salle, même si le patch le déclare en accent.
   const isAmbient = (fixture: Fixture): boolean =>
@@ -188,12 +195,32 @@ export function direct(input: DirectorInput): Uint8Array {
     // Sans master dimmer, la couleur est la seule porte de sortie : le shutter
     // logiciel doit la découper, sinon un PAR RGBW reste blanc en continu.
     const dimmerSlot = findChannel(fixture, "dimmer");
+    // La chorégraphie de drop coupe la salle puis la blanchit : le strobe et les
+    // autres accents se taisent pendant ces deux phases, sinon deux effets se
+    // disputeraient la même frame.
+    const dropSilence = dropChoreo.phase === "noir" || dropChoreo.phase === "blanc";
     const whiteSlot = findChannel(fixture, "blanc");
 
     if (ambient) {
-      if (onStrobe) {
-        const white = strobe.color === "blanc";
-        const hue = white ? 0 : screenHue;
+      if (dropSilence) {
+        const level = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
+        if (canApply(fixture, "couleur")) {
+          if (level > 0) {
+            writeAccentColor(univers, fixture, level);
+          } else {
+            writeColor(univers, fixture, 0, 0, 0, 0);
+          }
+        }
+        writeChannel(univers, dimmerSlot, Math.round(255 * level));
+      } else if (onStrobe) {
+        // Après le blanc, le strobe de drop reprend sur la teinte d'accent : le
+        // retour à la couleur de la salle se fait par une lumière qui claque,
+        // pas par un simple changement de teinte.
+        const accentMix = dropChoreo.phase === "accent" ? dropChoreo.accentMix : 0;
+        const white = accentMix <= 0 && strobe.color === "blanc";
+        const baseHue = white ? 0 : screenHue;
+        const hue =
+          accentMix > 0 ? mixHue(baseHue, input.frame.palette.accent, accentMix) : baseHue;
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
         // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
         // du strobe pour que les extinctions soient réelles.
@@ -293,6 +320,11 @@ export function direct(input: DirectorInput): Uint8Array {
           TUNING.accentHueDepth * clamp01(input.frame.drop) * clamp01(impactHue);
         if (accentMix > 0) {
           hue = mixHue(hue, input.frame.palette.accent, accentMix);
+        }
+        // Le retour de la chorégraphie de drop tient l'accent plus franchement,
+        // puis s'efface pour rendre la salle à sa palette sans saut.
+        if (dropChoreo.phase === "accent" && dropChoreo.accentMix > 0) {
+          hue = mixHue(hue, input.frame.palette.accent, dropChoreo.accentMix);
         }
 
         // Le directeur suit le fondu de scène : une transition de la projection
@@ -403,8 +435,9 @@ export function direct(input: DirectorInput): Uint8Array {
     // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un
     // canal que l'appareil ne sait pas interpréter.
     if (hardwareStrobe) {
-      const value =
-        onStrobe && !strobe.blackout
+      const value = dropSilence
+        ? 0
+        : onStrobe && !strobe.blackout
           ? strobeChannelDmx(strobe.frequencyHz)
           : onStrobe
             ? 0
