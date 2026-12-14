@@ -10,13 +10,13 @@
 import { describe, expect, test } from "bun:test";
 
 import { direct } from "../../src/core/dmx/director";
-import { dropChoreography } from "../../src/core/dmx/drop";
+import { dropChoreography, dropProfileFor } from "../../src/core/dmx/drop";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { strobeFor } from "../../src/core/dmx/strobe";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { ChannelSlot, Fixture, Patch } from "../../src/core/dmx/types";
 import type { FrameState } from "../../src/core/families/types";
-import type { Palette } from "../../src/core/show";
+import type { DropSignature, Palette } from "../../src/core/show";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
 
 function palette(): Palette {
@@ -107,6 +107,43 @@ function run(dropAge: number, overrides: Partial<FrameState> = {}): Uint8Array {
   });
 }
 
+function dropSignature(overrides: Partial<DropSignature> = {}): DropSignature {
+  return {
+    plateau: "pont",
+    lyres: "convergence",
+    barres: "rideau",
+    blinders: "tous",
+    strobes: "simple",
+    hue: "accent",
+    rank: 0,
+    strength: 1,
+    ...overrides,
+  };
+}
+
+function dropFrame(
+  signature: DropSignature,
+  overrides: Partial<FrameState> = {},
+  sceneOverrides: Partial<FrameState["scene"]> = {},
+): FrameState {
+  const base = frame({ dropAge: 0, ...overrides });
+  return {
+    ...base,
+    scene: {
+      ...base.scene,
+      role: "drop",
+      reason: "drop",
+      mood: "explosif",
+      drop: signature,
+      ...sceneOverrides,
+    },
+  };
+}
+
+function universOf(f: FrameState, renderSettings: RenderSettings = settings({ flashes: 1.5 })): Uint8Array {
+  return direct({ frame: f, settings: renderSettings, patch: patch() });
+}
+
 /** Teinte lue sur les canaux RGB, ou -1 si la couleur est grise. */
 function hueOf(univers: Uint8Array): number {
   const [r = 0, g = 0, b = 0] = [univers[0], univers[1], univers[2]];
@@ -144,16 +181,13 @@ describe("dropChoreography : ordre des phases", () => {
 
   test("le mode réduit et un budget nul annulent la séquence", () => {
     const f = frame({ dropAge: 0 });
-    expect(dropChoreography(f, settings({ reduced: true }))).toEqual({
-      phase: "aucune",
-      white: 0,
-      accentMix: 0,
-    });
-    expect(dropChoreography(f, settings({ flashes: 0 }))).toEqual({
-      phase: "aucune",
-      white: 0,
-      accentMix: 0,
-    });
+    for (const garde of [{ reduced: true }, { flashes: 0 }]) {
+      const chor = dropChoreography(f, settings(garde));
+      expect(chor.phase).toBe("aucune");
+      expect(chor.white).toBe(0);
+      expect(chor.hueMix).toBe(0);
+      expect(chor.glow).toBe(0);
+    }
   });
 });
 
@@ -216,5 +250,151 @@ describe("direct : chorégraphie de drop sur un seul wash fixe", () => {
     });
 
     expect(univers.slice(0, 5).some((value) => value > 0)).toBe(true);
+  });
+
+  test("ni le mode réduit ni un budget nul n'émettent le blanc d'impact", () => {
+    const base = dropFrame(dropSignature());
+    const profile = dropProfileFor(base);
+    const age = profile.blackoutSec + profile.whiteSec / 2;
+    const f = { ...base, dropAge: age };
+    for (const guard of [{ reduced: true }, { flashes: 0 }]) {
+      const univers = universOf(f, settings({ flashes: 1.5, ...guard }));
+      const rgbw = Array.from(univers.slice(0, 5));
+      expect(rgbw.every((value) => value === 255)).toBe(false);
+      expect(dropChoreography(f, settings({ flashes: 1.5, ...guard })).phase).toBe("aucune");
+    }
+  });
+});
+
+describe("dropChoreography : gradation par la signature", () => {
+  test("force et rang changent durées, couleur, afterglow et style de strobe", () => {
+    const fort = dropProfileFor(
+      dropFrame(dropSignature({ rank: 0, strength: 1, hue: "accent", strobes: "simple" })),
+    );
+    const faible = dropProfileFor(
+      dropFrame(
+        dropSignature({ rank: 2, strength: 0.35, hue: "contraste", strobes: "cascade" }),
+      ),
+    );
+
+    expect(faible.blackoutSec).toBeLessThan(fort.blackoutSec);
+    expect(faible.whiteSec).toBeLessThan(fort.whiteSec);
+    expect(faible.afterglowSec).toBeLessThan(fort.afterglowSec);
+    expect(faible.whiteLevel).toBeLessThan(fort.whiteLevel);
+    expect(faible.color).toBe("theme");
+    expect(fort.color).toBe("accent");
+    expect(faible.strobeStyle).not.toBe(fort.strobeStyle);
+  });
+
+  test("deux signatures produisent des univers DMX distincts", () => {
+    const fort = dropFrame(dropSignature({ rank: 0, strength: 1, hue: "accent" }), {}, {
+      start: 32,
+      end: 40,
+    });
+    const faible = dropFrame(
+      dropSignature({ rank: 2, strength: 0.35, hue: "contraste" }),
+      {},
+      { start: 32, end: 40 },
+    );
+    const trace = (f: FrameState): string =>
+      Array.from({ length: 80 }, (_, index) => {
+        const age = index / TUNING.dmxRefreshHz;
+        const univers = universOf({ ...f, t: 32 + age, dropAge: age });
+        return univers.slice(0, 6).join(",");
+      }).join("|");
+
+    const traceFort = trace(fort);
+    const traceFaible = trace(faible);
+    expect(traceFort).not.toBe(traceFaible);
+    expect(traceFort.split("|").filter((frame, index) => frame !== traceFaible.split("|")[index]).length).toBeGreaterThan(10);
+  });
+
+  test("l'afterglow décroît sur la durée réelle de la section et s'éteint à la fin", () => {
+    const f = dropFrame(
+      dropSignature({ hue: "contraste", strength: 1, rank: 0 }),
+      {},
+      { start: 30, end: 36 },
+    );
+    const profile = dropProfileFor(f);
+    expect(profile.afterglowSec).toBeCloseTo(6 - profile.blackoutSec - profile.whiteSec, 6);
+    const whiteEnd = profile.blackoutSec + profile.whiteSec;
+    const at = (age: number) =>
+      dropChoreography({ ...f, t: 30 + age, dropAge: age }, settings({ flashes: 1.5 }));
+
+    const debut = at(whiteEnd + 0.1);
+    const milieu = at(whiteEnd + 2);
+    const fin = at(6 - 0.05);
+    expect(debut.phase).toBe("accent");
+    expect(fin.phase).toBe("accent");
+    expect(debut.glow).toBeGreaterThan(milieu.glow);
+    expect(milieu.glow).toBeGreaterThan(fin.glow);
+    expect(debut.color).toBe("theme");
+    expect(debut.hueMix).toBe(0);
+    expect(at(6).phase).toBe("aucune");
+  });
+
+  test("accent et bicolore évoluent en teinte pendant l'afterglow", () => {
+    const accent = dropFrame(
+      dropSignature({ hue: "accent" }),
+      { beatGap: 0.5, beatGapAverage: 0.5 },
+      { start: 30, end: 36 },
+    );
+    const profileAccent = dropProfileFor(accent);
+    const startAccent = profileAccent.blackoutSec + profileAccent.whiteSec;
+    const accentDebut = dropChoreography(
+      { ...accent, t: 30 + startAccent + 0.05, dropAge: startAccent + 0.05 },
+      settings({ flashes: 1.5 }),
+    );
+    expect(accentDebut.phase).toBe("accent");
+    expect(accentDebut.hueMix).toBeGreaterThan(0.8);
+
+    const bicolore = dropFrame(
+      dropSignature({ hue: "bicolore" }),
+      { beatGap: 0.5, beatGapAverage: 0.5 },
+      { start: 30, end: 36 },
+    );
+    const profileBi = dropProfileFor(bicolore);
+    const startBi = profileBi.blackoutSec + profileBi.whiteSec;
+    const premier = dropChoreography(
+      { ...bicolore, t: 30 + startBi + 0.05, dropAge: startBi + 0.05 },
+      settings({ flashes: 1.5 }),
+    );
+    const second = dropChoreography(
+      { ...bicolore, t: 30 + startBi + 0.6, dropAge: startBi + 0.6 },
+      settings({ flashes: 1.5 }),
+    );
+    expect(premier.phase).toBe("accent");
+    expect(second.phase).toBe("accent");
+    expect(premier.hueMix).toBeGreaterThan(0.5);
+    expect(second.hueMix).toBe(0);
+  });
+
+  test("la teinte choisie se lit dans l'univers DMX pendant l'afterglow", () => {
+    const accent = dropFrame(
+      dropSignature({ hue: "accent" }),
+      {},
+      { start: 30, end: 36 },
+    );
+    const theme = dropFrame(
+      dropSignature({ hue: "contraste" }),
+      {},
+      { start: 30, end: 36 },
+    );
+    const ageOf = (f: FrameState) => {
+      const profile = dropProfileFor(f);
+      return profile.blackoutSec + profile.whiteSec + 0.05;
+    };
+    const sampleHue = (f: FrameState): number => {
+      const age = ageOf(f);
+      for (let i = 0; i < 16; i += 1) {
+        const t = i / TUNING.dmxRefreshHz;
+        const univers = universOf({ ...f, t: 30 + age + t, dropAge: age + t });
+        const hue = hueOf(univers);
+        if (hue >= 0) return hue;
+      }
+      return -1;
+    };
+    expect(Math.abs(sampleHue(accent) - palette().accent)).toBeLessThan(5);
+    expect(Math.abs(sampleHue(theme) - palette().hue)).toBeLessThan(5);
   });
 });

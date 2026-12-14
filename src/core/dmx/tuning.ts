@@ -229,7 +229,7 @@ export const TUNING = {
   /** Part minimale de la section restante couverte par l'afterglow, 0..1. */
   dropAfterglowMinShare: 0.55,
   /** Gain de l'afterglow sur le dimmer d'ambiance, 0..1. */
-  dropAfterglowGain: 0.14,
+  dropAfterglowGain: 0.07,
   /** Exposant de décroissance de l'afterglow de drop. */
   dropAfterglowCurve: 1.5,
   /** Période de battement par défaut pour l'alternance bicolore, en secondes. */
@@ -319,7 +319,9 @@ export const TUNING = {
    * Le blanc reste une pointe brève : le groove de drop tient la teinte et ne
    * blanchit que rarement, pour ne pas laver toute une section de drop.
    */
-  dropGrooveWhiteShare: 0.16,
+  dropGrooveWhiteShare: 0.1,
+  /** Plancher de niveau du groove pour un drop faible, 0..1. */
+  dropGrooveStrengthFloor: 0.62,
   /** Part de montée à partir de laquelle le riser strobe. */
   buildStrobeStart: 0.4,
   /** Fréquence gagnée quand le signal monte fort pendant la montée, en hertz. */
