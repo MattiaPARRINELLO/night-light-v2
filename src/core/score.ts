@@ -9,6 +9,8 @@
  * Dans un premier temps, chaque scène du plan est projetée en un cue aux mêmes
  * bornes : l'écran et le DMX gardent exactement le comportement actuel, tout en
  * recevant le cue courant dans la frame. Tout est déterministe et sans état.
+ * Les primitives de couleur et de sécurité sont aussi partagées avec les cues
+ * simples du mode direct (#280).
  */
 
 import type { Analysis, PhraseMeasures } from "../types";
@@ -236,10 +238,18 @@ const WHITE_PUNCT_SHARE = 0.12;
  * du cue, pour qu'aucun rôle temporaire ne devienne un climat permanent.
  */
 function cueColorsFor(scene: Scene, start: number, end: number): CueColorStep[] {
+  return cueColorsForRole(scene.role, start, end);
+}
+
+/**
+ * Histoire de couleur d'un cue à partir de son rôle (#280), partagée entre le
+ * mode programmé et les cues simples du direct.
+ */
+export function cueColorsForRole(role: SceneRole, start: number, end: number): CueColorStep[] {
   const span = Math.max(end - start, 0);
   if (span <= 1e-6) return [{ start: round3(start), end: round3(end), role: "dominante" }];
-  const majorImpact = scene.role === "drop";
-  const opening = majorImpact || scene.role === "refrain";
+  const majorImpact = role === "drop";
+  const opening = majorImpact || role === "refrain";
   if (!opening) return [{ start: round3(start), end: round3(end), role: "dominante" }];
 
   const steps: CueColorStep[] = [];
@@ -316,34 +326,46 @@ function safetyFor(
   reduced: boolean,
   capabilities: ScoreCapabilities,
 ): CueSafety {
+  return cueSafetyFor(scene.role, scene.mood, reduced, capabilities);
+}
+
+/**
+ * Budget de sécurité d'un cue à partir de son rôle et de son humeur (#280),
+ * partagé entre le mode programmé et les cues simples du direct.
+ */
+export function cueSafetyFor(
+  role: SceneRole,
+  mood: Mood,
+  reduced: boolean,
+  capabilities: ScoreCapabilities,
+): CueSafety {
   if (reduced) return { flash: 0, strobe: 0, white: false, motion: false };
   const base =
-    scene.mood === "explosif"
+    mood === "explosif"
       ? 1
-      : scene.mood === "pulse"
+      : mood === "pulse"
         ? 0.65
-        : scene.mood === "aerien"
+        : mood === "aerien"
           ? 0.45
-          : scene.mood === "calme"
+          : mood === "calme"
             ? 0.25
             : 0.3;
   const roleFactor =
-    scene.role === "drop" ? 1 : scene.role === "refrain" ? 0.85 : scene.role === "montee" ? 0.7 : 1;
+    role === "drop" ? 1 : role === "refrain" ? 0.85 : role === "montee" ? 0.7 : 1;
   const flash = round3(clamp01(base * roleFactor));
   const strobeBase =
-    scene.role === "drop" || scene.role === "refrain"
+    role === "drop" || role === "refrain"
       ? 1
-      : scene.role === "montee"
+      : role === "montee"
         ? 0.7
-        : scene.mood === "explosif"
+        : mood === "explosif"
           ? 0.6
           : 0;
   // Sans canal de strobe matériel, la salle peut encore hachurer son dimmer :
   // le budget reste ouvert, mais plafonné plus bas.
   const strobe = round3(clamp01(strobeBase * (capabilities.strobe ? 1 : 0.75)));
-  const white = scene.mood === "explosif" || scene.role === "drop" || scene.role === "refrain";
-  const motion =
-    capabilities.movement && scene.mood !== "calme" && scene.mood !== "sombre";
+  const white = mood === "explosif" || role === "drop" || role === "refrain";
+  const motion = capabilities.movement && mood !== "calme" && mood !== "sombre";
   return { flash, strobe, white, motion };
 }
 
