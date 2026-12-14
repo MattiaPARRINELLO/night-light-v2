@@ -1945,6 +1945,21 @@ export interface ShowPlanOptions {
   eveningSeed?: number;
 }
 
+/** Plus grande graine de soirée acceptée. */
+export const EVENING_SEED_MAX = 4294967295;
+
+/**
+ * Normalise une graine de soirée : entier fini dans [0, EVENING_SEED_MAX].
+ *
+ * `null`, `undefined` ou une valeur non finie donnent `undefined`, c'est à dire
+ * le mode strictement déterministe par défaut. C'est la seule validation de la
+ * graine : le cœur, le pont de contrôle et l'interface passent tous par ici.
+ */
+export function normalizeEveningSeed(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.min(EVENING_SEED_MAX, Math.round(value)));
+}
+
 /**
  * Compose le spectacle à partir de la structure du morceau.
  *
@@ -1961,6 +1976,30 @@ export function buildShowPlan(
   seedOverride?: number,
   options: ShowPlanOptions = {},
 ): ShowPlan {
+  const eveningSeed = normalizeEveningSeed(options.eveningSeed);
+  // Le plan d'identité sert de référence stable à la graine de soirée : les
+  // thèmes gardent exactement la famille et la teinte qu'ils auraient sans
+  // elle, même si les scènes précédentes tirent d'autres motifs.
+  const reference =
+    eveningSeed === undefined
+      ? undefined
+      : composeShowPlan(analysis, reduced, seedOverride, {
+          ...options,
+          eveningSeed: undefined,
+        });
+  const normalizedOptions =
+    eveningSeed === undefined ? options : { ...options, eveningSeed };
+  const plan = composeShowPlan(analysis, reduced, seedOverride, normalizedOptions, reference);
+  return { ...plan, score: buildShowScore(plan, analysis, { reduced }) };
+}
+
+function composeShowPlan(
+  analysis: Analysis,
+  reduced: boolean,
+  seedOverride: number | undefined,
+  options: ShowPlanOptions,
+  reference?: ShowPlan,
+): ShowPlan {
   const dramaturgy = options.dramaturgy === true;
   // Le mode réduit est un mode de confort : il garde son vocabulaire calme,
   // même quand le réglage force le profil hard.
@@ -1970,10 +2009,7 @@ export function buildShowPlan(
   const seed =
     seedOverride ??
     hashString(`${analysis.duration.toFixed(2)}|${analysis.tempo.toFixed(3)}|${analysis.beats.length}`);
-  const eveningSeed =
-    options.eveningSeed !== undefined && Number.isFinite(options.eveningSeed)
-      ? options.eveningSeed
-      : undefined;
+  const eveningSeed = normalizeEveningSeed(options.eveningSeed);
   // Graine des motifs : identique à la graine du morceau par défaut, pour que
   // le plan reste le même bit à bit. Avec une graine de soirée explicite, elle
   // s'en écarte sans jamais toucher la palette ni les thèmes.
@@ -2142,6 +2178,8 @@ export function buildShowPlan(
     // s'allume. On lui impose l'humeur explosive, comme un impact de montée.
     const mood = moods[index]!;
     const turn = scenes.length;
+    // Scène du plan d'identité au même rang : source stable des thèmes.
+    const referenceScene = reference?.scenes[turn];
     const role = roleFor(section, event.reason, turn, dramaturgy, refrainChante);
     // Identité stable d'un groupe : sert de graine partout où il faut retrouver
     // la même famille ou la même teinte d'une occurrence à l'autre.
@@ -2233,8 +2271,20 @@ export function buildShowPlan(
       dropRank += 1;
     }
     let family: FamilyId;
-    const cachedThemeFamily = themeKey !== null ? refrainFamilies.get(themeKey) : undefined;
-    const cachedFamily = grouped ? groupFamilies.get(group) : undefined;
+    const referenceTheme = referenceScene?.refrain;
+    const referenceGroupFamily =
+      referenceScene !== undefined &&
+      referenceScene.group !== undefined &&
+      referenceTheme === undefined
+        ? referenceScene.family
+        : undefined;
+    const cachedThemeFamily =
+      themeKey !== null
+        ? (referenceTheme?.family ?? refrainFamilies.get(themeKey))
+        : undefined;
+    const cachedFamily = grouped
+      ? (referenceGroupFamily ?? groupFamilies.get(group))
+      : undefined;
     const excluded: FamilyId[] = [];
     if (previousFamily !== undefined) excluded.push(previousFamily);
     if (beforePreviousFamily !== undefined) excluded.push(beforePreviousFamily);
@@ -2385,8 +2435,19 @@ export function buildShowPlan(
           ? track.accent
           : track.hue;
     let hue: number;
-    const cachedThemeHue = themeKey !== null ? refrainHues.get(themeKey) : undefined;
-    const cachedHue = grouped ? groupHues.get(group) : undefined;
+    const cachedThemeHue =
+      themeKey !== null
+        ? (referenceTheme?.hue ?? refrainHues.get(themeKey))
+        : undefined;
+    const referenceGroupHue =
+      referenceScene !== undefined &&
+      referenceScene.group !== undefined &&
+      referenceTheme === undefined
+        ? referenceScene.palette.hue
+        : undefined;
+    const cachedHue = grouped
+      ? (referenceGroupHue ?? groupHues.get(group))
+      : undefined;
     if (cachedThemeHue !== undefined) {
       // L'identité d'un refrain prime : toutes ses occurrences partagent la
       // même teinte.
@@ -2577,7 +2638,7 @@ export function buildShowPlan(
     ending: buildEndingPlan(analysis),
     ...(analysis.coverage !== undefined ? { coverage: analysis.coverage } : {}),
   };
-  return { ...plan, score: buildShowScore(plan, analysis, { reduced }) };
+  return plan;
 }
 
 /**

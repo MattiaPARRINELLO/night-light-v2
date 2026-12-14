@@ -1247,6 +1247,7 @@ describe("graine de soirée (#281)", () => {
 
       // Thèmes de refrain : même famille signature, même teinte, même arrangement.
       const themes = (plan: ShowPlan) => plan.scenes.map((scene) => scene.refrain);
+      expect(themes(second)).toEqual(themes(base));
       expect(themes(second)).toEqual(themes(first));
 
       // Motifs et variations : familles, variantes et signatures de drop changent.
@@ -1258,6 +1259,73 @@ describe("graine de soirée (#281)", () => {
         ),
       ).toBe(true);
     }
+  });
+
+  test("familles signature des refrains et palette stables sur plusieurs analyses et graines", () => {
+    const autre = () =>
+      analysis({
+        duration: 180,
+        beats: [],
+        sections: [
+          { start: 0, end: 30, label: "calme", energy: 0.25, group: "A", kind: "couplet", occurrence: 1 },
+          { start: 30, end: 60, label: "intense", energy: 0.9, group: "B", kind: "refrain", occurrence: 1 },
+          { start: 60, end: 90, label: "montee", energy: 0.5 },
+          { start: 90, end: 120, label: "intense", energy: 0.9, kind: "refrain", occurrence: 1 },
+          { start: 120, end: 150, label: "calme", energy: 0.2, group: "A", kind: "couplet", occurrence: 2 },
+          { start: 150, end: 180, label: "intense", energy: 0.95, kind: "refrain", occurrence: 2 },
+        ],
+        builds: [{ start: 86, end: 90, strength: 0.85 }],
+      });
+    const morceaux = [morceau, autre];
+    const seedIdentite = [5, 17, 41, 77, 131];
+    const seedSoiree = [0, 11, 29, 57, 103];
+    const toutesFamilles = new Set<string>();
+    for (const fabrique of morceaux) {
+      const data = fabrique();
+      for (const hard of ["auto", "dynamic", "on"] as const) {
+        for (const seed of seedIdentite) {
+          const options = { dramaturgy: true, hard };
+          const reference = buildShowPlan(data, false, seed, options);
+          expect(reference.scenes.some((scene) => scene.refrain !== undefined)).toBe(true);
+          const palettes = new Set<string>();
+          for (const eveningSeed of seedSoiree) {
+            const plan = buildShowPlan(data, false, seed, { ...options, eveningSeed });
+            // Palette et thème de refrain strictement identiques au plan sans
+            // graine de soirée, même quand les scènes précédentes diffèrent.
+            expect(plan.track).toEqual(reference.track);
+            expect(plan.scenes.map((scene) => scene.palette)).toEqual(
+              reference.scenes.map((scene) => scene.palette),
+            );
+            expect(plan.scenes.map((scene) => scene.refrain ?? null)).toEqual(
+              reference.scenes.map((scene) => scene.refrain ?? null),
+            );
+            expect(plan.scenes.map((scene) => scene.role)).toEqual(
+              reference.scenes.map((scene) => scene.role),
+            );
+            // Les familles hors thème et les variantes changent, ce qui prouve
+            // que le contexte des scènes précédentes a bien bougé.
+            expect(
+              plan.scenes.every(
+                (scene, index) =>
+                  scene.refrain === undefined ||
+                  scene.refrain.family === reference.scenes[index]!.refrain!.family,
+              ),
+            ).toBe(true);
+            palettes.add(
+              plan.scenes
+                .filter((scene) => scene.refrain !== undefined)
+                .map((scene) => `${scene.refrain!.family}:${scene.palette.hue}`)
+                .join("|"),
+            );
+            toutesFamilles.add(plan.scenes.map((scene) => scene.family).join("|"));
+          }
+          expect(palettes.size).toBe(1);
+        }
+      }
+    }
+    // Les scènes hors thème ont bien tiré des motifs différents d'une graine
+    // de soirée à l'autre, sans jamais déplacer les thèmes.
+    expect(toutesFamilles.size).toBeGreaterThan(1);
   });
 });
 
