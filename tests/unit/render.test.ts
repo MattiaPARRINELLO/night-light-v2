@@ -2023,7 +2023,10 @@ describe("lumière de salle pendant un refrain", () => {
   function backgroundTop(data: Analysis, mode: "dynamic" | "off"): number {
     const { ctx, operations } = fakeContext();
     const view = new TrackView(data);
-    const plan = buildShowPlan(data, false, undefined, { hard: mode });
+    // Le plan est pris sans refrain dans les paroles pour isoler la lumière de
+    // salle : le sous-cue « refrain chanté » est désormais un vrai thème de
+    // plan, qui a ses propres tests dans `show.test.ts`.
+    const plan = buildShowPlan(withChorus(false), false, undefined, { hard: mode });
     renderFrame({
       ctx,
       width: 1280,
