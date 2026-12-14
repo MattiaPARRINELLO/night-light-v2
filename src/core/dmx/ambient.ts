@@ -30,6 +30,9 @@ export const AMBIENT_PATTERNS: readonly AmbientPattern[] = [
   "respiration",
 ];
 
+/** Vocabulaire temporel des looks quand la salle n'a qu'un appareil. */
+export type SoloAmbientPattern = "pose" | "pouls" | "bascule" | "derive" | "respiration";
+
 export interface AmbientLookInput {
   frame: FrameState;
   /** Teinte imposée, quand le show mesure celle du mur. Sinon la palette. */
@@ -156,6 +159,88 @@ export function ambientLook(input: AmbientLookInput): AmbientLook {
   }
 }
 
+/** Entrée d'un effet d'ambiance solo, sans position dans la salle. */
+export interface SoloAmbientInput {
+  frame: FrameState;
+  /** Teinte principale imposée, quand le show mesure celle du mur. */
+  hue?: number;
+  pattern: SoloAmbientPattern;
+}
+
+/**
+ * Effet d'un look solo, lisible par un seul appareil.
+ *
+ * Le vocabulaire remplace les motifs multi-appareils (chenillard, opposition)
+ * qui dégénèrent en simples variations de dimmer quand il n'y a qu'une lampe.
+ * Tout vient du temps musical et de la palette : aucun état, aucun aléa, et
+ * aucune dépendance à la position de l'appareil dans la salle.
+ */
+export function soloAmbientLook(input: SoloAmbientInput): AmbientLook {
+  const { frame, pattern } = input;
+  const energy = clamp01(frame.energy);
+  const beats = frame.beatIndex + clamp01(frame.beatPhase);
+  const primary = wrapHue(
+    input.hue !== undefined && Number.isFinite(input.hue)
+      ? input.hue
+      : frame.palette.hue,
+  );
+  const accent = wrapHue(frame.palette.accent);
+  const saturation = clamp01(frame.palette.saturation);
+
+  switch (pattern) {
+    case "pose":
+      return { hue: primary, saturation, lightnessDelta: 0, dimmerScale: 1 };
+
+    case "pouls": {
+      const phase = clamp01(frame.beatPhase);
+      const pulse = Math.pow(1 - phase, TUNING.soloPulseDecay);
+      return {
+        hue: primary,
+        saturation,
+        lightnessDelta: 0,
+        dimmerScale: TUNING.soloPulseFloor + (1 - TUNING.soloPulseFloor) * pulse,
+      };
+    }
+
+    case "bascule": {
+      const segment = Math.floor(beats / TUNING.soloFlipBeats);
+      const within = beats - segment * TUNING.soloFlipBeats;
+      const accentOn = modulo(segment, 2) === 1;
+      const calm = 1 - clamp01(energy / TUNING.soloFlipEnergyThreshold);
+      const blendBeats = TUNING.soloFlipCalmBlendBeats * calm;
+      const blend = blendBeats > 0 ? clamp01(within / blendBeats) : 1;
+      const accentWeight = accentOn ? blend : 1 - blend;
+      return {
+        hue: mixHue(primary, accent, accentWeight),
+        saturation,
+        lightnessDelta: 0,
+        dimmerScale: 1,
+      };
+    }
+
+    case "derive": {
+      const phase = (2 * Math.PI * beats) / TUNING.soloDriftBeats;
+      const offset = TUNING.soloDriftHueDeg * Math.sin(phase);
+      return {
+        hue: wrapHue(primary + offset),
+        saturation,
+        lightnessDelta: 0,
+        dimmerScale: 1,
+      };
+    }
+
+    case "respiration": {
+      const breath = 0.5 + 0.5 * Math.cos((2 * Math.PI * beats) / TUNING.soloBreathBeats);
+      return {
+        hue: primary,
+        saturation,
+        lightnessDelta: TUNING.soloBreathLightness * energy,
+        dimmerScale: TUNING.soloBreathFloor + (1 - TUNING.soloBreathFloor) * breath,
+      };
+    }
+  }
+}
+
 /**
  * Mélange deux effets d'ambiance pendant le fondu d'entrée d'un look.
  *
@@ -181,6 +266,11 @@ export function mixHue(from: number, to: number, mix: number): number {
 
 function wrapHue(hue: number): number {
   return ((hue % 360) + 360) % 360;
+}
+
+function modulo(value: number, divisor: number): number {
+  const remainder = value % divisor;
+  return remainder < 0 ? remainder + divisor : remainder;
 }
 
 function clamp01(value: number): number {

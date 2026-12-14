@@ -48,6 +48,26 @@ export const TUNING = {
   singlePumpDepth: 0.1,
   /** Descente du pouls de temps sur une source unique, en secondes. */
   singlePumpDecaySec: 0.18,
+  /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
+  soloPulseFloor: 0.42,
+  /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */
+  soloPulseDecay: 1.8,
+  /** Durée d'une alternance de la bascule solo, en temps forts. */
+  soloFlipBeats: 4,
+  /** Durée maximale du fondu de bascule en énergie calme, en temps forts. */
+  soloFlipCalmBlendBeats: 1.5,
+  /** Énergie à partir de laquelle la bascule coupe franchement, 0..1. */
+  soloFlipEnergyThreshold: 0.65,
+  /** Période de la dérive lente de teinte solo, en temps forts. */
+  soloDriftBeats: 16,
+  /** Amplitude de la dérive lente de teinte solo, en degrés. */
+  soloDriftHueDeg: 45,
+  /** Période de la respiration solo, en temps forts. */
+  soloBreathBeats: 16,
+  /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
+  soloBreathFloor: 0.55,
+  /** Gain de luminosité de la respiration solo avec l'énergie. */
+  soloBreathLightness: 0.08,
   /** Luminosité de base de la couleur. */
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */
