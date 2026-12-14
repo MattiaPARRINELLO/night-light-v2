@@ -113,10 +113,27 @@ export const TUNING = {
   tiltDropDeg: 10,
   /** Constante de temps du lissage mécanique, en secondes. */
   smoothTauSec: 0.12,
+  /**
+   * Constante de temps du lissage de couleur, en secondes.
+   *
+   * Le directeur écrit la couleur à chaque image : un changement de palette ou
+   * de scène sautait d'un cran à l'autre. La montée des canaux reste rapide
+   * pour que les flashes claquent, la descente glisse pour poser la teinte.
+   */
+  colorSmoothTauSec: 0.06,
   /** Vitesse maximale du pan, en degrés par seconde. */
   panMaxSpeedDegPerSec: 180,
   /** Vitesse maximale du tilt, en degrés par seconde. */
   tiltMaxSpeedDegPerSec: 120,
+  /**
+   * Attaque du lissage de niveau, en secondes.
+   *
+   * Un flash doit encore claquer : l'attaque reste presque immédiate, seule la
+   * retombée est adoucie.
+   */
+  levelSmoothAttackSec: 0.02,
+  /** Retombée du lissage de niveau, en secondes. */
+  levelSmoothReleaseSec: 0.12,
   /** Fenêtre après un impact pendant laquelle le strobe est actif, en secondes. */
   dropStrobeWindowSec: 0.5,
   /** Fenêtre après un temps fort pendant laquelle le strobe pulse, en secondes. */

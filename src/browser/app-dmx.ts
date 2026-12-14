@@ -19,6 +19,8 @@ import {
   smoothCoordinate,
 } from "../core/dmx/aim";
 import { loadPatch, PATCH_STORAGE_KEY, universeExtent } from "../core/dmx/patch";
+import { rigProfile } from "../core/dmx/rig";
+import { strobeFor } from "../core/dmx/strobe";
 import {
   loadActivePreset,
   loadPresets,
@@ -29,7 +31,7 @@ import {
 } from "../core/dmx/presets";
 import { TUNING } from "../core/dmx/tuning";
 import { DmxTransport } from "../core/dmx/transport";
-import type { Fixture, Patch, TransportConfig } from "../core/dmx/types";
+import type { ChannelSlot, Fixture, Patch, TransportConfig } from "../core/dmx/types";
 
 /** Cadence de calcul du directeur : 40 Hz, comme le transport. */
 const COMPUTE_INTERVAL_MS = 25;
@@ -44,6 +46,20 @@ const PRESET_FADE_OUT_SEC = 0.4;
 type MoveAxis = "pan" | "tilt";
 
 const SMOOTHED_AXES: readonly MoveAxis[] = ["pan", "tilt"];
+
+/**
+ * Canaux de lumière à lisser : le niveau et la couleur.
+ *
+ * Le strobe a son propre canal et le mouvement son propre lissage : un fondu
+ * sur le strobe logiciel le transformerait en vacillement.
+ */
+const SMOOTHED_LEVELS: ReadonlySet<ChannelSlot["fn"]> = new Set([
+  "dimmer",
+  "rouge",
+  "vert",
+  "bleu",
+  "blanc",
+]);
 
 /** Pont minimal vers le rendu : la seule chose dont `AppDmx` a besoin. */
 export interface AppDmxRender {
@@ -98,6 +114,8 @@ export class AppDmx {
   private readonly smoothed = new Map<string, number>();
   /** Dernière cible de chaque axe, pour calculer l'avance de latence. */
   private readonly lastTarget = new Map<string, number>();
+  /** Dernier niveau écrit par adresse, pour le lissage de lumière. */
+  private readonly levels = new Map<number, number>();
   /** Dernier numéro de déclenchement vu, pour ne pas reconstruire la couche. */
   private activeSerial = -1;
   private activePreset: Preset | null = null;
@@ -142,6 +160,7 @@ export class AppDmx {
     this.transport.close();
     this.smoothed.clear();
     this.lastTarget.clear();
+    this.levels.clear();
     this.lastComputeAt = -Infinity;
     this.activeSerial = -1;
     this.activePreset = null;
@@ -183,6 +202,14 @@ export class AppDmx {
       const base = direct({ frame, settings, patch });
       const univers = this.applyPresetLayer(base, now, patch, settings.blackout);
       this.smoothMovement(univers, patch, dt);
+      // Le strobe découpe le niveau à la cadence du transport : le lisser le
+      // transformerait en vacillement. Il garde donc ses valeurs telles quelles,
+      // comme le blackout et un effet manuel, qui doivent répondre au doigt.
+      const passThrough =
+        settings.blackout ||
+        this.activePreset !== null ||
+        strobeFor(frame, settings, rigProfile(patch).mode).active;
+      this.smoothLevels(univers, patch, dt, passThrough);
       this.transport.send(univers);
     } catch {
       // Un patch incohérent ou une mesure aberrante ne doit jamais interrompre
@@ -258,6 +285,64 @@ export class AppDmx {
     this.activeSerial = -1;
     this.activePreset = null;
     this.releaseStartedAt = null;
+  }
+
+  /**
+   * Lisse le niveau et la couleur de chaque appareil.
+   *
+   * Le directeur réécrit chaque canal à chaque image : un changement de scène,
+   * de palette ou de figure sautait d'une valeur à l'autre. Un filtre
+   * exponentiel à attaque courte et retombée plus longue laisse les flashes
+   * claquer tout en adoucissant leur descente et les glissements de teinte.
+   *
+   * `passThrough` coupe le filtre quand une valeur doit obéir immédiatement :
+   * blackout, effet manuel, strobe actif. On recale alors la mémoire sur la
+   * valeur réelle, pour qu'un retour au show ne reparte pas de l'ancienne.
+   */
+  private smoothLevels(
+    univers: Uint8Array,
+    patch: Patch,
+    dt: number,
+    passThrough: boolean,
+  ): void {
+    for (const fixture of patch.fixtures) {
+      for (const channel of fixture.channels) {
+        if (!SMOOTHED_LEVELS.has(channel.fn)) continue;
+        const index = channel.address - 1;
+        const raw = clampByte(univers[index] ?? 0);
+
+        if (passThrough) {
+          this.levels.set(index, raw);
+          continue;
+        }
+
+        const previous = this.levels.get(index);
+        if (previous === undefined) {
+          this.levels.set(index, raw);
+          continue;
+        }
+
+        // Deux pas d'écart ne se voient pas : on recolle à la cible pour que le
+        // filtre ne reste pas bloqué à un ou deux crans d'elle.
+        if (Math.abs(raw - previous) <= 2) {
+          this.levels.set(index, raw);
+          univers[index] = raw;
+          continue;
+        }
+
+        const tau = this.smoothingTau(channel.fn, raw > previous);
+        const ratio = 1 - Math.exp(-dt / Math.max(tau, 0.001));
+        const next = clampByte(Math.round(previous + (raw - previous) * ratio));
+        this.levels.set(index, next);
+        univers[index] = next;
+      }
+    }
+  }
+
+  /** Constante de temps d'un canal, selon qu'il monte ou qu'il descend. */
+  private smoothingTau(fn: ChannelSlot["fn"], rising: boolean): number {
+    if (fn !== "dimmer") return TUNING.colorSmoothTauSec;
+    return rising ? TUNING.levelSmoothAttackSec : TUNING.levelSmoothReleaseSec;
   }
 
   /**
