@@ -25,9 +25,10 @@ import {
   GRID_CONFIDENCE_THRESHOLD,
   gridPhraseConfidence,
   gridPhraseStarts,
+  gridPositionAt,
   usableGrid,
 } from "./grid";
-import { measureBoundaries, type RestWindow, type WithdrawalCue } from "./rests";
+import type { RestWindow, WithdrawalCue } from "./rests";
 import { clamp01 } from "./series";
 import type {
   Mood,
@@ -262,6 +263,8 @@ function safetyFor(
   const roleFactor =
     scene.role === "drop" ? 1 : scene.role === "refrain" ? 0.85 : scene.role === "montee" ? 0.7 : 1;
   const flash = round3(clamp01(base * roleFactor));
+  // Les couplets gardent la présence de base historique (pouls, hats, coups
+  // isolés) : un budget nul rendrait leurs motifs inopérants.
   const strobeBase =
     scene.role === "drop" || scene.role === "refrain"
       ? 1
@@ -269,11 +272,19 @@ function safetyFor(
         ? 0.7
         : scene.mood === "explosif"
           ? 0.6
-          : 0;
+          : scene.mood === "pulse"
+            ? 0.5
+            : scene.mood === "aerien"
+              ? 0.35
+              : 0.2;
   // Sans canal de strobe matériel, la salle peut encore hachurer son dimmer :
   // le budget reste ouvert, mais plafonné plus bas.
   const strobe = round3(clamp01(strobeBase * (capabilities.strobe ? 1 : 0.75)));
-  const white = scene.mood === "explosif" || scene.role === "drop" || scene.role === "refrain";
+  const white =
+    scene.mood === "explosif" ||
+    scene.role === "drop" ||
+    scene.role === "refrain" ||
+    scene.role === "finale";
   const motion =
     capabilities.movement && scene.mood !== "calme" && scene.mood !== "sombre";
   return { flash, strobe, white, motion };
@@ -372,10 +383,6 @@ function gesturesFor(
 
 /** Débuts de mesure du morceau, ou grille régulière de repli sans analyse. */
 function scoreBarBoundaries(plan: ShowPlan, analysis: Analysis | null | undefined): number[] {
-  if (analysis !== undefined && analysis !== null) {
-    const boundaries = measureBoundaries(analysis);
-    if (boundaries.length >= 2) return boundaries;
-  }
   const duration = Math.max(plan.duration, 0.001);
   let step = duration;
   const bars = plan.barStarts;
@@ -396,6 +403,22 @@ function scoreBarBoundaries(plan: ShowPlan, analysis: Analysis | null | undefine
   const last = boundaries[boundaries.length - 1] ?? 0;
   if (duration > last + 1e-4) boundaries.push(duration);
   return boundaries;
+}
+
+/** Mesures couvertes par un cue sur la grille réelle du rendu. */
+function cueGridBarSpan(
+  plan: ShowPlan,
+  analysis: Analysis,
+  start: number,
+  end: number,
+): { startBar: number; bars: number } {
+  const startBar = gridPositionAt(plan.barStarts, analysis, start).barIndex;
+  const lastBar = gridPositionAt(
+    plan.barStarts,
+    analysis,
+    Math.max(start, end - 1e-4),
+  ).barIndex;
+  return { startBar, bars: Math.max(1, lastBar - startBar + 1) };
 }
 
 /** Mesures couvertes par un cue : première mesure et nombre de mesures. */
@@ -432,14 +455,18 @@ function rhythmFor(
   };
 }
 
+function roundRest(window: RestWindow): RestWindow {
+  return { ...window, start: round3(window.start), end: round3(window.end) };
+}
+
 function restsForCue(
   rests: readonly RestWindow[],
   start: number,
   end: number,
 ): RestWindow[] {
-  return rests.filter(
-    (window) => window.start < end - 1e-6 && window.end > start + 1e-6,
-  );
+  return rests
+    .filter((window) => window.start < end - 1e-6 && window.end > start + 1e-6)
+    .map((window) => ({ ...window }));
 }
 
 /**
@@ -460,8 +487,9 @@ export function buildShowScore(
     options.capabilities ?? scoreCapabilities(options.patch ?? null);
   const phraseLevel = scorePhraseLevel(analysis);
   const starts = phraseStartsFor(plan, analysis, phraseLevel);
-  const barBoundaries = scoreBarBoundaries(plan, analysis);
-  const allRests = [...(plan.rests ?? [])];
+  const hasGrid = analysis !== undefined && analysis !== null;
+  const barBoundaries = hasGrid ? [] : scoreBarBoundaries(plan, analysis);
+  const allRests = (plan.rests ?? []).map(roundRest);
   const allWithdrawals = [...(plan.withdrawals ?? [])];
   const duration = Math.max(plan.duration, 0.001);
   const scenes = plan.scenes;
@@ -480,7 +508,10 @@ export function buildShowScore(
     const section = cueSectionFor(analysis, start);
     const group = section?.group?.trim() ? section.group.trim() : null;
     const theme = rhythmThemeFor(scene);
-    const span = cueBarSpan(barBoundaries, start, end);
+    const span =
+      analysis !== undefined && analysis !== null
+        ? cueGridBarSpan(plan, analysis, start, end)
+        : cueBarSpan(barBoundaries, start, end);
     cues.push({
       index: cues.length,
       start: cueStart,

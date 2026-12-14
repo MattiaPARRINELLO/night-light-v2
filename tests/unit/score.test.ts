@@ -11,6 +11,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { gridPositionAt } from "../../src/core/grid";
 import { TEMPLATES, instantiateTemplate } from "../../src/core/dmx/templates";
 import type { Patch } from "../../src/core/dmx/types";
 import {
@@ -273,7 +274,12 @@ describe("partition de show : motifs et repos planifiés (#272)", () => {
     const score = plan.score!;
     const themes = new Set(["montee", "drop", "refrain", "couplet", "repos"]);
     const motifs = new Set(["kick", "contretemps", "croches", "silence"]);
-    expect(score.rests).toEqual(plan.rests);
+    const roundedRests = plan.rests.map((window) => ({
+      ...window,
+      start: Math.round(window.start * 1000) / 1000,
+      end: Math.round(window.end * 1000) / 1000,
+    }));
+    expect(score.rests).toEqual(roundedRests);
     expect(score.withdrawals).toEqual(plan.withdrawals);
     for (const cue of score.cues) {
       expect(themes.has(cue.rhythm.theme)).toBe(true);
@@ -282,12 +288,26 @@ describe("partition de show : motifs et repos planifiés (#272)", () => {
       if (cue.role === "drop") expect(cue.rhythm.theme).toBe("drop");
       if (cue.role === "montee") expect(cue.rhythm.theme).toBe("montee");
       if (cue.role === "refrain") expect(cue.rhythm.theme).toBe("refrain");
+      expect(cue.rhythm.startBar).toBe(gridPositionAt(plan.barStarts, data, cue.start).barIndex);
+      expect(cue.safety.strobe).toBeGreaterThan(0);
       for (const window of cue.rests) {
-        expect(score.rests).toContain(window);
+        expect(
+          score.rests.some(
+            (rest) =>
+              rest.start === window.start &&
+              rest.end === window.end &&
+              rest.source === window.source,
+          ),
+        ).toBe(true);
+        expect(window.start).toBe(Math.round(window.start * 1000) / 1000);
+        expect(window.end).toBe(Math.round(window.end * 1000) / 1000);
         expect(window.start).toBeLessThan(cue.end);
         expect(window.end).toBeGreaterThan(cue.start);
       }
     }
+    expect(score.cues.some((cue) => cue.role === "couplet" && cue.rhythm.theme === "couplet")).toBe(
+      true,
+    );
     const rebuilt = buildShowScore(plan, data);
     expect(rebuilt.rests).toEqual(score.rests);
     expect(rebuilt.cues.map((cue) => cue.rhythm)).toEqual(
@@ -298,12 +318,35 @@ describe("partition de show : motifs et repos planifiés (#272)", () => {
   test("les fenêtres de repos du plan sont reprises dans la partition", () => {
     const data = griddedAnalysis();
     const plan = buildShowPlan(data, false);
-    const rests = plan.rests.length > 0 ? plan.rests : [];
+    const rests = plan.rests.map((window) => ({
+      ...window,
+      start: Math.round(window.start * 1000) / 1000,
+      end: Math.round(window.end * 1000) / 1000,
+    }));
     const score = plan.score!;
     expect(score.rests).toEqual(rests);
     const covered = score.cues.flatMap((cue) => cue.rests);
     for (const window of rests) {
-      expect(covered).toContain(window);
+      expect(
+        covered.some(
+          (rest) =>
+            rest.start === window.start &&
+            rest.end === window.end &&
+            rest.source === window.source,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test("les couplets gardent un budget de strobe non nul", () => {
+    const data = griddedAnalysis();
+    const plan = buildShowPlan(data, false);
+    for (const cue of plan.score!.cues) {
+      expect(cue.safety.strobe).toBeGreaterThan(0);
+    }
+    const reduced = buildShowPlan(data, true).score!;
+    for (const cue of reduced.cues) {
+      expect(cue.safety.strobe).toBe(0);
     }
   });
 });
