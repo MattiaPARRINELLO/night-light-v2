@@ -74,6 +74,25 @@ def test_phase_de_mesure_retrouvee_pour_chaque_temps() -> None:
         assert grid["stable"] is True
 
 
+def test_erreur_de_phase_nulle_sur_annotations_synthetiques() -> None:
+    # Annotation connue : la phase accentuée est fixée à l'avance pour chaque
+    # tempo, chaque métrique et chaque phase. On mesure l'erreur circulaire
+    # entre la phase estimée et la phase annotée.
+    erreurs: list[int] = []
+    for meter in (3, 4):
+        for tempo in (90.0, 120.0, 160.0):
+            for phase in range(meter):
+                envelope, beats = _pulse_grid(
+                    accent_phase=phase, meter=meter, tempo=tempo, count=meter * 16
+                )
+                grid = estimate_grid(envelope, beats, tempo, meter, SR, duration=float(beats[-1]))
+                erreur = (grid["downbeatIndex"] - phase) % meter
+                erreur = min(erreur, meter - erreur)
+                erreurs.append(erreur)
+    assert sum(erreurs) == 0
+    assert max(erreurs) == 0
+
+
 def test_metrique_ternaire_respectee() -> None:
     envelope, beats = _pulse_grid(accent_phase=1, meter=3, tempo=96.0)
     grid = estimate_grid(envelope, beats, 96.0, 3, SR, duration=float(beats[-1]))
@@ -94,21 +113,30 @@ def test_phrases_4_8_16_alignees_sur_les_mesures() -> None:
         assert 0.0 <= grid["phraseConfidence"][level] <= 1.0
 
 
-def test_debuts_de_section_ancrent_la_phase() -> None:
-    # Accentuation volontairement contraire : les débuts de section à 8 s et
-    # 16 s tombent sur la phase 2 et doivent peser sur le choix.
-    envelope, beats = _pulse_grid(accent_phase=2)
-    grid = estimate_grid(
+def test_debuts_de_section_departagent_une_accentuation_ambigue() -> None:
+    # Accentuation volontairement ambiguë : les temps pairs (phases 0 et 2)
+    # sont accentués aussi fort les uns que les autres. Sans début de section,
+    # l'égalité retombe sur la phase 0 ; des débuts de section calés sur la
+    # phase 2 (temps 2, 6, 10... à 0,5 s) doivent faire basculer la grille.
+    beats = np.array([index * 0.5 for index in range(64)], dtype=float)
+    envelope = np.zeros(int((64 * 0.5 + 2.0) * SR / HOP))
+    for index, time in enumerate(beats):
+        frame = int(round(time * SR / HOP))
+        envelope[frame] = 1.0 if index % 2 == 0 else 0.2
+    sans_section = estimate_grid(envelope, beats, 120.0, 4, SR, duration=float(beats[-1]))
+    avec_sections = estimate_grid(
         envelope,
         beats,
         120.0,
         4,
         SR,
         duration=float(beats[-1]),
-        sections=[{"start": 8.0}, {"start": 16.0}],
+        sections=[{"start": 1.0}, {"start": 9.0}, {"start": 17.0}],
     )
-    assert grid["downbeatIndex"] == 2
-    assert grid["phraseConfidence"]["4"] >= grid["phraseConfidence"]["16"]
+    assert sans_section["downbeatIndex"] == 0
+    assert avec_sections["downbeatIndex"] == 2
+    assert avec_sections["confidence"] > sans_section["confidence"]
+    assert avec_sections["phraseConfidence"]["4"] >= avec_sections["phraseConfidence"]["16"]
 
 
 def test_accentuation_ambigue_reste_sous_le_seuil() -> None:
