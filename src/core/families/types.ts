@@ -97,8 +97,9 @@ export interface FrameState {
   /** Retrait planifié avant un grand moment, 0..1 (0 hors retrait). */
   withdrawal?: number;
   /**
-   * Cue de partition actif à cet instant (#270).
-   * Absent sans partition : mode direct ou plan construit hors analyse.
+   * Cue actif à cet instant : cue de partition programmée (#270) ou cue simple
+   * projeté depuis l'état musical du direct (#280).
+   * Absent sans partition ni état live : plan construit hors analyse.
    */
   cue?: ScoreCue;
   /** Rendu du mode direct : couches d'impact autorisées hors profil hard. */

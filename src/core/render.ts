@@ -39,6 +39,7 @@ import type { TrackView } from "./view";
 import { type LiveAudioFeatures } from "./liveAudio";
 import { chorusIntensityAt, drawLyrics, outroStateAt } from "./lyrics";
 import type { LiveMusic } from "./liveDirector";
+import { buildLiveCue } from "./liveCue";
 
 /**
  * Observateur appelé une fois par image, après construction de `base`.
@@ -1607,8 +1608,21 @@ export function renderFrame(input: RenderInput): void {
       : liveAudio !== undefined
         ? liveAudio.transient
         : view.energyTrend(featureTime, 1.2)) * sortie;
-  // Cue courant de la partition (#270), absent des plans sans score.
-  const scoreCue = plan.score !== undefined ? cueAt(plan.score, featureTime) : undefined;
+  // Cue courant : la partition programmée (#270) lit son cue par scène, le
+  // direct projette son état musical en cues simples partagés (#280).
+  const scoreCue =
+    liveMusic !== undefined
+      ? buildLiveCue({
+          music: liveMusic,
+          t: featureTime,
+          seed: plan.seed,
+          reduced,
+          capabilities: plan.score?.capabilities,
+          sceneIndex: scene.index,
+        })
+      : plan.score !== undefined
+        ? cueAt(plan.score, featureTime)
+        : undefined;
   const anchor = sceneAnchor(scene, plan.track);
   const scenePaletteHue = sceneHue(scene, featureTime, drop, variation, reduced, anchor);
   // Rôle de couleur du cue (#274) : l'accent ne remplace la dominante que
