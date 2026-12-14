@@ -20,18 +20,29 @@ export const TUNING = {
   /** Gain du dimmer pendant un refrain chanté. */
   chorusBoost: 0.2,
   /**
-   * Part du plancher d'ambiance gardée quand la salle n'a qu'un appareil.
+   * Multiplicateur du plancher d'ambiance quand la salle n'a qu'un appareil.
    *
-   * Une seule source ne peut pas remplir la salle : baisser son repos fait
-   * ressortir les frappes au lieu de laisser une lueur constante.
+   * Une seule source est toute la lumière de la salle : elle doit tenir un vrai
+   * fond, pas s'éteindre entre deux frappes. On relève donc son repos au lieu de
+   * le baisser, sinon la salle paraît noire et seuls les flashes se voient.
    */
-  singleFloorScale: 0.55,
-  /** Gain des flashes d'accent quand la salle n'a qu'un appareil. */
-  singleFlashGain: 1.35,
+  singleFloorScale: 3.4,
+  /**
+   * Gain des flashes d'accent quand la salle n'a qu'un appareil.
+   *
+   * Le fond est déjà haut : amplifier les flashes les transformait en éclairs
+   * blancs sur une pièce éteinte. L'accent se contente de dépasser le fond.
+   */
+  singleFlashGain: 0.9,
   /** Gain du flash de kick quand la salle n'a qu'un appareil. */
-  singleKickGain: 0.62,
-  /** Profondeur du pouls de temps sur une source unique, 0..1. */
-  singlePumpDepth: 0.4,
+  singleKickGain: 0.4,
+  /**
+   * Profondeur du pouls de temps sur une source unique, 0..1.
+   *
+   * Une respiration légère, pas une coupure : la source est la seule lumière,
+   * un creux trop profond se lit comme un clignotement.
+   */
+  singlePumpDepth: 0.12,
   /** Descente du pouls de temps sur une source unique, en secondes. */
   singlePumpDecaySec: 0.18,
   /** Luminosité de base de la couleur. */

@@ -90,6 +90,10 @@ export function direct(input: DirectorInput): Uint8Array {
   const fixtures = [...input.patch.fixtures].sort((a, b) => compareIds(a.id, b.id));
   checkAddresses(fixtures);
 
+  // Une salle à un seul appareil : cet appareil est toute la lumière, son
+  // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
+  const singleFixture = fixtures.length === 1;
+
   // Les appareils mobiles se répartissent dans la figure : leur rang ne dépend
   // que du patch trié, jamais de l'ordre d'insertion.
   const mobileRank = new Map<string, number>();
@@ -121,9 +125,6 @@ export function direct(input: DirectorInput): Uint8Array {
   const negativeFactor = clamp01(
     1 - (1 - negativeSpace.factor) * contrast.negative,
   );
-  // Une salle à un seul appareil n'a pas de voisin pour porter l'ambiance : son
-  // repos baisse et ses frappes montent, sinon la salle reste tiède.
-  const singleFixture = fixtures.length === 1;
   const soloRank = soloSourceRank(
     input.frame,
     soloArc(arc, contrast.solo),
@@ -186,6 +187,8 @@ export function direct(input: DirectorInput): Uint8Array {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
         const chorus = clamp01(input.frame.chorus ?? 0);
+        // Une source unique est le seul fond de la salle : son plancher monte au
+        // lieu de descendre, sinon la pièce reste noire entre deux frappes.
         const floor =
           ambientFloor(arc.excitement) * (singleFixture ? TUNING.singleFloorScale : 1);
         const positionRatio = clamp01(

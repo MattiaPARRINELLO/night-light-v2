@@ -250,7 +250,7 @@ describe("direct : flash et mode réduit", () => {
     expect(colors.some((values) => values.some((value) => value > 0))).toBe(true);
   });
 
-  test("une salle à un seul appareil s'éteint plus entre les frappes", () => {
+  test("une salle à un seul appareil garde un fond d'ambiance", () => {
     const seul = fixture("par", "wash-fixe", [
       { address: 1, fn: "rouge" },
       { address: 2, fn: "vert" },
@@ -288,28 +288,20 @@ describe("direct : flash et mode réduit", () => {
     const unSeul = niveau(run({ patch: patchWith(seul), frame: calme }));
     const deux = niveau(run({ patch: patchWith(seul, voisin), frame: calme }));
 
-    // La source unique baisse son repos pour que les frappes ressortent.
-    expect(unSeul).toBeLessThan(deux);
+    // La source unique est toute la lumière de la salle : elle tient un fond
+    // visible au lieu de s'éteindre, sinon la pièce paraît noire entre deux
+    // frappes et seuls les flashes se voient.
+    expect(unSeul).toBeGreaterThan(deux);
+    expect(unSeul).toBeGreaterThan(0);
   });
 
-  test("une source unique bat avec le temps", () => {
+  test("une source unique respire sur le temps sans s'éteindre", () => {
     const seul = fixture("par", "wash-fixe", [
       { address: 1, fn: "rouge" },
       { address: 2, fn: "vert" },
       { address: 3, fn: "bleu" },
       { address: 4, fn: "blanc" },
     ]);
-    const voisin = fixture(
-      "zz-par",
-      "wash-fixe",
-      [
-        { address: 5, fn: "rouge" },
-        { address: 6, fn: "vert" },
-        { address: 7, fn: "bleu" },
-        { address: 8, fn: "blanc" },
-      ],
-      "accent",
-    );
     const niveau = (univers: Uint8Array) =>
       univers.slice(0, 4).reduce((total, value) => total + value, 0);
     const auTemps = (beatAge: number) =>
@@ -330,11 +322,12 @@ describe("direct : flash et mode réduit", () => {
 
     const seulTemps = niveau(run({ patch: patchWith(seul), frame: auTemps(0) }));
     const seulCreux = niveau(run({ patch: patchWith(seul), frame: auTemps(0.3) }));
-    const deuxTemps = niveau(run({ patch: patchWith(seul, voisin), frame: auTemps(0) }));
-    const deuxCreux = niveau(run({ patch: patchWith(seul, voisin), frame: auTemps(0.3) }));
 
-    // La source unique descend plus bas entre deux temps : le pouls se voit.
-    expect(seulCreux / seulTemps).toBeLessThan(deuxCreux / deuxTemps);
+    // La source unique respire avec le morceau, mais son creux reste un creux :
+    // elle est la seule lumière de la salle, un pouls profond se lirait comme un
+    // clignotement.
+    expect(seulCreux).toBeLessThan(seulTemps);
+    expect(seulCreux / seulTemps).toBeGreaterThan(0.5);
   });
 
   test("le mode réduit éteint le strobe et n'ajoute aucun flash", () => {
