@@ -19,14 +19,26 @@ import {
   usableSpanDeg,
   type Point3,
 } from "./aim";
-import { ambientFloor, ambientLook, mixAmbientLook, mixHue } from "./ambient";
+import {
+  ambientFloor,
+  ambientLook,
+  mixAmbientLook,
+  mixHue,
+  soloAmbientLook,
+} from "./ambient";
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { negativeSpaceFor, soloSourceRank } from "./duck";
 import { envelopeAt } from "./envelope";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
-import { blendContrast, lookAtFrame, type LookColorPolicy, type LookState } from "./looks";
+import {
+  blendContrast,
+  lookAtFrame,
+  soloLookAtFrame,
+  type LookColorPolicy,
+  type LookState,
+} from "./looks";
 import { movementPoint, planMovement, type MovementLimits } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
 import { isMobile, rigProfile, type RigMode } from "./rig";
@@ -136,6 +148,7 @@ export function direct(input: DirectorInput): Uint8Array {
   // la figure de mouvement, pour que la salle ne dérive pas sur deux rythmes
   // différents. Le fondu d'entrée mélange le look précédent et le courant.
   const look = lookAtFrame(input.frame);
+  const soloLook = singleFixture ? soloLookAtFrame(input.frame) : null;
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
@@ -216,14 +229,37 @@ export function direct(input: DirectorInput): Uint8Array {
           hue: screenHue,
           positionRatio,
         };
+        // Un seul appareil joue le vocabulaire solo : les motifs multi-appareils
+        // (chenillard décalé, opposition de côtés) n'ont plus de sens et
+        // dégénéreraient en variations de dimmer.
         const ambient =
-          look.mix >= 1 || look.previous.ambient === look.current.ambient
-            ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
-            : mixAmbientLook(
-                ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
-                ambientLook({ ...ambientInput, pattern: look.current.ambient }),
-                look.mix,
-              );
+          soloLook !== null
+            ? soloLook.mix >= 1 || soloLook.previous.name === soloLook.current.name
+              ? soloAmbientLook({
+                  frame: input.frame,
+                  hue: screenHue,
+                  pattern: soloLook.current.name,
+                })
+              : mixAmbientLook(
+                  soloAmbientLook({
+                    frame: input.frame,
+                    hue: screenHue,
+                    pattern: soloLook.previous.name,
+                  }),
+                  soloAmbientLook({
+                    frame: input.frame,
+                    hue: screenHue,
+                    pattern: soloLook.current.name,
+                  }),
+                  soloLook.mix,
+                )
+            : look.mix >= 1 || look.previous.ambient === look.current.ambient
+              ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
+              : mixAmbientLook(
+                  ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
+                  ambientLook({ ...ambientInput, pattern: look.current.ambient }),
+                  look.mix,
+                );
 
         // Même à faible énergie l'appareil reste visible, puis l'énergie prend
         // le relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
