@@ -24,6 +24,7 @@ import {
   formatReport,
   type PlanMeasureReport,
 } from "../tests/support/plan_report";
+import { loadDramaCorpusAnalyses } from "../tests/support/drama_corpus";
 import { DEFAULT_CORPUS_DIR, loadCorpusAnalyses, loadRealAnalyses } from "../tests/support/plan_corpus";
 import { stableStringify } from "../tests/support/plan_snapshot";
 
@@ -98,7 +99,10 @@ function main(): number {
   }
 
   const started = performance.now();
-  const tracks = loadCorpusAnalyses(options.corpus);
+  const tracks =
+    options.corpus === "drama"
+      ? loadDramaCorpusAnalyses()
+      : loadCorpusAnalyses(options.corpus);
   if (options.real.length > 0) tracks.push(...loadRealAnalyses(options.real));
   if (tracks.length === 0) throw new Error("corpus vide");
 

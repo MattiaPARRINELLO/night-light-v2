@@ -21,7 +21,13 @@ import {
   type Caractere,
 } from "../../src/core/show";
 import type { Analysis } from "../../src/types";
-import { buildReport, FAMILY_BRANCHES as REPORT_FAMILY_BRANCHES, MOOD_BRANCHES as REPORT_MOOD_BRANCHES } from "../support/plan_report";
+import {
+  buildReport,
+  diffReports,
+  formatReport,
+  FAMILY_BRANCHES as REPORT_FAMILY_BRANCHES,
+  MOOD_BRANCHES as REPORT_MOOD_BRANCHES,
+} from "../support/plan_report";
 
 function analysis(overrides: Partial<Analysis> = {}): Analysis {
   const beats = Array.from({ length: 480 }, (_, index) => index * 0.5);
@@ -108,5 +114,24 @@ describe("instrumentation du plan", () => {
     expect(plan.scenes.map((scene) => scene.mood)).toEqual(
       report.scenes.filter((scene) => scene.track === "instrumentation").map((scene) => scene.mood),
     );
+  });
+
+  test("expose les métriques de dramaturgie, stables et lisibles en diff", () => {
+    const tracks = [{ name: "instrumentation", analysis: analysis(), source: "corpus" as const }];
+    const report = buildReport(tracks);
+    const again = buildReport(tracks);
+
+    expect(again).toEqual(report);
+    expect(report.tracks[0]?.dramaturgy.roleContrast.range).toBeGreaterThanOrEqual(0);
+    expect(report.tracks[0]?.dramaturgy.boundaryAlignment.boundaries).toBeGreaterThan(0);
+    expect(report.tracks[0]?.dramaturgy.themeIdentity.paletteShare).toBeGreaterThan(0);
+    expect(Number.isFinite(report.dramaturgy.rests.restShare)).toBe(true);
+    expect(formatReport(report)).toContain("Dramaturgie");
+    expect(formatReport(report)).toContain("frontières");
+
+    const modified = buildReport([
+      { name: "instrumentation", analysis: analysis({ duration: 240 }), source: "corpus" as const },
+    ]);
+    expect(diffReports(report, modified).join("\n")).not.toContain("Dramaturgie");
   });
 });
