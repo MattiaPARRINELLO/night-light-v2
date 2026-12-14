@@ -51,6 +51,12 @@ export const MIN_IMPACT_CONTRAST = 0.16;
 /** Profondeur de modulation de la cible par un repos ou un retrait planifié. */
 export const REST_TARGET_DEPTH = 0.16;
 export const WITHDRAWAL_TARGET_DEPTH = 0.12;
+/** Tolérance maximale d'alignement d'une transition sur la grille, en secondes. */
+export const MAX_TRANSITION_GRID_TOLERANCE_SEC = 0.75;
+/** Part maximale du pas de grille local utilisée comme tolérance d'alignement. */
+export const TRANSITION_GRID_TOLERANCE_FRACTION = 0.25;
+/** Durée plafond d'un geste de transition, en secondes. */
+export const MAX_TRANSITION_DURATION_SEC = 4;
 
 /** Politique de couleur d'un cue. */
 export type ColorPolicy = "track" | "accent" | "contrast" | "white";
@@ -146,16 +152,26 @@ export type CueTransitionKind =
   | "relance"
   | "continuite";
 
-/** Transition typée entre le cue précédent et le cue courant. */
+/**
+ * Transition typée entre le cue précédent et le cue courant.
+ *
+ * Information de partition exposée dans la frame : l'écran et le DMX lisent
+ * aujourd'hui l'énergie cible, les sommets et les moments, pas encore le type
+ * de transition lui-même. Elle reste disponible pour les looks, les motifs et
+ * les outils de mesure sans modifier le rendu courant.
+ */
 export interface CueTransition {
   fromCue: number;
   toCue: number;
-  /** Instant aligné sur un début de mesure de la grille. */
+  /**
+   * Instant d'ancrage de la transition. Aligné sur un début de mesure quand la
+   * grille offre un repère proche, sinon replié sur la frontière réelle du cue.
+   */
   at: number;
-  /** Écart, en secondes, entre la frontière réelle et l'instant aligné. */
+  /** Écart, en secondes, entre la frontière réelle et l'instant aligné (0 si replié). */
   offset: number;
   kind: CueTransitionKind;
-  /** Durée du geste de transition, en secondes. */
+  /** Durée du geste de transition, en secondes, bornée à une mesure raisonnable. */
   duration: number;
 }
 
@@ -517,41 +533,14 @@ function overlapDepth(
 function cueIndexContaining(inputs: readonly ArcInput[], time: number): number {
   for (let index = 0; index < inputs.length; index += 1) {
     const input = inputs[index]!;
-    if (time >= input.start - 1e-6 && time < input.end + 1e-6) return index;
+    if (time >= input.start - 1e-6 && time < input.end - 1e-6) return index;
   }
   return inputs.length - 1;
-}
-
-function relanceIndices(inputs: readonly ArcInput[], plan: ShowPlan): Set<number> {
-  const relances = new Set<number>();
-  for (const withdrawal of plan.withdrawals ?? []) {
-    const target = withdrawal.impact;
-    let found = -1;
-    for (let index = 0; index < inputs.length; index += 1) {
-      if (inputs[index]!.start >= target - 0.05) {
-        found = index;
-        break;
-      }
-    }
-    if (found >= 0) relances.add(found);
-  }
-  for (const rest of plan.rests ?? []) {
-    let found = -1;
-    for (let index = 0; index < inputs.length; index += 1) {
-      if (inputs[index]!.end > rest.end + 0.02) {
-        found = index;
-        break;
-      }
-    }
-    if (found >= 0) relances.add(found);
-  }
-  return relances;
 }
 
 function scoreGrid(
   plan: ShowPlan,
   analysis: Analysis | null | undefined,
-  duration: number,
 ): number[] {
   // La grille du plan d'abord : elle existe même sans analyse (mode direct) et
   // garantit qu'une partition reconstruite sans analyse garde les mêmes bornes.
@@ -561,10 +550,30 @@ function scoreGrid(
     const boundaries = measureBoundaries(analysis).filter((time) => Number.isFinite(time));
     if (boundaries.length >= 2) return boundaries;
   }
-  return [0, duration > 0 ? duration : 1];
+  return [];
+}
+
+function localGridStep(time: number, grid: readonly number[]): number {
+  if (grid.length < 2) return MAX_TRANSITION_DURATION_SEC;
+  let after = -1;
+  for (let index = 0; index < grid.length; index += 1) {
+    if (grid[index]! > time + 1e-6) {
+      after = index;
+      break;
+    }
+  }
+  if (after <= 0) {
+    const first = grid[0]!;
+    const second = grid[1]!;
+    return Math.max(0.001, second - first);
+  }
+  const previous = grid[after - 1]!;
+  const next = grid[after] ?? previous;
+  return Math.max(0.001, next - previous);
 }
 
 function nearestGridTime(time: number, grid: readonly number[]): { at: number; offset: number } {
+  if (grid.length === 0) return { at: round3(time), offset: 0 };
   let best = grid[0] ?? 0;
   let bestDistance = Math.abs(time - best);
   for (const boundary of grid) {
@@ -574,22 +583,35 @@ function nearestGridTime(time: number, grid: readonly number[]): { at: number; o
       bestDistance = distance;
     }
   }
-  return { at: round3(best), offset: round3(bestDistance) };
+  // Ne jamais déplacer une transition de plusieurs secondes : la grille peut
+  // être incomplète, vide en direct ou très espacée sur un morceau long.
+  const step = localGridStep(time, grid);
+  const tolerance = Math.min(
+    MAX_TRANSITION_GRID_TOLERANCE_SEC,
+    step * TRANSITION_GRID_TOLERANCE_FRACTION,
+  );
+  if (bestDistance <= tolerance + 1e-9) {
+    return { at: round3(best), offset: round3(bestDistance) };
+  }
+  return { at: round3(time), offset: 0 };
 }
 
 function gridSpanAt(time: number, grid: readonly number[], fallback: number): number {
-  if (grid.length >= 2) {
-    for (let index = 0; index < grid.length; index += 1) {
-      const boundary = grid[index]!;
-      if (boundary > time + 1e-6) {
-        return Math.max(0.05, round3(boundary - time));
-      }
+  const cap = Math.max(
+    0.001,
+    Math.min(MAX_TRANSITION_DURATION_SEC, fallback > 0 ? fallback : MAX_TRANSITION_DURATION_SEC),
+  );
+  if (grid.length < 2) return round3(cap);
+  let span = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < grid.length; index += 1) {
+    const boundary = grid[index]!;
+    if (boundary > time + 1e-6) {
+      span = boundary - time;
+      break;
     }
-    const last = grid[grid.length - 1]!;
-    const previous = grid[grid.length - 2]!;
-    return Math.max(0.05, round3(Math.max(last - previous, Math.min(fallback, 1))));
   }
-  return Math.max(0.05, round3(Math.min(Math.max(fallback, 0.05), 1)));
+  if (!Number.isFinite(span)) span = localGridStep(time, grid);
+  return round3(Math.max(0.001, Math.min(span, cap)));
 }
 
 function isCalmInput(input: ArcInput): boolean {
@@ -623,7 +645,6 @@ function buildMoments(
   inputs: readonly ArcInput[],
   plan: ShowPlan,
   grid: readonly number[],
-  relances: ReadonlySet<number>,
 ): DramaturgyMoment[] {
   const moments: DramaturgyMoment[] = [];
   for (const rest of plan.rests ?? []) {
@@ -648,35 +669,41 @@ function buildMoments(
       depth: round3(clamp01(withdrawal.depth)),
     });
   }
-  const relanceDepth = new Map<number, number>();
-  for (const withdrawal of plan.withdrawals ?? []) {
-    let cueIndex = -1;
-    for (let index = 0; index < inputs.length; index += 1) {
-      if (inputs[index]!.start >= withdrawal.impact - 0.05) {
-        cueIndex = index;
-        break;
-      }
+
+  // La relance démarre au moment où la lumière revient : fin du repos ou
+  // impact visé par le retrait, jamais au début du cue qui contient ce repère.
+  const relanceEvents = new Map<string, DramaturgyMoment>();
+  const addRelance = (anchor: number, depth: number): void => {
+    if (!Number.isFinite(anchor)) return;
+    const lastEnd = inputs.at(-1)?.end ?? 0;
+    const start = Math.max(0, Math.min(lastEnd, anchor));
+    if (start >= lastEnd - 1e-6) return;
+    const cueIndex = cueIndexContaining(inputs, start);
+    const input = inputs[cueIndex]!;
+    if (start < input.start - 1e-6 || start >= input.end - 1e-6) return;
+    const span = gridSpanAt(start, grid, input.end - start);
+    const end = Math.min(input.end, start + span);
+    if (end <= start + 1e-6) return;
+    const key = `${cueIndex}|${round3(start)}`;
+    const roundedDepth = round3(clamp01(depth));
+    const existing = relanceEvents.get(key);
+    if (existing === undefined || roundedDepth > existing.depth) {
+      relanceEvents.set(key, {
+        kind: "relance",
+        cueIndex,
+        start: round3(start),
+        end: round3(end),
+        depth: roundedDepth,
+      });
     }
-    if (cueIndex < 0) continue;
-    const depth = clamp01(0.4 + 0.35 * withdrawal.depth);
-    relanceDepth.set(cueIndex, Math.max(relanceDepth.get(cueIndex) ?? 0, depth));
+  };
+  for (const withdrawal of plan.withdrawals ?? []) {
+    addRelance(withdrawal.impact, 0.4 + 0.35 * withdrawal.depth);
   }
   for (const rest of plan.rests ?? []) {
-    const cueIndex = cueIndexContaining(inputs, Math.min(inputs.at(-1)!.end - 1e-6, rest.end + 0.02));
-    if (!relances.has(cueIndex)) continue;
-    relanceDepth.set(cueIndex, Math.max(relanceDepth.get(cueIndex) ?? 0, clamp01(rest.depth)));
+    addRelance(rest.end, rest.depth);
   }
-  for (const [cueIndex, depth] of [...relanceDepth.entries()].sort((a, b) => a[0] - b[0])) {
-    const input = inputs[cueIndex]!;
-    const span = gridSpanAt(input.start, grid, input.end - input.start);
-    moments.push({
-      kind: "relance",
-      cueIndex,
-      start: round3(input.start),
-      end: round3(Math.min(input.end, input.start + span)),
-      depth: round3(depth),
-    });
-  }
+  moments.push(...relanceEvents.values());
   return moments.sort(
     (left, right) =>
       left.start - right.start ||
@@ -700,8 +727,18 @@ function computeArc(
     rawMax - rawMin < LINEAR_SPREAD_MAX ? "lineaire" : "contraste";
   const meanRaw = weightedMean(raws, weights);
   const novelties = inputs.map((_, index) => noveltyFor(inputs, index));
-  const relances = relanceIndices(inputs, plan);
-  const grid = scoreGrid(plan, analysis, safeDuration);
+  const grid = scoreGrid(plan, analysis);
+  const moments = buildMoments(inputs, plan, grid);
+  const relanceMoments = moments.filter((moment) => moment.kind === "relance");
+  const relances = new Set(relanceMoments.map((moment) => moment.cueIndex));
+  const relanceAtStart = new Set(
+    relanceMoments
+      .filter((moment) => {
+        const input = inputs[moment.cueIndex];
+        return input !== undefined && Math.abs(moment.start - input.start) <= 0.05;
+      })
+      .map((moment) => moment.cueIndex),
+  );
   const restDepths = inputs.map((input) =>
     overlapDepth(input.start, input.end, plan.rests ?? []),
   );
@@ -743,6 +780,10 @@ function computeArc(
     const previous = inputs[index - 1]!;
     const isImpact = input.role === "drop" || input.role === "refrain";
     if (!isImpact) continue;
+    const previousIsImpact = previous.role === "drop" || previous.role === "refrain";
+    // Deux impacts consécutifs ne forment pas un creux suivi d'un impact : on
+    // n'invente pas d'écart artificiel entre deux sommets voisins.
+    if (previousIsImpact) continue;
     const rawJump = raws[index]! - raws[index - 1]!;
     const preceded =
       input.role === "drop" ||
@@ -830,13 +871,12 @@ function computeArc(
         to,
         targets[index - 1]!,
         targets[index]!,
-        relances.has(index),
+        relanceAtStart.has(index),
       ),
       duration: gridSpanAt(aligned.at, grid, to.end - to.start),
     });
   }
 
-  const moments = buildMoments(inputs, plan, grid, relances);
   const momentsByCue: DramaturgyMomentKind[][] = inputs.map(() => []);
   for (const moment of moments) {
     const tags = momentsByCue[moment.cueIndex];
