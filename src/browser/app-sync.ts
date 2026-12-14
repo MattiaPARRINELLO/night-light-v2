@@ -24,6 +24,7 @@ import {
   startTrackGap,
   trackGapExpired,
 } from "../core/trackGap";
+import { handoffForTrackEnd, veilleuseAt } from "../core/trackTransition";
 import { TrackView } from "../core/view";
 import { setStatus, showScreen } from "./ui";
 import type { Analysis } from "../types";
@@ -176,6 +177,19 @@ export function installSync(Target: { prototype: App }): void {
     state?: PlaybackPositionResponse,
     colorKey?: string,
   ): Promise<void> {
+    // Raccord de playlist : la piste suivante était déjà en cache et l'écran
+    // tenait encore la dernière image (ou sa veilleuse). On capture cette image
+    // avant d'arrêter le show précédent pour enchaîner directement dessus, sans
+    // passer par le direct ni par un noir complet.
+    const cachedChain = this.gapHold !== null && this.gapHold.key !== "";
+    const chainFrame = cachedChain ? this.snapshot() : null;
+    const previousEnding = this.syncedPlan?.ending;
+    const handoff = handoffForTrackEnd({
+      cached: cachedChain && chainFrame !== null,
+      gapActive: cachedChain,
+      ...(previousEnding !== undefined ? { ending: previousEnding } : {}),
+    });
+    const useChain = handoff.mode === "enchainement" && chainFrame !== null;
     // Un show déjà en cours (calé ou local) doit s'arrêter net : sinon son
     // minuteur et sa boucle de rendu survivent au nouveau show.
     this.stopSyncedMode();
@@ -185,8 +199,14 @@ export function installSync(Target: { prototype: App }): void {
     this.plan = null;
     this.gapHold = null;
 
-    const useCrossfade = this.transitionMode === "crossfade";
-    if (useCrossfade) {
+    const useCrossfade = this.transitionMode === "crossfade" && !useChain;
+    if (useChain) {
+      // Enchaînement direct : le direct ne fournit aucune couche, tout le fondu
+      // se joue entre l'image figée du morceau précédent et le nouveau show.
+      this.stopLiveMode();
+      this.stopLiveRender();
+      this.liveMode = false;
+    } else if (useCrossfade) {
       // Le live continue de tourner : il fournit la première moitié du fondu.
       // On ne l'arrête qu'à la fin (voir `finishCrossfade`).
       this.liveMode = true;
@@ -235,7 +255,19 @@ export function installSync(Target: { prototype: App }): void {
     // Dépôt » pendant tout le show.
     showScreen("show");
     this.resize();
-    if (useCrossfade) {
+    if (useChain) {
+      const fondu = this.createCrossfade("snapshot", "show", handoff.crossfadeMs, {
+        source: chainFrame,
+      });
+      // Aucun voile noir ne doit s'interposer : le fondu enchaîné remplace
+      // l'ouverture depuis le noir.
+      this.transitionStart = 0;
+      if (fondu === null) this.beginTransition();
+      this.debug("sync", "enchaînement direct depuis la piste en cache", {
+        titre: title,
+        fonduMs: handoff.crossfadeMs,
+      });
+    } else if (useCrossfade) {
       this.startCrossfade(analysis, initialMs);
     } else {
       // Le show s'ouvre depuis le noir au lieu d'apparaître d'un coup.
@@ -562,6 +594,7 @@ export function installSync(Target: { prototype: App }): void {
         haze: this.hazeFor(this.quality, this.canvas.clientWidth, this.canvas.clientHeight),
         liveAudio: outside ? this.liveAudio : undefined,
         liveMusic: outside ? this.liveMusic : undefined,
+        veilleuse: time > view.duration ? veilleuseAt((time - view.duration) * 1000) : 0,
       });
       this.frame += 1;
       if (fade === null) {
