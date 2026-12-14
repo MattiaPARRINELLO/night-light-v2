@@ -10,13 +10,18 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  CALM_MOVEMENTS,
+  MOVEMENT_KINDS,
   movementFor,
+  movementForRole,
   movementPoint,
   planMovement,
   planSwing,
+  ROLE_MOVEMENTS,
   type MovementInput,
   type MovementLimits,
 } from "../../src/core/dmx/movements";
+import type { SceneRole } from "../../src/core/show";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { AimZone, ZoneCircle } from "../../src/core/dmx/types";
 import { defaultZone } from "../../src/core/dmx/zone";
@@ -289,5 +294,63 @@ describe("figure imposée par le look", () => {
     // La vague a un second harmonique : à limites égales, elle demande plus de
     // réduction ou d'étirement que le balayage.
     expect(vague.amplitudeScale).toBeLessThanOrEqual(balayage.amplitudeScale);
+  });
+});
+
+describe("mouvement par rôle", () => {
+  const ROLES: readonly SceneRole[] = [
+    "intro",
+    "couplet",
+    "montee",
+    "refrain",
+    "drop",
+    "finale",
+  ];
+
+  test("chaque rôle a des figures valides dans le vocabulaire", () => {
+    for (const role of ROLES) {
+      expect(ROLE_MOVEMENTS[role].length).toBeGreaterThan(0);
+      for (const figure of ROLE_MOVEMENTS[role]) expect(MOVEMENT_KINDS).toContain(figure);
+    }
+  });
+
+  test("le tirage par rôle reste dans son vocabulaire et ne répète pas de suite", () => {
+    for (const role of ROLES) {
+      let previous: string | null = null;
+      for (let phraseIndex = 0; phraseIndex < 40; phraseIndex += 1) {
+        const input = { role, mood: "pulse" as const, seed: 9, cueIndex: 2, phraseIndex };
+        const figure = movementForRole(input);
+        expect(ROLE_MOVEMENTS[role]).toContain(figure);
+        expect(movementForRole(input)).toBe(figure);
+        if (previous !== null) expect(figure).not.toBe(previous);
+        previous = figure;
+      }
+    }
+  });
+
+  test("un couplet calme prend les figures de repos, un refrain garde les siennes", () => {
+    let vuCalm = false;
+    for (let phraseIndex = 0; phraseIndex < 20; phraseIndex += 1) {
+      const calm = movementForRole({
+        role: "couplet",
+        mood: "calme",
+        seed: 5,
+        cueIndex: 1,
+        phraseIndex,
+      });
+      expect(CALM_MOVEMENTS).toContain(calm);
+      if (calm === "balayage") vuCalm = true;
+    }
+    expect(vuCalm).toBe(true);
+    for (let phraseIndex = 0; phraseIndex < 20; phraseIndex += 1) {
+      const refrain = movementForRole({
+        role: "refrain",
+        mood: "calme",
+        seed: 5,
+        cueIndex: 1,
+        phraseIndex,
+      });
+      expect(ROLE_MOVEMENTS.refrain).toContain(refrain);
+    }
   });
 });
