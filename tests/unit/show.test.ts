@@ -375,6 +375,12 @@ describe("flashs", () => {
     const value = flashAlpha(frame(), { ...DEFAULT_SETTINGS, flashes: 1.5 });
     expect(value).toBeLessThanOrEqual(0.4 * 1.5);
   });
+
+  test("l'ouverture d'un morceau ne produit pas de flash", () => {
+    const base = frame();
+    expect(flashAlpha({ ...base, scene: { ...base.scene, role: "intro" } }, DEFAULT_SETTINGS)).toBe(0);
+    expect(flashAlpha(base, DEFAULT_SETTINGS)).toBeGreaterThan(0);
+  });
 });
 
 describe("palette du morceau", () => {

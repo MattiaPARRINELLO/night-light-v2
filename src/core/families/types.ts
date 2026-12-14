@@ -72,6 +72,12 @@ export interface FrameState {
    * Absente hors fin de morceau (traitée comme 1).
    */
   outro?: number;
+  /**
+   * Lumière de veilleuse pendant l'attente entre deux morceaux, 0..1
+   * (0 = aucune, valeur absente traitée comme 0). Elle éclaire la salle à
+   * faible niveau dans la teinte du morceau précédent sans relancer ses effets.
+   */
+  veilleuse?: number;
   reduced: boolean;
   /** Profil esthétique du morceau : les familles peuvent durcir leur geste. */
   hard?: boolean;
