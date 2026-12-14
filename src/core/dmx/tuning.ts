@@ -132,6 +132,8 @@ export const TUNING = {
   movementMinFigurePeriodSec: 0.2,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
   ambientPatternBeats: 8,
+  /** Profondeur avec laquelle une primitive spatiale module le dimmer d'ambiance. */
+  spatialPrimitiveDepth: 0.4,
   /** Durée d'une phrase quand la grille musicale n'en fournit pas, en temps forts. */
   lookPhraseBeats: 16,
   /** Durée du fondu entre deux looks, en temps forts depuis le début de la phrase. */

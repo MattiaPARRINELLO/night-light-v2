@@ -493,6 +493,36 @@ describe("cadence musicale des flashs", () => {
     expect(evenements(rapide).length).toBeGreaterThan(evenements(lente).length);
   });
 
+  test("la grille fiable porte le flash par phrase de 4 mesures, le repli garde 8 temps", () => {
+    const bars = Array.from({ length: 30 }, (_, index) => index * 2);
+    const grid = {
+      confidence: 0.86,
+      stable: true,
+      downbeat: 0,
+      downbeatIndex: 0,
+      barPeriod: 2,
+      meter: 4 as const,
+      bars,
+      phrases: {
+        "4": bars.filter((_, index) => index % 4 === 0),
+        "8": bars.filter((_, index) => index % 8 === 0),
+        "16": bars.filter((_, index) => index % 16 === 0),
+      },
+      phraseConfidence: { "4": 0.82, "8": 0.7, "16": 0.6 },
+    };
+    // Repli : phrase historique de 8 temps, soit un flash toutes les 4 s.
+    const repli = new TrackView(analysis({ builds: [] }));
+    expect(flashAdmitted(repli, 4.0)).toBe(true);
+    expect(flashAdmitted(repli, 8.0)).toBe(true);
+    expect(flashAdmitted(repli, 10.0)).toBe(false);
+    // Grille fiable : phrase de 4 mesures, soit un flash toutes les 8 s.
+    const grille = new TrackView(analysis({ builds: [], grid }));
+    expect(flashAdmitted(grille, 4.0)).toBe(false);
+    expect(flashAdmitted(grille, 8.0)).toBe(true);
+    expect(flashAdmitted(grille, 8.25)).toBe(false);
+    expect(flashAdmitted(grille, 16.0)).toBe(true);
+  });
+
   test("le drop est plus lumineux qu'un temps fort ordinaire", () => {
     // settings.flashes = 1 : la hiérarchie doit rester lisible.
     const settings = { ...DEFAULT_SETTINGS, flashes: 1 };

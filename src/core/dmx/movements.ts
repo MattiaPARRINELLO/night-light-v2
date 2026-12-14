@@ -34,6 +34,11 @@ export interface MovementInput {
   deviceIndex: number;
   /** Nombre d'appareils mobiles de la salle. */
   deviceCount: number;
+  /**
+   * Position latérale réelle de l'appareil, -1 à gauche, 0 au centre, 1 à
+   * droite. Absente, le rang spatial sert de repli.
+   */
+  lateral?: number;
   beatIndex: number;
   beatPhase: number;
   energy: number;
@@ -309,7 +314,8 @@ function sweep(input: MovementInput, cycle: number): { x: number; z: number } {
  * lieu d'un mouvement solidaire.
  */
 function wave(input: MovementInput, cycle: number): { x: number; z: number } {
-  const delay = input.deviceIndex * (TUNING.movementWaveDelayBeats / TUNING.movementCycleBeats);
+  const spread = spatialSpreadIndex(input);
+  const delay = spread * (TUNING.movementWaveDelayBeats / TUNING.movementCycleBeats);
   const phase = 2 * Math.PI * (cycle - delay);
   return {
     x: Math.sin(phase) * 0.75,
@@ -347,7 +353,23 @@ function circle(input: MovementInput, cycle: number): { x: number; z: number } {
 function lane(input: MovementInput): number {
   const count = Math.max(1, input.deviceCount);
   if (count === 1) return 0;
+  if (input.lateral !== undefined && Number.isFinite(input.lateral)) {
+    return clamp(input.lateral, -1, 1);
+  }
   return (input.deviceIndex / (count - 1)) * 2 - 1;
+}
+
+/**
+ * Rang étalé pour la vague : la position réelle remplace le rang quand elle
+ * est connue, sans jamais changer le cas à un seul appareil.
+ */
+function spatialSpreadIndex(input: MovementInput): number {
+  const count = Math.max(1, input.deviceCount);
+  if (count === 1) return 0;
+  if (input.lateral !== undefined && Number.isFinite(input.lateral)) {
+    return ((clamp(input.lateral, -1, 1) + 1) / 2) * (count - 1);
+  }
+  return input.deviceIndex;
 }
 
 function clampPhase(value: number): number {
