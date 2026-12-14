@@ -102,12 +102,17 @@ const channelColors = new Map<number, string>();
 
 /* --------------------------------------------------------------- Transport */
 
-/** Prend la main sur la salle, en déclarant l'étendue du patch. */
+/**
+ * Prend la main sur la salle.
+ *
+ * La console envoie l'univers complet, comme la page de setup : certains
+ * appareils ne réagissent pas correctement à une trame courte, et c'est le
+ * chemin qui est vérifié au câble. Le serveur, lui, n'écrit que ce qu'il reçoit.
+ */
 function takeControl(): void {
   if (owning) return;
   owning = true;
   dirty = true;
-  transport.setExtent(universeExtent(patch));
   transport.connect(patch.transport);
   takeButton.hidden = true;
   releaseButton.hidden = false;
@@ -449,7 +454,6 @@ function loadPatchIntoConsole(): void {
   blackoutButton.textContent = "Noir";
   renderFixtures();
   dirty = true;
-  if (owning) transport.setExtent(universeExtent(patch));
 }
 
 window.addEventListener("storage", (event) => {
