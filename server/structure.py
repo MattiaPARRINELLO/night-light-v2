@@ -47,6 +47,15 @@ GROUP_MIN_SIMILARITY = 0.80
 # couplet dense. Seuil mesuré sur les références : les vrais refrains se
 # retrouvent à ≥ 0,99, les couplets denses restent sous 0,985.
 GROUP_MIN_MFCC_SIMILARITY = 0.985
+# Écarts tolérés entre deux sections du même groupe : mêmes matériau, énergie,
+# basse, densité et durée comparable. Ce sont les critères déjà utilisés par la
+# détection des refrains ; les resserrer davantage casserait les répétitions
+# réelles du corpus, les élargir créerait des faux groupes sur les textures
+# continues (Gymnopédie) ou les couplets denses.
+GROUP_MAX_ENERGY_DELTA = 0.10
+GROUP_MAX_BASS_DELTA = 0.15
+GROUP_MAX_DENSITY_DELTA = 1.2
+GROUP_MAX_SPAN_RATIO = 2.0
 # Part de l'énergie maximale du morceau sous laquelle un bloc répété n'est pas
 # un refrain.
 REFRAIN_MIN_RELATIVE_ENERGY = 0.62
@@ -545,6 +554,90 @@ def _section_features(
     }
 
 
+def _same_material(left: dict, right: dict) -> bool:
+    """Deux sections portent-elles le même matériau musical ?
+
+    Comparaison conservative : durée comparable, énergie, basse et densité
+    proches, puis chroma et timbre (MFCC) au-dessus des seuils du groupe.
+    """
+    left_span = max(left["end"] - left["start"], 1e-6)
+    right_span = max(right["end"] - right["start"], 1e-6)
+    ratio = left_span / right_span
+    if not (1.0 / GROUP_MAX_SPAN_RATIO <= ratio <= GROUP_MAX_SPAN_RATIO):
+        return False
+    if abs(left["energy"] - right["energy"]) > GROUP_MAX_ENERGY_DELTA:
+        return False
+    if abs(left["bass"] - right["bass"]) > GROUP_MAX_BASS_DELTA:
+        return False
+    if abs(left["density"] - right["density"]) > GROUP_MAX_DENSITY_DELTA:
+        return False
+    return (
+        _cosine(left["chroma"], right["chroma"]) >= GROUP_MIN_SIMILARITY
+        and _cosine(left["mfcc"], right["mfcc"]) >= GROUP_MIN_MFCC_SIMILARITY
+    )
+
+
+def _group_label(rank: int) -> str:
+    """Étiquette de groupe déterministe : A, B, … Z, AA, AB…"""
+    label = ""
+    value = rank
+    while True:
+        label = chr(ord("A") + value % 26) + label
+        value = value // 26 - 1
+        if value < 0:
+            return label
+
+
+def _assign_groups(raw: list[dict]) -> list[tuple[str, int]]:
+    """Attribue groupe et rang d'occurrence aux sections répétées.
+
+    Les sections uniques restent sans groupe : un morceau sans répétition
+    réelle ne produit donc aucune étiquette. Pour éviter de regrouper une
+    texture continue (Gymnopédie), une section ne rejoint un groupe que s'il
+    existe entre elle et la première occurrence un bloc de matériau différent.
+    Le parcours est chronologique et compare toujours à la première occurrence
+    du groupe : même entrée, mêmes groupes.
+    """
+    groups: list[list[int]] = []
+    assignment: list[tuple[int, int]] = []
+    for index, section in enumerate(raw):
+        matched: int | None = None
+        for group_index, members in enumerate(groups):
+            anchor = members[0]
+            # Deux sections voisines sont séparées par une frontière, pas par
+            # un retour de matériau : on exige au moins un bloc entre elles.
+            if index - anchor < 2:
+                continue
+            if not _same_material(section, raw[anchor]):
+                continue
+            if not any(
+                not _same_material(raw[between], section) for between in range(anchor + 1, index)
+            ):
+                continue
+            matched = group_index
+            break
+        if matched is None:
+            matched = len(groups)
+            groups.append([index])
+            assignment.append((matched, 1))
+        else:
+            assignment.append((matched, len(groups[matched]) + 1))
+            groups[matched].append(index)
+
+    labels: dict[int, str] = {}
+    for group_index, members in enumerate(groups):
+        if len(members) >= 2:
+            labels[group_index] = _group_label(len(labels))
+    result: list[tuple[str, int]] = []
+    for group_index, occurrence in assignment:
+        label = labels.get(group_index)
+        if label is None:
+            result.append(("", 0))
+        else:
+            result.append((label, occurrence))
+    return result
+
+
 def _label_for(energy: float, rising: bool) -> str:
     if energy < 0.22:
         return "calme"
@@ -725,6 +818,7 @@ def detect_structure(
         )
     reprises.sort(key=lambda reprise: reprise["time"])
 
+    groups = _assign_groups(raw)
     sections: list[dict] = []
     for index, section in enumerate(raw):
         start = section["start"]
@@ -744,15 +838,10 @@ def detect_structure(
             other
             for other in range(len(raw))
             if abs(other - index) >= 2
-            and 0.5 <= span / max(raw[other]["end"] - raw[other]["start"], 1e-6) <= 2.0
-            and abs(raw[other]["energy"] - section["energy"]) <= 0.10
-            and abs(raw[other]["bass"] - section["bass"]) <= 0.15
-            and abs(raw[other]["density"] - section["density"]) <= 1.2
             # Même matériau musical : énergie et densité proches ne suffisent
             # pas, un couplet dense ressemble à un refrain. On exige la
             # similarité chroma + timbre entre les deux occurrences.
-            and _cosine(section["chroma"], raw[other]["chroma"]) >= GROUP_MIN_SIMILARITY
-            and _cosine(section["mfcc"], raw[other]["mfcc"]) >= GROUP_MIN_MFCC_SIMILARITY
+            and _same_material(section, raw[other])
             and any(
                 raw[between]["energy"] <= section["energy"] - 0.10
                 for between in range(min(index, other) + 1, max(index, other))
@@ -800,15 +889,16 @@ def detect_structure(
             kind = "pont"
         else:
             kind = "couplet"
+        group, occurrence = groups[index]
         sections.append(
             {
                 "start": round(start, 3),
                 "end": round(end, 3),
                 "label": _label_for(section["energy"], rising),
                 "energy": round(float(np.clip(section["energy"], 0.0, 1.0)), 3),
-                "group": "",
+                "group": group,
                 "kind": kind,
-                "occurrence": 0,
+                "occurrence": occurrence,
                 "bass": round(float(np.clip(section["bass"], 0.0, 1.0)), 3),
                 "density": round(float(section["density"]), 3),
             }

@@ -1779,6 +1779,19 @@ export function buildShowPlan(
     : CALM_FAMILIES.filter((family) => family !== "rings");
   const fond = backdropFamilies[Math.floor(hash01(seed * 31 + 7) * backdropFamilies.length)] ?? "waves";
 
+  // Seuil conservateur côté plan : un groupe n'est réutilisé que s'il apparaît
+  // sur au moins deux sections de l'analyse. Une analyse ancienne ou un groupe
+  // isolé retombe ainsi sur le tirage normal, sans figer famille ni teinte.
+  const groupCounts = new Map<string, number>();
+  for (const section of analysis.sections) {
+    const key = section.group?.trim() ?? "";
+    if (key === "") continue;
+    groupCounts.set(key, (groupCounts.get(key) ?? 0) + 1);
+  }
+  const repeatedGroups = new Set(
+    [...groupCounts.entries()].filter(([, count]) => count >= 2).map(([key]) => key),
+  );
+
   const segments: Array<{
     event: (typeof events)[number];
     start: number;
@@ -1800,7 +1813,8 @@ export function buildShowPlan(
     // elle ne doit jamais figer le rôle ni l'humeur d'une scène locale. On s'en
     // remet alors au caractère de l'intervalle et aux événements détectés.
     const section = localSectionAt(analysis, start);
-    const group = section?.group !== undefined && section.group !== "" ? section.group : "";
+    const rawGroup = section?.group?.trim() ?? "";
+    const group = repeatedGroups.has(rawGroup) ? rawGroup : "";
     segments.push({ event, start, end, caractere: caractereAt(analysis, start, end), section, group });
   }
 
