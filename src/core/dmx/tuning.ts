@@ -214,10 +214,26 @@ export const TUNING = {
   dropBlackoutSec: 0.16,
   /** Durée de l'éclat blanc qui suit le noir de drop, en secondes. */
   dropWhiteSec: 0.32,
-  /** Durée du retour sur la teinte d'accent, en secondes. */
+  /** Durée du retour sur la teinte d'accent, en secondes (hors scène de drop). */
   dropAccentSec: 0.7,
+  /** Part minimale de la durée de référence pour un drop faible, 0..1. */
+  dropBlackoutMinScale: 0.65,
+  /** Part minimale du blanc de référence pour un drop faible, 0..1. */
+  dropWhiteMinScale: 0.55,
+  /** Allongement des phases par rang de drop, en fraction de la référence. */
+  dropRankDurationLift: 0.06,
   /** Niveau de l'éclat blanc du drop, avant application du budget de flashs. */
   dropWhiteLevel: 1,
+  /** Niveau minimal de l'éclat blanc pour un drop très faible, 0..1. */
+  dropWhiteFloor: 0.7,
+  /** Part minimale de la section restante couverte par l'afterglow, 0..1. */
+  dropAfterglowMinShare: 0.55,
+  /** Gain de l'afterglow sur le dimmer d'ambiance, 0..1. */
+  dropAfterglowGain: 0.14,
+  /** Exposant de décroissance de l'afterglow de drop. */
+  dropAfterglowCurve: 1.5,
+  /** Période de battement par défaut pour l'alternance bicolore, en secondes. */
+  dropBicolorBeatSec: 0.5,
   /** Drop en dessous duquel la chorégraphie ne se déclenche pas, 0..1. */
   dropChoreographyMin: 0.04,
   /** Gain du blanc d'accent sur un impact (appareil de rôle accent). */
@@ -297,8 +313,13 @@ export const TUNING = {
   dropGrooveBaseHz: 9,
   /** Variation de fréquence du groove d'une mesure à l'autre, en hertz. */
   dropGrooveHzSpan: 5,
-  /** Part des mesures de drop où le groove est blanc plutôt que coloré, 0..1. */
-  dropGrooveWhiteShare: 0.78,
+  /**
+   * Part des mesures de drop où le groove est blanc plutôt que coloré, 0..1.
+   *
+   * Le blanc reste une pointe brève : le groove de drop tient la teinte et ne
+   * blanchit que rarement, pour ne pas laver toute une section de drop.
+   */
+  dropGrooveWhiteShare: 0.16,
   /** Part de montée à partir de laquelle le riser strobe. */
   buildStrobeStart: 0.4,
   /** Fréquence gagnée quand le signal monte fort pendant la montée, en hertz. */
