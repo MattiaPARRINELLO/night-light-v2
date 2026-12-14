@@ -17,6 +17,13 @@ import type { RenderSettings } from "../../types";
 import { dropProfileFor, type DropProfile } from "./drop";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
+import {
+  cueRestDepth,
+  cueStrobeCap,
+  cueWhiteAllowed,
+  rhythmHitAt,
+  type RhythmHit,
+} from "./patterns";
 import type { RigMode } from "./rig";
 import { TUNING } from "./tuning";
 
@@ -63,13 +70,18 @@ export function strobeFor(
   if (settings.reduced) return INACTIVE;
   const budget = clamp01(settings.flashes / 1.5);
   if (budget <= 0) return INACTIVE;
+  // Le budget de sécurité du cue (#272) éteint le strobe quand la partition
+  // l'interdit, et plafonne son intensité dans les autres cas.
+  const cap = cueStrobeCap(frame);
+  if (cap <= 0) return INACTIVE;
+  const rhythm = rhythmHitAt(frame);
 
   // Le budget calme le strobe sans l'éteindre tant qu'il reste des flashs : sans
   // ce plancher, un curseur à 30 % rendait les drops totalement muets.
   const force = TUNING.strobeBudgetFloor + (1 - TUNING.strobeBudgetFloor) * budget;
   const profile = dropProfileFor(frame);
   const drop = dropStrobe(frame, force, profile);
-  const groove = dropGrooveStrobe(frame, force, profile);
+  const groove = dropGrooveStrobe(frame, force, profile, rhythm);
   const candidates: StrobeState[] = [];
   if (drop !== null) candidates.push(drop);
   if (groove !== null) candidates.push(groove);
@@ -81,15 +93,15 @@ export function strobeFor(
     Number.isFinite(frame.dropAge) &&
     frame.dropAge >= 0;
   if (!dropOwnsScene) {
-    const build = buildStrobe(frame, force);
+    const build = buildStrobe(frame, force, rhythm);
     if (build !== null) candidates.push(build);
-    const chorus = chorusStrobe(frame, force);
+    const chorus = chorusStrobe(frame, force, rhythm);
     if (chorus !== null) candidates.push(chorus);
-    const explosive = explosiveStrobe(frame, force);
+    const explosive = explosiveStrobe(frame, force, rhythm);
     if (explosive !== null) candidates.push(explosive);
-    const pulse = pulseStrobe(frame, force);
+    const pulse = pulseStrobe(frame, force, rhythm);
     if (pulse !== null) candidates.push(pulse);
-    const hats = hatStrobe(frame, force);
+    const hats = hatStrobe(frame, force, rhythm);
     if (hats !== null) candidates.push(hats);
   }
 
@@ -104,18 +116,28 @@ export function strobeFor(
   if (inDrop && best !== drop && best !== groove && best.style === "blanc") {
     best = { ...best, style: "couleur", color: "couleur" };
   }
+  // Un cue qui interdit le blanc plein garde le rythme mais passe sur la teinte.
+  if (!cueWhiteAllowed(frame) && best.style === "blanc") {
+    best = { ...best, style: "couleur", color: "couleur" };
+  }
+  if (cap < 1) {
+    const intensity = best.intensity * cap;
+    best = { ...best, intensity, active: intensity > 0.02 };
+  }
 
-  // Une fenêtre de repos coupe les sources continues, jamais un drop ni son
-  // groove : le grand moment ne doit pas tomber dans un trou de cadence. Le
-  // groove a déjà ses propres creux entre les temps. Le repos est tiré du temps
-  // et de la graine, donc deux frames identiques se reposent ensemble.
-  const plannedCalm = Math.max(clamp01(frame.rest ?? 0), clamp01(frame.withdrawal ?? 0));
-  if (
-    drop === null &&
-    groove === null &&
-    (strobeRestWindow(frame.t, frame.seed, frame.scene.index) ||
-      plannedCalm >= TUNING.strobePlannedRestCut)
-  ) {
+  // Une fenêtre de repos planifiée coupe les sources continues, jamais un drop
+  // ni son groove : le grand moment ne doit pas tomber dans un trou de cadence.
+  // La partition fournit les fenêtres ; sans cue, le garde-fou de cadence au
+  // hachage garde le comportement historique.
+  const plannedCalm = Math.max(
+    clamp01(frame.rest ?? 0),
+    clamp01(frame.withdrawal ?? 0),
+    cueRestDepth(frame),
+  );
+  const restWindow =
+    plannedCalm >= TUNING.strobePlannedRestCut ||
+    (rhythm === null && strobeRestWindow(frame.t, frame.seed, frame.scene.index));
+  if (drop === null && groove === null && restWindow) {
     return INACTIVE;
   }
 
@@ -222,6 +244,7 @@ function dropGrooveStrobe(
   frame: FrameState,
   force: number,
   profile: DropProfile,
+  rhythm: RhythmHit | null,
 ): StrobeState | null {
   const inDrop = frame.scene.role === "drop" || frame.scene.reason === "drop";
   if (!inDrop) return null;
@@ -240,15 +263,20 @@ function dropGrooveStrobe(
       ? Math.max(0, Math.floor(frame.barIndex))
       : Math.max(0, Math.floor(frame.beatIndex / beats));
   const rankSalt = profile.rank * 131;
-  const roll = hash01(frame.seed, frame.scene.index, barIndex + 701 + rankSalt);
-  const bias = (profile.strength - 0.5) * 0.18;
-  const figure = roll < 0.45 - bias ? 0 : roll < 0.8 - bias * 0.5 ? 1 : 2;
-  const active =
-    figure === 2
-      ? true
-      : figure === 0
-        ? beatInBar === 1 || beatInBar === beats - 1
-        : beatInBar >= beats - 2;
+  let active: boolean;
+  if (rhythm !== null) {
+    active = rhythm.active;
+  } else {
+    const roll = hash01(frame.seed, frame.scene.index, barIndex + 701 + rankSalt);
+    const bias = (profile.strength - 0.5) * 0.18;
+    const figure = roll < 0.45 - bias ? 0 : roll < 0.8 - bias * 0.5 ? 1 : 2;
+    active =
+      figure === 2
+        ? true
+        : figure === 0
+          ? beatInBar === 1 || beatInBar === beats - 1
+          : beatInBar >= beats - 2;
+  }
   if (!active) return null;
 
   const energy = clamp01(frame.energy);
@@ -281,7 +309,11 @@ function dropGrooveStrobe(
 }
 
 /** Strobe de montée : il accélère à mesure que la salle monte. */
-function buildStrobe(frame: FrameState, force: number): StrobeState | null {
+function buildStrobe(
+  frame: FrameState,
+  force: number,
+  rhythm: RhythmHit | null,
+): StrobeState | null {
   const build = clamp01(frame.build);
   const surge = clamp01(frame.surge);
   const start = Math.max(0, TUNING.buildStrobeStart - surge * TUNING.buildSurgeRelief);
@@ -296,10 +328,11 @@ function buildStrobe(frame: FrameState, force: number): StrobeState | null {
   }
 
   const progress = (build - start) / Math.max(1 - start, 0.001);
-  // Le strobe de montée frappe par vagues : d'abord le dernier temps de la
-  // mesure, puis la seconde moitié, puis tous les temps. Assez rare au début
-  // pour surprendre, assez dense à la fin pour porter l'impact.
-  if (!buildBurstActive(frame, progress)) return null;
+  // Le strobe de montée frappe par vagues : le motif planifié du cue décide des
+  // temps, avec la même progression clairsemée puis dense sans partition.
+  if (rhythm !== null ? !rhythm.active : !buildBurstActive(frame, progress)) {
+    return null;
+  }
 
   const intensity =
     clamp01(
@@ -334,12 +367,20 @@ function buildBurstActive(frame: FrameState, progress: number): boolean {
 }
 
 /** Strobe de refrain : quelques temps claquent, pas tous, sinon c'est un métronome. */
-function chorusStrobe(frame: FrameState, force: number): StrobeState | null {
+function chorusStrobe(
+  frame: FrameState,
+  force: number,
+  rhythm: RhythmHit | null,
+): StrobeState | null {
   const chorus = clamp01(frame.chorus ?? 0);
   if (chorus < 0.3 || frame.beat < 0.6) return null;
 
   const chance = hash01(frame.seed, frame.scene.index, Math.floor(frame.beatIndex / 2));
-  if (chance > TUNING.chorusStrobeChance) return null;
+  if (rhythm !== null) {
+    if (!rhythm.active) return null;
+  } else if (chance > TUNING.chorusStrobeChance) {
+    return null;
+  }
 
   const intensity = clamp01((0.3 + 0.55 * chorus) * frame.beat) * force;
   const style: StrobeStyle = chance < 0.22 ? "blanc" : "couleur";
@@ -347,7 +388,11 @@ function chorusStrobe(frame: FrameState, force: number): StrobeState | null {
 }
 
 /** Strobe explosif : un coup de temps en temps dans les passages chauds. */
-function explosiveStrobe(frame: FrameState, force: number): StrobeState | null {
+function explosiveStrobe(
+  frame: FrameState,
+  force: number,
+  rhythm: RhythmHit | null,
+): StrobeState | null {
   const chaud =
     frame.scene.mood === "explosif" ||
     frame.scene.role === "drop" ||
@@ -356,7 +401,11 @@ function explosiveStrobe(frame: FrameState, force: number): StrobeState | null {
 
   const slot = Math.floor(frame.beatIndex / 4);
   const chance = hash01(frame.seed, frame.scene.index, slot + 73);
-  if (chance > TUNING.explosiveStrobeChance) return null;
+  if (rhythm !== null) {
+    if (!rhythm.active) return null;
+  } else if (chance > TUNING.explosiveStrobeChance) {
+    return null;
+  }
 
   const intensity = clamp01(frame.beat * 0.55 + frame.energy * 0.2) * force;
   const style: StrobeStyle = chance < 0.12 ? "cotes" : "blanc";
@@ -370,7 +419,11 @@ function explosiveStrobe(frame: FrameState, force: number): StrobeState | null {
  * temps, pas seulement pendant un drop. La fenêtre d'âge évite de relancer un
  * pouls sur une frame où le temps fort est déjà loin.
  */
-function pulseStrobe(frame: FrameState, force: number): StrobeState | null {
+function pulseStrobe(
+  frame: FrameState,
+  force: number,
+  rhythm: RhythmHit | null,
+): StrobeState | null {
   if (!Number.isFinite(frame.beatAge) || frame.beatAge > TUNING.beatPulseWindowSec) return null;
   if (clamp01(frame.beat) < 0.5) return null;
   if (
@@ -382,7 +435,11 @@ function pulseStrobe(frame: FrameState, force: number): StrobeState | null {
   }
 
   const chance = hash01(frame.seed, frame.scene.index, frame.beatIndex + 401);
-  if (chance > TUNING.beatPulseChance) return null;
+  if (rhythm !== null) {
+    if (!rhythm.active) return null;
+  } else if (chance > TUNING.beatPulseChance) {
+    return null;
+  }
 
   const intensity = clamp01(clamp01(frame.beat) * TUNING.beatPulseGain) * force;
   const style: StrobeStyle = chance < TUNING.beatPulseChance * 0.5 ? "couleur" : "blanc";
@@ -398,7 +455,11 @@ function pulseStrobe(frame: FrameState, force: number): StrobeState | null {
  * seuil garde les hats rares, et la graine décide lesquels claquent pour ne pas
  * transformer la charleston en métronome.
  */
-function hatStrobe(frame: FrameState, force: number): StrobeState | null {
+function hatStrobe(
+  frame: FrameState,
+  force: number,
+  rhythm: RhythmHit | null,
+): StrobeState | null {
   const hat = frame.hat;
   const hasEnvelope = hat !== undefined && Number.isFinite(hat);
   const level = hasEnvelope ? clamp01(hat) : clamp01(frame.high);
@@ -415,7 +476,11 @@ function hatStrobe(frame: FrameState, force: number): StrobeState | null {
 
   const slot = frame.beatIndex * 2 + (clamp01(frame.beatPhase) >= 0.5 ? 1 : 0);
   const chance = hash01(frame.seed, frame.scene.index, slot + 211);
-  if (chance > TUNING.hatStrobeChance) return null;
+  if (rhythm !== null) {
+    if (!rhythm.active) return null;
+  } else if (chance > TUNING.hatStrobeChance) {
+    return null;
+  }
 
   const strength = (level - threshold) / Math.max(1 - threshold, 0.001);
   const intensity = clamp01(TUNING.hatStrobeGain * strength + 0.15 * level) * force;
