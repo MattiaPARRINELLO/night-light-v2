@@ -331,8 +331,11 @@ export class AppDmx {
 
   /** Constante de temps d'un canal, selon qu'il monte ou qu'il descend. */
   private smoothingTau(fn: ChannelSlot["fn"], rising: boolean): number {
-    if (fn !== "dimmer") return TUNING.colorSmoothTauSec;
-    return rising ? TUNING.levelSmoothAttackSec : TUNING.levelSmoothReleaseSec;
+    // Une montée de couleur est une frappe : elle doit claquer. C'est la
+    // retombée qui se pose, et c'est elle qui porte la douceur du changement de
+    // teinte. Un flash et un glissement de palette se distinguent ainsi.
+    if (rising) return TUNING.levelSmoothAttackSec;
+    return fn === "dimmer" ? TUNING.levelSmoothReleaseSec : TUNING.colorSmoothTauSec;
   }
 
   /**
