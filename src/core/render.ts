@@ -19,6 +19,7 @@ import type { FrameState, HazeTarget } from "./families";
 import type { Palette, Scene } from "./show";
 import { hslToRgb, shorthand } from "./color";
 import { gridPhraseStarts, usableGrid } from "./grid";
+import { restCueAt } from "./rests";
 import {
   HAT_DECAY_SEC,
   SNARE_DECAY_SEC,
@@ -177,6 +178,23 @@ export const CHORUS_ROOM_GLOW = 0.075;
  * en `lighter`, comme une vraie source dans la salle.
  */
 export const CHORUS_ROOM_WASH = 0.3;
+/**
+ * Profondeur maximale du voile de repos et de retrait sur l'écran.
+ *
+ * Le voile assombrit l'image sans l'éteindre : un repos reste une scène lisible,
+ * puis l'impact retrouve tout son éclat. Le mode réduit l'annule, comme les
+ * autres garde-fous de lumière.
+ */
+export const SCREEN_REST_DEPTH = 0.48;
+export const SCREEN_WITHDRAWAL_DEPTH = 0.6;
+export function screenCueDim(rest: number, withdrawal: number, reduced: boolean): number {
+  if (reduced) return 0;
+  return clamp01(Math.max(clamp01(rest) * SCREEN_REST_DEPTH, clamp01(withdrawal) * SCREEN_WITHDRAWAL_DEPTH));
+}
+/** Budget des blinders de face, atténué du même facteur que le voile de cue. */
+export function frontBlindersBudget(flashes: number, sortie: number, cueDim: number): number {
+  return Math.max(0, flashes) * clamp01(sortie) * (1 - clamp01(cueDim));
+}
 /**
  * Nappe de salle pulsée du mode concert.
  *
@@ -1567,6 +1585,8 @@ export function renderFrame(input: RenderInput): void {
   // mesure et les attaques aiguës, sans état accumulé. Tout se recalcule depuis
   // le plan et le temps musical.
   const grid = musicalGridAt(plan, view.analysis, featureTime);
+  // Repos et retraits planifiés : la même partition pilote l'écran et le DMX.
+  const cue = restCueAt(plan, featureTime);
   const hatHit = transientAt(plan.highAttacks ?? [], featureTime, HAT_DECAY_SEC);
   const snareHit = transientAt(plan.midAttacks ?? [], featureTime, SNARE_DECAY_SEC);
 
@@ -1596,6 +1616,8 @@ export function renderFrame(input: RenderInput): void {
     beatGap,
     beatGapAverage,
     ...grid,
+    rest: cue.rest,
+    withdrawal: cue.withdrawal,
     hat: hatHit.envelope,
     hatAge: hatHit.age,
     snare: snareHit.envelope,
@@ -1931,17 +1953,34 @@ export function renderFrame(input: RenderInput): void {
     ctx.fillRect(0, 0, width, height);
   }
 
+  // Repos et retrait planifiés : on retire de la lumière sans plonger dans le
+  // noir. Le voile passe avant la vignette et les blinders de face, et n'existe
+  // jamais en mode réduit ni en blackout (traité dès l'entrée du rendu).
+  const cueDim = screenCueDim(base.rest ?? 0, base.withdrawal ?? 0, reduced);
+  if (cueDim > 0.002) {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = `rgba(0,0,0,${cueDim.toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+
   // Vignette : garde la composition lisible même quand tout s'allume.
   const vignette = vignetteFor(ctx, width, height);
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, width, height);
 
   // Blinders de face : ils regardent le public, donc ils passent après le
-  // lavage d'impact et le strobe. Sinon le flash plein cadre du drop les
-  // noierait au moment précis où ils doivent éblouir la salle.
+  // lavage d'impact, le strobe et le voile de repos. Ce voile est antérieur
+  // dans le code ; comme ils sont additifs, on leur applique le même facteur
+  // pour qu'ils ne restent pas pleins pendant un repos ou un retrait.
   ctx.globalCompositeOperation = "lighter";
   if (camera !== null) applyCamera(ctx, camera, width, height);
-  dessinerBlindersFace(ctx, permanent, view, settings.flashes * sortie);
+  dessinerBlindersFace(
+    ctx,
+    permanent,
+    view,
+    frontBlindersBudget(settings.flashes, sortie, cueDim),
+  );
   if (camera !== null) ctx.restore();
 
   // Le lavage blanc d'impact, le strobe et la vignette sont passés : les

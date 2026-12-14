@@ -2,6 +2,23 @@ import type { Analysis, HardMode, PhraseMeasures, Point, Section } from "../type
 import { GRID_CONFIDENCE_THRESHOLD, gridPhraseStarts, snapToGrid, usableGrid } from "./grid";
 import { buildEndingPlan, chorusRanges, type EndingPlan } from "./lyrics";
 import { clamp01, hash01, hashString, lowerBoundNumbers, sampleAt } from "./series";
+import {
+  detectRestWindows,
+  detectWithdrawals,
+  type RestWindow,
+  type WithdrawalCue,
+  type WithdrawalMoment,
+} from "./rests";
+
+export {
+  measureBoundaries,
+  restCueAt,
+  type RestCue,
+  type RestSource,
+  type RestWindow,
+  type WithdrawalCue,
+  type WithdrawalTarget,
+} from "./rests";
 
 export type FamilyId =
   | "beams"
@@ -329,6 +346,10 @@ export interface ShowPlan {
   ending?: EndingPlan;
   /** Barres de mesure détectées dans le morceau, en secondes. */
   barStarts: number[];
+  /** Fenêtres de repos planifiées, de 1 à 4 mesures, alignées sur la grille. */
+  rests: RestWindow[];
+  /** Retraits planifiés avant les principaux impacts et refrains. */
+  withdrawals: WithdrawalCue[];
   /**
    * Attaques aiguës précalculées (charleston, cymbales), en secondes.
    * Le rendu en tire une enveloppe `hat` sans recalculer la courbe à chaque
@@ -2483,6 +2504,23 @@ export function buildShowPlan(
     }
   }
 
+  // Repos et retraits : la partition partagée par l'écran et le DMX. Un repos
+  // ne doit jamais trouer un impact ; un retrait vise le début réel de la
+  // scène, mais reste aligné sur les débuts de mesure.
+  const dropRanges = scenes
+    .filter((scene) => scene.role === "drop")
+    .map((scene) => [scene.start, scene.end] as const);
+  const rests = detectRestWindows(analysis, dropRanges);
+  const withdrawalMoments: WithdrawalMoment[] = scenes
+    .filter((scene) => scene.role === "drop" || scene.role === "refrain")
+    .map((scene) => ({
+      start: scene.start,
+      end: scene.end,
+      role: scene.role === "drop" ? "drop" : "refrain",
+      strength: scene.role === "drop" ? (scene.drop?.strength ?? scene.intensity) : scene.intensity,
+    }));
+  const withdrawals = detectWithdrawals(analysis, withdrawalMoments);
+
   return {
     duration,
     seed,
@@ -2490,6 +2528,8 @@ export function buildShowPlan(
     scenes,
     profile,
     barStarts: barStarts(analysis),
+    rests,
+    withdrawals,
     highAttacks: bandAttacks(analysis.high, HAT_ATTACKS),
     midAttacks: bandAttacks(analysis.mid, SNARE_ATTACKS),
     track,

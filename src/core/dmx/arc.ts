@@ -21,7 +21,21 @@ export interface LightArc {
 }
 
 /** Arc de la frame courante. */
-export function lightArc(frame: FrameState): LightArc {
+export function lightArc(frame: FrameState, reduced = frame.reduced === true): LightArc {
+  const arc = rawLightArc(frame);
+  if (reduced) return arc;
+  if (frame.scene.role === "drop" || frame.scene.reason === "drop") return arc;
+  const calm = Math.max(clamp01(frame.rest ?? 0), clamp01(frame.withdrawal ?? 0));
+  if (calm <= 0) return arc;
+  const factor = clamp01(1 - 0.55 * calm);
+  return {
+    excitement: clamp01(arc.excitement * factor),
+    motion: clamp01(arc.motion * factor),
+    focus: calm > 0.55 && arc.focus === "ecran" ? "sol" : arc.focus,
+  };
+}
+
+function rawLightArc(frame: FrameState): LightArc {
   const role = frame.scene.role;
   const mood = frame.scene.mood;
   const chorus = clamp01(frame.chorus ?? 0);

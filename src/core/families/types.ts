@@ -82,6 +82,13 @@ export interface FrameState {
    * Le rendu s'en sert pour éclairer la salle en mode concert.
    */
   chorus?: number;
+  /**
+   * Repos planifié à cet instant, 0..1 (0 hors fenêtre de repos).
+   * Partagé par l'écran et le DMX, qui appliquent chacun leur profondeur.
+   */
+  rest?: number;
+  /** Retrait planifié avant un grand moment, 0..1 (0 hors retrait). */
+  withdrawal?: number;
   /** Rendu du mode direct : couches d'impact autorisées hors profil hard. */
   live?: boolean;
   /** Qualité adaptative 0..1 : pilote le nombre d'éléments dessinés. */
