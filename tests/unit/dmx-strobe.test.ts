@@ -19,7 +19,7 @@ import {
   type StrobeStyle,
 } from "../../src/core/dmx/strobe";
 import type { FrameState } from "../../src/core/families/types";
-import type { Palette, Scene } from "../../src/core/show";
+import type { DropSignature, Palette, Scene } from "../../src/core/show";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
 
 function palette(): Palette {
@@ -353,6 +353,99 @@ describe("strobeFor : aigus, montée et cadence", () => {
       settings({ flashes: 1.5 }),
     );
     expect(horsDrop.active).toBe(false);
+  });
+
+  test("le groove de drop varie avec le rang et la force", () => {
+    const signature = (overrides: Partial<DropSignature>): DropSignature => ({
+      plateau: "pont",
+      lyres: "convergence",
+      barres: "rideau",
+      blinders: "tous",
+      strobes: "simple",
+      hue: "accent",
+      rank: 0,
+      strength: 1,
+      ...overrides,
+    });
+    const base = drop({
+      t: 5,
+      seed: 7,
+      beat: 0,
+      beatAge: Infinity,
+      high: 0.5,
+      drop: 0,
+      dropAge: 5,
+    });
+    const collect = (sig: DropSignature) =>
+      Array.from({ length: 8 }, (_, beatIndex) =>
+        strobeFor(
+          {
+            ...base,
+            beatIndex,
+            beatInBar: beatIndex % 4,
+            barIndex: Math.floor(beatIndex / 4),
+            scene: scene({ role: "drop", reason: "drop", mood: "explosif", drop: sig }),
+          },
+          settings({ flashes: 1.5 }),
+        ),
+      );
+    const fort = collect(signature({ rank: 0, strength: 1 }));
+    const faible = collect(signature({ rank: 2, strength: 0.35 }));
+    const etatsFort = fort.filter((state) => state.active);
+    const etatsFaible = faible.filter((state) => state.active);
+    expect(etatsFort.length).toBeGreaterThan(0);
+    expect(etatsFaible.length).toBeGreaterThan(0);
+    expect(etatsFort).not.toEqual(etatsFaible);
+    expect(Math.max(...etatsFaible.map((state) => state.intensity))).toBeLessThan(
+      Math.max(...etatsFort.map((state) => state.intensity)),
+    );
+  });
+
+  test("le blanc du groove reste une pointe brève sur le dernier temps", () => {
+    const signature: DropSignature = {
+      plateau: "pont",
+      lyres: "convergence",
+      barres: "rideau",
+      blinders: "tous",
+      strobes: "simple",
+      hue: "accent",
+      rank: 0,
+      strength: 1,
+    };
+    let total = 0;
+    let blancs = 0;
+    let horsDernierTemps = 0;
+    for (const seed of [1, 7, 11, 23]) {
+      for (let barIndex = 0; barIndex < 8; barIndex += 1) {
+        for (let beatInBar = 0; beatInBar < 4; beatInBar += 1) {
+          const state = strobeFor(
+            drop({
+              t: 5,
+              seed,
+              beat: 0,
+              beatAge: Infinity,
+              high: 0.5,
+              drop: 0,
+              dropAge: 5,
+              beatIndex: barIndex * 4 + beatInBar,
+              barIndex,
+              beatInBar,
+              scene: scene({ role: "drop", reason: "drop", mood: "explosif", drop: signature }),
+            }),
+            settings({ flashes: 1.5 }),
+          );
+          if (!state.active) continue;
+          total += 1;
+          if (state.style !== "blanc") continue;
+          blancs += 1;
+          if (beatInBar !== 3) horsDernierTemps += 1;
+        }
+      }
+    }
+    expect(total).toBeGreaterThan(0);
+    expect(blancs).toBeGreaterThan(0);
+    expect(blancs / total).toBeLessThan(0.2);
+    expect(horsDernierTemps).toBe(0);
   });
 
   test("le groove de drop ne tombe pas dans la fenêtre de repos", () => {
