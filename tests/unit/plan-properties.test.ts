@@ -245,7 +245,7 @@ describe("P9 — palette déterministe de une à trois couleurs par morceau", ()
   });
 });
 
-describe("P11 — identité de couleur des groupes et thèmes (#274)", () => {
+describe("P11 : identité de couleur des groupes et thèmes (#274)", () => {
   for (const { name, analysis } of tracks) {
     test(`un groupe garde teinte et accent d'une occurrence à l'autre : ${name}`, () => {
       const plan = buildShowPlan(analysis, false, undefined, { dramaturgy: true });
