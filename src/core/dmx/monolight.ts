@@ -23,6 +23,7 @@ import {
 } from "../show";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../types";
 import { direct } from "./director";
+import type { DmxCueWindow } from "./metrics";
 import { createEmptyPatch } from "./patch";
 import { strobeFor } from "./strobe";
 import { TUNING } from "./tuning";
@@ -273,6 +274,77 @@ export function monolightObservations(options: MonolightOptions = {}): Monolight
 /** Mesure complète du show monolight avec la timeline de référence. */
 export function measureMonolight(options: MonolightOptions = {}): MonolightMetrics {
   return reduceMonolightMetrics(monolightObservations(options));
+}
+
+/** Rapport DMX d'un cue de la timeline mono-appareil. */
+export interface MonolightCueReport {
+  cue: string;
+  role: string | null;
+  startSec: number;
+  endSec: number;
+  metrics: MonolightMetrics;
+}
+
+/** Fenêtres de cue de la timeline monolight : une par section de référence. */
+export function monolightSectionCues(): DmxCueWindow[] {
+  return MONOLIGHT_SECTIONS.map((section) => ({
+    cue: section.name,
+    role: section.role,
+    startSec: section.startSec,
+    endSec: section.endSec,
+  }));
+}
+
+/**
+ * Réduit les observations monolight par fenêtre de cue.
+ *
+ * Chaque cue est demi-ouvert `[startSec, endSec)` et garde ses propres
+ * métriques : contraste, strobe, blanc, alignement sur les temps forts. Un cue
+ * vide produit des zéros lisibles, jamais un NaN.
+ */
+export function reduceMonolightByCue(
+  observations: readonly MonolightObservation[],
+  cues: readonly DmxCueWindow[],
+  options: MonolightReduceOptions = {},
+): MonolightCueReport[] {
+  return [...cues]
+    .map((cue, index) => ({ cue, index }))
+    .sort(
+      (left, right) =>
+        left.cue.startSec - right.cue.startSec ||
+        left.cue.endSec - right.cue.endSec ||
+        compareIds(left.cue.cue, right.cue.cue) ||
+        left.index - right.index,
+    )
+    .map(({ cue }) => {
+      const startSec = Number.isFinite(cue.startSec) ? cue.startSec : 0;
+      const endSec = Number.isFinite(cue.endSec) ? Math.max(startSec, cue.endSec) : startSec;
+      const sliced = observations.filter(
+        (sample) =>
+          Number.isFinite(sample.time) && sample.time >= startSec && sample.time < endSec,
+      );
+      return {
+        cue: cue.cue,
+        role: cue.role ?? null,
+        startSec,
+        endSec,
+        metrics: reduceMonolightMetrics(sliced, options),
+      };
+    });
+}
+
+/** Mesure complète du show monolight, découpée par cue de section. */
+export function measureMonolightByCue(
+  options: MonolightOptions = {},
+  cues: readonly DmxCueWindow[] = monolightSectionCues(),
+): MonolightCueReport[] {
+  return reduceMonolightByCue(monolightObservations(options), cues);
+}
+
+function compareIds(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
 }
 
 export interface MonolightDimmerMetrics {
