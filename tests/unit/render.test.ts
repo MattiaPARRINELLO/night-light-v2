@@ -22,7 +22,9 @@ import {
   visibleEnergy,
 } from "../../src/core/render";
 import { buildShowPlan, FAMILY_LABELS, type FamilyId } from "../../src/core/show";
-import { cueAt } from "../../src/core/score";
+import { buildLivePlan } from "../../src/core/livePlan";
+import { EMPTY_LIVE_MUSIC, type LiveMusic } from "../../src/core/liveDirector";
+import { cueAt, cueColorAt } from "../../src/core/score";
 import {
   beamLayers,
   beatSwing,
@@ -2261,5 +2263,82 @@ describe("cue de partition dans la frame (issue #270)", () => {
     expect(bas!.cue?.intent.energy).toBe(0.25);
     expect(haut!.intensity).toBeGreaterThan(bas!.intensity);
     expect(haut!.intensity / bas!.intensity).toBeCloseTo(0.9 / 0.25, 3);
+  });
+});
+
+describe("cues simples du mode direct dans la frame (issue #280)", () => {
+  function renderLive(
+    data: Analysis,
+    plan: ReturnType<typeof buildLivePlan>,
+    time: number,
+    liveMusic: LiveMusic,
+  ): FrameState {
+    const { ctx } = fakeContext();
+    let vue: FrameState | null = null;
+    setFrameObserver((frame) => {
+      vue = frame;
+    });
+    try {
+      renderFrame({
+        ctx,
+        width: 1280,
+        height: 720,
+        dpr: 1,
+        time,
+        view: new TrackView(data),
+        plan,
+        settings: DEFAULT_SETTINGS,
+        reducedMotion: false,
+        quality: 1,
+        frame: Math.round(time * 60),
+        liveMusic,
+      });
+    } finally {
+      setFrameObserver(null);
+    }
+    if (vue === null) throw new Error("aucune frame observée");
+    return vue;
+  }
+
+  test("un impact du direct expose son cue court avec la primitive frapper et le blanc", () => {
+    const data = analysis();
+    const plan = buildLivePlan(42);
+    const impact: LiveMusic = {
+      ...EMPTY_LIVE_MUSIC,
+      level: 0.5,
+      energy: 0.6,
+      drop: 0.7,
+      dropAge: 0.05,
+      impactStrength: 0.8,
+      beatIndex: 12,
+    };
+    const vue = renderLive(data, plan, 10, impact);
+    expect(vue.cue?.role).toBe("drop");
+    expect(vue.cue?.gestures[0]?.kind).toBe("frapper");
+    expect(vue.cue!.end - vue.cue!.start).toBeLessThanOrEqual(2.1);
+    expect(cueColorAt(vue.cue!, 10)).toBe("blanc");
+
+    const plusTard = renderLive(data, plan, 10.5, {
+      ...impact,
+      drop: 0.4,
+      dropAge: 0.55,
+    });
+    expect(plusTard.cue?.gestures[0]?.kind).toBe("frapper");
+    expect(cueColorAt(plusTard.cue!, 10.5)).toBe("dominante");
+  });
+
+  test("le direct sans preuve de rythme respire et garde des looks de la partition", () => {
+    const data = analysis();
+    const plan = buildLivePlan(42);
+    const vue = renderLive(data, plan, 10, {
+      ...EMPTY_LIVE_MUSIC,
+      level: 0.1,
+      energy: 0.1,
+      breakdown: true,
+    });
+    expect(vue.cue?.role).toBe("couplet");
+    expect(vue.cue?.gestures[0]?.kind).toBe("respirer");
+    expect(vue.cue?.looks[0]?.look).toBeTruthy();
+    expect(vue.cue?.safety.flash).toBeGreaterThan(0);
   });
 });

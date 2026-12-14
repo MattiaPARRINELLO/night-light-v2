@@ -57,6 +57,9 @@ describe("LiveDirector", () => {
     // Le dernier écart est du même ordre que l'intervalle estimé.
     expect(music.beatGap).toBeGreaterThan(0.3);
     expect(music.beatGap).toBeLessThan(0.8);
+    // Les pulses récents se lisent sur une fenêtre courte et donnent le pouls.
+    expect(music.pulseRate).toBeGreaterThan(1.2);
+    expect(music.pulseRate).toBeLessThan(3);
   });
 
   it("ouvre un impact sur un saut de niveau", () => {
@@ -103,6 +106,40 @@ describe("LiveDirector", () => {
     expect(music.beat).toBeLessThan(0.02);
     expect(music.build).toBe(0);
     expect(music.admitted).toBe(false);
+    expect(music.breakdown).toBe(false);
+    expect(music.afterBreakdownAge).toBe(Infinity);
+  });
+
+  it("entre en breakdown sur un creux tenu puis date la reprise", () => {
+    const director = new LiveDirector();
+    // Une salle tenue, pour que la référence de gain reste haute.
+    let t = run(director, 0, 4, (at) =>
+      sample(Math.round(at * 1000), { rms: 0.32, energy: 0.32, transient: 0.05 }),
+    );
+    // Quatre secondes de creux : le niveau relatif passe sous le seuil.
+    let quiet = director.update(t, sample(Math.round(t * 1000), { rms: 0.04, transient: 0 }));
+    while (t < 7.5) {
+      t += 1 / 30;
+      quiet = director.update(
+        t,
+        sample(Math.round(t * 1000), { rms: 0.04, energy: 0.04, transient: 0 }),
+      );
+    }
+    expect(quiet.breakdown).toBe(true);
+    expect(quiet.pulseRate).toBe(0);
+    expect(quiet.afterBreakdownAge).toBe(Infinity);
+    // La musique reprend : le breakdown se termine et sa sortie est datée.
+    let resumed = quiet;
+    for (let index = 0; index < 6; index += 1) {
+      t += 1 / 30;
+      resumed = director.update(
+        t,
+        sample(Math.round(t * 1000), { rms: 0.42, energy: 0.42, transient: 0.7, bass: 0.7 }),
+      );
+    }
+    expect(resumed.breakdown).toBe(false);
+    expect(resumed.afterBreakdownAge).toBeGreaterThanOrEqual(0);
+    expect(resumed.afterBreakdownAge).toBeLessThan(0.5);
   });
 
   it("suit une montée d'énergie", () => {

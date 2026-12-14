@@ -51,6 +51,12 @@ export interface LiveMusic {
   admitted: boolean;
   /** Tempo estimé, en battements par minute (0 tant qu'aucun temps n'est détecté). */
   bpm: number;
+  /** Pulses récents par seconde, sur une courte fenêtre glissante (0 si aucun). */
+  pulseRate: number;
+  /** Vrai pendant un passage calme et creux, respiré avant une reprise. */
+  breakdown: boolean;
+  /** Secondes écoulées depuis la fin du dernier breakdown (Infinity si aucun). */
+  afterBreakdownAge: number;
 }
 
 export const EMPTY_LIVE_MUSIC: LiveMusic = {
@@ -70,6 +76,9 @@ export const EMPTY_LIVE_MUSIC: LiveMusic = {
   surge: 0,
   admitted: false,
   bpm: 0,
+  pulseRate: 0,
+  breakdown: false,
+  afterBreakdownAge: Infinity,
 };
 
 /** En dessous de ce niveau, rien n'est musical : on laisse tout retomber. */
@@ -104,6 +113,12 @@ const MAX_BEAT_GAP_SEC = 2.4;
 const BEAT_FLASH_DIVISOR = 2;
 /** Durée pendant laquelle un temps fort ou un impact ouvre un flash. */
 const ADMITTED_AGE_SEC = 0.32;
+/** Fenêtre des pulses récents qui décide du pouls du direct. */
+const PULSE_WINDOW_SEC = 2.5;
+/** Niveau en dessous duquel la musique respire au lieu de tenir la salle. */
+const BREAKDOWN_LEVEL = 0.24;
+/** Durée minimale sous ce niveau pour parler de breakdown, pas de simple creux. */
+const BREAKDOWN_MIN_SEC = 1.5;
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -156,6 +171,13 @@ export class LiveDirector {
   private surge = 0;
   /** Historique court du niveau, pour les pentes. */
   private history: Array<{ t: number; rms: number }> = [];
+  /** Horodatages des temps forts récents, pour le pouls du direct. */
+  private beatTimes: number[] = [];
+  /** Début du creux courant et état de breakdown. */
+  private lowSince: number | null = null;
+  private inBreakdown = false;
+  /** Instant de sortie du dernier breakdown. */
+  private afterBreakdownAt = -Infinity;
   /** Dernière image musicale produite. */
   private music: LiveMusic = { ...EMPTY_LIVE_MUSIC };
   private lastT = -1;
@@ -181,6 +203,10 @@ export class LiveDirector {
     this.build = 0;
     this.surge = 0;
     this.history = [];
+    this.beatTimes = [];
+    this.lowSince = null;
+    this.inBreakdown = false;
+    this.afterBreakdownAt = -Infinity;
     this.music = { ...EMPTY_LIVE_MUSIC };
     this.lastT = -1;
   }
@@ -248,6 +274,9 @@ export class LiveDirector {
     }
 
     const level = this.fast;
+    this.pruneBeatTimes(t);
+    const breakdown = this.updateBreakdown(t, silent, level);
+    const pulseRate = this.beatTimes.length / PULSE_WINDOW_SEC;
     const beatAge = t - this.beatAt;
     const dropAge = t - this.impactAt;
     const beat = clamp01(this.beatEnvelope);
@@ -277,8 +306,44 @@ export class LiveDirector {
       surge: clamp01(this.surge),
       admitted: freshImpact || beatAdmitted,
       bpm: this.beatIndex > 0 ? 60 / Math.max(this.beatInterval, 0.001) : 0,
+      pulseRate,
+      breakdown,
+      afterBreakdownAge: t - this.afterBreakdownAt,
     };
     return this.music;
+  }
+
+  /** Retire les temps forts sortis de la fenêtre des pulses récents. */
+  private pruneBeatTimes(t: number): void {
+    const floor = t - PULSE_WINDOW_SEC;
+    while (this.beatTimes.length > 0 && this.beatTimes[0]! < floor) this.beatTimes.shift();
+  }
+
+  /**
+   * Suit les creux musicaux : un breakdown s'installe quand le niveau reste bas
+   * assez longtemps, et sa sortie est datée pour que le direct puisse marquer
+   * la reprise sans grammaire lourde.
+   */
+  private updateBreakdown(t: number, silent: boolean, level: number): boolean {
+    if (silent || level < SILENCE_LEVEL) {
+      this.lowSince = null;
+      this.inBreakdown = false;
+      this.afterBreakdownAt = -Infinity;
+      return false;
+    }
+    const quiet =
+      level < BREAKDOWN_LEVEL && this.dropEnvelope < 0.18 && this.beatEnvelope < 0.35;
+    if (!quiet) {
+      if (this.inBreakdown) {
+        this.inBreakdown = false;
+        this.afterBreakdownAt = t;
+      }
+      this.lowSince = null;
+      return false;
+    }
+    if (this.lowSince === null) this.lowSince = t;
+    if (!this.inBreakdown && t - this.lowSince >= BREAKDOWN_MIN_SEC) this.inBreakdown = true;
+    return this.inBreakdown;
   }
 
   /** Détection sur un nouvel échantillon : temps forts, impacts, montées. */
@@ -313,6 +378,7 @@ export class LiveDirector {
       }
       this.beatAt = t;
       this.beatIndex += 1;
+      this.beatTimes.push(t);
       this.beatEnvelope = Math.max(this.beatEnvelope, clamp01(0.45 + 0.75 * transient));
     }
 
