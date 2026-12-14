@@ -548,6 +548,11 @@ export function installSync(Target: { prototype: App }): void {
       // le noir de sortie, y compris pendant l'attente avant la piste suivante
       // ou l'enchaînement direct, au lieu de figer la dernière image allumée.
     }
+    const handoff = handoffForTrackEnd({
+      cached: this.gapHold !== null && this.gapHold.key !== "",
+      gapActive: this.gapHold !== null,
+      ending: plan.ending,
+    });
     const coverage = plan.coverage;
     const outside = coverage !== undefined && (time < coverage[0] || time > coverage[1]);
     const fade = this.crossfade;
@@ -594,7 +599,10 @@ export function installSync(Target: { prototype: App }): void {
         haze: this.hazeFor(this.quality, this.canvas.clientWidth, this.canvas.clientHeight),
         liveAudio: outside ? this.liveAudio : undefined,
         liveMusic: outside ? this.liveMusic : undefined,
-        veilleuse: time > view.duration ? veilleuseAt((time - view.duration) * 1000) : 0,
+        veilleuse:
+          time > view.duration && handoff.mode !== "direct"
+            ? veilleuseAt((time - view.duration) * 1000, handoff.veil)
+            : 0,
       });
       this.frame += 1;
       if (fade === null) {

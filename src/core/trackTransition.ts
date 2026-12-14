@@ -69,8 +69,8 @@ export function handoffForTrackEnd(input: {
  * La rampe évite un saut de luminosité au moment où le noir de sortie cède la
  * place à la veilleuse.
  */
-export function veilleuseAt(elapsedMs: number): number {
+export function veilleuseAt(elapsedMs: number, level = VEILLEUSE_LEVEL): number {
   if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return 0;
-  const ramp = Math.min(1, elapsedMs / VEILLEUSE_RAMP_MS);
-  return VEILLEUSE_LEVEL * ramp;
+  const rampe = Math.min(1, elapsedMs / VEILLEUSE_RAMP_MS);
+  return Math.max(0, level) * rampe;
 }

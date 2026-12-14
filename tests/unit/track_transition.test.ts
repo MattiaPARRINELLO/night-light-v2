@@ -53,6 +53,11 @@ describe("veilleuse entre deux morceaux", () => {
     expect(veilleuseAt(10_000)).toBe(VEILLEUSE_LEVEL);
   });
 
+  it("suit le niveau fourni par la décision de raccord", () => {
+    expect(veilleuseAt(VEILLEUSE_RAMP_MS, 0)).toBe(0);
+    expect(veilleuseAt(VEILLEUSE_RAMP_MS, 0.2)).toBeCloseTo(0.2, 6);
+  });
+
   it("reste une lueur faible, jamais un plein écran", () => {
     expect(VEILLEUSE_LEVEL).toBeGreaterThan(0);
     expect(VEILLEUSE_LEVEL).toBeLessThan(0.2);
