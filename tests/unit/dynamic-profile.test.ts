@@ -87,6 +87,13 @@ describe("profil concert dynamique", () => {
     expect(divisions).toBeLessThanOrEqual(4);
     // Il faut un impact franc et un passage fort.
     expect(dynamicStrobeAlpha(frame(), settings, 0.8)).toBeGreaterThan(0);
+    expect(
+      dynamicStrobeAlpha(
+        frame({ scene: { index: 0, role: "intro", start: 0, end: 120 } as unknown as FrameState["scene"] }),
+        settings,
+        0.8,
+      ),
+    ).toBe(0);
     expect(dynamicStrobeAlpha(frame(), settings, 0.2)).toBe(0);
     expect(dynamicStrobeAlpha(frame({ energy: 0.5 }), settings, 0.8)).toBe(0);
     expect(dynamicStrobeAlpha(frame({ dynamic: false }), settings, 0.8)).toBe(0);

@@ -11,6 +11,7 @@
  * point, ce qui garde le rendu testable et reproductible.
  */
 
+import type { Mood, SceneRole } from "../show";
 import type { Point3 } from "./aim";
 import { offsetAngleDeg, tiltOffsetAngleDeg } from "./aim";
 import { hash01 } from "./hash";
@@ -28,6 +29,53 @@ export const MOVEMENT_KINDS: readonly MovementKind[] = [
   "croisement",
   "cercle",
 ];
+
+/**
+ * Figures par rôle de scène (#271).
+ *
+ * Chaque rôle garde un vocabulaire cohérent avec son geste : calme et large à
+ * l'intro et à la finale, traversant en montée, ample au refrain et au drop.
+ */
+export const ROLE_MOVEMENTS: Record<SceneRole, readonly MovementKind[]> = {
+  intro: ["balayage", "croisement"],
+  couplet: ["balayage", "vague", "cercle"],
+  montee: ["vague", "cercle"],
+  refrain: ["vague", "cercle", "croisement"],
+  drop: ["croisement", "vague"],
+  finale: ["croisement", "balayage"],
+};
+
+/** Figures de repos pour un couplet calme ou sombre. */
+export const CALM_MOVEMENTS: readonly MovementKind[] = ["balayage", "croisement"];
+
+/** Entrée d'une figure choisie par rôle et par cue. */
+export interface RoleMovementInput {
+  role: SceneRole;
+  mood?: Mood;
+  seed: number;
+  cueIndex: number;
+  /** Rang de la phrase dans le cue. */
+  phraseIndex: number;
+}
+
+/** Figure d'une phrase de cue, tirée dans le vocabulaire du rôle sans répétition de suite. */
+export function movementForRole(input: RoleMovementInput): MovementKind {
+  const calm =
+    input.role === "couplet" && (input.mood === "calme" || input.mood === "sombre");
+  const book = calm ? CALM_MOVEMENTS : ROLE_MOVEMENTS[input.role];
+  const phrase = Math.max(0, Math.floor(Number.isFinite(input.phraseIndex) ? input.phraseIndex : 0));
+  let index = rawRoleIndex(input.seed, input.cueIndex, 0, book.length);
+  for (let current = 1; current <= phrase; current += 1) {
+    const raw = rawRoleIndex(input.seed, input.cueIndex, current, book.length);
+    index = raw === index ? (raw + 1) % book.length : raw;
+  }
+  return book[index]!;
+}
+
+function rawRoleIndex(seed: number, cueIndex: number, phrase: number, count: number): number {
+  const raw = Math.floor(hash01(seed, cueIndex, phrase + 811) * count);
+  return ((raw % count) + count) % count;
+}
 
 export interface MovementInput {
   /** Rang de l'appareil dans la salle, 0..deviceCount-1. */

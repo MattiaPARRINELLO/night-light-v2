@@ -13,6 +13,12 @@
 
 import type { Analysis, PhraseMeasures } from "../types";
 import { patchSupports } from "./dmx/capabilities";
+import {
+  lookNameForRole,
+  soloLookNameForRole,
+  type CueLookStep,
+} from "./dmx/looks";
+import { movementForRole } from "./dmx/movements";
 import { rigProfile, type RigMode } from "./dmx/rig";
 import type { Patch } from "./dmx/types";
 import {
@@ -32,8 +38,13 @@ import type {
   ShowProfile,
 } from "./show";
 
-/** Version du format de partition. À incrémenter si la forme change. */
-export const SCORE_VERSION = 2;
+/**
+ * Version du format de partition. À incrémenter si la forme change.
+ *
+ * Version 4 : arc dramatique (#273) et histoire de couleur, looks et
+ * mouvements par cue (#271, #274) fusionnés dans la même partition.
+ */
+export const SCORE_VERSION = 4;
 
 /** Seuil d'écart brut en dessous duquel un morceau est traité comme linéaire. */
 export const LINEAR_SPREAD_MAX = 0.16;
@@ -58,8 +69,24 @@ export const TRANSITION_GRID_TOLERANCE_FRACTION = 0.25;
 /** Durée plafond d'un geste de transition, en secondes. */
 export const MAX_TRANSITION_DURATION_SEC = 4;
 
-/** Politique de couleur d'un cue. */
+/** Politique de couleur historique d'un cue. */
 export type ColorPolicy = "track" | "accent" | "contrast" | "white";
+
+/**
+ * Rôle de couleur joué par un cue à un instant donné (#274).
+ *
+ * La dominante tient le morceau. L'accent ne sert qu'à l'ouverture d'un cue
+ * fort (impact, refrain), et le blanc n'est qu'une ponctuation brève sur un
+ * impact majeur : le cue revient toujours à sa dominante.
+ */
+export type CueColorRole = "dominante" | "accent" | "blanc";
+
+/** Portion d'un cue qui joue un rôle de couleur. */
+export interface CueColorStep {
+  start: number;
+  end: number;
+  role: CueColorRole;
+}
 
 /** Alias historique de la politique de couleur. */
 export type CueColorPolicy = ColorPolicy;
@@ -223,16 +250,20 @@ export interface ShowCue {
   mood: Mood;
   reason: SceneReason;
   intent: CueIntent;
+  /** Histoire de couleur du cue : dominante, ouverture d'accent, blanc ponctuel. */
+  colors: CueColorStep[];
   gestures: CueGesture[];
+  /** Séquence de looks et de mouvements par phrase du cue (#271). */
+  looks: CueLookStep[];
   safety: CueSafety;
   /** Scène du plan projetée par ce cue (équivalence fonctionnelle). */
   sceneIndex: number;
   /** Rang du cue dans les sommets, absent hors climax ou sommet secondaire. */
   peak?: CuePeak;
-  /** Transition d'entrée du cue, `null` pour le premier. */
-  transition: CueTransition | null;
-  /** Moments planifiés qui touchent ce cue, sans doublon. */
-  moments: DramaturgyMomentKind[];
+  /** Transition d'entrée du cue, `null` pour le premier. Optionnel hors partition construite. */
+  transition?: CueTransition | null;
+  /** Moments planifiés qui touchent ce cue, sans doublon. Optionnel hors partition construite. */
+  moments?: DramaturgyMomentKind[];
 }
 
 /** Alias du cue tel qu'exposé dans `FrameState`. */
@@ -293,6 +324,63 @@ export function scoreCapabilities(patch?: Patch | null): ScoreCapabilities {
 
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
+}
+
+/** Durée maximale de l'ouverture d'accent d'un cue, en secondes. */
+const ACCENT_OPEN_SEC = 2;
+/** Part maximale du cue occupée par l'ouverture d'accent, 0..1. */
+const ACCENT_OPEN_SHARE = 0.25;
+/** Part maximale du cue occupée par l'ensemble des rôles hors dominante, 0..1. */
+const OPENINGS_MAX_SHARE = 0.5;
+/** Durée maximale du blanc d'impact, en secondes : une ponctuation, pas un climat. */
+const WHITE_PUNCT_SEC = 0.4;
+/** Part maximale du cue occupée par le blanc d'impact, 0..1. */
+const WHITE_PUNCT_SHARE = 0.12;
+
+/**
+ * Histoire de couleur d'un cue (#274).
+ *
+ * Toute scène commence et finit par sa dominante. Un drop majeur ouvre sur un
+ * blanc bref puis un accent, un refrain ouvre sur un accent ; le reste du cue
+ * revient à la dominante. Le blanc et l'accent ne dépassent jamais la moitié
+ * du cue, pour qu'aucun rôle temporaire ne devienne un climat permanent.
+ */
+function cueColorsFor(scene: Scene, start: number, end: number): CueColorStep[] {
+  const span = Math.max(end - start, 0);
+  if (span <= 1e-6) return [{ start: round3(start), end: round3(end), role: "dominante" }];
+  const majorImpact = scene.role === "drop";
+  const opening = majorImpact || scene.role === "refrain";
+  if (!opening) return [{ start: round3(start), end: round3(end), role: "dominante" }];
+
+  const steps: CueColorStep[] = [];
+  const budgetEnd = start + span * OPENINGS_MAX_SHARE;
+  let cursor = start;
+  if (majorImpact) {
+    const whiteEnd = Math.min(
+      cursor + span * WHITE_PUNCT_SHARE,
+      cursor + WHITE_PUNCT_SEC,
+      budgetEnd,
+    );
+    if (whiteEnd - cursor > 1e-6) {
+      steps.push({ start: round3(cursor), end: round3(whiteEnd), role: "blanc" });
+      cursor = whiteEnd;
+    }
+  }
+  const accentEnd = Math.min(cursor + span * ACCENT_OPEN_SHARE, cursor + ACCENT_OPEN_SEC, budgetEnd);
+  if (accentEnd - cursor > 1e-6) {
+    steps.push({ start: round3(cursor), end: round3(accentEnd), role: "accent" });
+    cursor = accentEnd;
+  }
+  if (cursor < end - 1e-6) {
+    steps.push({ start: round3(cursor), end: round3(end), role: "dominante" });
+  }
+  if (steps.length === 0) return [{ start: round3(start), end: round3(end), role: "dominante" }];
+  // Des bornes arrondies identiques (cue très court) ne doivent pas produire
+  // d'étape vide : la dernière étape garde la fin réelle du cue.
+  const lastStep = steps[steps.length - 1]!;
+  lastStep.end = round3(end);
+  if (steps.length === 1) lastStep.start = round3(start);
+  return steps.filter((step) => step.end > step.start);
 }
 
 function colorPolicyFor(scene: Scene): ColorPolicy {
@@ -418,6 +506,76 @@ function gestureKindFor(scene: Scene, first: boolean, ratio: number): PhraseGest
   return "tenir";
 }
 
+/** Bornes des portions de phrase d'un cue, coupées aux débuts de phrases intérieurs. */
+function phraseBoundsFor(
+  start: number,
+  end: number,
+  phraseStarts: readonly number[],
+): number[] {
+  const cuts = phraseStarts.filter((time) => time > start + 1e-6 && time < end - 1e-6);
+  return [start, ...cuts, end];
+}
+
+/** Rang global de la phrase active à `time`, pour l'alternance des côtés. */
+function globalPhraseIndexAt(time: number, phraseStarts: readonly number[]): number {
+  let index = -1;
+  for (let candidate = 0; candidate < phraseStarts.length; candidate += 1) {
+    if (phraseStarts[candidate]! <= time + 1e-6) index = candidate;
+    else break;
+  }
+  return Math.max(0, index);
+}
+
+/**
+ * Séquence de looks et de mouvements d'un cue, une entrée par portion de phrase.
+ *
+ * Le lookbook et les figures viennent du rôle et de l'humeur du cue, pas d'un
+ * tirage global : un refrain ne peut pas recevoir un look de repos.
+ */
+function cueLooksFor(
+  scene: Scene,
+  seed: number,
+  cueIndex: number,
+  bounds: readonly number[],
+  phraseStarts: readonly number[],
+): CueLookStep[] {
+  const steps: CueLookStep[] = [];
+  for (let index = 0; index < bounds.length - 1; index += 1) {
+    const from = bounds[index]!;
+    const to = bounds[index + 1]!;
+    if (to <= from) continue;
+    const choice = {
+      role: scene.role,
+      mood: scene.mood,
+      seed,
+      cueIndex,
+      phraseIndex: index,
+    };
+    steps.push({
+      start: round3(from),
+      end: round3(to),
+      phraseIndex: globalPhraseIndexAt(from, phraseStarts),
+      look: lookNameForRole(choice),
+      solo: soloLookNameForRole(choice),
+      movement: movementForRole(choice),
+    });
+  }
+  if (steps.length === 0) {
+    const start = bounds[0] ?? 0;
+    const end = bounds[bounds.length - 1] ?? start;
+    const choice = { role: scene.role, mood: scene.mood, seed, cueIndex, phraseIndex: 0 };
+    steps.push({
+      start: round3(start),
+      end: round3(end),
+      phraseIndex: globalPhraseIndexAt(start, phraseStarts),
+      look: lookNameForRole(choice),
+      solo: soloLookNameForRole(choice),
+      movement: movementForRole(choice),
+    });
+  }
+  return steps;
+}
+
 function gesturesFor(
   scene: Scene,
   start: number,
@@ -428,8 +586,7 @@ function gesturesFor(
 ): CueGesture[] {
   // On découpe le cue aux débuts de phrases strictement intérieurs : les gestes
   // couvrent ainsi exactement le cue, sans trou ni débordement.
-  const cuts = phraseStarts.filter((time) => time > start + 1e-6 && time < end - 1e-6);
-  const bounds = [start, ...cuts, end];
+  const bounds = phraseBoundsFor(start, end, phraseStarts);
   const gestures: CueGesture[] = [];
   const span = Math.max(end - start, 1e-6);
   for (let index = 0; index < bounds.length - 1; index += 1) {
@@ -969,12 +1126,11 @@ export function buildShowScore(
     cursor = end;
   }
   if (drafts.length === 0) {
-    const section = cueSectionFor(analysis, 0);
     drafts.push({
       scene: null,
       start: 0,
       end: round3(duration),
-      section,
+      section: cueSectionFor(analysis, 0),
       group: null,
       role: "intro",
       mood: "pulse",
@@ -1017,9 +1173,11 @@ export function buildShowScore(
     };
     if (draft.scene !== null) {
       const intent = { ...intentFor(draft.scene, plan.profile), energy: targetEnergy };
+      const bounds = phraseBoundsFor(draft.start, draft.end, starts);
       return {
         ...baseFields,
         intent,
+        colors: cueColorsFor(draft.scene, draft.start, draft.end),
         gestures: gesturesFor(
           draft.scene,
           draft.start,
@@ -1028,9 +1186,18 @@ export function buildShowScore(
           starts,
           intent.energy,
         ),
+        looks: cueLooksFor(draft.scene, plan.seed, index, bounds, starts),
         safety: safetyFor(draft.scene, reduced, capabilities),
       };
     }
+    const fallbackEnd = draft.end;
+    const fallbackChoice = {
+      role: "intro" as const,
+      mood: "pulse" as const,
+      seed: plan.seed,
+      cueIndex: 0,
+      phraseIndex: 0,
+    };
     const fallbackSafety = reduced
       ? { flash: 0, strobe: 0, white: false, motion: false }
       : {
@@ -1047,6 +1214,7 @@ export function buildShowScore(
         focus: "sol",
         color: "track",
       },
+      colors: [{ start: 0, end: fallbackEnd, role: "dominante" }],
       gestures: [
         {
           level: phraseLevel,
@@ -1054,6 +1222,16 @@ export function buildShowScore(
           end: draft.end,
           kind: "tenir",
           intensity: round3(clamp01(targetEnergy * 0.8)),
+        },
+      ],
+      looks: [
+        {
+          start: 0,
+          end: fallbackEnd,
+          phraseIndex: 0,
+          look: lookNameForRole(fallbackChoice),
+          solo: soloLookNameForRole(fallbackChoice),
+          movement: movementForRole(fallbackChoice),
         },
       ],
       safety: fallbackSafety,
@@ -1119,4 +1297,20 @@ export function gestureAt(cue: ShowCue, t: number): CueGesture | null {
   }
   const last = cue.gestures[cue.gestures.length - 1];
   return last !== undefined && t >= last.start ? last : null;
+}
+
+/**
+ * Rôle de couleur actif à l'instant `t` dans un cue (#274).
+ *
+ * Sans étape (cue construit à la main ou ancien), le rôle est la dominante.
+ */
+export function cueColorAt(cue: Pick<ShowCue, "colors">, t: number): CueColorRole {
+  const steps = cue.colors;
+  if (steps === undefined || steps.length === 0) return "dominante";
+  let active = steps[0]!;
+  for (const step of steps) {
+    if (step.start <= t) active = step;
+    else break;
+  }
+  return active.role;
 }

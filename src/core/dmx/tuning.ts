@@ -60,8 +60,15 @@ export const TUNING = {
   soloFlipEnergyThreshold: 0.65,
   /** Période de la dérive lente de teinte solo, en temps forts. */
   soloDriftBeats: 16,
-  /** Amplitude de la dérive lente de teinte solo, en degrés. */
-  soloDriftHueDeg: 45,
+  /**
+   * Amplitude maximale de la dérive lente de teinte solo, en degrés (#274).
+   *
+   * La dérive reste bornée à ±12° autour de la dominante : la lampe peut
+   * respirer dans la section sans que sa couleur change de famille. Les
+   * transitions signifiantes viennent des changements de palette de scène, pas
+   * de l'oscillation interne.
+   */
+  soloDriftHueDeg: 12,
   /** Période de la respiration solo, en temps forts. */
   soloBreathBeats: 16,
   /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
@@ -85,10 +92,21 @@ export const TUNING = {
   whiteBeatChance: 0.35,
   /** Gain de la frappe blanche sur un kick doublé, 0..1. */
   whiteKickGain: 0.9,
-  /** Part maximale de blanc ajoutée pendant une montée, 0..1. */
-  buildWhiteDepth: 0.4,
+  /**
+   * Part maximale de blanc ajoutée pendant une pointe de montée, 0..1.
+   *
+   * Le canal W est une ponctuation : la montée blanchit sur un temps fort bref
+   * au lieu de délaver la teinte en continu pendant toute la section.
+   */
+  buildWhiteDepth: 0.28,
   /** Montée à partir de laquelle la teinte commence à se délaver, 0..1. */
   buildWhiteStart: 0.3,
+  /** Fenêtre d'une pointe de blanc de montée après un temps fort, en secondes. */
+  buildWhiteBeatSec: 0.16,
+  /** Gain du blanc ponctuel d'un impact majeur, 0..1. */
+  cueWhiteGain: 0.8,
+  /** Descente du blanc ponctuel d'un impact majeur, en secondes. */
+  cueWhiteDecaySec: 0.22,
   /** Poids du rouge quand la teinte se délave vers le blanc, 0..1. */
   whiteColdRed: 1,
   /** Poids du vert quand la teinte se délave vers le blanc, 0..1. */

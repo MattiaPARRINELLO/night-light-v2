@@ -122,6 +122,20 @@ describe("réducteur monolight", () => {
     expect(metrics.whiteShare).toBeCloseTo(2 / 3, 6);
   });
 
+  test("la part de blanc de ponctuation ignore le blanc des strobes", () => {
+    const samples = [
+      obs(0, { dimmer: 0.5, white: true, strobe: false }),
+      obs(1, { dimmer: 0.5, white: false, strobe: false }),
+      obs(2, { dimmer: 0.5, white: true, strobe: true }),
+      obs(3, { dimmer: 0, white: true, strobe: false }),
+    ];
+
+    const metrics = reduceMonolightMetrics(samples);
+
+    expect(metrics.whiteShare).toBeCloseTo(2 / 3, 6);
+    expect(metrics.whitePunctuationShare).toBeCloseTo(1 / 2, 6);
+  });
+
   test("teinte parcourue par le plus court chemin et changements comptés", () => {
     const samples = [
       obs(0, { hueDeg: 350 }),
