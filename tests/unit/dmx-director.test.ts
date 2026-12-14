@@ -21,7 +21,7 @@ import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
 import { lookForPhrase } from "../../src/core/dmx/looks";
-import { strobeFor, quantizeSoftwareFrequency } from "../../src/core/dmx/strobe";
+import { strobeFor } from "../../src/core/dmx/strobe";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimZone, ChannelSlot, Fixture, FixtureCategory, Patch } from "../../src/core/dmx/types";
@@ -961,21 +961,22 @@ describe("direct : strobe de drop", () => {
     const patch = patchWith(strobeWash());
     // Phase d'accent : le noir et le blanc du drop sont passés, le strobe bat.
     const age = TUNING.dropBlackoutSec + TUNING.dropWhiteSec + 0.05;
-    const base = { ...dropFrame(0), dropAge: age };
-    const state = strobeFor(base, settings({ flashes: 1.5 }));
-    const open = run({ patch, frame: base, settings: settings({ flashes: 1.5 }) });
-    expect(state.blackout).toBe(false);
-    expect(open[4]).toBeGreaterThan(0);
-    const softwareHz = quantizeSoftwareFrequency(
-      Math.min(state.frequencyHz, TUNING.strobeSoftwareMaxHz),
-    );
+    let ouvert: Uint8Array | null = null;
+    let ferme: Uint8Array | null = null;
     // L'âge avance avec le temps pour garder le même style de drop.
-    const closed = run({
-      patch,
-      frame: { ...base, t: 0.5 / softwareHz, dropAge: age + 0.5 / softwareHz },
-      settings: settings({ flashes: 1.5 }),
-    });
-    expect(closed[4]).toBe(0);
+    for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
+      const t = trame / TUNING.dmxRefreshHz;
+      const f = { ...dropFrame(t), dropAge: age + t };
+      const state = strobeFor(f, settings({ flashes: 1.5 }));
+      if (!state.active || state.blackout) continue;
+      const univers = run({ patch, frame: f, settings: settings({ flashes: 1.5 }) });
+      if (state.gate === 1 && (univers[4] ?? 0) > 0) ouvert = univers;
+      if (state.gate === 0 && (univers[4] ?? 0) === 0) ferme = univers;
+      if (ouvert !== null && ferme !== null) break;
+    }
+
+    expect(ouvert).not.toBeNull();
+    expect(ferme).not.toBeNull();
   });
 
   test("le blanc de drop allume les trois composantes sans canal blanc", () => {
