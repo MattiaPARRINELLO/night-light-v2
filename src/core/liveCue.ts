@@ -15,8 +15,15 @@
 
 import { lookNameForRole, soloLookNameForRole } from "./dmx/looks";
 import { movementForRole } from "./dmx/movements";
+import {
+  planRhythm,
+  rhythmThemeFor,
+  type CueRhythm,
+  type RhythmTheme,
+} from "./dmx/patterns";
 import type { Patch } from "./dmx/types";
 import type { LiveMusic } from "./liveDirector";
+import type { RestWindow } from "./rests";
 import {
   cueColorsForRole,
   cueSafetyFor,
@@ -110,16 +117,34 @@ const LIVE_CUE_PROFILES: Record<LiveCueKind, LiveCueProfile> = {
   },
 };
 
-/** Seuils de lecture de l'état live, assez hauts pour éviter les faux gestes. */
-const IMPACT_MIN_DROP = 0.2;
-const IMPACT_MIN_STRENGTH = 0.2;
-const IMPACT_MAX_AGE = 2.5;
-const BUILD_MIN = 0.18;
-const BREAKDOWN_RESUME_MAX_AGE = 1.2;
-const PULSE_RATE_MIN = 0.6;
-const BEAT_MIN = 0.22;
-const LOW_LEVEL = 0.24;
-const LOW_ENERGY = 0.22;
+/**
+ * Seuils locaux de lecture de l'état live.
+ *
+ * Ils restent volontairement hauts pour éviter les faux gestes : un impact doit
+ * porter une force réelle, une montée doit être installée, et un pouls doit
+ * s'appuyer sur plusieurs pulses récents. Chaque valeur est un point de réglage
+ * à l'écoute, documenté dans `docs/live-cues.md`.
+ */
+export const LIVE_CUE_THRESHOLDS = {
+  /** Enveloppe d'impact minimale pour ouvrir le cue impact. */
+  impactMinDrop: 0.2,
+  /** Force d'impact minimale : un simple temps fort ne blanchit pas la salle. */
+  impactMinStrength: 0.2,
+  /** Âge maximal d'un impact encore lisible, en secondes. */
+  impactMaxAgeSec: 2.5,
+  /** Énergie de montée minimale pour passer en cue montée. */
+  buildMin: 0.18,
+  /** Fenêtre de reprise après un breakdown, en secondes. */
+  breakdownResumeMaxAgeSec: 1.2,
+  /** Pulses récents par seconde pour tenir le pouls. */
+  pulseRateMin: 0.6,
+  /** Enveloppe de temps fort minimale pour le pouls sans pulses récents. */
+  beatMin: 0.22,
+  /** Niveau normalisé sous lequel la salle respire. */
+  lowLevel: 0.24,
+  /** Énergie de rendu sous laquelle la salle respire. */
+  lowEnergy: 0.22,
+} as const;
 
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
@@ -147,21 +172,52 @@ function contrastForMood(mood: Mood): number {
  * pouls des pulses récents. Sans preuve de rythme, la salle respire.
  */
 export function liveCueKindFor(music: LiveMusic): LiveCueKind {
+  const thresholds = LIVE_CUE_THRESHOLDS;
   const freshImpact =
-    music.drop >= IMPACT_MIN_DROP &&
-    music.impactStrength >= IMPACT_MIN_STRENGTH &&
-    music.dropAge <= IMPACT_MAX_AGE;
+    music.drop >= thresholds.impactMinDrop &&
+    music.impactStrength >= thresholds.impactMinStrength &&
+    music.dropAge <= thresholds.impactMaxAgeSec;
   if (freshImpact) return "impact";
   const afterBreakdown =
     Number.isFinite(music.afterBreakdownAge) &&
     music.afterBreakdownAge >= 0 &&
-    music.afterBreakdownAge <= BREAKDOWN_RESUME_MAX_AGE;
+    music.afterBreakdownAge <= thresholds.breakdownResumeMaxAgeSec;
   if (afterBreakdown) return "fin-breakdown";
-  if (music.build >= BUILD_MIN) return "montee";
+  if (music.build >= thresholds.buildMin) return "montee";
   if (music.breakdown) return "respiration";
-  if (music.level <= LOW_LEVEL || music.energy <= LOW_ENERGY) return "respiration";
-  if (music.pulseRate >= PULSE_RATE_MIN || music.beat >= BEAT_MIN) return "pouls";
+  if (music.level <= thresholds.lowLevel || music.energy <= thresholds.lowEnergy) {
+    return "respiration";
+  }
+  if (music.pulseRate >= thresholds.pulseRateMin || music.beat >= thresholds.beatMin) {
+    return "pouls";
+  }
   return "respiration";
+}
+
+/**
+ * Motif du cue direct : un thème partagé avec la partition et une seule mesure,
+ * car un cue live dure moins de deux secondes et n'a pas de grille complète.
+ */
+function rhythmForLive(
+  theme: RhythmTheme,
+  seed: number,
+  sceneIndex: number,
+): CueRhythm {
+  return {
+    theme,
+    motifs: planRhythm(theme, seed, sceneIndex, 1),
+    startBar: 0,
+  };
+}
+
+/**
+ * Repos du cue direct : aucun repos planifié issu de l'analyse. Le creux du
+ * direct est déjà porté par le cue respiration (thème `repos`, flash réduit,
+ * strobe plafonné bas) ; garder `rests` vide évite d'inventer une fenêtre calée
+ * sur une mesure absente.
+ */
+function restsForLive(): RestWindow[] {
+  return [];
 }
 
 /** Intensité du geste, dérivée de la force réelle de l'évènement live. */
@@ -224,6 +280,7 @@ export function buildLiveCue(input: LiveCueInput): ShowCue {
   const start = round3(time - elapsed);
   const end = round3(start + duration);
   const cueIndex = LIVE_CUE_KINDS.indexOf(kind);
+  const sceneIndex = Math.max(0, Math.floor(input.sceneIndex ?? 0));
   const lookInput = {
     role: profile.role,
     mood: profile.mood,
@@ -234,6 +291,11 @@ export function buildLiveCue(input: LiveCueInput): ShowCue {
   const gesture = LIVE_CUE_GESTURES[kind];
   const intensity = round3(gestureIntensity(kind, music));
   const energy = round3(energyFor(kind, music));
+  const theme = rhythmThemeFor({
+    role: profile.role,
+    mood: profile.mood,
+    reason: profile.reason,
+  });
   return {
     index: cueIndex,
     start,
@@ -269,12 +331,19 @@ export function buildLiveCue(input: LiveCueInput): ShowCue {
         movement: movementForRole(lookInput),
       },
     ],
+    // Pas de variation ni de transition planifiées dans un cue de quelques
+    // secondes : le direct garde son propre rythme de scène.
+    variation: null,
     safety: cueSafetyFor(
       profile.role,
       profile.mood,
       input.reduced === true,
       capabilities,
     ),
-    sceneIndex: Math.max(0, Math.floor(input.sceneIndex ?? 0)),
+    rhythm: rhythmForLive(theme, input.seed, sceneIndex),
+    rests: restsForLive(),
+    sceneIndex,
+    transition: null,
+    moments: [],
   };
 }

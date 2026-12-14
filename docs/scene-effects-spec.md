@@ -163,10 +163,12 @@ indépendant, pour éviter les combinaisons corrélées (tous les plateaux
   une frontière de cycle sur deux, soit ~8,48 s (jamais 12,7 s). Médiane
   mesurée : 8,48 s, maximum 11,1 s.
 - Une scène de moins de **8 s** n'a pas de variation : `scene.variant` répète sa
-  famille principale, donc aucune seconde figure n'apparaît.
-  *Limite connue* : le rendu ajoute aussi un saut de teinte lié à
-  `variationStrength` (`render.ts`) ; le désactiver sous 8 s demanderait de
-  modifier ce fichier.
+  famille principale et le cue de variation vaut `null`.
+- Depuis #275, chaque cue porte sa variation planifiée (`cue.variation`) : une
+  fenêtre calée sur une frontière de phrase ou de mesure, jamais pendant un
+  repos ou un retrait. Le rendu lit cette fenêtre (`variationStrength`) et
+  retombe sur l'ancienne fenêtre proportionnelle seulement pour les plans sans
+  partition (studio d'effets).
 
 ## 7. Contrat de couleur
 

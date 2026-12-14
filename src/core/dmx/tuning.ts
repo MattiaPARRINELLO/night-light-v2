@@ -368,6 +368,12 @@ export const TUNING = {
    * avant de frapper chaque temps dans le dernier élan.
    */
   buildStrobeDenseShare: 0.7,
+  /** Longueur du cycle de motifs rythmiques planifiés d'un cue, en mesures. */
+  rhythmCycleBars: 4,
+  /** Part initiale d'une montée où le motif planifié reste clairsemé. */
+  rhythmBuildSparseShare: 0.35,
+  /** Part d'une montée avant laquelle le motif reste sur les temps. */
+  rhythmBuildDenseShare: 0.7,
   /** Niveau minimal du strobe de montée au démarrage, 0..1. */
   buildStrobeFloor: 0.45,
   /** Gain maximal du strobe de montée, pour qu'il claque vraiment en salle. */

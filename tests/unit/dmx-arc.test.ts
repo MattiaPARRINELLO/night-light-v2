@@ -6,7 +6,32 @@ import { describe, expect, test } from "bun:test";
 
 import { lightArc } from "../../src/core/dmx/arc";
 import type { FrameState } from "../../src/core/families/types";
+import type { ScoreCue } from "../../src/core/score";
 import type { Palette, Scene } from "../../src/core/show";
+
+function scoreCue(energy: number, overrides: Partial<ScoreCue> = {}): ScoreCue {
+  return {
+    index: 0,
+    start: 0,
+    end: 20,
+    section: null,
+    group: null,
+    role: "couplet",
+    mood: "pulse",
+    reason: "section",
+    intent: { energy, contrast: 0.5, focus: "salle", color: "track" },
+    colors: [{ start: 0, end: 20, role: "dominante" }],
+    gestures: [],
+    looks: [],
+    safety: { flash: 0.5, strobe: 0, white: false, motion: true },
+    rhythm: { theme: "couplet", motifs: ["kick"], startBar: 0 },
+    rests: [],
+    sceneIndex: 0,
+    transition: null,
+    moments: [],
+    ...overrides,
+  };
+}
 
 function palette(): Palette {
   return { name: "test", hue: 200, accent: 20, spread: 40, saturation: 0.8, lightness: 0.6 };
@@ -116,11 +141,30 @@ describe("lightArc", () => {
   });
 
   test("l'arc d'un drop et le mode réduit ignorent le cue planifié", () => {
-    const drop = lightArc(frame({ scene: scene({ role: "drop" }), withdrawal: 1 }));
-    const reduced = lightArc(frame({ rest: 1, reduced: true }));
+    const drop = lightArc(
+      frame({
+        scene: scene({ role: "drop" }),
+        withdrawal: 1,
+        cue: scoreCue(0.2, { role: "drop", peak: "climax" }),
+      }),
+    );
+    const reduced = lightArc(frame({ rest: 1, reduced: true, cue: scoreCue(1) }));
     const plain = lightArc(frame({ reduced: true }));
 
     expect(drop.excitement).toBe(1);
+    expect(drop.motion).toBe(1);
     expect(reduced).toEqual(plain);
+  });
+
+  test("la cible du cue module l'excitation et le mouvement sans changer le focus", () => {
+    const normal = lightArc(frame());
+    const bas = lightArc(frame({ cue: scoreCue(0.2) }));
+    const haut = lightArc(frame({ cue: scoreCue(1) }));
+
+    expect(bas.excitement).toBeLessThan(normal.excitement);
+    expect(bas.motion).toBeLessThan(normal.motion);
+    expect(haut.excitement).toBeGreaterThan(bas.excitement);
+    expect(haut.motion).toBeGreaterThan(bas.motion);
+    expect(bas.focus).toBe(normal.focus);
   });
 });

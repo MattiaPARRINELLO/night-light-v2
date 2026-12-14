@@ -10,6 +10,7 @@
 
 import type { FrameState } from "../families/types";
 import { envelopeAt } from "./envelope";
+import { rhythmHitAt } from "./patterns";
 import { TUNING } from "./tuning";
 
 /** Côté de la salle qui reçoit le flash. */
@@ -31,6 +32,10 @@ export function doubleKickFor(frame: FrameState): KickFlash {
   if (!Number.isFinite(frame.beatAge) || frame.beatAge > TUNING.doubleKickWindowSec) {
     return NO_FLASH;
   }
+  // Quand la frame porte la partition, le motif planifié décide si ce pas
+  // accepte un coup ; l'écart des kicks réels ne fait que caler l'instant.
+  const rhythm = rhythmHitAt(frame);
+  if (rhythm !== null && !rhythm.active) return NO_FLASH;
 
   const gap = nonNegative(frame.beatGap);
   const average = nonNegative(frame.beatGapAverage);

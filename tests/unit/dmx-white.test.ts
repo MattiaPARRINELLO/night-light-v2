@@ -327,6 +327,8 @@ describe("direct : blanc ponctuel du cue", () => {
         { start: 10, end: 14, phraseIndex: 0, look: "coupe", solo: "bascule", movement: "balayage" },
       ],
       safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "drop", motifs: ["kick"], startBar: 0 },
+      rests: [],
       sceneIndex: 0,
     };
   }

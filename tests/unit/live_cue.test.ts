@@ -11,10 +11,12 @@ import { describe, expect, test } from "bun:test";
 
 import { soloLookbookForRole, lookbookForRole } from "../../src/core/dmx/looks";
 import { CALM_MOVEMENTS, ROLE_MOVEMENTS } from "../../src/core/dmx/movements";
+import type { RhythmTheme } from "../../src/core/dmx/patterns";
 import {
   buildLiveCue,
   LIVE_CUE_GESTURES,
   LIVE_CUE_KINDS,
+  LIVE_CUE_THRESHOLDS,
   liveCueKindFor,
   type LiveCueInput,
   type LiveCueKind,
@@ -106,7 +108,71 @@ describe("cues simples du direct", () => {
       expect(first.looks, kind).toHaveLength(1);
       expect(first.colors.length, kind).toBeGreaterThan(0);
       expect(first.section, kind).toBeNull();
+      expect(first.rests, kind).toEqual([]);
+      expect(first.variation, kind).toBeNull();
+      expect(first.transition, kind).toBeNull();
+      expect(first.moments, kind).toEqual([]);
     }
+  });
+
+  test("porte un motif rythmique cohérent et un budget de sécurité par cue", () => {
+    const themes: Record<LiveCueKind, RhythmTheme> = {
+      pouls: "refrain",
+      montee: "montee",
+      impact: "drop",
+      respiration: "repos",
+      "fin-breakdown": "montee",
+    };
+    for (const kind of LIVE_CUE_KINDS) {
+      const cue = cueFor(kind);
+      expect(cue.rhythm.theme, kind).toBe(themes[kind]);
+      expect(cue.rhythm.motifs, kind).toHaveLength(1);
+      expect(cue.rhythm.startBar, kind).toBe(0);
+    }
+    expect(cueFor("respiration").rhythm.motifs).toEqual(["silence"]);
+
+    const impact = cueFor("impact").safety;
+    expect(impact.white).toBe(true);
+    expect(impact.flash).toBe(1);
+    expect(impact.strobe).toBe(1);
+
+    const respiration = cueFor("respiration").safety;
+    expect(respiration.white).toBe(false);
+    expect(respiration.flash).toBe(0.25);
+    expect(respiration.strobe).toBe(0.2);
+
+    const montee = cueFor("montee").safety;
+    expect(montee.white).toBe(false);
+    expect(montee.flash).toBe(0.455);
+    expect(montee.strobe).toBe(0.7);
+
+    const pouls = cueFor("pouls").safety;
+    expect(pouls.white).toBe(true);
+    expect(pouls.flash).toBe(0.553);
+    expect(pouls.strobe).toBe(1);
+  });
+
+  test("les seuils locaux délimitent la classification", () => {
+    const t = LIVE_CUE_THRESHOLDS;
+    expect(
+      liveCueKindFor(
+        music({ drop: t.impactMinDrop, dropAge: 0.1, impactStrength: t.impactMinStrength }),
+      ),
+    ).toBe("impact");
+    expect(liveCueKindFor(music({ drop: t.impactMinDrop * 0.5, impactStrength: 1 }))).not.toBe(
+      "impact",
+    );
+    expect(
+      liveCueKindFor(music({ afterBreakdownAge: t.breakdownResumeMaxAgeSec + 0.1, level: 0.5 })),
+    ).not.toBe("fin-breakdown");
+    expect(liveCueKindFor(music({ build: t.buildMin, level: 0.5 }))).toBe("montee");
+    expect(liveCueKindFor(music({ build: t.buildMin - 0.05, level: 0.5 }))).not.toBe(
+      "montee",
+    );
+    expect(liveCueKindFor(music({ level: t.lowLevel, energy: 0.5 }))).toBe("respiration");
+    expect(
+      liveCueKindFor(music({ level: 0.5, energy: 0.5, pulseRate: t.pulseRateMin })),
+    ).toBe("pouls");
   });
 
   test("partage les primitives de respiration, montée et impact avec la partition", () => {
