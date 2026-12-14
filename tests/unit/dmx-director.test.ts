@@ -20,6 +20,7 @@ import {
 import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
+import { lookForPhrase } from "../../src/core/dmx/looks";
 import { strobeFor, quantizeSoftwareFrequency } from "../../src/core/dmx/strobe";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
@@ -710,6 +711,26 @@ describe("direct : effets d'ambiance", () => {
     });
 
     expect(univers[4]).not.toBe(univers[23]);
+  });
+
+  test("une seule tête hors du centre pulse sur le temps, pas à contretemps", () => {
+    // Appareil placé à gauche de la salle : sans correction, la crête du
+    // chenillard tomberait entre deux temps.
+    const patch = patchWith(staticWash("seule", 1, -3));
+    const seed = Array.from({ length: 64 }, (_, value) => value).find(
+      (value) => lookForPhrase(value, 0, 0).ambient === "chenillard",
+    );
+    expect(seed).toBeDefined();
+
+    const niveau = (beatPhase: number): number => {
+      const univers = run({
+        patch,
+        frame: frame({ beatIndex: 0, beatPhase, seed: seed!, beatAge: Infinity }),
+      });
+      return univers[4] ?? 0;
+    };
+
+    expect(niveau(0)).toBeGreaterThan(niveau(0.5));
   });
 
   test("une seule tête fixe garde la teinte de l'écran au fil du temps", () => {
