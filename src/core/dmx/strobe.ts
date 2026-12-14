@@ -125,10 +125,10 @@ export function strobeFor(
     best = { ...best, intensity, active: intensity > 0.02 };
   }
 
-  // Une fenêtre de repos planifiée coupe les sources continues, jamais un drop
-  // ni son groove : le grand moment ne doit pas tomber dans un trou de cadence.
-  // La partition fournit les fenêtres ; sans cue, le garde-fou de cadence au
-  // hachage garde le comportement historique.
+  // Une fenêtre de repos planifiée ou le garde-fou périodique de cadence coupe
+  // les sources continues, jamais un drop ni son groove : le grand moment ne
+  // doit pas tomber dans un trou de cadence. Les repos musicaux de la partition
+  // seuls ne suffisent pas sur un long refrain dense, le garde-fou reste actif.
   const plannedCalm = Math.max(
     clamp01(frame.rest ?? 0),
     clamp01(frame.withdrawal ?? 0),
@@ -136,7 +136,7 @@ export function strobeFor(
   );
   const restWindow =
     plannedCalm >= TUNING.strobePlannedRestCut ||
-    (rhythm === null && strobeRestWindow(frame.t, frame.seed, frame.scene.index));
+    strobeRestWindow(frame.t, frame.seed, frame.scene.index);
   if (drop === null && groove === null && restWindow) {
     return INACTIVE;
   }

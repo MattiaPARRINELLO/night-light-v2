@@ -25,7 +25,7 @@ import {
   type CueRhythm,
   type RhythmMotif,
 } from "../../src/core/dmx/patterns";
-import { strobeFor } from "../../src/core/dmx/strobe";
+import { strobeFor, strobeRestWindow } from "../../src/core/dmx/strobe";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
 import type { RestWindow } from "../../src/core/rests";
@@ -380,6 +380,75 @@ describe("garde-fous de partition", () => {
         rhythm: rhythm("drop", ["kick"]),
       }),
     });
+    expect(strobeFor(impact, settings({ flashes: 1.5 })).active).toBe(true);
+  });
+
+
+  test("un couplet garde son motif et son strobe de base", () => {
+    const planCue = cue({
+      role: "couplet",
+      mood: "pulse",
+      reason: "cycle",
+      safety: { flash: 0.65, strobe: 0.5, white: false, motion: true },
+      rhythm: rhythm("couplet", ["kick"]),
+    });
+    let t = 0;
+    for (let essai = 0; essai < 240; essai += 1) {
+      const candidat = essai / TUNING.dmxRefreshHz;
+      if (!strobeRestWindow(candidat, 7, 0)) {
+        t = candidat;
+        break;
+      }
+    }
+    expect(strobeRestWindow(t, 7, 0)).toBe(false);
+    const base = frame({
+      t,
+      seed: 7,
+      beat: 1,
+      beatAge: 0,
+      high: 0.2,
+      beatInBar: 0,
+      barIndex: 0,
+      beatPhase: 0,
+      cue: planCue,
+    });
+    expect(strobeFor(base, settings({ flashes: 1.5 })).active).toBe(true);
+    expect(
+      strobeFor({ ...base, beatPhase: 0.75 }, settings({ flashes: 1.5 })).active,
+    ).toBe(false);
+  });
+
+  test("le garde-fou périodique coupe aussi une frame avec partition", () => {
+    const planCue = cue({
+      role: "refrain",
+      mood: "explosif",
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: rhythm("refrain", ["croches"]),
+    });
+    let t = 0;
+    for (let essai = 0; essai < 240; essai += 1) {
+      const candidat = essai / TUNING.dmxRefreshHz;
+      if (strobeRestWindow(candidat, 7, 0)) {
+        t = candidat;
+        break;
+      }
+    }
+    expect(strobeRestWindow(t, 7, 0)).toBe(true);
+    const continu = frame({
+      t,
+      seed: 7,
+      chorus: 1,
+      beat: 1,
+      beatAge: 0,
+      high: 0.95,
+      beatInBar: 1,
+      beatPhase: 0.75,
+      barIndex: 0,
+      cue: planCue,
+    });
+    expect(strobeFor(continu, settings({ flashes: 1.5 })).active).toBe(false);
+
+    const impact = dropFrame({ t, seed: 7, rest: 0, withdrawal: 0 });
     expect(strobeFor(impact, settings({ flashes: 1.5 })).active).toBe(true);
   });
 
