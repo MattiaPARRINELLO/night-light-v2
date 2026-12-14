@@ -22,11 +22,13 @@ export const TUNING = {
   /**
    * Multiplicateur du plancher d'ambiance quand la salle n'a qu'un appareil.
    *
-   * Une seule source est toute la lumière de la salle : elle doit tenir un vrai
-   * fond, pas s'éteindre entre deux frappes. On relève donc son repos au lieu de
-   * le baisser, sinon la salle paraît noire et seuls les flashes se voient.
+   * Une seule source est toute la lumière de la salle : elle doit tenir un fond
+   * visible, pas s'éteindre entre deux frappes. Mais un plancher trop haut
+   * écrase l'arc : intro, refrain et drop finissent à moins du double les uns
+   * des autres et la lampe ne raconte plus la musique. On garde donc un repos
+   * mesuré, c'est l'énergie et les frappes qui creusent l'écart.
    */
-  singleFloorScale: 3.4,
+  singleFloorScale: 1.8,
   /**
    * Gain des flashes d'accent quand la salle n'a qu'un appareil.
    *
@@ -43,9 +45,29 @@ export const TUNING = {
    * Une respiration légère, pas une coupure : la source est la seule lumière,
    * un creux trop profond se lit comme un clignotement.
    */
-  singlePumpDepth: 0.12,
+  singlePumpDepth: 0.1,
   /** Descente du pouls de temps sur une source unique, en secondes. */
   singlePumpDecaySec: 0.18,
+  /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
+  soloPulseFloor: 0.42,
+  /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */
+  soloPulseDecay: 1.8,
+  /** Durée d'une alternance de la bascule solo, en temps forts. */
+  soloFlipBeats: 4,
+  /** Durée maximale du fondu de bascule en énergie calme, en temps forts. */
+  soloFlipCalmBlendBeats: 1.5,
+  /** Énergie à partir de laquelle la bascule coupe franchement, 0..1. */
+  soloFlipEnergyThreshold: 0.65,
+  /** Période de la dérive lente de teinte solo, en temps forts. */
+  soloDriftBeats: 16,
+  /** Amplitude de la dérive lente de teinte solo, en degrés. */
+  soloDriftHueDeg: 45,
+  /** Période de la respiration solo, en temps forts. */
+  soloBreathBeats: 16,
+  /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
+  soloBreathFloor: 0.55,
+  /** Gain de luminosité de la respiration solo avec l'énergie. */
+  soloBreathLightness: 0.08,
   /** Luminosité de base de la couleur. */
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */
@@ -100,16 +122,6 @@ export const TUNING = {
    * drop, brièvement. Un accent permanent ferait diverger la salle de l'écran.
    */
   accentHueDepth: 0.6,
-  /**
-   * Part de l'accent de la palette dans la teinte d'une lampe seule.
-   *
-   * Une lampe unique ne peut pas tenir deux teintes à la fois : elle reste
-   * mono-teinte. Mais suivre la seule teinte dominante ne raconte qu'une moitié
-   * de la palette. Pendant un look d'opposition, où l'écran joue justement deux
-   * couleurs, la lampe prend donc l'accent de la scène au lieu de la teinte
-   * principale. Elle reste une seule couleur, mais traverse les deux du mur.
-   */
-  singleAccentMix: 1,
   /** Descente du virage vers l'accent après un impact, en secondes. */
   accentHueDecaySec: 0.45,
   /** Part de dimmer qui reste allumée au creux d'un chenillard. */

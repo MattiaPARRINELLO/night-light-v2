@@ -19,14 +19,26 @@ import {
   usableSpanDeg,
   type Point3,
 } from "./aim";
-import { ambientFloor, ambientLook, mixAmbientLook, mixHue } from "./ambient";
+import {
+  ambientFloor,
+  ambientLook,
+  mixAmbientLook,
+  mixHue,
+  soloAmbientLook,
+} from "./ambient";
 import { lightArc, type LightArc } from "./arc";
 import { canApply } from "./capabilities";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { negativeSpaceFor, soloSourceRank } from "./duck";
 import { envelopeAt } from "./envelope";
 import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
-import { blendContrast, lookAtFrame, type LookColorPolicy, type LookState } from "./looks";
+import {
+  blendContrast,
+  lookAtFrame,
+  soloLookAtFrame,
+  type LookColorPolicy,
+  type LookState,
+} from "./looks";
 import { movementPoint, planMovement, type MovementLimits } from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
 import { isMobile, rigProfile, type RigMode } from "./rig";
@@ -136,6 +148,7 @@ export function direct(input: DirectorInput): Uint8Array {
   // la figure de mouvement, pour que la salle ne dérive pas sur deux rythmes
   // différents. Le fondu d'entrée mélange le look précédent et le courant.
   const look = lookAtFrame(input.frame);
+  const soloLook = singleFixture ? soloLookAtFrame(input.frame) : null;
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
@@ -215,15 +228,39 @@ export function direct(input: DirectorInput): Uint8Array {
           frame: input.frame,
           hue: screenHue,
           positionRatio,
+          solo: singleFixture,
         };
+        // Un seul appareil joue le vocabulaire solo : les motifs multi-appareils
+        // (chenillard décalé, opposition de côtés) n'ont plus de sens et
+        // dégénéreraient en variations de dimmer.
         const ambient =
-          look.mix >= 1 || look.previous.ambient === look.current.ambient
-            ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
-            : mixAmbientLook(
-                ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
-                ambientLook({ ...ambientInput, pattern: look.current.ambient }),
-                look.mix,
-              );
+          soloLook !== null
+            ? soloLook.mix >= 1 || soloLook.previous.name === soloLook.current.name
+              ? soloAmbientLook({
+                  frame: input.frame,
+                  hue: screenHue,
+                  pattern: soloLook.current.name,
+                })
+              : mixAmbientLook(
+                  soloAmbientLook({
+                    frame: input.frame,
+                    hue: screenHue,
+                    pattern: soloLook.previous.name,
+                  }),
+                  soloAmbientLook({
+                    frame: input.frame,
+                    hue: screenHue,
+                    pattern: soloLook.current.name,
+                  }),
+                  soloLook.mix,
+                )
+            : look.mix >= 1 || look.previous.ambient === look.current.ambient
+              ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
+              : mixAmbientLook(
+                  ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
+                  ambientLook({ ...ambientInput, pattern: look.current.ambient }),
+                  look.mix,
+                );
 
         // Même à faible énergie l'appareil reste visible, puis l'énergie prend
         // le relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
@@ -520,10 +557,9 @@ function accentSideFor(
 
 /** Poids de l'accent pour un appareil, fondu entre les deux looks. */
 function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): number {
-  // Une lampe seule reste mono-teinte, mais elle emprunte l'accent pendant un
-  // look d'opposition : la scène joue alors deux couleurs, la lampe prend la
-  // seconde au lieu de ne suivre que la teinte dominante du mur.
-  if (single) return singleAccentWeight(look);
+  // Une lampe seule ne reçoit pas d'accent de côté : son vocabulaire solo
+  // (bascule) prend déjà l'accent de la palette quand la scène en joue deux.
+  if (single) return 0;
 
   const side = fixtureSide(fixture.placement.position.x);
   if (side === 0) return 0;
@@ -536,20 +572,6 @@ function accentWeightFor(look: LookState, single: boolean, fixture: Fixture): nu
   const currentWeight = current === side ? 1 : 0;
   const previousWeight = previous === side ? 1 : 0;
   return clamp01(previousWeight * (1 - look.mix) + currentWeight * look.mix);
-}
-
-/**
- * Poids de l'accent d'une lampe seule, fondu entre les deux looks.
- *
- * L'accent ne se pose que sur un look d'opposition : c'est le moment où l'écran
- * tient deux couleurs, donc celui où la lampe peut prendre la seconde sans
- * trahir la scène. Le reste du temps elle garde la teinte du mur.
- */
-function singleAccentWeight(look: LookState): number {
-  const current = look.current.color === "opposition" ? TUNING.singleAccentMix : 0;
-  if (look.mix >= 1 || look.previous === look.current) return clamp01(current);
-  const previous = look.previous.color === "opposition" ? TUNING.singleAccentMix : 0;
-  return clamp01(previous * (1 - look.mix) + current * look.mix);
 }
 
 /**
