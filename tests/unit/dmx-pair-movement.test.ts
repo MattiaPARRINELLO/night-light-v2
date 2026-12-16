@@ -16,6 +16,7 @@ import {
   monolightFrames,
   type MonolightFrameSample,
 } from "../../src/core/dmx/monolight";
+import { pairMovementPoint } from "../../src/core/dmx/movements";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import { TUNING } from "../../src/core/dmx/tuning";
@@ -25,13 +26,13 @@ import { DEFAULT_SETTINGS } from "../../src/types";
 const FRAMES = monolightFrames({ seed: 7 });
 const PAN_RANGE = 540;
 
-function pairPatch(mobileX = 5, mobileZeroDeg = -90): Patch {
+function pairPatch(mobileX = 5, mobileZeroDeg = -90, panRangeDeg = PAN_RANGE): Patch {
   const par = instantiateTemplate(TEMPLATES[0]!, 1, "par-fixe");
   par.placement.position = { x: -mobileX, y: 0, z: 3.5 };
   par.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: PAN_RANGE,
+    panRangeDeg,
     tiltRangeDeg: 180,
   };
   par.role = "ambiance";
@@ -40,7 +41,7 @@ function pairPatch(mobileX = 5, mobileZeroDeg = -90): Patch {
   wash.placement.orientation = {
     panZeroDeg: mobileZeroDeg,
     tiltZeroDeg: 16.7,
-    panRangeDeg: PAN_RANGE,
+    panRangeDeg,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [par, wash] };
@@ -209,6 +210,44 @@ describe("couple fixe + mobile : mouvement borné de la tête mobile", () => {
     expect(lift).toBeGreaterThan(TUNING.tiltLiftDeg + TUNING.pairMoveTiltLiftDeg - 2);
     const tilts = montee.map((sample) => sample.tiltDeg);
     expect(percentile(tilts, 0.95) - percentile(tilts, 0.05)).toBeGreaterThan(25);
+  });
+
+  test("une course de 180 degrés reste dans sa plage mécanique sans inversion DMX", () => {
+    const patch = pairPatch(0, -90, 180);
+    const samples = tracePan(patch);
+    let previous: number | null = null;
+    for (const sample of samples) {
+      expect(sample.rawPan).toBeGreaterThan(0);
+      expect(sample.rawPan).toBeLessThan(255);
+      if (previous !== null) {
+        expect(Math.abs(sample.rawPan - previous)).toBeLessThanOrEqual(4);
+      }
+      previous = sample.rawPan;
+    }
+    expect(new Set(samples.map((sample) => sample.rawPan)).size).toBeGreaterThan(8);
+  });
+
+  test("une course trop courte rend la main au planificateur existant", () => {
+    const screen = createEmptyPatch().screen;
+    const incompatible = pairMovementPoint({
+      position: { x: 5, y: 0, z: 0 },
+      panZeroDeg: -90,
+      panRangeDeg: 120,
+      screen,
+      beatIndex: 0,
+      beatPhase: 0,
+    });
+    expect(incompatible).toBeNull();
+    const wide = pairPatch(5, -90, 540);
+    const compatible = pairMovementPoint({
+      position: wide.fixtures[1]!.placement.position,
+      panZeroDeg: -90,
+      panRangeDeg: 540,
+      screen,
+      beatIndex: 0,
+      beatPhase: 0,
+    });
+    expect(compatible).not.toBeNull();
   });
 
   test("le mouvement du couple reste une fonction pure du temps musical", () => {

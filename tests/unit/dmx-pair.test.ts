@@ -253,7 +253,9 @@ describe("couple fixe + mobile : synthèse du blanc et kick", () => {
       const g = (rgb[rgbFixed.channels.find((c) => c.fn === "vert")!.address - 1] ?? 0) / 255;
       const b = (rgb[rgbFixed.channels.find((c) => c.fn === "bleu")!.address - 1] ?? 0) / 255;
       const spread = Math.max(r, g, b) - Math.min(r, g, b);
-      expect(spread).toBeLessThanOrEqual(2 / 255);
+      // La frappe RGB est désormais dosée : même une impulsion partielle
+      // qualifiée par le canal W reste proche du blanc sans être parfaite.
+      expect(spread).toBeLessThanOrEqual(0.12);
       expect(Math.max(r, g, b)).toBeGreaterThan(0);
       if (Math.max(r, g, b) >= 10 / 255) brightChecked = true;
       checked += 1;
@@ -261,6 +263,77 @@ describe("couple fixe + mobile : synthèse du blanc et kick", () => {
 
     expect(checked).toBeGreaterThan(10);
     expect(brightChecked).toBe(true);
+  });
+
+  test("sans canal W, un petit budget garde une petite touche blanche", () => {
+    const palette = {
+      name: "test",
+      hue: 200,
+      accent: 20,
+      spread: 40,
+      saturation: 0.8,
+      lightness: 0.6,
+    };
+    const offbeat: FrameState = {
+      t: 10,
+      width: 100,
+      height: 100,
+      dpr: 1,
+      scene: {
+        index: 0,
+        start: 0,
+        end: 20,
+        family: "beams",
+        variant: "tunnel",
+        backdrop: "waves",
+        palette,
+        intensity: 0.8,
+        fadeIn: 1,
+        fadeOut: 1,
+        mood: "pulse",
+        role: "couplet",
+        reason: "ouverture",
+      },
+      palette,
+      energy: 0.8,
+      bass: 0.8,
+      mid: 0.5,
+      high: 0.5,
+      beat: 1,
+      beatPhase: 0.5,
+      beatIndex: 3,
+      build: 0,
+      buildStrength: 0,
+      drop: 0,
+      beatAge: 0.25,
+      dropAge: Infinity,
+      beatGap: 0.25,
+      beatGapAverage: 0.5,
+      surge: 0,
+      intensity: 1,
+      alpha: 1,
+      reduced: false,
+      quality: 1,
+      seed: 7,
+      frame: 0,
+    };
+    const patch = pairPatch(true);
+    const fixed = patch.fixtures[0]!;
+    const spreadFor = (flashes: number): number => {
+      const univers = direct({
+        frame: offbeat,
+        settings: { ...DEFAULT_SETTINGS, flashes },
+        patch,
+      });
+      const r = channel(univers, fixed, "rouge");
+      const g = channel(univers, fixed, "vert");
+      const b = channel(univers, fixed, "bleu");
+      return Math.max(r, g, b) - Math.min(r, g, b);
+    };
+    const small = spreadFor(0.01);
+    const full = spreadFor(1.5);
+    expect(small).toBeGreaterThan(0.05);
+    expect(full).toBeLessThan(0.02);
   });
 
   test("un kick doublé blanchit le fixe, avec ou sans canal W", () => {

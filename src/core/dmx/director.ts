@@ -376,6 +376,21 @@ export function direct(input: DirectorInput): Uint8Array {
         );
       }
       writeChannel(univers, dimmerSlot, Math.round(255 * veilleuse));
+    } else if (isPair && dropSilence) {
+      // Le noir et le blinder du couple passent avant la distinction
+      // ambiance/accent : les deux appareils s'éteignent au creux, seul le fixe
+      // porte le blanc, même si le mobile est déclaré en accent.
+      const blinder = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
+      const level =
+        (isMobile(fixture) ? 0 : blinder * TUNING.pairDropBlinderLevel) * sortie;
+      if (canApply(fixture, "couleur")) {
+        if (level > 0) {
+          writeBlinderColor(univers, fixture, level);
+        } else {
+          writeColor(univers, fixture, 0, 0, 0, 0);
+        }
+      }
+      writeChannel(univers, dimmerSlot, Math.round(255 * level));
     } else if (ambient) {
       if (dropSilence) {
         const blinder = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
@@ -434,7 +449,7 @@ export function direct(input: DirectorInput): Uint8Array {
               : screenHue;
         let hue =
           accentMix > 0 ? mixHue(baseHue, input.frame.palette.accent, accentMix) : baseHue;
-        if (pair !== null && pair.hueAccent > 0 && !pairDropTheme) {
+        if (pair !== null && pair.hueAccent > 0 && !pairDropTheme && accentAllowed) {
           hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
         }
         // Le contrepoint module aussi le niveau du strobe, après la dose
@@ -562,7 +577,7 @@ export function direct(input: DirectorInput): Uint8Array {
         if (pair !== null) {
           // Le répondeur prend l'accent de palette pendant que le meneur
           // garde la teinte de section ; les rôles s'échangent à la phrase.
-          if (pair.hueAccent > 0 && !pairDropTheme) {
+          if (pair.hueAccent > 0 && !pairDropTheme && accentAllowed) {
             hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
           }
         } else {
@@ -764,22 +779,20 @@ export function direct(input: DirectorInput): Uint8Array {
         const rgbWhite = clamp01(Math.max(soloRgbWhite, pairRgbWhite));
         const effectiveSaturation = clamp01(saturation * (1 - rgbWhite) ** 2);
         if (canApply(fixture, "couleur")) {
-          if (pairRgbWhite > 0) {
+          writeColor(
+            univers,
+            fixture,
+            hue,
+            effectiveSaturation,
+            lightness,
+            dimmerSlot === undefined ? outputLevel : dimmer01 * sortie,
+            whiteMix,
             // Fixe RGB sans canal W du couple : la frappe blanche est
-            // synthétisée sur les trois composantes, à la place de la teinte,
-            // pour que le blanc claque réellement au lieu de s'assombrir.
-            writeAccentColor(univers, fixture, outputLevel);
-          } else {
-            writeColor(
-              univers,
-              fixture,
-              hue,
-              effectiveSaturation,
-              lightness,
-              dimmerSlot === undefined ? outputLevel : dimmer01 * sortie,
-              whiteMix,
-            );
-          }
+            // synthétisée sur les trois composantes, proportionnellement au
+            // budget et à la décroissance de l'impulsion. Un petit pulse reste
+            // donc une petite touche blanche, pas un blanc plein.
+            pairRgbWhite,
+          );
         }
         writeChannel(univers, dimmerSlot, Math.round(255 * outputLevel));
       }
@@ -891,27 +904,31 @@ export function direct(input: DirectorInput): Uint8Array {
               )
             : null;
         const pairMobile = isPair && isMobile(fixture);
-        const target = pairMobile
+        const pairTarget = pairMobile
           ? pairMovementPoint({
               position: fixture.placement.position,
               panZeroDeg: fixture.placement.orientation.panZeroDeg,
+              panRangeDeg: fixture.placement.orientation.panRangeDeg,
               screen,
               beatIndex: input.frame.beatIndex,
               beatPhase: input.frame.beatPhase,
             })
-          : targetFor(
-              input.patch.zone,
-              screen,
-              fixture,
-              rank,
-              mobileCount,
-              spatialById.get(fixture.id),
-              input.frame,
-              rig.mode,
-              arc,
-              look,
-              planTarget,
-            );
+          : null;
+        const target =
+          pairTarget ??
+          targetFor(
+            input.patch.zone,
+            screen,
+            fixture,
+            rank,
+            mobileCount,
+            spatialById.get(fixture.id),
+            input.frame,
+            rig.mode,
+            arc,
+            look,
+            planTarget,
+          );
         writeMovement(
           univers,
           fixture,
@@ -1562,6 +1579,7 @@ function writeColor(
   lightness: number,
   dimmer01: number,
   whiteness = 0,
+  rgbWhiteness = 0,
 ): void {
   const rouge = findChannel(fixture, "rouge");
   const vert = findChannel(fixture, "vert");
@@ -1573,17 +1591,22 @@ function writeColor(
   // mélange, jamais une couleur saturée, donc une lyre à roue et segment blanc
   // garde sa roue tant qu'elle n'a pas de canaux RVB.
   if (rouge !== undefined || vert !== undefined || bleu !== undefined) {
-    // Seul un appareil à canal W peut être délavé : ailleurs la part blanche
-    // retirerait de la lumière au lieu de blanchir.
+    // Seul un appareil à canal W peut être délavé par le canal blanc : sur un
+    // appareil RVB, la part blanche est fondue vers les trois composantes au
+    // prorata de la frappe, sans lui faire sauter son niveau.
     const color = hslToRgbw(
       hue,
       clamp01(saturation),
       lightness,
       blanc === undefined ? 0 : whiteness,
     );
-    writeChannel(univers, rouge, Math.round(color.r * dimmer01));
-    writeChannel(univers, vert, Math.round(color.g * dimmer01));
-    writeChannel(univers, bleu, Math.round(color.b * dimmer01));
+    const rgbWhite = blanc === undefined ? clamp01(rgbWhiteness) : 0;
+    const r = color.r + (255 - color.r) * rgbWhite;
+    const g = color.g + (255 - color.g) * rgbWhite;
+    const b = color.b + (255 - color.b) * rgbWhite;
+    writeChannel(univers, rouge, Math.round(r * dimmer01));
+    writeChannel(univers, vert, Math.round(g * dimmer01));
+    writeChannel(univers, bleu, Math.round(b * dimmer01));
     writeChannel(univers, blanc, Math.round(color.w * dimmer01));
     return;
   }

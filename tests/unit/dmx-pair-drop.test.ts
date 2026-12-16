@@ -317,4 +317,35 @@ describe("chorégraphie de drop du couple fixe + mobile (seed 7)", () => {
     const trioUnivers = direct({ frame, settings: DEFAULT_SETTINGS, patch: trio });
     expect(level(trioUnivers, trio.fixtures[0]!)).toBeGreaterThan(0.05);
   });
+
+  test("le mode réduit de la frame bloque la chorégraphie du couple", () => {
+    const patch = pairPatch();
+    const [fixed, mobile] = patch.fixtures as [Fixture, Fixture];
+    const white = sampleAt(32.2);
+    expect(dropChoreography(white.frame, DEFAULT_SETTINGS, true).phase).toBe("blanc");
+    expect(dropChoreography({ ...white.frame, reduced: true }, DEFAULT_SETTINGS, true).phase).toBe(
+      "aucune",
+    );
+    const reduced = direct({
+      frame: { ...white.frame, reduced: true },
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    expect(Math.max(...[fixed, mobile].map((fixture) => level(reduced, fixture)))).toBeLessThan(1);
+  });
+
+  test("le noir et le blanc du couple passent avant le rôle accent du mobile", () => {
+    const patch = pairPatch();
+    patch.fixtures[1]!.role = "accent";
+    const [fixed, mobile] = patch.fixtures as [Fixture, Fixture];
+    const noir = direct({ frame: sampleAt(32.05).frame, settings: DEFAULT_SETTINGS, patch });
+    expect(level(noir, fixed)).toBe(0);
+    expect(level(noir, mobile)).toBe(0);
+    const blanc = direct({ frame: sampleAt(32.2).frame, settings: DEFAULT_SETTINGS, patch });
+    expect(level(blanc, fixed)).toBe(1);
+    expect(level(blanc, mobile)).toBe(0);
+    expect(rawChannel(blanc, mobile, "rouge")).toBe(0);
+    expect(rawChannel(blanc, mobile, "dimmer")).toBe(0);
+  });
+
 });

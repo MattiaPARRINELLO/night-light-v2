@@ -155,7 +155,7 @@ export function dropChoreography(
   settings: Pick<RenderSettings, "reduced" | "flashes">,
   pair = false,
 ): DropChoreography {
-  if (settings.reduced) return AUCUNE;
+  if (settings.reduced || frame.reduced === true) return AUCUNE;
   if (!Number.isFinite(settings.flashes) || settings.flashes <= 0) return AUCUNE;
   if (!Number.isFinite(frame.dropAge) || frame.dropAge < 0) return AUCUNE;
 

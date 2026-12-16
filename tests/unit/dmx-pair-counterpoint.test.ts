@@ -398,6 +398,24 @@ describe("contrepoint fixe + mobile", () => {
     expect(circularDistance(mobileOddHue, 320)).toBeLessThan(6);
   });
 
+  test("une politique de couleur dominante garde les deux appareils sur le thème", () => {
+    const patch = pairPatch(false);
+    const cue = cueFor("couplet", 0);
+    cue.colors = [{ start: 8, end: 24, role: "dominante" }];
+    const constitutive = frame({ phraseIndex: 0, beatPhase: 0.2, cue });
+    const univers = direct({ frame: constitutive, settings: DEFAULT_SETTINGS, patch });
+    const [fixed, mobile] = patch.fixtures as [Fixture, Fixture];
+    expect(circularDistance(fixtureHue(univers, fixed)!, 200)).toBeLessThan(8);
+    expect(circularDistance(fixtureHue(univers, mobile)!, 200)).toBeLessThan(8);
+
+    const withoutCue = direct({
+      frame: frame({ phraseIndex: 0, beatPhase: 0.2 }),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    expect(circularDistance(fixtureHue(withoutCue, fixed)!, 320)).toBeLessThan(8);
+  });
+
   test("le rendu du couple est déterministe", () => {
     const patch = pairPatch(false);
     const input = frame({ phraseIndex: 2, beatAge: 0.04 });

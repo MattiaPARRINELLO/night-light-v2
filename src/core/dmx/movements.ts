@@ -426,6 +426,8 @@ export interface PairMovementInput {
   position: Point3;
   /** Zéro mécanique du pan de l'appareil, en degrés. */
   panZeroDeg: number;
+  /** Course mécanique du pan, en degrés. */
+  panRangeDeg: number;
   /** Écran de la salle, dont les bords élargis bornent la visée. */
   screen: ProjectionScreen;
   beatIndex: number;
@@ -441,13 +443,14 @@ export interface PairMovementInput {
  * sur une plage intérieure centrée sur la direction de l'écran. Une fonction
  * pure des temps musicaux : même frame, même point, aucun état.
  */
-export function pairMovementPoint(input: PairMovementInput): Point3 {
-  const { position, panZeroDeg, screen } = input;
+export function pairMovementPoint(input: PairMovementInput): Point3 | null {
+  const { position, panZeroDeg, panRangeDeg, screen } = input;
   const leads = Number.isFinite(input.beatIndex) ? input.beatIndex : 0;
   const beats = leads + clampPhase(input.beatPhase);
   const cycle = Math.max(1, TUNING.pairMoveCycleBeats);
   const wave = Math.sin((2 * Math.PI * beats) / cycle);
-  const bounds = pairPanBounds(position, panZeroDeg, screen);
+  const bounds = pairPanBounds(position, panZeroDeg, panRangeDeg, screen);
+  if (bounds === null) return null;
   const relativeDeg = bounds.centerDeg + bounds.halfSpanDeg * wave;
   const panRad = ((panZeroDeg + relativeDeg) * Math.PI) / 180;
   const distance = Math.max(
@@ -465,8 +468,9 @@ export function pairMovementPoint(input: PairMovementInput): Point3 {
 function pairPanBounds(
   position: Point3,
   panZeroDeg: number,
+  panRangeDeg: number,
   screen: ProjectionScreen,
-): { centerDeg: number; halfSpanDeg: number } {
+): { centerDeg: number; halfSpanDeg: number } | null {
   const yaw = (screen.yawDeg * Math.PI) / 180;
   const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
   const halfWidth = (screen.width / 2) * TUNING.pairMoveScreenSpread;
@@ -482,7 +486,17 @@ function pairPanBounds(
   const rightEdge = edgeRelative(1);
   const floor = TUNING.pairMovePanFloorDeg;
   const ceil = TUNING.pairMovePanCeilDeg;
-  const inside = (angle: number): boolean => angle >= floor && angle <= ceil;
+  // Une course de 540° garde exactement son balayage historique. Une course
+  // plus courte est bornée à sa plage mécanique, avec la même marge de 20°
+  // avant la butée que celle laissée avant le repli de tour.
+  const margin = 360 - ceil;
+  const inside = (angle: number): boolean => {
+    if (angle < floor || angle > ceil) return false;
+    if (panRangeDeg >= 360) return true;
+    if (angle > panRangeDeg) return false;
+    const absolute = panZeroDeg + angle;
+    return absolute >= 0 && absolute < 360;
+  };
   const span = Math.abs(rightEdge - left);
   const maxHalf = TUNING.pairMoveMaxHalfSpanDeg;
   if (inside(left) && inside(rightEdge) && span <= 2 * maxHalf) {
@@ -498,9 +512,15 @@ function pairPanBounds(
   });
   const centerRelative = wrapPositiveDeg(center.panDeg - panZeroDeg, 360);
   const halfSpan = TUNING.pairMovePanHalfSpanDeg;
-  const low = floor + halfSpan;
-  const high = ceil - halfSpan;
-  const anchor = Math.min(high, Math.max(low, centerRelative));
+  const lowAngle = panRangeDeg >= 360 ? floor + halfSpan : Math.max(floor, -panZeroDeg) + halfSpan;
+  const highAngle =
+    panRangeDeg >= 360
+      ? ceil - halfSpan
+      : Math.min(panRangeDeg, ceil, 360 - panZeroDeg) - margin - halfSpan;
+  if (!Number.isFinite(lowAngle) || !Number.isFinite(highAngle) || lowAngle > highAngle) {
+    return null;
+  }
+  const anchor = Math.min(highAngle, Math.max(lowAngle, centerRelative));
   return { centerDeg: anchor, halfSpanDeg: halfSpan };
 }
 
