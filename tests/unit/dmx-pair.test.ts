@@ -65,8 +65,12 @@ function rgbHue(r: number, g: number, b: number): number | null {
   return ((((hue * 60) % 360) + 360) % 360);
 }
 
-function circularDistance(a: number, b: number): number {
-  return Math.abs(((((a - b) % 360) + 540) % 360) - 180);
+/** Vrai si la teinte est sur le plus court arc entre la palette et son accent. */
+function inPaletteArc(hue: number, hueA: number, hueB: number, tolerance = 15): boolean {
+  const delta = ((((hueB - hueA) % 360) + 540) % 360) - 180;
+  const relative = ((((hue - hueA) % 360) + 540) % 360) - 180;
+  if (delta >= 0) return relative >= -tolerance && relative <= delta + tolerance;
+  return relative >= delta - tolerance && relative <= tolerance;
 }
 
 interface PairFrameObservation {
@@ -194,16 +198,17 @@ describe("couple fixe + mobile : ponctuation blanche", () => {
     // donc les deux pôles. On vérifie chaque frame prise dans la palette
     // (teinte ou accent), pas la moyenne des rôles.
     for (const spec of MONOLIGHT_SECTIONS) {
-      const targets = [spec.palette.hue, spec.palette.accent];
       for (const observation of base.observations.filter(
         (entry) => entry.section === spec.name,
       )) {
         for (const fixtureIndex of [0, 1]) {
           const hue = observation.hue[fixtureIndex];
           if (hue === null || hue === undefined) continue;
-          const nearest = Math.min(...targets.map((target) => circularDistance(hue, target)));
-          // Marge de quantification RGB et des mélanges de bord de cue.
-          expect(nearest).toBeLessThan(25);
+          // Teinte de section, accent du répondeur, ou arc de voyage du drop.
+          // Marge de 20 deg pour la quantification RGB en bord d'arc.
+          expect(
+            inPaletteArc(hue, spec.palette.hue, spec.palette.accent, 20),
+          ).toBe(true);
         }
       }
     }
