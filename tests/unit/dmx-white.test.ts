@@ -197,8 +197,9 @@ describe("direct : frappe blanche sur le canal W", () => {
     // Et elle retire de la couleur au lieu de simplement ajouter de la lumière.
     expect(withFlashes[0]).toBeLessThan(withoutFlashes[0] ?? 0);
 
-    // La frappe ne tient pas : au-delà de sa fenêtre, la teinte est revenue.
-    const laterFrame = frame({ beatAge: TUNING.whiteBeatWindowSec * 2, beat: 1, beatIndex });
+    // La frappe ne tient pas : entre sa fenêtre et celle du contretemps solo
+    // (à la moitié du temps), la teinte est revenue.
+    const laterFrame = frame({ beatAge: TUNING.whiteBeatWindowSec * 1.25, beat: 1, beatIndex });
     const later = direct({ frame: laterFrame, patch, settings: settings({ flashes: 1.5 }) });
     const resting = direct({ frame: laterFrame, patch, settings: settings({ flashes: 0 }) });
     expect(later[3]).toBe(resting[3] ?? 0);

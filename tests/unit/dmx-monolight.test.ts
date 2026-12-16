@@ -366,6 +366,76 @@ describe("show monolight mesuré", () => {
     }
   });
 
+  test("le blanc ponctue hors strobe sans laver le fond ni le drop", () => {
+    expect(normal.whitePunctuationShare).toBeGreaterThanOrEqual(0.04);
+    expect(normal.whitePunctuationShare).toBeLessThanOrEqual(0.08);
+    expect(normal.whiteShare).toBeGreaterThanOrEqual(0.02);
+    expect(normal.whiteShare).toBeLessThanOrEqual(0.6);
+
+    const drop = normal.sections.find((section) => section.name === "drop")!;
+    expect(drop.whiteShare).toBeLessThan(0.25);
+    // Les garde-fous des autres axes tiennent toujours.
+    expect(normal.dimmer.mean).toBeGreaterThan(0.2);
+    expect(normal.dimmer.mean).toBeLessThan(0.3);
+    expect(normal.alignment.onBeatShare).toBeGreaterThan(0.8);
+  });
+
+  test("sans canal W, la frappe blanche solo passe par les trois composantes", () => {
+    const rgbw = createMonolightPatch();
+    const fixture = rgbw.fixtures[0]!;
+    const rgbOnly = {
+      ...rgbw,
+      fixtures: [{ ...fixture, channels: fixture.channels.filter((c) => c.fn !== "blanc") }],
+    };
+    const settings = { ...DEFAULT_SETTINGS };
+    let checked = false;
+    for (const sample of monolightFrames({ seed: 7 })) {
+      if (strobeFor(sample.frame, settings, "solo").active) continue;
+      if (sample.frame.beatAge < 0.2 || sample.frame.beatAge > 0.3) continue;
+      const univers = direct({ frame: sample.frame, settings, patch: rgbw });
+      const dominant = Math.max(univers[0]!, univers[1]!, univers[2]!);
+      if (univers[4]! <= 10 || univers[3]! < dominant) continue;
+      const rgb = direct({ frame: sample.frame, settings, patch: rgbOnly });
+      const channels = [rgb[0]!, rgb[1]!, rgb[2]!];
+      const spread = Math.max(...channels) - Math.min(...channels);
+      expect(spread).toBeLessThanOrEqual(10);
+      checked = true;
+      break;
+    }
+    expect(checked).toBe(true);
+  });
+
+  test("la frappe blanche solo ne joue pas avec deux appareils", () => {
+    const mono = createMonolightPatch();
+    const fixture = mono.fixtures[0]!;
+    const duo = {
+      ...mono,
+      fixtures: [
+        fixture,
+        {
+          ...fixture,
+          id: "second",
+          channels: fixture.channels.map((c) => ({ ...c, address: c.address + 5 })),
+        },
+      ],
+    };
+    const settings = { ...DEFAULT_SETTINGS };
+    let checked = false;
+    for (const sample of monolightFrames({ seed: 7 })) {
+      if (strobeFor(sample.frame, settings, "solo").active) continue;
+      if (sample.frame.beatAge < 0.2 || sample.frame.beatAge > 0.3) continue;
+      const univers = direct({ frame: sample.frame, settings, patch: mono });
+      const dominant = Math.max(univers[0]!, univers[1]!, univers[2]!);
+      if (univers[4]! <= 10 || univers[3]! < dominant) continue;
+      const duoUnivers = direct({ frame: sample.frame, settings, patch: duo });
+      const duoDominant = Math.max(duoUnivers[0]!, duoUnivers[1]!, duoUnivers[2]!);
+      expect(duoUnivers[3]!).toBeLessThan(duoDominant);
+      checked = true;
+      break;
+    }
+    expect(checked).toBe(true);
+  });
+
   test("le mode réduit coupe flashes et strobe sans éteindre la salle", () => {
     const reduced = measureMonolight({ seed: 7, settings: { reduced: true } });
 
@@ -374,6 +444,7 @@ describe("show monolight mesuré", () => {
     expect(reduced.strobeEventCount).toBe(0);
     expect(reduced.strobeEventsPerMinute).toBe(0);
     expect(reduced.whiteStrobeShare).toBe(0);
+    expect(reduced.whitePunctuationShare).toBe(0);
     for (const section of reduced.sections) {
       expect(section.flashEventCount).toBe(0);
       expect(section.strobeEventCount).toBe(0);
