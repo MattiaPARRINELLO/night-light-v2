@@ -20,7 +20,7 @@ import {
 import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { direct, type DirectorInput } from "../../src/core/dmx/director";
-import { lookForPhrase, type CueLookStep } from "../../src/core/dmx/looks";
+import { lookForPhrase, soloLookForPhrase, type CueLookStep } from "../../src/core/dmx/looks";
 import { strobeFor } from "../../src/core/dmx/strobe";
 import type { ShowCue } from "../../src/core/score";
 import { buildLiveCue } from "../../src/core/liveCue";
@@ -385,7 +385,13 @@ describe("direct : couleur et dimmer", () => {
   });
 
   test("un appareil sans canal de couleur écrit quand même son dimmer", () => {
-    const stable = frame({ beatIndex: 24, seed: 2 });
+    // Graine dont le look solo de la phrase 1 est `pose` : échelle de dimmer 1,
+    // celle que recalcule `expectedDimmer`.
+    const seed = Array.from({ length: 64 }, (_, value) => value).find(
+      (value) => soloLookForPhrase(value, 0, 1).name === "pose",
+    );
+    expect(seed).toBeDefined();
+    const stable = frame({ beatIndex: 24, seed: seed! });
     const univers = run({
       frame: stable,
       patch: patchWith(
@@ -744,8 +750,10 @@ describe("direct : effets d'ambiance", () => {
     // Appareil placé à gauche de la salle : sans correction, la crête du
     // chenillard tomberait entre deux temps.
     const patch = patchWith(staticWash("seule", 1, -3));
+    // Seul dans la salle, l'appareil joue le vocabulaire solo : on cherche une
+    // graine dont le look solo est `pouls`, qui pulse sur le temps.
     const seed = Array.from({ length: 64 }, (_, value) => value).find(
-      (value) => lookForPhrase(value, 0, 0).ambient === "chenillard",
+      (value) => soloLookForPhrase(value, 0, 0).name === "pouls",
     );
     expect(seed).toBeDefined();
 
