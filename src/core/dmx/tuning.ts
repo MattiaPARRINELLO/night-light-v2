@@ -126,7 +126,7 @@ export const TUNING = {
    * L'éclat est bref et sec, à l'inverse du pouls qui descend doucement : il ne
    * tient la salle qu'au moment du temps, puis la laisse retomber.
    */
-  soloMonoEclatFloor: 0.5,
+  soloMonoEclatFloor: 0.64,
   /** Exposant de descente de l'éclat syncopé solo : plus grand, plus bref. */
   soloMonoEclatDecay: 4,
   /** Poids d'un éclat sur un temps impair du motif syncopé, 0..1. */
@@ -136,7 +136,7 @@ export const TUNING = {
   /** Période de l'onde lente de luminosité solo, en temps forts. */
   soloMonoOndeBeats: 32,
   /** Part de lumière qui reste au creux de l'onde lente solo, 0..1. */
-  soloMonoOndeFloor: 0.6,
+  soloMonoOndeFloor: 0.72,
   /** Gain de luminosité de l'onde lente solo avec l'énergie. */
   soloMonoOndeLightness: 0.06,
   /** Luminosité de base de la couleur. */
