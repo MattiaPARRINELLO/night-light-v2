@@ -267,7 +267,9 @@ const SOLO_RICHNESS: Record<SoloLookName, number> = {
   pose: 1,
   pouls: 2,
   derive: 3,
+  onde: 3,
   respiration: 4,
+  eclat: 4,
   bascule: 5,
 };
 
