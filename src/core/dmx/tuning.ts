@@ -646,4 +646,32 @@ export const TUNING = {
    * autour de la palette de la section sans inventer de couleur hors palette.
    */
   pairHueAccentMix: 1,
+  /**
+   * Couple fixe + mobile : balayage angulaire borne de la tête mobile laterale.
+   *
+   * Le pan du wash ne tient que deux valeurs DMX (zéro mécanique puis écran),
+   * ce qui produit un saut de plus de 300° et presque aucune amplitude réelle.
+   * En couple, la tête mobile vise les bords élargis de l'écran, convertis en
+   * repères pan relatifs au zéro du moteur, et balaie cette plage par un
+   * sinus calé sur le temps. Clés `pairMove*` réservées au couple exact.
+   */
+  pairMoveScreenSpread: 1.15,
+  /** Période du balayage pan du couple mobile, en temps forts. */
+  pairMoveCycleBeats: 4,
+  /** Demi-écart maximal entre les deux repères pan visés, en degrés. */
+  pairMoveMaxHalfSpanDeg: 20,
+  /**
+   * Marge minimale du pan relatif vis-à-vis du zéro mécanique et du repli
+   * de tour, en degrés. La plage utile reste dans (0°, 360°) sans le traverser.
+   */
+  pairMovePanFloorDeg: 90,
+  /** Marge haute équivalente avant le repli de tour, en degrés. */
+  pairMovePanCeilDeg: 340,
+  /** Demi-amplitude de repli quand les bords d'écran traversent le zéro, en degrés. */
+  pairMovePanHalfSpanDeg: 17,
+  /**
+   * Levée de tilt supplémentaire de la tête mobile du couple pendant la
+   * montée, en degrés. S'ajoute à `tiltLiftDeg` pour creuser le build.
+   */
+  pairMoveTiltLiftDeg: 22,
 } as const;
