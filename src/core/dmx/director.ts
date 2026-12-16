@@ -538,14 +538,21 @@ export function direct(input: DirectorInput): Uint8Array {
         // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
         // appareils, sur un côté, jamais sur les deux.
         let hue = ambient.hue;
+        // Pendant le drop du couple, les deux appareils partent du thème : le
+        // voyage de teinte et le strobe coloré portent l'accent, sans qu'un côté
+        // reste collé à l'accent toute la section, ni que le répondeur du
+        // contrepoint prenne l'accent trop tôt.
+        const pairDropTheme = isPair && dropChoreo.phase === "accent";
         if (pair !== null) {
           // Le répondeur prend l'accent de palette pendant que le meneur
           // garde la teinte de section ; les rôles s'échangent à la phrase.
-          if (pair.hueAccent > 0) {
+          if (pair.hueAccent > 0 && !pairDropTheme) {
             hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
           }
         } else {
-          const sideAccent = accentWeightFor(look, singleFixture, fixture, accentAllowed);
+          const sideAccent = pairDropTheme
+            ? 0
+            : accentWeightFor(look, singleFixture, fixture, accentAllowed);
           if (sideAccent > 0) {
             hue = mixHue(hue, input.frame.palette.accent, sideAccent);
           }
