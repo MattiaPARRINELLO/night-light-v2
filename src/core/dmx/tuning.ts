@@ -102,6 +102,34 @@ export const TUNING = {
    * de contretemps s'efface pour laisser la montée porter son propre blanc.
    */
   singleWhiteBuildScale: 0.3,
+  /**
+   * Ponctuation blanche hors strobe du couple fixe + mobile, 0..1.
+   *
+   * Le couple exact (deux appareils dont un seul mobile) réserve le blanc du
+   * fixe à ses frappes de kick et de contretemps, sans modifier le mono ni les
+   * autres salles. Clés `pairWhite*` distinctes des `singleWhite*` du mono.
+   */
+  pairWhiteDepth: 0.95,
+  /** Fenêtre tenue au sommet de la frappe blanche du couple, en secondes. */
+  pairWhiteHoldSec: 0.03,
+  /** Descente de la frappe blanche du couple autour du contretemps, en secondes. */
+  pairWhiteWindowSec: 0.07,
+  /** Position du contretemps dans le temps, en fraction de la période. */
+  pairWhiteOffbeatRatio: 0.5,
+  /** Probabilité qu'un temps porte la frappe blanche du couple fixe, 0..1. */
+  pairWhiteChance: 0.35,
+  /** Énergie minimale pour une frappe blanche du couple, 0..1. */
+  pairWhiteMinEnergy: 0.35,
+  /** Part de la frappe blanche du couple gardée pendant un drop, 0..1. */
+  pairWhiteDropScale: 0.25,
+  /** Part de la frappe blanche du couple gardée au sommet d'une montée, 0..1. */
+  pairWhiteBuildScale: 0.3,
+  /** Gain de la frappe blanche du fixe sur un kick doublé du couple, 0..1. */
+  pairWhiteKickGain: 1.15,
+  /** Probabilité qu'un strobe blanc du mobile reste blanc dans le couple, 0..1. */
+  pairWhiteStrobeChance: 0.45,
+  /** Dose d'intensité du strobe blanc du mobile dans le couple, 0..1. */
+  pairWhiteStrobeScale: 0.85,
   /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
   soloPulseFloor: 0.42,
   /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */
