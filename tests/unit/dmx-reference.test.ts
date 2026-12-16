@@ -99,10 +99,10 @@ describe("univers de référence", () => {
 
     expect(univers.length).toBe(512);
     // Phrase 1, graine 42 : la salle n'a qu'un appareil, il joue donc le look
-    // solo bascule (vocabulaire élargi à sept motifs, le tirage de cette phrase
-    // passe de pouls à bascule). Le niveau reste celui du plancher rééquilibré
-    // de la lampe seule, et le strobe reste à zéro sur cette frame.
-    expect(Array.from(univers.slice(0, 6))).toEqual([29, 64, 99, 12, 127, 0]);
+    // solo bascule. Le niveau reste celui du plancher rééquilibré de la lampe
+    // seule ; le wash fixe déclare maintenant son canal strobe, alimenté par la
+    // table calibrée et la vitesse tenue de la phrase.
+    expect(Array.from(univers.slice(0, 6))).toEqual([29, 64, 99, 12, 127, 199]);
     expect(univers.slice(6).every((value) => value === 0)).toBe(true);
   });
 

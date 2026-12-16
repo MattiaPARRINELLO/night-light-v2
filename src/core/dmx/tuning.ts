@@ -102,6 +102,66 @@ export const TUNING = {
    * de contretemps s'efface pour laisser la montée porter son propre blanc.
    */
   singleWhiteBuildScale: 0.3,
+  /**
+   * Ponctuation blanche hors strobe du couple fixe + mobile, 0..1.
+   *
+   * Le couple exact (deux appareils dont un seul mobile) réserve le blanc du
+   * fixe à ses frappes de kick et de contretemps, sans modifier le mono ni les
+   * autres salles. Clés `pairWhite*` distinctes des `singleWhite*` du mono.
+   */
+  pairWhiteDepth: 0.95,
+  /** Fenêtre tenue au sommet de la frappe blanche du couple, en secondes. */
+  pairWhiteHoldSec: 0.03,
+  /** Descente de la frappe blanche du couple autour du contretemps, en secondes. */
+  pairWhiteWindowSec: 0.07,
+  /** Position du contretemps dans le temps, en fraction de la période. */
+  pairWhiteOffbeatRatio: 0.5,
+  /** Probabilité qu'un temps porte la frappe blanche du couple fixe, 0..1. */
+  pairWhiteChance: 0.35,
+  /** Énergie minimale pour une frappe blanche du couple, 0..1. */
+  pairWhiteMinEnergy: 0.35,
+  /** Part de la frappe blanche du couple gardée pendant un drop, 0..1. */
+  pairWhiteDropScale: 0.25,
+  /** Part de la frappe blanche du couple gardée au sommet d'une montée, 0..1. */
+  pairWhiteBuildScale: 0.3,
+  /** Gain de la frappe blanche du fixe sur un kick doublé du couple, 0..1. */
+  pairWhiteKickGain: 1.15,
+  /** Probabilité qu'un strobe blanc du mobile reste blanc dans le couple, 0..1. */
+  pairWhiteStrobeChance: 0.45,
+  /** Dose d'intensité du strobe blanc du mobile dans le couple, 0..1. */
+  pairWhiteStrobeScale: 0.85,
+  /**
+   * Multiplicateur du plancher d'ambiance du couple fixe + tête mobile.
+   *
+   * Deux appareils portent la salle, mais chacun pèse moins qu'une source
+   * unique : le plancher monte moins que le mono. Il s'applique au fixe en fond
+   * continu, tandis que la tête mobile n'en reçoit qu'une part dosée pour
+   * garder ses accents. Clé `pair*` : lue uniquement par le couple.
+   */
+  pairFloorScale: 1.4,
+  /** Part du plancher du couple accordée à la tête mobile, 1 = échelle entière. */
+  pairMobileFloorScale: 0.95,
+  /**
+   * Plancher de présence du couple quand l'arc est calme, 0..1.
+   *
+   * Comme pour une source unique, le gamma partagé écrase les bas niveaux :
+   * l'intro du couple tombait presque au noir alors que deux appareils sont
+   * allumés. Ce plancher suit l'excitation de l'arc et subit l'espace négatif
+   * (`negativeFactor`) pour ne jamais combler un creux planifié.
+   */
+  pairPresenceFloorCalm: 0.115,
+  /** Plancher de présence du couple à pleine excitation, 0..1. */
+  pairPresenceFloorFull: 0.32,
+  /** Part du plancher de présence accordée à la tête mobile, dosée pour garder ses accents. */
+  pairMobilePresenceScale: 0.84,
+  /**
+   * Exposant de compression des bas niveaux du couple, 0..1.
+   *
+   * Appliqué avant le gamma partagé, il relève surtout intro et couplet sans
+   * saturer le drop ni le refrain. Un peu plus fort que celui du mono (0,75) :
+   * chaque appareil du couple porte moins de lumière qu'une source unique.
+   */
+  pairCompression: 0.73,
   /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
   soloPulseFloor: 0.42,
   /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */
@@ -148,6 +208,21 @@ export const TUNING = {
   singleDropTravelCycleBeats: 4,
   /** Profondeur de l'excursion vers l'accent en drop mono, 0..1 de l'écart thème-accent. */
   singleDropTravelDepth: 0.9,
+  /**
+   * Niveau du blinder blanc du fixe pendant le drop du couple, 0..1.
+   *
+   * En couple fixe + mobile, le fixe porte seul le blinder blanc : le mobile
+   * s'éteint le temps de l'éclat et garde sa visée continue. Un fixe RVB sans
+   * canal blanc synthétise le blanc avec ses trois composantes.
+   */
+  pairDropBlinderLevel: 1,
+  /**
+   * Profondeur de l'excursion de teinte du drop du couple, 0..1.
+   *
+   * Même modèle que le drop mono : en seconde moitié, la teinte voyage vers
+   * l'accent puis revient au thème par cycles alignés sur les temps.
+   */
+  pairDropTravelDepth: 0.9,
   /** Période de la respiration solo, en temps forts. */
   soloBreathBeats: 16,
   /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
@@ -308,14 +383,8 @@ export const TUNING = {
   levelSmoothAttackSec: 0.02,
   /** Retombée du lissage de niveau, en secondes. */
   levelSmoothReleaseSec: 0.12,
-  /** Fenêtre après un impact pendant laquelle le strobe est actif, en secondes. */
-  dropStrobeWindowSec: 0.5,
-  /** Fenêtre après un temps fort pendant laquelle le strobe pulse, en secondes. */
-  beatStrobeWindowSec: 0.12,
-  /** Fréquence visée du strobe sur un impact, en hertz. */
+  /** Fréquence du strobe de plan sur un impact, en hertz. */
   dropStrobeHz: 14,
-  /** Fréquence visée du strobe sur un temps fort, en hertz. */
-  beatStrobeHz: 6,
   /** Fréquence maximale acceptée par le matériel, en hertz. */
   strobeMaxHz: 25,
   /** Gain de flash sur le dimmer lors d'un impact. */
@@ -356,14 +425,17 @@ export const TUNING = {
   dropChoreographyMin: 0.04,
   /** Gain du blanc d'accent sur un impact (appareil de rôle accent). */
   accentDropGain: 1.35,
-  /** Gain du blanc d'accent sur un temps fort, pour le micro-strobe. */
+  /** Gain du blanc d'accent sur un temps fort. */
   accentBeatGain: 0.55,
-  /** Fréquence du strobe d'accent sur un impact, en hertz. */
-  accentDropStrobeHz: 22,
-  /** Fréquence du micro-strobe d'accent sur un temps fort, en hertz. */
-  accentBeatStrobeHz: 18,
+  /** Fenêtre du micro-strobe d'accent après un impact, en secondes. */
+  accentPulseDropWindowSec: 0.5,
+  /** Fenêtre du micro-strobe d'accent après un temps fort, en secondes. */
+  accentPulseBeatWindowSec: 0.12,
+  /** Enveloppe minimale pour allumer le micro-strobe d'accent, 0..1. */
+  accentPulseFloor: 0.01,
   /** Durée du flash de kick doublé après l'attaque, en secondes. */
   doubleKickWindowSec: 0.16,
+
   /** Durée d'attaque des enveloppes d'accent, en secondes. */
   envelopeAttackSec: 0.012,
   /** Exposant de descente des enveloppes : 1 est linéaire. */
@@ -410,20 +482,24 @@ export const TUNING = {
   doubleKickSideMarginM: 0.35,
   /** Part du cycle où le shutter est ouvert dans un strobe logiciel. */
   strobeDutyCycle: 0.5,
-  /** Fréquence minimale d'un strobe matériel, en hertz. */
-  strobeMinHz: 4,
-  /** Fréquence maximale d'un strobe matériel, en hertz. */
-  strobeMaxDmxHz: 25,
+  /** Fréquence minimale d'un strobe matériel mesurée, en hertz (DMX 8). */
+  strobeMinHz: 2.2933,
+  /** Fréquence maximale d'un strobe matériel mesurée, en hertz (DMX 255). */
+  strobeMaxDmxHz: 19.7046,
   /** Fréquence maximale d'un strobe logiciel, limitée par la cadence DMX. */
   strobeSoftwareMaxHz: 14,
+  /** Durée minimale de tenue d'une même fréquence de strobe, en secondes. */
+  strobeHoldSec: 5,
+  /** Fréquence basse du tirage tenu du strobe, en hertz. */
+  strobeHoldMinHz: 4,
+  /** Plage de fréquence disponible pour le tirage tenu, en hertz. */
+  strobeHoldSpanHz: 15.7,
+  /** Durée d'un temps supposée quand la frame n'en fournit pas, en secondes. */
+  strobeDefaultBeatSec: 0.5,
   /** Durée minimale d'un strobe de drop, en secondes. */
   dropStrobeMinSec: 0.55,
   /** Durée supplémentaire possible d'un strobe de drop, en secondes. */
   dropStrobeSecSpan: 0.85,
-  /** Fréquence de base d'un strobe de drop, en hertz. */
-  dropStrobeBaseHz: 11,
-  /** Fréquence gagnée par variation de style sur un drop, en hertz. */
-  dropStrobeHzSpan: 11,
   /**
    * Maintien du strobe pendant la scène de drop, après l'éclat initial.
    *
@@ -433,10 +509,6 @@ export const TUNING = {
    * de la scène, sans devenir un strobe continu.
    */
   dropGrooveLevel: 0.8,
-  /** Fréquence de base du groove de drop, en hertz. */
-  dropGrooveBaseHz: 9,
-  /** Variation de fréquence du groove d'une mesure à l'autre, en hertz. */
-  dropGrooveHzSpan: 5,
   /**
    * Part des mesures de drop où le groove est blanc plutôt que coloré, 0..1.
    *
@@ -448,14 +520,8 @@ export const TUNING = {
   dropGrooveStrengthFloor: 0.62,
   /** Part de montée à partir de laquelle le riser strobe. */
   buildStrobeStart: 0.4,
-  /** Fréquence gagnée quand le signal monte fort pendant la montée, en hertz. */
-  buildSurgeHzSpan: 8,
   /** Abaissement du seuil de montée quand le signal monte fort. */
   buildSurgeRelief: 0.12,
-  /** Fréquence de base d'un strobe de montée, en hertz. */
-  buildStrobeBaseHz: 6,
-  /** Fréquence gagnée à la fin d'une montée, en hertz. */
-  buildStrobeHzSpan: 18,
   /**
    * Part de la montée (après le seuil) où le strobe reste parcimonieux : un
    * seul temps par mesure, le dernier. Il ne doit pas saturer toute la montée.
@@ -478,20 +544,14 @@ export const TUNING = {
   buildStrobeGain: 0.85,
   /** Probabilité qu'un temps de refrain claque, 0..1. */
   chorusStrobeChance: 0.65,
-  /** Fréquence d'un strobe de refrain, en hertz. */
-  chorusStrobeHz: 15,
   /** Probabilité qu'un temps explosif claque, 0..1. */
   explosiveStrobeChance: 0.38,
-  /** Fréquence d'un strobe explosif, en hertz. */
-  explosiveStrobeHz: 18,
   /** Fenêtre après un temps fort où un pouls de strobe peut partir, en secondes. */
   beatPulseWindowSec: 0.18,
   /** Probabilité qu'un temps fort isolé claque, 0..1. */
   beatPulseChance: 0.22,
   /** Part de l'attaque convertie en intensité de pouls. */
   beatPulseGain: 0.5,
-  /** Fréquence d'un pouls de strobe, en hertz. */
-  beatPulseHz: 13,
   /** Seuil d'aigus à partir duquel les hats claquent, 0..1. */
   hatStrobeHigh: 0.62,
   /** Seuil de l'enveloppe de hat quand la frame fournit le transitoire, 0..1. */
@@ -500,8 +560,6 @@ export const TUNING = {
   hatStrobeWindowSec: 0.14,
   /** Probabilité qu'un hat claque, 0..1. */
   hatStrobeChance: 0.45,
-  /** Fréquence d'un strobe de hats, en hertz. */
-  hatStrobeHz: 14,
   /** Intensité maximale d'un strobe de hats, 0..1. */
   hatStrobeGain: 0.5,
   /** Descente du tick d'ambiance après une attaque aiguë, en secondes. */
@@ -539,4 +597,64 @@ export const TUNING = {
    * rendre la main au directeur sans qu'on ait à recliquer.
    */
   manualReleaseSec: 4,
+  /**
+   * Couple fixe + mobile : profondeur maximale du creux du répondeur, 0..1.
+   *
+   * Quand un appareil accentue (kick, impact, phrase), l'autre se retire de
+   * 20 à 30 % pour laisser lire l'appel, puis les rôles s'échangent à la phrase
+   * suivante. Ce creux est un facteur multiplicatif appliqué au dimmer rendu :
+   * un relevé de plancher de présence en amont reste donc atténué dans la
+   * même proportion.
+   */
+  pairDipDepth: 0.3,
+  /** Couple fixe + mobile : part du creux tenue entre deux accents, 0..1. */
+  pairPhraseDip: 0.26,
+  /** Couple fixe + mobile : relèvement du meneur au sommet d'un accent, 0..1. */
+  pairLeadLift: 0.46,
+  /** Couple fixe + mobile : part du relèvement tenue sur toute la phrase, 0..1. */
+  pairPhraseLift: 0.38,
+  /** Couple fixe + mobile : attaque de l'enveloppe d'accent, en secondes. */
+  pairBeatAttackSec: 0.012,
+  /** Couple fixe + mobile : descente de l'enveloppe de temps fort, en secondes. */
+  pairBeatDecaySec: 0.16,
+  /** Couple fixe + mobile : attaque de l'enveloppe d'impact, en secondes. */
+  pairDropAttackSec: 0.012,
+  /** Couple fixe + mobile : descente de l'enveloppe d'impact, en secondes. */
+  pairDropDecaySec: 0.35,
+  /**
+   * Couple fixe + mobile : part de la teinte d'accent prise par le répondeur.
+   *
+   * Le meneur garde la teinte de la palette, le répondeur prend l'accent de la
+   * même palette ; l'échange à la phrase suivante fait vivre les deux appareils
+   * autour de la palette de la section sans inventer de couleur hors palette.
+   */
+  pairHueAccentMix: 1,
+  /**
+   * Couple fixe + mobile : balayage angulaire borne de la tête mobile laterale.
+   *
+   * Le pan du wash ne tient que deux valeurs DMX (zéro mécanique puis écran),
+   * ce qui produit un saut de plus de 300° et presque aucune amplitude réelle.
+   * En couple, la tête mobile vise les bords élargis de l'écran, convertis en
+   * repères pan relatifs au zéro du moteur, et balaie cette plage par un
+   * sinus calé sur le temps. Clés `pairMove*` réservées au couple exact.
+   */
+  pairMoveScreenSpread: 1.15,
+  /** Période du balayage pan du couple mobile, en temps forts. */
+  pairMoveCycleBeats: 4,
+  /** Demi-écart maximal entre les deux repères pan visés, en degrés. */
+  pairMoveMaxHalfSpanDeg: 20,
+  /**
+   * Marge minimale du pan relatif vis-à-vis du zéro mécanique et du repli
+   * de tour, en degrés. La plage utile reste dans (0°, 360°) sans le traverser.
+   */
+  pairMovePanFloorDeg: 90,
+  /** Marge haute équivalente avant le repli de tour, en degrés. */
+  pairMovePanCeilDeg: 340,
+  /** Demi-amplitude de repli quand les bords d'écran traversent le zéro, en degrés. */
+  pairMovePanHalfSpanDeg: 17,
+  /**
+   * Levée de tilt supplémentaire de la tête mobile du couple pendant la
+   * montée, en degrés. S'ajoute à `tiltLiftDeg` pour creuser le build.
+   */
+  pairMoveTiltLiftDeg: 22,
 } as const;

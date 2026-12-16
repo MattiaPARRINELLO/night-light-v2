@@ -177,6 +177,43 @@ le canal W lui-même ne ponctue que 0.3 à 1.9 % des images allumées hors strob
 L'identité de teinte et d'accent entre occurrences d'un groupe ou d'un thème
 reste à 0.0° d'écart sur le corpus.
 
+## Couple fixe + mobile : mouvement angulaire
+
+Mesures sur la timeline de référence `monolightFrames({ seed: 7 })`, patch du
+couple exact (un PAR fixe à `(-5, 0, 3.5)`, un wash mobile à `(5, 0, 0)` de
+`panZeroDeg = -90`), cadence DMX 40 Hz. Après la session 3, le balayage pan
+sinus est déjà calé sur les bords élargis de l'écran et la vitesse mesurée reste
+sous la limite moteur : la session 5 ne change pas le comportement et verrouille
+ces chiffres par des tests de non-régression dans
+`tests/unit/dmx-pair-movement.test.ts`.
+
+| indicateur | avant session 5 | après session 5 | garde-fou |
+| --- | ---: | ---: | --- |
+| vitesse pan max | 84,7 °/s | 84,7 °/s | ≤ 180 °/s (`panMaxSpeedDegPerSec`) |
+| pas pan max par trame | 2,12° (1 pas DMX brut) | 2,12° (1 pas DMX brut) | aucun saut, pas brut ≤ 1 |
+| span pan réel p5-p95 | 34° (299..332° sur 540) | 34° (299..332° sur 540) | 25 à 40° |
+| valeurs DMX pan distinctes | 17 | 17 | ≥ 8 |
+| pan saturé (≤ 1° ou ≥ 539°) | 0 % | 0 % | aucun |
+| pan sur la visée centre | 0 % | 0 % | aucun |
+| vitesse tilt max | 1694 °/s à 32,00 s | 1694 °/s à 32,00 s | hors axe pan, limite connue |
+| span tilt de montée p5-p95 | 28° | 28° | levée amplifiée conservée |
+| présence intro (avec cue / sans cue) | 5 % / 7 % | 5 % / 7 % | stable |
+| somme dimmers moyenne (avec cue / sans cue) | 0,47 / 0,57 | 0,47 / 0,57 | stable |
+| corrélation dimmers fixe/mobile | 0,24 / 0,20 | 0,24 / 0,20 | stable |
+| écart teinte médian | 134° | 134° | stable |
+| blanc du drop (part allumée) | 16,9 % | 16,9 % | couvert par `dmx-pair.test.ts` |
+| débuts de strobe sur le temps (≤ 80 ms) | 68 % (48/71) | 68 % (48/71) | stable |
+
+Le pan reste dans la plage intérieure sûre (raw 42..170, pan 90..340° côté
+physique) sans traverser le zéro ni le repli de tour. Chaque frontière de
+section, y compris l'entrée de drop, ne produit ni pas de plus d'un cran brut
+ni vitesse supérieure à la limite moteur : le recadrage écran est déjà en cours
+pendant la fin de montée et l'entrée de drop prolonge le balayage.
+
+Limite connue hors axe pan : à l'entrée de drop, le tilt retombe de la levée de
+montée vers la visée écran en une trame, mesuré jusqu'à 1694 °/s. Le pan, lui,
+reste continu ; le tilt de montée amplifié n'est pas modifié par la session 5.
+
 ## Limites
 
 - La mesure porte sur les octets DMX et sur l'état du directeur, pas sur la

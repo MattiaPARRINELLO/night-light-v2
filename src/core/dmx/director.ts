@@ -53,7 +53,12 @@ import {
   type LookState,
   type SoloLookState,
 } from "./looks";
-import { movementPoint, planMovement, type MovementLimits } from "./movements";
+import {
+  movementPoint,
+  pairMovementPoint,
+  planMovement,
+  type MovementLimits,
+} from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
 import {
   spatialDevicesForEffect,
@@ -65,7 +70,7 @@ import {
 import { isMobile, rigProfile, type RigMode } from "./rig";
 import { cueColorAt } from "../score";
 import { spatialRoom, type SpatialFixture } from "./spatial";
-import { strobeChannelDmx, strobeFor } from "./strobe";
+import { heldStrobeFrequency, strobeChannelDmx, strobeFor } from "./strobe";
 import type {
   AimZone,
   ChannelSlot,
@@ -157,25 +162,34 @@ export function direct(input: DirectorInput): Uint8Array {
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
   const singleFixture = fixtures.length === 1;
-  // Une chorégraphie de drop n'a de sens qu'avec une seule lampe : avec
-  // plusieurs appareils, un impact se lit déjà par le jeu des côtés et des
-  // strobes. Un appareil seul a besoin d'une séquence à lui.
+  const rig = rigProfile(input.patch);
+  // Couple exact fixe + mobile : deux appareils dont une seule tête mobile.
+  // Toute la chorégraphie de drop du couple passe par ce prédicat unique.
+  const isPair = fixtures.length === 2 && rig.mobileCount === 1;
+  const inDropScene =
+    input.frame.scene.role === "drop" || input.frame.scene.reason === "drop";
+  // Une chorégraphie de drop n'a de sens qu'avec une seule lampe ou le couple
+  // fixe + mobile : avec plus d'appareils, un impact se lit déjà par le jeu des
+  // côtés et des strobes. Un appareil seul a besoin d'une séquence à lui, le
+  // couple en reprend le creux, le blinder et le voyage de teinte.
   const dropChoreo: DropChoreography = singleFixture
     ? dropChoreography(input.frame, input.settings)
-    : {
-        phase: "aucune",
-        white: 0,
-        hueMix: 0,
-        color: "accent",
-        glow: 0,
-        whiteSpike: false,
-        strobeStyle: "couleur",
-        strength: 0,
-        rank: 0,
-        blackoutSec: 0,
-        whiteSec: 0,
-        afterglowSec: 0,
-      };
+    : isPair && inDropScene
+      ? dropChoreography(input.frame, input.settings, true)
+      : {
+          phase: "aucune",
+          white: 0,
+          hueMix: 0,
+          color: "accent",
+          glow: 0,
+          whiteSpike: false,
+          strobeStyle: "couleur",
+          strength: 0,
+          rank: 0,
+          blackoutSec: 0,
+          whiteSec: 0,
+          afterglowSec: 0,
+        };
   // Un accent n'a de sens que s'il y a une ambiance autour : un appareil seul
   // tient le fond de la salle, même si le patch le déclare en accent.
   const isAmbient = (fixture: Fixture): boolean =>
@@ -260,7 +274,6 @@ export function direct(input: DirectorInput): Uint8Array {
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
-  const rig = rigProfile(input.patch);
   const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
   const negativeSpace = negativeSpaceFor(input.frame, input.settings.reduced);
@@ -337,6 +350,15 @@ export function direct(input: DirectorInput): Uint8Array {
     // disputeraient la même frame.
     const dropSilence = dropChoreo.phase === "noir" || dropChoreo.phase === "blanc";
     const whiteSlot = findChannel(fixture, "blanc");
+    // Contrepoint du couple fixe/mobile : un appareil mène la phrase et l'autre
+    // répond, y compris pendant les strobes pour que les deux ne clignotent
+    // pas en phase. Facteur multiplicatif, nul hors du couple exact.
+    const pair = isPair ? pairCounterpoint(input.frame, fixture) : null;
+    const pairGain = pair === null ? 1 : pair.dimmerGain;
+    // En phase accent du drop du couple, les deux appareils partent du thème :
+    // le voyage de teinte porte l'accent, le contrepoint ne doit pas coller le
+    // répondeur à l'accent avant le voyage (branches strobe et ambiance).
+    const pairDropTheme = isPair && dropChoreo.phase === "accent";
 
     if (veilleuseActive) {
       // Mode veilleuse : lumière fixe dans la teinte affichée, sans flash, sans
@@ -354,9 +376,32 @@ export function direct(input: DirectorInput): Uint8Array {
         );
       }
       writeChannel(univers, dimmerSlot, Math.round(255 * veilleuse));
+    } else if (isPair && dropSilence) {
+      // Le noir et le blinder du couple passent avant la distinction
+      // ambiance/accent : les deux appareils s'éteignent au creux, seul le fixe
+      // porte le blanc, même si le mobile est déclaré en accent.
+      const blinder = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
+      const level =
+        (isMobile(fixture) ? 0 : blinder * TUNING.pairDropBlinderLevel) * sortie;
+      if (canApply(fixture, "couleur")) {
+        if (level > 0) {
+          writeBlinderColor(univers, fixture, level);
+        } else {
+          writeColor(univers, fixture, 0, 0, 0, 0);
+        }
+      }
+      writeChannel(univers, dimmerSlot, Math.round(255 * level));
     } else if (ambient) {
       if (dropSilence) {
-        const level = (dropChoreo.phase === "blanc" ? dropChoreo.white : 0) * sortie;
+        const blinder = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
+        // En couple, le fixe porte seul le blinder blanc : le mobile s'efface
+        // le temps du creux et de l'éclat, puis reprend sa visée sans saut.
+        const level =
+          (isPair
+            ? isMobile(fixture)
+              ? 0
+              : blinder * TUNING.pairDropBlinderLevel
+            : blinder) * sortie;
         if (canApply(fixture, "couleur")) {
           if (level > 0) {
             // L'impact est un blinder : tous les canaux à fond donnent le
@@ -374,20 +419,47 @@ export function direct(input: DirectorInput): Uint8Array {
         // La pointe blanche de seconde moitié (mono uniquement, dropChoreo est
         // nul hors singleFixture) prend le pas sur l'excursion de teinte ce
         // temps-là : un seul effet par frame, jamais le blanc et la teinte.
-        const white =
+        const requestedWhite =
           strobe.color === "blanc" && (accentMix <= 0 || dropChoreo.whiteSpike);
+        const pairMobile = isPair && isMobile(fixture);
+        const pairFixed = isPair && !isMobile(fixture);
+        // Dans le couple, le fixe garde son blanc pour les kicks et
+        // contretemps : son strobe claque en couleur. Le mobile reçoit un
+        // strobe blanc dosé par la graine et l'intensité, pour contenir le
+        // blanc global sans priver la salle de son éclat.
+        const pairWhiteStrobe =
+          requestedWhite &&
+          pairMobile &&
+          hash01(input.frame.seed, input.frame.scene.index, input.frame.beatIndex + 10103) <
+            TUNING.pairWhiteStrobeChance;
+        const white = isPair
+          ? pairFixed
+            ? false
+            : pairWhiteStrobe
+          : requestedWhite;
+        const localStrobeLevel =
+          isPair && pairMobile && white
+            ? strobeLevel * TUNING.pairWhiteStrobeScale
+            : strobeLevel;
         const baseHue =
           white
             ? 0
             : dropChoreo.color === "theme"
               ? input.frame.palette.hue
               : screenHue;
-        const hue =
+        let hue =
           accentMix > 0 ? mixHue(baseHue, input.frame.palette.accent, accentMix) : baseHue;
+        if (pair !== null && pair.hueAccent > 0 && !pairDropTheme && accentAllowed) {
+          hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
+        }
+        // Le contrepoint module aussi le niveau du strobe, après la dose
+        // blanche du mobile : le répondeur s'efface un peu, le meneur pousse,
+        // sans changer la fréquence.
+        const pairStrobeLevel = clamp01(localStrobeLevel * pairGain);
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
         // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
         // du strobe pour que les extinctions soient réelles.
-        const colorLevel = dimmerSlot === undefined ? strobeLevel : sortie > 0 ? 1 : 0;
+        const colorLevel = dimmerSlot === undefined ? pairStrobeLevel : sortie > 0 ? 1 : 0;
         if (canApply(fixture, "couleur")) {
           if (white) {
             // Même règle que pour un accent : sans canal W, blanchir exige
@@ -404,15 +476,21 @@ export function direct(input: DirectorInput): Uint8Array {
             );
           }
         }
-        writeChannel(univers, dimmerSlot, Math.round(255 * strobeLevel));
+        writeChannel(univers, dimmerSlot, Math.round(255 * pairStrobeLevel));
       } else {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
         const chorus = clamp01(input.frame.chorus ?? 0);
         // Une source unique est le seul fond de la salle : son plancher monte au
         // lieu de descendre, sinon la pièce reste noire entre deux frappes.
-        const floor =
-          ambientFloor(arc.excitement) * (singleFixture ? TUNING.singleFloorScale : 1);
+        const floorScale = singleFixture
+          ? TUNING.singleFloorScale
+          : isPair
+            ? isMobile(fixture)
+              ? TUNING.pairMobileFloorScale
+              : TUNING.pairFloorScale
+            : 1;
+        const floor = ambientFloor(arc.excitement) * floorScale;
         const spatialDirective = spatialColorDirectives.get(fixture.id);
         const positionRatio = clamp01(
           fixture.placement.position.x / input.patch.room.width + 0.5,
@@ -492,9 +570,23 @@ export function direct(input: DirectorInput): Uint8Array {
         // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
         // appareils, sur un côté, jamais sur les deux.
         let hue = ambient.hue;
-        const sideAccent = accentWeightFor(look, singleFixture, fixture, accentAllowed);
-        if (sideAccent > 0) {
-          hue = mixHue(hue, input.frame.palette.accent, sideAccent);
+        // Pendant le drop du couple, les deux appareils partent du thème : le
+        // voyage de teinte et le strobe coloré portent l'accent, sans qu'un côté
+        // reste collé à l'accent toute la section, ni que le répondeur du
+        // contrepoint prenne l'accent trop tôt.
+        if (pair !== null) {
+          // Le répondeur prend l'accent de palette pendant que le meneur
+          // garde la teinte de section ; les rôles s'échangent à la phrase.
+          if (pair.hueAccent > 0 && !pairDropTheme && accentAllowed) {
+            hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
+          }
+        } else {
+          const sideAccent = pairDropTheme
+            ? 0
+            : accentWeightFor(look, singleFixture, fixture, accentAllowed);
+          if (sideAccent > 0) {
+            hue = mixHue(hue, input.frame.palette.accent, sideAccent);
+          }
         }
 
         // Sur un impact, la teinte d'accent marque le coup une demi-seconde,
@@ -575,8 +667,28 @@ export function direct(input: DirectorInput): Uint8Array {
             negativeFactor;
           const compressed = Math.pow(preGamma, TUNING.singlePresenceCompression);
           dimmer01 = perceptualDimmer(clamp01(Math.max(compressed, presenceFloor)));
+        } else if (isPair) {
+          // Couple fixe + mobile : deux appareils portent la salle, mais le
+          // gamma partagé écrase encore l'intro. Le fixe tient un fond continu
+          // plus haut ; la tête mobile reçoit une part dosée de ce plancher
+          // pour rester la source des accents. Le creux planifié passe avant
+          // le plancher, comme en mono.
+          const presenceFloor =
+            (TUNING.pairPresenceFloorCalm +
+              (TUNING.pairPresenceFloorFull - TUNING.pairPresenceFloorCalm) *
+                clamp01(arc.excitement)) *
+            negativeFactor *
+            (isMobile(fixture) ? TUNING.pairMobilePresenceScale : 1);
+          const compressed = Math.pow(preGamma, TUNING.pairCompression);
+          dimmer01 = perceptualDimmer(clamp01(Math.max(compressed, presenceFloor)));
         } else {
           dimmer01 = perceptualDimmer(preGamma);
+        }
+        // Le facteur du couple multiplie le dimmer rendu, plancher de présence
+        // et gamma compris : un relevé de plancher en amont reste atténué dans
+        // la même proportion, sans être contourné par le creusement.
+        if (pair !== null) {
+          dimmer01 = clamp01(dimmer01 * pairGain);
         }
 
         // Accents de transitoires : un hat éclaircit brièvement l'appareil et une
@@ -596,7 +708,8 @@ export function direct(input: DirectorInput): Uint8Array {
           accents.flash *
           (singleFixture ? TUNING.singleFlashGain : 1) *
           cueKeep *
-          accentWeight;
+          accentWeight *
+          pairGain;
         const washGate = planWash === null ? 1 : planWash.active ? 1 : 0;
         const outputLevel = clamp01(dimmer01 + flash) * sortie * washGate;
 
@@ -604,7 +717,12 @@ export function direct(input: DirectorInput): Uint8Array {
         // teinte vers un blanc froid, et certains temps forts ou kicks doublés
         // font une frappe blanche brève. Sans canal blanc, la teinte reste
         // intacte : on ne délave pas un appareil qui n'a que du RVB.
-        const wash = whiteSlot === undefined ? 0 : buildWhiteWash(input.frame, input.settings);
+        const wash =
+          isPair
+            ? 0
+            : whiteSlot === undefined
+              ? 0
+              : buildWhiteWash(input.frame, input.settings);
         const planWashWhite =
           planWash !== null &&
           planWash.color === "white" &&
@@ -614,24 +732,52 @@ export function direct(input: DirectorInput): Uint8Array {
             : 0;
         const beatWhite =
           singleFixture && planWhite ? accents.white * cueKeep : 0;
-        const kickWhite = onKick && planWhite ? accents.kickWhite * cueKeep : 0;
+        const pairFixed = isPair && !isMobile(fixture);
+        const pairMobile = isPair && isMobile(fixture);
+        const kickWhite =
+          onKick && (isPair || planWhite)
+            ? isPair
+              ? pairMobile
+                ? 0
+                : accents.kickWhite * TUNING.pairWhiteKickGain * cueKeep
+              : accents.kickWhite * cueKeep
+            : 0;
         // Source unique : une frappe blanche brève sur le contretemps, hors
         // strobe. Elle ne se joue que dans cette branche, jamais en multi.
         const soloWhite = singleFixture
           ? singleOffbeatWhite(input.frame, input.settings, planWhite) * cueKeep
           : 0;
+        // Couple fixe + mobile : même ponctuation de contretemps, réservée au
+        // fixe avec ses propres clés `pairWhite*`.
+        const pairWhite =
+          pairFixed
+            ? pairOffbeatWhite(input.frame, input.settings, true) * cueKeep
+            : 0;
         const whiteMix =
           whiteSlot === undefined
             ? 0
             : clamp01(
-                Math.max(wash, beatWhite, kickWhite, cueWhite, planWashWhite, soloWhite),
+                Math.max(
+                  wash,
+                  beatWhite,
+                  kickWhite,
+                  cueWhite,
+                  planWashWhite,
+                  soloWhite,
+                  pairWhite,
+                ),
               );
         // Sans canal W, la même frappe passe par les trois composantes : la
         // saturation tombe le temps de la fenêtre et l'appareil blanchit. Le
         // carré resserre le résidu chromatique : un reste de saturation même
         // faible garderait une teinte marquée sur les trois canaux.
         const soloRgbWhite = whiteSlot === undefined ? soloWhite : 0;
-        const effectiveSaturation = clamp01(saturation * (1 - soloRgbWhite) ** 2);
+        const pairRgbWhite =
+          pairFixed && whiteSlot === undefined
+            ? clamp01(Math.max(pairWhite, kickWhite))
+            : 0;
+        const rgbWhite = clamp01(Math.max(soloRgbWhite, pairRgbWhite));
+        const effectiveSaturation = clamp01(saturation * (1 - rgbWhite) ** 2);
         if (canApply(fixture, "couleur")) {
           writeColor(
             univers,
@@ -641,6 +787,11 @@ export function direct(input: DirectorInput): Uint8Array {
             lightness,
             dimmerSlot === undefined ? outputLevel : dimmer01 * sortie,
             whiteMix,
+            // Fixe RGB sans canal W du couple : la frappe blanche est
+            // synthétisée sur les trois composantes, proportionnellement au
+            // budget et à la décroissance de l'impulsion. Un petit pulse reste
+            // donc une petite touche blanche, pas un blanc plein.
+            pairRgbWhite,
           );
         }
         writeChannel(univers, dimmerSlot, Math.round(255 * outputLevel));
@@ -704,18 +855,24 @@ export function direct(input: DirectorInput): Uint8Array {
       }
     }
 
-    // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un
-    // canal que l'appareil ne sait pas interpréter.
+    // Le canal strobe porte une vitesse, jamais une intensité : on écrit la
+    // table calibrée d'une fréquence tenue, ou zéro quand aucun éclat n'est
+    // actif. Le niveau lumineux reste porté par le dimmer ou la couleur.
     if (hardwareStrobe) {
       const activeFrequency =
         planFrequency > 0 ? planFrequency : strobe.frequencyHz;
-      const value = dropSilence
-        ? 0
-        : onStrobeWithPlan && !strobe.blackout
-          ? Math.round(strobeChannelDmx(activeFrequency) * strobeWeight)
+      // Un micro-strobe d'accent garde la même vitesse tenue que le reste de
+      // la phrase, même quand la couche strobe principale est au repos.
+      const pulse =
+        planStrobe === null && !onStrobeWithPlan && accents.accentPulse;
+      const value =
+        dropSilence || strobe.blackout
+          ? 0
           : onStrobeWithPlan
-            ? 0
-            : Math.round(accents.strobeDmx * strobeWeight);
+            ? strobeChannelDmx(activeFrequency)
+            : pulse
+              ? strobeChannelDmx(heldStrobeFrequency(input.frame))
+              : 0;
       // Pendant la sortie, plus aucun éclat : le strobe s'éteint dès la descente.
       writeChannel(
         univers,
@@ -746,20 +903,39 @@ export function direct(input: DirectorInput): Uint8Array {
                 input.patch.zone.area.radius,
               )
             : null;
-        const target = targetFor(
-          input.patch.zone,
-          screen,
+        const pairMobile = isPair && isMobile(fixture);
+        const pairTarget = pairMobile
+          ? pairMovementPoint({
+              position: fixture.placement.position,
+              panZeroDeg: fixture.placement.orientation.panZeroDeg,
+              panRangeDeg: fixture.placement.orientation.panRangeDeg,
+              screen,
+              beatIndex: input.frame.beatIndex,
+              beatPhase: input.frame.beatPhase,
+            })
+          : null;
+        const target =
+          pairTarget ??
+          targetFor(
+            input.patch.zone,
+            screen,
+            fixture,
+            rank,
+            mobileCount,
+            spatialById.get(fixture.id),
+            input.frame,
+            rig.mode,
+            arc,
+            look,
+            planTarget,
+          );
+        writeMovement(
+          univers,
           fixture,
-          rank,
-          mobileCount,
-          spatialById.get(fixture.id),
           input.frame,
-          rig.mode,
-          arc,
-          look,
-          planTarget,
+          target,
+          pairMobile ? TUNING.pairMoveTiltLiftDeg : 0,
         );
-        writeMovement(univers, fixture, input.frame, target);
       }
     }
   });
@@ -1018,9 +1194,49 @@ function lerpPoint(from: Point3, to: Point3, ratio: number): Point3 {
   };
 }
 
-/** Accents lumineux d'une frame : strobe codé en DMX et flash de dimmer. */
+/**
+ * Contrepoint d'un couple fixe + mobile : qui mène la phrase, qui répond.
+ *
+ * Les rôles s'échangent à chaque phrase musicale (`phraseIndex`) et se
+ * creusent sur les accents du temps (`beatAge`) et de l'impact (`dropAge`).
+ * Le meneur garde la teinte de la section, le répondeur prend l'accent de la
+ * même palette et baisse de `pairDipDepth` au sommet de l'accent. Fonction pure
+ * de la frame et de l'identité fixe/mobile de l'appareil, sans aléa.
+ */
+function pairCounterpoint(
+  frame: FrameState,
+  fixture: Fixture,
+): { dimmerGain: number; hueAccent: number } {
+  const rawPhrase =
+    frame.phraseIndex !== undefined && Number.isFinite(frame.phraseIndex)
+      ? frame.phraseIndex
+      : (Number.isFinite(frame.beatIndex) ? frame.beatIndex : 0) / TUNING.lookPhraseBeats;
+  const phrase = Math.floor(rawPhrase);
+  const mobileLeads = (((phrase % 2) + 2) % 2) === 0;
+  const leads = isMobile(fixture) === mobileLeads;
+  const beat = envelopeAt(frame.beatAge, {
+    attackSec: TUNING.pairBeatAttackSec,
+    decaySec: TUNING.pairBeatDecaySec,
+  });
+  const drop = envelopeAt(frame.dropAge, {
+    attackSec: TUNING.pairDropAttackSec,
+    decaySec: TUNING.pairDropDecaySec,
+  });
+  const pulse = clamp01(Math.max(beat, drop));
+  if (!leads) {
+    const dip =
+      TUNING.pairPhraseDip + (TUNING.pairDipDepth - TUNING.pairPhraseDip) * pulse;
+    return { dimmerGain: clamp01(1 - dip), hueAccent: TUNING.pairHueAccentMix };
+  }
+  const lift =
+    TUNING.pairPhraseLift + (TUNING.pairLeadLift - TUNING.pairPhraseLift) * pulse;
+  return { dimmerGain: 1 + lift, hueAccent: 0 };
+}
+
+/** Accents lumineux d'une frame : flash de dimmer et accents de couleur. */
 interface Accents {
-  strobeDmx: number;
+  /** Vrai quand un impact ou un temps fort ouvre le micro-strobe d'accent. */
+  accentPulse: boolean;
   /** Flash ajouté au dimmer d'un appareil d'ambiance. */
   flash: number;
   /** Blanc d'accent d'un appareil dédié, 0..1. */
@@ -1038,9 +1254,9 @@ interface Accents {
 /**
  * Traduit l'âge d'un impact et d'un temps fort en accents.
  *
- * Le strobe suit une fréquence : plus l'événement est récent, plus elle est
- * haute. Le budget de flashs règle cette fréquence, pas la lumière elle-même.
- * Le mode réduit annule les deux, sans toucher au reste de l'univers.
+ * Le budget de flashs règle les accents, pas le canal strobe matériel : celui-ci
+ * ne reçoit qu'une fréquence tenue par la couche strobe, ou zéro.
+ * Le mode réduit annule les accents, sans toucher au reste de l'univers.
  *
  * Un appareil d'accent ne reçoit pas de flash d'ambiance : il est éteint au
  * repos, s'allume en blanc sur l'impact et claque un micro-strobe sur les temps
@@ -1049,7 +1265,7 @@ interface Accents {
  */
 function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolean): Accents {
   if (settings.reduced) {
-    return { strobeDmx: 0, flash: 0, punch: 0, white: 0, kickWhite: 0, cold: 0, body: 0 };
+    return { accentPulse: false, flash: 0, punch: 0, white: 0, kickWhite: 0, cold: 0, body: 0 };
   }
 
   // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
@@ -1063,14 +1279,6 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
   // de bande : un hat est une attaque, pas une moyenne d'aigus.
   const hatTick = transientValue(frame.hat, frame.hatAge, TUNING.hatTickDecaySec);
   const snareBody = transientValue(frame.snare, frame.snareAge, TUNING.snareBodyDecaySec);
-  const impact = envelopeAt(frame.dropAge, {
-    attackSec: 0,
-    decaySec: TUNING.dropStrobeWindowSec,
-  });
-  const tempsFort = envelopeAt(frame.beatAge, {
-    attackSec: 0,
-    decaySec: TUNING.beatStrobeWindowSec,
-  });
   const flashImpact = envelopeAt(frame.dropAge, {
     attackSec: 0,
     decaySec: TUNING.dropFlashDecaySec,
@@ -1104,20 +1312,26 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
   const kickWhite = whiteAllowed
     ? clamp01(doublé.strength * beatWhite * TUNING.whiteKickGain * budget * flashCap)
     : 0;
+  const impact = envelopeAt(frame.dropAge, {
+    attackSec: 0,
+    decaySec: TUNING.accentPulseDropWindowSec,
+  });
+  const tempsFort = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.accentPulseBeatWindowSec,
+  });
+  const accentPulse =
+    budget > 0 &&
+    strobeCap > 0 &&
+    (impact > TUNING.accentPulseFloor || tempsFort > TUNING.accentPulseFloor);
 
   if (!ambient) {
     const punch = clamp01(
       clamp01(frame.drop) * dropPunch * TUNING.accentDropGain +
         clamp01(frame.beat) * TUNING.accentBeatGain,
     );
-    const frequence = Math.max(
-      TUNING.accentDropStrobeHz * impact,
-      TUNING.accentBeatStrobeHz * tempsFort,
-    );
     return {
-      strobeDmx: Math.round(
-        clamp01(frequence / TUNING.strobeMaxHz) * budget * strobeCap * 255,
-      ),
+      accentPulse,
       flash: 0,
       punch,
       white: 0,
@@ -1127,14 +1341,8 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     };
   }
 
-  const frequence = Math.max(
-    TUNING.dropStrobeHz * impact,
-    TUNING.beatStrobeHz * tempsFort,
-  );
   return {
-    strobeDmx: Math.round(
-      clamp01(frequence / TUNING.strobeMaxHz) * budget * strobeCap * 255,
-    ),
+    accentPulse,
     flash: clamp01(
       budget *
         flashCap *
@@ -1227,6 +1435,42 @@ function singleOffbeatWhite(
   const buildScale =
     1 - clamp01(frame.build) * (1 - TUNING.singleWhiteBuildScale);
   return clamp01(TUNING.singleWhiteDepth * budget * flashCap * dropScale * buildScale * pulse);
+}
+
+/**
+ * Frappe blanche brève sur le contretemps, pour le couple fixe + mobile.
+ *
+ * Réservée au fixe : il ponctue sur une fraction des temps tirée par la
+ * graine, hors strobe, et s'efface en mode réduit, sous l'énergie minimale,
+ * pendant un drop ou au sommet d'une montée. Le mobile, lui, garde son blanc
+ * pour le strobe dosé. Les clés `pairWhite*` restent distinctes du mono.
+ */
+function pairOffbeatWhite(
+  frame: FrameState,
+  settings: RenderSettings,
+  allowed: boolean,
+): number {
+  if (!allowed || settings.reduced || frame.reduced === true) return 0;
+  if (!cueWhiteAllowed(frame)) return 0;
+  const budget = clamp01(settings.flashes / 1.5);
+  const flashCap = cueFlashCap(frame);
+  if (budget <= 0 || flashCap <= 0) return 0;
+  if (!Number.isFinite(frame.beatAge) || !Number.isFinite(frame.beatIndex)) return 0;
+  if (clamp01(frame.energy) < TUNING.pairWhiteMinEnergy) return 0;
+  if (hash01(frame.seed, frame.scene.index, frame.beatIndex + 9973) >= TUNING.pairWhiteChance) {
+    return 0;
+  }
+  const period = beatPeriodSec(frame);
+  const age = ((frame.beatAge % period) + period) % period;
+  const offbeat = TUNING.pairWhiteOffbeatRatio * period;
+  const pulse = envelopeAt(Math.abs(age - offbeat), {
+    attackSec: TUNING.pairWhiteHoldSec,
+    decaySec: TUNING.pairWhiteWindowSec,
+  });
+  if (pulse <= 0) return 0;
+  const dropScale = frame.scene.role === "drop" ? TUNING.pairWhiteDropScale : 1;
+  const buildScale = 1 - clamp01(frame.build) * (1 - TUNING.pairWhiteBuildScale);
+  return clamp01(TUNING.pairWhiteDepth * budget * flashCap * dropScale * buildScale * pulse);
 }
 
 /**
@@ -1335,6 +1579,7 @@ function writeColor(
   lightness: number,
   dimmer01: number,
   whiteness = 0,
+  rgbWhiteness = 0,
 ): void {
   const rouge = findChannel(fixture, "rouge");
   const vert = findChannel(fixture, "vert");
@@ -1346,17 +1591,22 @@ function writeColor(
   // mélange, jamais une couleur saturée, donc une lyre à roue et segment blanc
   // garde sa roue tant qu'elle n'a pas de canaux RVB.
   if (rouge !== undefined || vert !== undefined || bleu !== undefined) {
-    // Seul un appareil à canal W peut être délavé : ailleurs la part blanche
-    // retirerait de la lumière au lieu de blanchir.
+    // Seul un appareil à canal W peut être délavé par le canal blanc : sur un
+    // appareil RVB, la part blanche est fondue vers les trois composantes au
+    // prorata de la frappe, sans lui faire sauter son niveau.
     const color = hslToRgbw(
       hue,
       clamp01(saturation),
       lightness,
       blanc === undefined ? 0 : whiteness,
     );
-    writeChannel(univers, rouge, Math.round(color.r * dimmer01));
-    writeChannel(univers, vert, Math.round(color.g * dimmer01));
-    writeChannel(univers, bleu, Math.round(color.b * dimmer01));
+    const rgbWhite = blanc === undefined ? clamp01(rgbWhiteness) : 0;
+    const r = color.r + (255 - color.r) * rgbWhite;
+    const g = color.g + (255 - color.g) * rgbWhite;
+    const b = color.b + (255 - color.b) * rgbWhite;
+    writeChannel(univers, rouge, Math.round(r * dimmer01));
+    writeChannel(univers, vert, Math.round(g * dimmer01));
+    writeChannel(univers, bleu, Math.round(b * dimmer01));
     writeChannel(univers, blanc, Math.round(color.w * dimmer01));
     return;
   }
@@ -1385,14 +1635,16 @@ function writeMovement(
   fixture: Fixture,
   frame: FrameState,
   target: Point3,
+  extraTiltLiftDeg = 0,
 ): void {
   const { panDeg, tiltDeg } = aimAngles(fixture.placement.position, target);
 
   // Le tilt ne suit pas la zone : il lève les faisceaux pendant une montée et
-  // les abaisse à l'impact, pour que le corps suive la musique.
+  // les abaisse à l'impact, pour que le corps suive la musique. La tête mobile
+  // du couple reçoit une levée supplémentaire pour amplifier le build.
   const tiltCible =
     tiltDeg +
-    TUNING.tiltLiftDeg * clamp01(frame.build) -
+    (TUNING.tiltLiftDeg + extraTiltLiftDeg) * clamp01(frame.build) -
     TUNING.tiltDropDeg * clamp01(frame.drop);
 
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;

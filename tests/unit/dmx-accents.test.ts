@@ -146,13 +146,13 @@ function dimmerSansFlash01(f: FrameState): number {
 }
 
 describe("direct : strobes et impacts", () => {
-  test("un impact produit un strobe plus fort qu'un temps fort isolé", () => {
+  test("un impact et un temps fort écrivent la même vitesse strobe tenue", () => {
     const patch = patchWith(lyreWithStrobe());
     const impact = run({ patch, frame: frame({ dropAge: 0, beatAge: Infinity }) });
     const tempsFort = run({ patch, frame: frame({ dropAge: Infinity, beatAge: 0 }) });
 
     expect(impact[1]).toBeGreaterThan(0);
-    expect(impact[1]).toBeGreaterThan(tempsFort[1] ?? 0);
+    expect(impact[1]).toBe(tempsFort[1]);
   });
 
   test("sans impact ni temps fort, le strobe vaut zéro", () => {
@@ -185,7 +185,7 @@ describe("direct : strobes et impacts", () => {
     expect(univers[1]).toBeLessThanOrEqual(255);
   });
 
-  test("un appareil sans capacité strobe garde son canal à zéro", () => {
+  test("un wash fixe à canal strobe reçoit la vitesse calibrée tenue", () => {
     const wash = fixture("wash", "wash-fixe", [
       { address: 1, fn: "dimmer" },
       { address: 2, fn: "strobe" },
@@ -195,7 +195,8 @@ describe("direct : strobes et impacts", () => {
       frame: frame({ dropAge: 0 }),
     });
 
-    expect(univers[1]).toBe(0);
+    expect(univers[1]).toBeGreaterThan(0);
+    expect(univers[1]).toBeLessThanOrEqual(255);
   });
 
   test("un appareil strobe sans couleur ne reçoit que dimmer et strobe", () => {

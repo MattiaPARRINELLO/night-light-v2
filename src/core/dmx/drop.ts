@@ -153,8 +153,9 @@ export function dropProfileFor(frame: FrameState): DropProfile {
 export function dropChoreography(
   frame: FrameState,
   settings: Pick<RenderSettings, "reduced" | "flashes">,
+  pair = false,
 ): DropChoreography {
-  if (settings.reduced) return AUCUNE;
+  if (settings.reduced || frame.reduced === true) return AUCUNE;
   if (!Number.isFinite(settings.flashes) || settings.flashes <= 0) return AUCUNE;
   if (!Number.isFinite(frame.dropAge) || frame.dropAge < 0) return AUCUNE;
 
@@ -195,7 +196,7 @@ export function dropChoreography(
   return {
     ...base,
     phase: "accent",
-    hueMix: afterglowHueMix(frame, profile, offset, glow),
+    hueMix: afterglowHueMix(frame, profile, offset, glow, pair),
     glow,
     whiteSpike: singleDropWhiteSpike(frame, profile),
   };
@@ -240,6 +241,7 @@ function afterglowHueMix(
   profile: DropProfile,
   offset: number,
   glow: number,
+  pair = false,
 ): number {
   const beatSec = beatPeriodSec(frame);
   if (profile.color === "bicolore") {
@@ -257,7 +259,8 @@ function afterglowHueMix(
   const position = localBeats % cycle;
   const excursion = position < 1 ? position : position < 2 ? 2 - position : 0;
   const depth =
-    TUNING.singleDropTravelDepth * (0.65 + 0.35 * clamp01(profile.strength));
+    (pair ? TUNING.pairDropTravelDepth : TUNING.singleDropTravelDepth) *
+    (0.65 + 0.35 * clamp01(profile.strength));
   const travel = excursion * depth;
   const blend = clamp01(localBeats);
   return clamp01(legacy * (1 - blend) + travel * blend);

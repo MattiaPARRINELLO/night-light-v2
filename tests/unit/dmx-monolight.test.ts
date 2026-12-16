@@ -589,7 +589,7 @@ describe("drop monolight enrichi : voyage et pointes blanches (seed 7)", () => {
     expect(metrics.whiteShare).toBeLessThan(0.25);
   });
 
-  test("le multi-appareils est bit à bit inchangé (référence avant enrichissement)", () => {
+  test("le multi-appareils reste bit à bit conforme à sa référence", () => {
     const base = createMonolightPatch();
     const first = base.fixtures[0]!;
     const second = {
@@ -604,7 +604,7 @@ describe("drop monolight enrichi : voyage et pointes blanches (seed 7)", () => {
     const attendu = new Map<number, string>([
       [10, "3,9,8,1,61|3,10,9,1,63"],
       [33.25, "226,104,175,18,141|226,104,175,18,141"],
-      [35, "226,104,175,18,0|77,25,56,4,137"],
+      [35, "226,104,175,18,166|77,25,56,4,137"],
       [37.5, "226,104,175,18,166|34,14,25,2,128"],
       [44, "22,68,29,5,129|32,13,42,3,99"],
     ]);

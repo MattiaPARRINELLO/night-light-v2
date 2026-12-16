@@ -102,6 +102,21 @@ export const TEMPLATES: readonly FixtureTemplate[] = [
       { fn: "macro" },
     ],
   },
+  {
+    id: "par-rgb-strobe-5ch",
+    name: "PAR 5 canaux dimmer RGB + strobe",
+    category: "wash-fixe",
+    // Ordre du matériel : dimmer, rouge, vert, bleu, strobe. Sans blanc, le
+    // blanc est synthétisé en R+G+B ; le strobe suit la table mesurée de 8 à
+    // 255, avec le palier allumé fixe de 0 à 7.
+    channels: [
+      { fn: "dimmer" },
+      { fn: "rouge" },
+      { fn: "vert" },
+      { fn: "bleu" },
+      { fn: "strobe" },
+    ],
+  },
 ];
 
 /**

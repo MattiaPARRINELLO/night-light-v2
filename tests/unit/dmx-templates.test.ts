@@ -21,13 +21,14 @@ function addresses(fixture: Fixture): number[] {
 }
 
 describe("gabarits", () => {
-  test("expose les cinq profils dans l'ordre attendu", () => {
+  test("expose les six profils dans l'ordre attendu", () => {
     expect(TEMPLATES.map((template) => template.id)).toEqual([
       "par-rgbw-4ch",
       "wash-rgbw-9ch",
       "lyre-spot-13ch",
       "strobe-2ch",
       "barre-rgbw-7ch",
+      "par-rgb-strobe-5ch",
     ]);
   });
 
@@ -128,6 +129,20 @@ describe("PAR RGBW 4 canaux", () => {
       "vert",
       "bleu",
       "blanc",
+    ]);
+  });
+});
+
+describe("PAR 5 canaux dimmer RGB + strobe", () => {
+  test("expose dimmer, rouge, vert, bleu et strobe dans l'ordre du matériel", () => {
+    const par = TEMPLATES.find((template) => template.id === "par-rgb-strobe-5ch");
+
+    expect(par?.channels.map((channel) => channel.fn)).toEqual([
+      "dimmer",
+      "rouge",
+      "vert",
+      "bleu",
+      "strobe",
     ]);
   });
 });
