@@ -89,6 +89,31 @@ export const TUNING = {
    * de l'oscillation interne.
    */
   soloDriftHueDeg: 12,
+  /**
+   * Amplitude de la dérive de teinte réservée à la salle à un seul appareil.
+   *
+   * Le ±12° partagé reste la respiration discrète des autres grammaires solo.
+   * Une lampe seule n'a que sa couleur pour vivre entre deux accents : sa
+   * dérive monte à ±26°, assez visible en couplet sans quitter la famille de
+   * la palette, la sinusoïde garde une moyenne circulaire sur la dominante.
+   * Clé `soloMono*` : lue uniquement par `soloAmbientLook`, jamais par le
+   * multi-appareils ni par un cue compilé multi.
+   */
+  soloMonoDriftHueDeg: 26,
+  /**
+   * Voyage de teinte de la seconde moitié du drop monolight.
+   *
+   * Part de l'afterglow avant laquelle la signature garde son comportement
+   * d'origine (thème tenu, accent qui décroît, bicolore alterné). Après ce
+   * seuil, la teinte part en excursion brève vers l'accent puis revient au
+   * thème, par cycles alignés sur les temps : le voyage se lit en drop sans
+   * déplacer la moyenne, gardée par le retour régulier au thème.
+   */
+  singleDropTravelStartShare: 0.45,
+  /** Cycle d'une excursion de teinte du drop mono, en temps forts. */
+  singleDropTravelCycleBeats: 4,
+  /** Profondeur de l'excursion vers l'accent en drop mono, 0..1 de l'écart thème-accent. */
+  singleDropTravelDepth: 0.9,
   /** Période de la respiration solo, en temps forts. */
   soloBreathBeats: 16,
   /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
