@@ -130,6 +130,38 @@ export const TUNING = {
   pairWhiteStrobeChance: 0.45,
   /** Dose d'intensité du strobe blanc du mobile dans le couple, 0..1. */
   pairWhiteStrobeScale: 0.85,
+  /**
+   * Multiplicateur du plancher d'ambiance du couple fixe + tête mobile.
+   *
+   * Deux appareils portent la salle, mais chacun pèse moins qu'une source
+   * unique : le plancher monte moins que le mono. Il s'applique au fixe en fond
+   * continu, tandis que la tête mobile n'en reçoit qu'une part dosée pour
+   * garder ses accents. Clé `pair*` : lue uniquement par le couple.
+   */
+  pairFloorScale: 1.4,
+  /** Part du plancher du couple accordée à la tête mobile, 1 = échelle entière. */
+  pairMobileFloorScale: 0.95,
+  /**
+   * Plancher de présence du couple quand l'arc est calme, 0..1.
+   *
+   * Comme pour une source unique, le gamma partagé écrase les bas niveaux :
+   * l'intro du couple tombait presque au noir alors que deux appareils sont
+   * allumés. Ce plancher suit l'excitation de l'arc et subit l'espace négatif
+   * (`negativeFactor`) pour ne jamais combler un creux planifié.
+   */
+  pairPresenceFloorCalm: 0.115,
+  /** Plancher de présence du couple à pleine excitation, 0..1. */
+  pairPresenceFloorFull: 0.32,
+  /** Part du plancher de présence accordée à la tête mobile, dosée pour garder ses accents. */
+  pairMobilePresenceScale: 0.84,
+  /**
+   * Exposant de compression des bas niveaux du couple, 0..1.
+   *
+   * Appliqué avant le gamma partagé, il relève surtout intro et couplet sans
+   * saturer le drop ni le refrain. Un peu plus fort que celui du mono (0,75) :
+   * chaque appareil du couple porte moins de lumière qu'une source unique.
+   */
+  pairCompression: 0.73,
   /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
   soloPulseFloor: 0.42,
   /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */

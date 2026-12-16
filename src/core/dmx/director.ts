@@ -261,9 +261,9 @@ export function direct(input: DirectorInput): Uint8Array {
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
   const rig = rigProfile(input.patch);
-  // Couple exact fixe + mobile : deux appareils dont un seul mobile. Seul ce
-  // cas reçoit des règles dédiées ; mono, duo de mobiles et troupe gardent
-  // leur chemin historique octet pour octet.
+  // Un couple, exactement : un PAR fixe et une seule tête mobile. Ce prédicat
+  // garde les règles propres au couple sans toucher au mono, au duo de têtes
+  // ni à la troupe.
   const isPair = fixtures.length === 2 && rig.mobileCount === 1;
   const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
@@ -435,8 +435,14 @@ export function direct(input: DirectorInput): Uint8Array {
         const chorus = clamp01(input.frame.chorus ?? 0);
         // Une source unique est le seul fond de la salle : son plancher monte au
         // lieu de descendre, sinon la pièce reste noire entre deux frappes.
-        const floor =
-          ambientFloor(arc.excitement) * (singleFixture ? TUNING.singleFloorScale : 1);
+        const floorScale = singleFixture
+          ? TUNING.singleFloorScale
+          : isPair
+            ? isMobile(fixture)
+              ? TUNING.pairMobileFloorScale
+              : TUNING.pairFloorScale
+            : 1;
+        const floor = ambientFloor(arc.excitement) * floorScale;
         const spatialDirective = spatialColorDirectives.get(fixture.id);
         const positionRatio = clamp01(
           fixture.placement.position.x / input.patch.room.width + 0.5,
@@ -598,6 +604,20 @@ export function direct(input: DirectorInput): Uint8Array {
                 clamp01(arc.excitement)) *
             negativeFactor;
           const compressed = Math.pow(preGamma, TUNING.singlePresenceCompression);
+          dimmer01 = perceptualDimmer(clamp01(Math.max(compressed, presenceFloor)));
+        } else if (isPair) {
+          // Couple fixe + mobile : deux appareils portent la salle, mais le
+          // gamma partagé écrase encore l'intro. Le fixe tient un fond continu
+          // plus haut ; la tête mobile reçoit une part dosée de ce plancher
+          // pour rester la source des accents. Le creux planifié passe avant
+          // le plancher, comme en mono.
+          const presenceFloor =
+            (TUNING.pairPresenceFloorCalm +
+              (TUNING.pairPresenceFloorFull - TUNING.pairPresenceFloorCalm) *
+                clamp01(arc.excitement)) *
+            negativeFactor *
+            (isMobile(fixture) ? TUNING.pairMobilePresenceScale : 1);
+          const compressed = Math.pow(preGamma, TUNING.pairCompression);
           dimmer01 = perceptualDimmer(clamp01(Math.max(compressed, presenceFloor)));
         } else {
           dimmer01 = perceptualDimmer(preGamma);
