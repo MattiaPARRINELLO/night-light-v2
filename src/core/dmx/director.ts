@@ -369,7 +369,15 @@ export function direct(input: DirectorInput): Uint8Array {
       writeChannel(univers, dimmerSlot, Math.round(255 * veilleuse));
     } else if (ambient) {
       if (dropSilence) {
-        const level = (dropChoreo.phase === "blanc" ? dropChoreo.white : 0) * sortie;
+        const blinder = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
+        // En couple, le fixe porte seul le blinder blanc : le mobile s'efface
+        // le temps du creux et de l'éclat, puis reprend sa visée sans saut.
+        const level =
+          (isPair
+            ? isMobile(fixture)
+              ? 0
+              : blinder * TUNING.pairDropBlinderLevel
+            : blinder) * sortie;
         if (canApply(fixture, "couleur")) {
           if (level > 0) {
             // L'impact est un blinder : tous les canaux à fond donnent le
