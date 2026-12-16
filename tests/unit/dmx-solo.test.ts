@@ -252,8 +252,8 @@ describe("soloAmbientLook", () => {
       hue: 200,
       pattern: "derive",
     });
-    expect(a.hue).toBeCloseTo(200 + TUNING.soloDriftHueDeg, 6);
-    expect(b.hue).toBeCloseTo(200 - TUNING.soloDriftHueDeg, 6);
+    expect(a.hue).toBeCloseTo(200 + TUNING.soloMonoDriftHueDeg, 6);
+    expect(b.hue).toBeCloseTo(200 - TUNING.soloMonoDriftHueDeg, 6);
   });
 
   test("la dérive reste bornée à la dominante sur toute une section", () => {
@@ -268,9 +268,11 @@ describe("soloAmbientLook", () => {
       const ecart = Math.abs((((look.hue - dominante + 540) % 360) - 180));
       maxEcart = Math.max(maxEcart, ecart);
     }
-    // ±12° : une respiration de teinte, pas un demi-tour de palette.
-    expect(maxEcart).toBeLessThanOrEqual(15);
-    expect(maxEcart).toBeCloseTo(TUNING.soloDriftHueDeg, 0);
+    // Amplitude mono dédiée : visible en couplet, toujours bornée à la palette.
+    // La clé partagée soloDriftHueDeg ne bouge pas pour les autres grammaires.
+    expect(maxEcart).toBeLessThanOrEqual(30);
+    expect(maxEcart).toBeCloseTo(TUNING.soloMonoDriftHueDeg, 0);
+    expect(TUNING.soloMonoDriftHueDeg).toBeGreaterThan(TUNING.soloDriftHueDeg);
     expect(TUNING.soloDriftHueDeg).toBeLessThanOrEqual(15);
   });
 

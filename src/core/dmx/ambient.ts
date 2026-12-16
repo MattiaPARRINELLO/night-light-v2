@@ -219,11 +219,13 @@ export function soloAmbientLook(input: SoloAmbientInput): AmbientLook {
     }
 
     case "derive": {
-      // Dérive bornée à ±soloDriftHueDeg autour de la dominante : le public
-      // reconnaît la palette de la section, la teinte ne bascule pas d'un pôle
-      // à l'autre. La transition signifiante reste portée par la scène suivante.
+      // Dérive bornée autour de la dominante, dans l'amplitude mono dédiée
+      // (±soloMonoDriftHueDeg) : ce vocabulaire n'existe qu'à un seul appareil,
+      // qui n'a que sa couleur pour vivre. La sinusoïde symétrique garde sa
+      // moyenne circulaire sur la dominante, le public reconnaît la palette de
+      // la section et la transition signifiante reste portée par la scène.
       const phase = (2 * Math.PI * beats) / TUNING.soloDriftBeats;
-      const offset = TUNING.soloDriftHueDeg * Math.sin(phase);
+      const offset = TUNING.soloMonoDriftHueDeg * Math.sin(phase);
       return {
         hue: wrapHue(primary + offset),
         saturation,
