@@ -48,6 +48,14 @@ export interface DropChoreography {
   color: DropColorMode;
   /** Afterglow restant, 0..1 : décroît sur la durée réelle de la section. */
   glow: number;
+  /**
+   * Pointe blanche de seconde moitié, dernier temps de mesure.
+   *
+   * Vrai seulement en drop mono après le seuil de voyage : le strobe blanc du
+   * groove prend alors le pas sur l'excursion de teinte le temps de ce temps,
+   * jamais les deux sur la même frame.
+   */
+  whiteSpike: boolean;
   strobeStyle: StrobeStyle;
   strength: number;
   rank: number;
@@ -62,6 +70,7 @@ const AUCUNE: DropChoreography = {
   hueMix: 0,
   color: "accent",
   glow: 0,
+  whiteSpike: false,
   strobeStyle: "couleur",
   strength: 0,
   rank: 0,
@@ -161,6 +170,7 @@ export function dropChoreography(
     hueMix: 0,
     color: profile.color,
     glow: 0,
+    whiteSpike: false,
     strobeStyle: profile.strobeStyle,
     strength: profile.strength,
     rank: profile.rank,
@@ -187,21 +197,70 @@ export function dropChoreography(
     phase: "accent",
     hueMix: afterglowHueMix(frame, profile, offset, glow),
     glow,
+    whiteSpike: singleDropWhiteSpike(frame, profile),
   };
 }
 
-/** Part de virage vers l'accent pendant l'afterglow, 0..1. */
+/**
+ * Pointe blanche du drop mono en seconde moitié.
+ *
+ * Même seuil que le voyage de teinte : après le partage de départ, le dernier
+ * temps de chaque mesure est la pointe. Le groove de drop la joue en blanc
+ * (voir strobe.ts, mode solo uniquement) et le directeur lui donne le pas sur
+ * l'excursion de teinte ce temps-là. Fonction pure de la frame et du profil.
+ */
+export function singleDropWhiteSpike(frame: FrameState, profile: DropProfile): boolean {
+  if (!Number.isFinite(frame.dropAge) || frame.dropAge < 0) return false;
+  const offset = frame.dropAge - profile.blackoutSec - profile.whiteSec;
+  if (offset < profile.afterglowSec * TUNING.singleDropTravelStartShare) return false;
+  const beats = frame.meterBeats === 3 ? 3 : 4;
+  const rawBeat =
+    frame.beatInBar !== undefined && Number.isFinite(frame.beatInBar)
+      ? frame.beatInBar
+      : frame.beatIndex % beats;
+  const beatInBar = ((Math.floor(rawBeat) % beats) + beats) % beats;
+  return beatInBar === beats - 1;
+}
+
+/**
+ * Part de virage vers l'accent pendant l'afterglow, 0..1.
+ *
+ * Première partie : la signature garde son comportement d'origine (thème tenu,
+ * accent qui décroît avec l'afterglow, bicolore alterné par temps). Seconde
+ * partie (drop mono uniquement, ce module n'est appelé que si singleFixture) :
+ * la teinte part en excursion brève vers l'accent puis revient au thème, par
+ * cycles alignés sur les temps. Une excursion par cycle, deux temps de repos
+ * sur le thème : le voyage se lit en pleine puissance sans déplacer la
+ * moyenne de teinte de la section, le retour régulier au thème l'ancre.
+ * Le fondu sur le premier temps évite une coupe de teinte pour la signature
+ * accent, dont le mélange hérité n'est pas nul au seuil du voyage.
+ */
 function afterglowHueMix(
   frame: FrameState,
   profile: DropProfile,
   offset: number,
   glow: number,
 ): number {
-  if (profile.color === "theme") return 0;
-  if (profile.color === "accent") return glow;
   const beatSec = beatPeriodSec(frame);
-  const beat = Math.floor(offset / beatSec);
-  return beat % 2 === 0 ? glow : 0;
+  if (profile.color === "bicolore") {
+    const beat = Math.floor(offset / beatSec);
+    return beat % 2 === 0 ? glow : 0;
+  }
+  const legacy = profile.color === "theme" ? 0 : glow;
+  const travelStartSec = profile.afterglowSec * TUNING.singleDropTravelStartShare;
+  const startBeat = Math.ceil(travelStartSec / beatSec);
+  const offsetBeats = offset / beatSec;
+  if (!Number.isFinite(offsetBeats) || offsetBeats < startBeat) return legacy;
+
+  const localBeats = offsetBeats - startBeat;
+  const cycle = Math.max(2, TUNING.singleDropTravelCycleBeats);
+  const position = localBeats % cycle;
+  const excursion = position < 1 ? position : position < 2 ? 2 - position : 0;
+  const depth =
+    TUNING.singleDropTravelDepth * (0.65 + 0.35 * clamp01(profile.strength));
+  const travel = excursion * depth;
+  const blend = clamp01(localBeats);
+  return clamp01(legacy * (1 - blend) + travel * blend);
 }
 
 /** Période d'alternance bicolore, bornée pour rester lisible. */

@@ -48,6 +48,60 @@ export const TUNING = {
   singlePumpDepth: 0.1,
   /** Descente du pouls de temps sur une source unique, en secondes. */
   singlePumpDecaySec: 0.18,
+  /**
+   * Plancher de présence d'une source unique quand l'arc est calme, 0..1.
+   *
+   * Le gamma partagé écrase les bas niveaux : à source unique, l'intro tombe
+   * presque au noir alors que l'appareil est toute la lumière de la salle. Ce
+   * plancher, lu avant le gamma, suit l'excitation de l'arc comme le plancher
+   * d'ambiance, mais il ne s'applique jamais après un creux planifié : il est
+   * multiplié par le même facteur d'espace négatif que le niveau.
+   */
+  singlePresenceFloorCalm: 0.18,
+  /** Plancher de présence d'une source unique à pleine excitation, 0..1. */
+  singlePresenceFloorFull: 0.52,
+  /**
+   * Exposant de compression des bas niveaux d'une source unique, 0..1.
+   *
+   * Appliqué avant le gamma partagé, il relève surtout les niveaux faibles
+   * (intro, couplet) et laisse les hauts niveaux presque inchangés : le drop
+   * et le refrain ne saturent pas, et l'écart avec l'intro reste lisible.
+   */
+  singlePresenceCompression: 0.75,
+  /**
+   * Ponctuation blanche hors strobe d'une source unique, 0..1.
+   *
+   * Le blanc d'un appareil seul vivait presque seulement dans ses strobes : la
+   * frappe blanche brève sur contretemps lui donne un accent propre, sans
+   * transformer le fond en blanc permanent. La profondeur reste assez haute
+   * pour que le canal W l'emporte sur la composante dominante le temps de la
+   * fenêtre, puis la teinte de la palette reprend.
+   */
+  singleWhiteDepth: 0.95,
+  /** Fenêtre tenue au sommet de la frappe blanche solo, en secondes. */
+  singleWhiteHoldSec: 0.03,
+  /** Descente de la frappe blanche solo autour du contretemps, en secondes. */
+  singleWhiteWindowSec: 0.07,
+  /** Position du contretemps dans le temps, en fraction de la période. */
+  singleWhiteOffbeatRatio: 0.5,
+  /** Probabilité qu'un temps porte la frappe blanche solo, 0..1. */
+  singleWhiteChance: 0.55,
+  /** Énergie minimale pour une frappe blanche solo, 0..1. */
+  singleWhiteMinEnergy: 0.35,
+  /**
+   * Part de la frappe blanche solo gardée pendant un drop, 0..1.
+   *
+   * Le drop réserve déjà son éclat blanc à la chorégraphie : la ponctuation
+   * ordinaire s'y fait discrète pour ne pas laver la section.
+   */
+  singleWhiteDropScale: 0.25,
+  /**
+   * Part de la frappe blanche solo gardée au sommet d'une montée, 0..1.
+   *
+   * La montée blanchit déjà par son strobe : au fil du build, la ponctuation
+   * de contretemps s'efface pour laisser la montée porter son propre blanc.
+   */
+  singleWhiteBuildScale: 0.3,
   /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
   soloPulseFloor: 0.42,
   /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */
@@ -69,12 +123,56 @@ export const TUNING = {
    * de l'oscillation interne.
    */
   soloDriftHueDeg: 12,
+  /**
+   * Amplitude de la dérive de teinte réservée à la salle à un seul appareil.
+   *
+   * Le ±12° partagé reste la respiration discrète des autres grammaires solo.
+   * Une lampe seule n'a que sa couleur pour vivre entre deux accents : sa
+   * dérive monte à ±26°, assez visible en couplet sans quitter la famille de
+   * la palette, la sinusoïde garde une moyenne circulaire sur la dominante.
+   * Clé `soloMono*` : lue uniquement par `soloAmbientLook`, jamais par le
+   * multi-appareils ni par un cue compilé multi.
+   */
+  soloMonoDriftHueDeg: 26,
+  /**
+   * Voyage de teinte de la seconde moitié du drop monolight.
+   *
+   * Part de l'afterglow avant laquelle la signature garde son comportement
+   * d'origine (thème tenu, accent qui décroît, bicolore alterné). Après ce
+   * seuil, la teinte part en excursion brève vers l'accent puis revient au
+   * thème, par cycles alignés sur les temps : le voyage se lit en drop sans
+   * déplacer la moyenne, gardée par le retour régulier au thème.
+   */
+  singleDropTravelStartShare: 0.45,
+  /** Cycle d'une excursion de teinte du drop mono, en temps forts. */
+  singleDropTravelCycleBeats: 4,
+  /** Profondeur de l'excursion vers l'accent en drop mono, 0..1 de l'écart thème-accent. */
+  singleDropTravelDepth: 0.9,
   /** Période de la respiration solo, en temps forts. */
   soloBreathBeats: 16,
   /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
   soloBreathFloor: 0.55,
   /** Gain de luminosité de la respiration solo avec l'énergie. */
   soloBreathLightness: 0.08,
+  /**
+   * Part de lumière qui reste entre deux éclats du motif syncopé solo, 0..1.
+   *
+   * L'éclat est bref et sec, à l'inverse du pouls qui descend doucement : il ne
+   * tient la salle qu'au moment du temps, puis la laisse retomber.
+   */
+  soloMonoEclatFloor: 0.64,
+  /** Exposant de descente de l'éclat syncopé solo : plus grand, plus bref. */
+  soloMonoEclatDecay: 4,
+  /** Poids d'un éclat sur un temps impair du motif syncopé, 0..1. */
+  soloMonoEclatOffWeight: 0.35,
+  /** Gain de luminosité de l'éclat syncopé au sommet du temps, avec l'énergie. */
+  soloMonoEclatLightness: 0.15,
+  /** Période de l'onde lente de luminosité solo, en temps forts. */
+  soloMonoOndeBeats: 32,
+  /** Part de lumière qui reste au creux de l'onde lente solo, 0..1. */
+  soloMonoOndeFloor: 0.72,
+  /** Gain de luminosité de l'onde lente solo avec l'énergie. */
+  soloMonoOndeLightness: 0.06,
   /** Luminosité de base de la couleur. */
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */

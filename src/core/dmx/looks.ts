@@ -139,6 +139,8 @@ export const SOLO_LOOKS: readonly SoloLook[] = [
   { name: "bascule" },
   { name: "derive" },
   { name: "respiration" },
+  { name: "eclat" },
+  { name: "onde" },
 ];
 
 /** Noms des looks solo, utile aux tests et aux outils. */
@@ -163,11 +165,11 @@ export const ROLE_LOOKBOOKS: Record<SceneRole, readonly LookName[]> = {
 /** Lookbooks solo par rôle, même logique que les looks multi-appareils. */
 export const SOLO_LOOKBOOKS: Record<SceneRole, readonly SoloLookName[]> = {
   intro: ["respiration", "derive", "pose"],
-  couplet: ["pose", "derive", "pouls"],
-  montee: ["pouls", "derive"],
-  refrain: ["bascule", "pouls"],
-  drop: ["bascule", "pouls"],
-  finale: ["respiration", "pose"],
+  couplet: ["pose", "derive", "pouls", "onde"],
+  montee: ["pouls", "derive", "eclat"],
+  refrain: ["bascule", "pouls", "onde"],
+  drop: ["bascule", "pouls", "eclat"],
+  finale: ["respiration", "pose", "onde"],
 };
 
 /** Lookbook de repos : un couplet calme ou sombre pose la salle au lieu de la pousser. */

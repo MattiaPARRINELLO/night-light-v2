@@ -31,7 +31,14 @@ export const AMBIENT_PATTERNS: readonly AmbientPattern[] = [
 ];
 
 /** Vocabulaire temporel des looks quand la salle n'a qu'un appareil. */
-export type SoloAmbientPattern = "pose" | "pouls" | "bascule" | "derive" | "respiration";
+export type SoloAmbientPattern =
+  | "pose"
+  | "pouls"
+  | "bascule"
+  | "derive"
+  | "respiration"
+  | "eclat"
+  | "onde";
 
 export interface AmbientLookInput {
   frame: FrameState;
@@ -219,11 +226,13 @@ export function soloAmbientLook(input: SoloAmbientInput): AmbientLook {
     }
 
     case "derive": {
-      // Dérive bornée à ±soloDriftHueDeg autour de la dominante : le public
-      // reconnaît la palette de la section, la teinte ne bascule pas d'un pôle
-      // à l'autre. La transition signifiante reste portée par la scène suivante.
+      // Dérive bornée autour de la dominante, dans l'amplitude mono dédiée
+      // (±soloMonoDriftHueDeg) : ce vocabulaire n'existe qu'à un seul appareil,
+      // qui n'a que sa couleur pour vivre. La sinusoïde symétrique garde sa
+      // moyenne circulaire sur la dominante, le public reconnaît la palette de
+      // la section et la transition signifiante reste portée par la scène.
       const phase = (2 * Math.PI * beats) / TUNING.soloDriftBeats;
-      const offset = TUNING.soloDriftHueDeg * Math.sin(phase);
+      const offset = TUNING.soloMonoDriftHueDeg * Math.sin(phase);
       return {
         hue: wrapHue(primary + offset),
         saturation,
@@ -239,6 +248,37 @@ export function soloAmbientLook(input: SoloAmbientInput): AmbientLook {
         saturation,
         lightnessDelta: TUNING.soloBreathLightness * energy,
         dimmerScale: TUNING.soloBreathFloor + (1 - TUNING.soloBreathFloor) * breath,
+      };
+    }
+
+    case "eclat": {
+      // Éclat syncopé : une frappe brève au début du temps, puis un creux franc
+      // jusqu'au suivant. Les temps pairs claquent à pleine force, les impairs
+      // ne répondent qu'à une part réduite : la syncope se lit dans la durée,
+      // sans jamais frapper hors du temps. La teinte reste celle de la palette.
+      const phase = clamp01(frame.beatPhase);
+      const decayed = Math.pow(1 - phase, TUNING.soloMonoEclatDecay);
+      const weight =
+        modulo(frame.beatIndex, 2) === 0 ? 1 : TUNING.soloMonoEclatOffWeight;
+      const spike = clamp01(decayed * weight);
+      return {
+        hue: primary,
+        saturation,
+        lightnessDelta: TUNING.soloMonoEclatLightness * spike * energy,
+        dimmerScale: TUNING.soloMonoEclatFloor + (1 - TUNING.soloMonoEclatFloor) * spike,
+      };
+    }
+
+    case "onde": {
+      // Onde lente de luminosité sur deux phrases : la salle monte et redescend
+      // lentement, là où la respiration souffle sur une seule phrase. Aucun
+      // pic par temps : l'effet vit dans la durée, pas dans la frappe.
+      const wave = 0.5 + 0.5 * Math.cos((2 * Math.PI * beats) / TUNING.soloMonoOndeBeats);
+      return {
+        hue: primary,
+        saturation,
+        lightnessDelta: TUNING.soloMonoOndeLightness * wave * energy,
+        dimmerScale: TUNING.soloMonoOndeFloor + (1 - TUNING.soloMonoOndeFloor) * wave,
       };
     }
   }

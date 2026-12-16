@@ -14,7 +14,7 @@
 
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
-import { dropProfileFor, type DropProfile } from "./drop";
+import { dropProfileFor, singleDropWhiteSpike, type DropProfile } from "./drop";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
 import {
@@ -81,7 +81,7 @@ export function strobeFor(
   const force = TUNING.strobeBudgetFloor + (1 - TUNING.strobeBudgetFloor) * budget;
   const profile = dropProfileFor(frame);
   const drop = dropStrobe(frame, force, profile);
-  const groove = dropGrooveStrobe(frame, force, profile, rhythm);
+  const groove = dropGrooveStrobe(frame, force, profile, rhythm, mode);
   const candidates: StrobeState[] = [];
   if (drop !== null) candidates.push(drop);
   if (groove !== null) candidates.push(groove);
@@ -245,6 +245,7 @@ function dropGrooveStrobe(
   force: number,
   profile: DropProfile,
   rhythm: RhythmHit | null,
+  mode: RigMode = "troupe",
 ): StrobeState | null {
   const inDrop = frame.scene.role === "drop" || frame.scene.reason === "drop";
   if (!inDrop) return null;
@@ -292,9 +293,15 @@ function dropGrooveStrobe(
     TUNING.dropGrooveWhiteShare * (0.35 + 0.65 * profile.strength);
   // Le blanc d'un groove reste une pointe brève : au plus le dernier temps d'une
   // mesure choisie, jamais toute la mesure en blanc.
-  const white =
+  const whiteRare =
     beatInBar === beats - 1 &&
     hash01(frame.seed, frame.scene.index, barIndex + 811 + rankSalt) < whiteChance;
+  // Pointe blanche du drop mono : en seconde moitié, le dernier temps de
+  // mesure claque en blanc (voir singleDropWhiteSpike dans drop.ts). Garde
+  // solo stricte : en duo ou troupe, le groove garde sa part rare historique
+  // et le blanc reste réservé à l'impact et aux pointes tirées par la graine.
+  const whiteSpike = mode === "solo" && singleDropWhiteSpike(frame, profile);
+  const white = whiteRare || whiteSpike;
   const style: StrobeStyle = white
     ? "blanc"
     : profile.strobeStyle === "coupe"

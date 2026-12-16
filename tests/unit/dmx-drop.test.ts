@@ -369,6 +369,37 @@ describe("dropChoreography : gradation par la signature", () => {
     expect(second.hueMix).toBe(0);
   });
 
+  test("seconde moitié thème : excursion vers l'accent, retours, pointe blanche", () => {
+    const theme = dropFrame(
+      dropSignature({ hue: "contraste", strength: 1, rank: 0 }),
+      { beatGap: 0.5, beatGapAverage: 0.5, meterBeats: 4 },
+      { start: 30, end: 38 },
+    );
+    const profile = dropProfileFor(theme);
+    const whiteEnd = profile.blackoutSec + profile.whiteSec;
+    const seuil = whiteEnd + profile.afterglowSec * TUNING.singleDropTravelStartShare;
+    const mixes: number[] = [];
+    let pointeTrouvee = false;
+    let pointeAvantSeuil = false;
+    for (let age = whiteEnd; age < whiteEnd + profile.afterglowSec; age += 0.025) {
+      const chor = dropChoreography(
+        { ...theme, t: 30 + age, dropAge: age },
+        settings({ flashes: 1.5 }),
+      );
+      if (age < seuil) {
+        expect(chor.hueMix).toBe(0);
+        if (chor.whiteSpike) pointeAvantSeuil = true;
+      } else {
+        mixes.push(chor.hueMix);
+        if (chor.whiteSpike) pointeTrouvee = true;
+      }
+    }
+    expect(Math.max(...mixes)).toBeGreaterThan(0.7);
+    expect(Math.min(...mixes)).toBe(0);
+    expect(pointeTrouvee).toBe(true);
+    expect(pointeAvantSeuil).toBe(false);
+  });
+
   test("la teinte choisie se lit dans l'univers DMX pendant l'afterglow", () => {
     const accent = dropFrame(
       dropSignature({ hue: "accent" }),

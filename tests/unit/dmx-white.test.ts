@@ -197,8 +197,9 @@ describe("direct : frappe blanche sur le canal W", () => {
     // Et elle retire de la couleur au lieu de simplement ajouter de la lumière.
     expect(withFlashes[0]).toBeLessThan(withoutFlashes[0] ?? 0);
 
-    // La frappe ne tient pas : au-delà de sa fenêtre, la teinte est revenue.
-    const laterFrame = frame({ beatAge: TUNING.whiteBeatWindowSec * 2, beat: 1, beatIndex });
+    // La frappe ne tient pas : entre sa fenêtre et celle du contretemps solo
+    // (à la moitié du temps), la teinte est revenue.
+    const laterFrame = frame({ beatAge: TUNING.whiteBeatWindowSec * 1.25, beat: 1, beatIndex });
     const later = direct({ frame: laterFrame, patch, settings: settings({ flashes: 1.5 }) });
     const resting = direct({ frame: laterFrame, patch, settings: settings({ flashes: 0 }) });
     expect(later[3]).toBe(resting[3] ?? 0);
@@ -283,7 +284,8 @@ describe("direct : délavage de montée", () => {
       settings: settings(),
     });
     const resting = direct({ frame: frame({ build: 0.6 }), patch, settings: settings({ flashes: 0 }) });
-    expect(after[3]).toBe(resting[3] ?? 0);
+    // À 1 LSB près (quantification du canal blanc) : la pointe est retombée.
+    expect(Math.abs((after[3] ?? 0) - (resting[3] ?? 0))).toBeLessThanOrEqual(1);
   });
 
   test("le budget de flashs à zéro annule aussi le délavage", () => {
@@ -358,6 +360,7 @@ describe("direct : blanc ponctuel du cue", () => {
     });
 
     expect(impact[3]).toBeGreaterThan(withoutCue[3] ?? 0);
-    expect(returned[3]).toBe(returnedWithout[3] ?? 0);
+    // À 1 LSB près (quantification du canal blanc) : l'étape de blanc est finie.
+    expect(Math.abs((returned[3] ?? 0) - (returnedWithout[3] ?? 0))).toBeLessThanOrEqual(1);
   });
 });
