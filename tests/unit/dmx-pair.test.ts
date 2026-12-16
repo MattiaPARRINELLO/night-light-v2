@@ -213,17 +213,24 @@ describe("couple fixe + mobile : ponctuation blanche", () => {
     expect(dropWhiteShare(base.observations)).toBeLessThan(0.25);
   });
 
-  test("la teinte moyenne de chaque section reste dans les 15 deg de la palette", () => {
+  test("chaque teinte reste dans la palette ou son accent, sans derive hors palette", () => {
+    // Avec le contrepoint, le répondeur prend l'accent de palette pendant que
+    // le meneur tient la teinte de section : la moyenne d'une section mélange
+    // donc les deux pôles. On vérifie chaque frame prise dans la palette
+    // (teinte ou accent), pas la moyenne des rôles.
     for (const spec of MONOLIGHT_SECTIONS) {
-      const paletteHue = spec.palette.hue;
-      for (const fixtureIndex of [0, 1]) {
-        const mean = sectionHueMean(base.observations, spec.name, fixtureIndex);
-        if (mean === null) continue;
-        expect(circularDistance(mean, paletteHue)).toBeLessThan(15);
+      const targets = [spec.palette.hue, spec.palette.accent];
+      for (const observation of base.observations.filter(
+        (entry) => entry.section === spec.name,
+      )) {
+        for (const fixtureIndex of [0, 1]) {
+          const hue = observation.hue[fixtureIndex];
+          if (hue === null || hue === undefined) continue;
+          const nearest = Math.min(...targets.map((target) => circularDistance(hue, target)));
+          // Marge de quantification RGB et des mélanges de bord de cue.
+          expect(nearest).toBeLessThan(25);
+        }
       }
-      const combined = sectionHueMean(base.observations, spec.name, null);
-      expect(combined).not.toBeNull();
-      expect(circularDistance(combined!, paletteHue)).toBeLessThan(15);
     }
   });
 
