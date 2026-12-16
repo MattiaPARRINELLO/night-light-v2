@@ -262,8 +262,8 @@ export function direct(input: DirectorInput): Uint8Array {
   const kick = doubleKickFor(input.frame);
   const rig = rigProfile(input.patch);
   // Un couple, exactement : un PAR fixe et une seule tête mobile. Ce prédicat
-  // garde les règles propres au couple sans toucher au mono, au duo de têtes
-  // ni à la troupe.
+  // garde les règles propres au couple, dont le contrepoint fixe/mobile, sans
+  // toucher au mono, au duo de têtes ni à la troupe.
   const isPair = fixtures.length === 2 && rig.mobileCount === 1;
   const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
@@ -341,6 +341,11 @@ export function direct(input: DirectorInput): Uint8Array {
     // disputeraient la même frame.
     const dropSilence = dropChoreo.phase === "noir" || dropChoreo.phase === "blanc";
     const whiteSlot = findChannel(fixture, "blanc");
+    // Contrepoint du couple fixe/mobile : un appareil mène la phrase et l'autre
+    // répond, y compris pendant les strobes pour que les deux ne clignotent
+    // pas en phase. Facteur multiplicatif, nul hors du couple exact.
+    const pair = isPair ? pairCounterpoint(input.frame, fixture) : null;
+    const pairGain = pair === null ? 1 : pair.dimmerGain;
 
     if (veilleuseActive) {
       // Mode veilleuse : lumière fixe dans la teinte affichée, sans flash, sans
@@ -406,12 +411,19 @@ export function direct(input: DirectorInput): Uint8Array {
             : dropChoreo.color === "theme"
               ? input.frame.palette.hue
               : screenHue;
-        const hue =
+        let hue =
           accentMix > 0 ? mixHue(baseHue, input.frame.palette.accent, accentMix) : baseHue;
+        if (pair !== null && pair.hueAccent > 0) {
+          hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
+        }
+        // Le contrepoint module aussi le niveau du strobe, après la dose
+        // blanche du mobile : le répondeur s'efface un peu, le meneur pousse,
+        // sans changer la fréquence.
+        const pairStrobeLevel = clamp01(localStrobeLevel * pairGain);
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
         // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
         // du strobe pour que les extinctions soient réelles.
-        const colorLevel = dimmerSlot === undefined ? localStrobeLevel : sortie > 0 ? 1 : 0;
+        const colorLevel = dimmerSlot === undefined ? pairStrobeLevel : sortie > 0 ? 1 : 0;
         if (canApply(fixture, "couleur")) {
           if (white) {
             // Même règle que pour un accent : sans canal W, blanchir exige
@@ -428,7 +440,7 @@ export function direct(input: DirectorInput): Uint8Array {
             );
           }
         }
-        writeChannel(univers, dimmerSlot, Math.round(255 * localStrobeLevel));
+        writeChannel(univers, dimmerSlot, Math.round(255 * pairStrobeLevel));
       } else {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
@@ -522,9 +534,17 @@ export function direct(input: DirectorInput): Uint8Array {
         // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
         // appareils, sur un côté, jamais sur les deux.
         let hue = ambient.hue;
-        const sideAccent = accentWeightFor(look, singleFixture || isPair, fixture, accentAllowed);
-        if (sideAccent > 0) {
-          hue = mixHue(hue, input.frame.palette.accent, sideAccent);
+        if (pair !== null) {
+          // Le répondeur prend l'accent de palette pendant que le meneur
+          // garde la teinte de section ; les rôles s'échangent à la phrase.
+          if (pair.hueAccent > 0) {
+            hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
+          }
+        } else {
+          const sideAccent = accentWeightFor(look, singleFixture, fixture, accentAllowed);
+          if (sideAccent > 0) {
+            hue = mixHue(hue, input.frame.palette.accent, sideAccent);
+          }
         }
 
         // Sur un impact, la teinte d'accent marque le coup une demi-seconde,
@@ -622,6 +642,12 @@ export function direct(input: DirectorInput): Uint8Array {
         } else {
           dimmer01 = perceptualDimmer(preGamma);
         }
+        // Le facteur du couple multiplie le dimmer rendu, plancher de présence
+        // et gamma compris : un relevé de plancher en amont reste atténué dans
+        // la même proportion, sans être contourné par le creusement.
+        if (pair !== null) {
+          dimmer01 = clamp01(dimmer01 * pairGain);
+        }
 
         // Accents de transitoires : un hat éclaircit brièvement l'appareil et une
         // caisse claire ajoute un corps plus chaud. La teinte, elle, ne bouge
@@ -640,7 +666,8 @@ export function direct(input: DirectorInput): Uint8Array {
           accents.flash *
           (singleFixture ? TUNING.singleFlashGain : 1) *
           cueKeep *
-          accentWeight;
+          accentWeight *
+          pairGain;
         const washGate = planWash === null ? 1 : planWash.active ? 1 : 0;
         const outputLevel = clamp01(dimmer01 + flash) * sortie * washGate;
 
@@ -1100,6 +1127,45 @@ function lerpPoint(from: Point3, to: Point3, ratio: number): Point3 {
     y: from.y + (to.y - from.y) * t,
     z: from.z + (to.z - from.z) * t,
   };
+}
+
+/**
+ * Contrepoint d'un couple fixe + mobile : qui mène la phrase, qui répond.
+ *
+ * Les rôles s'échangent à chaque phrase musicale (`phraseIndex`) et se
+ * creusent sur les accents du temps (`beatAge`) et de l'impact (`dropAge`).
+ * Le meneur garde la teinte de la section, le répondeur prend l'accent de la
+ * même palette et baisse de `pairDipDepth` au sommet de l'accent. Fonction pure
+ * de la frame et de l'identité fixe/mobile de l'appareil, sans aléa.
+ */
+function pairCounterpoint(
+  frame: FrameState,
+  fixture: Fixture,
+): { dimmerGain: number; hueAccent: number } {
+  const rawPhrase =
+    frame.phraseIndex !== undefined && Number.isFinite(frame.phraseIndex)
+      ? frame.phraseIndex
+      : (Number.isFinite(frame.beatIndex) ? frame.beatIndex : 0) / TUNING.lookPhraseBeats;
+  const phrase = Math.floor(rawPhrase);
+  const mobileLeads = (((phrase % 2) + 2) % 2) === 0;
+  const leads = isMobile(fixture) === mobileLeads;
+  const beat = envelopeAt(frame.beatAge, {
+    attackSec: TUNING.pairBeatAttackSec,
+    decaySec: TUNING.pairBeatDecaySec,
+  });
+  const drop = envelopeAt(frame.dropAge, {
+    attackSec: TUNING.pairDropAttackSec,
+    decaySec: TUNING.pairDropDecaySec,
+  });
+  const pulse = clamp01(Math.max(beat, drop));
+  if (!leads) {
+    const dip =
+      TUNING.pairPhraseDip + (TUNING.pairDipDepth - TUNING.pairPhraseDip) * pulse;
+    return { dimmerGain: clamp01(1 - dip), hueAccent: TUNING.pairHueAccentMix };
+  }
+  const lift =
+    TUNING.pairPhraseLift + (TUNING.pairLeadLift - TUNING.pairPhraseLift) * pulse;
+  return { dimmerGain: 1 + lift, hueAccent: 0 };
 }
 
 /** Accents lumineux d'une frame : strobe codé en DMX et flash de dimmer. */
