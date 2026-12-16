@@ -162,31 +162,6 @@ function dropWhiteShare(observations: readonly PairFrameObservation[]): number {
   return globalWhiteShare(observations.filter((observation) => observation.section === "drop"));
 }
 
-function sectionHueMean(
-  observations: readonly PairFrameObservation[],
-  section: string,
-  fixtureIndex: number | null,
-): number | null {
-  let cos = 0;
-  let sin = 0;
-  let count = 0;
-  for (const observation of observations) {
-    if (observation.section !== section) continue;
-    const indexes = fixtureIndex === null ? [0, 1] : [fixtureIndex];
-    for (const index of indexes) {
-      if (!observation.fixtureLit[index] || !observation.chromatic[index]) continue;
-      const hue = observation.hue[index];
-      if (hue === undefined || hue === null) continue;
-      const radians = (hue * Math.PI) / 180;
-      cos += Math.cos(radians);
-      sin += Math.sin(radians);
-      count += 1;
-    }
-  }
-  if (count === 0) return null;
-  return ((Math.atan2(sin, cos) * 180) / Math.PI + 360) % 360;
-}
-
 describe("couple fixe + mobile : ponctuation blanche", () => {
   const base = observePair();
 
