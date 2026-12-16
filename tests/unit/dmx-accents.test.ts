@@ -12,6 +12,7 @@ import { direct, type DirectorInput } from "../../src/core/dmx/director";
 import { ambientFloor } from "../../src/core/dmx/ambient";
 import { lightArc } from "../../src/core/dmx/arc";
 import { perceptualDimmer } from "../../src/core/dmx/color";
+import { soloLookForPhrase } from "../../src/core/dmx/looks";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { strobeFor } from "../../src/core/dmx/strobe";
 import type { ChannelSlot, Fixture, FixtureCategory, FixtureRole, Patch } from "../../src/core/dmx/types";
@@ -403,7 +404,13 @@ describe("direct : flash et mode réduit", () => {
   });
 
   test("le mode réduit éteint le strobe et n'ajoute aucun flash", () => {
-    const f = frame({ drop: 1, dropAge: 0, beatAge: 0, beatIndex: 24, seed: 2 });
+    // Graine dont le look solo de la phrase 1 est `pose` (échelle 1), celle que
+    // recalcule `dimmerSansFlash01`.
+    const seed = Array.from({ length: 64 }, (_, value) => value).find(
+      (value) => soloLookForPhrase(value, 0, 1).name === "pose",
+    );
+    expect(seed).toBeDefined();
+    const f = frame({ drop: 1, dropAge: 0, beatAge: 0, beatIndex: 24, seed: seed! });
     const patch = patchWith(lyreWithStrobe());
     const univers = run({
       frame: f,
