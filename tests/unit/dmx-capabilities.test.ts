@@ -64,7 +64,7 @@ const washFixeAvecPan = fixtureOf("wash-fixe", ["pan", "dimmer", "rouge"], "wash
 describe("CATEGORY_CAPABILITIES", () => {
   test("respecte la matrice exacte des catégories", () => {
     expect(CATEGORY_CAPABILITIES).toEqual({
-      "wash-fixe": ["couleur"],
+      "wash-fixe": ["couleur", "strobe"],
       "wash-mobile": ["couleur", "mouvement", "strobe"],
       lyre: ["couleur", "mouvement", "strobe", "gobo", "zoom"],
       strobe: ["strobe"],
@@ -99,6 +99,13 @@ describe("canApply", () => {
     const washAvecStrobe = fixtureOf("wash-mobile", ["pan", "tilt", "rouge", "strobe"], "wash-3");
 
     expect(canApply(washAvecStrobe, "strobe")).toBe(true);
+  });
+
+  test("accepte le strobe d'un wash fixe qui déclare le canal", () => {
+    const parAvecStrobe = fixtureOf("wash-fixe", ["rouge", "vert", "bleu", "strobe"], "par-1");
+
+    expect(canApply(parAvecStrobe, "strobe")).toBe(true);
+    expect(canApply(fixtureOf("wash-fixe", ["rouge", "vert", "bleu"], "par-2"), "strobe")).toBe(false);
   });
 
   test("refuse le strobe à un wash mobile qui n'a pas le canal", () => {

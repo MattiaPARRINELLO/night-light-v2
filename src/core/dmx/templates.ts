@@ -102,6 +102,14 @@ export const TEMPLATES: readonly FixtureTemplate[] = [
       { fn: "macro" },
     ],
   },
+  {
+    id: "par-rgb-strobe-4ch",
+    name: "PAR RGB + strobe 4 canaux",
+    category: "wash-fixe",
+    // Sans blanc : le blanc est synthétisé en R+G+B, le quatrième canal porte
+    // la vitesse du strobe (table mesurée de 8 à 255, 0 à 7 allumé fixe).
+    channels: [{ fn: "rouge" }, { fn: "vert" }, { fn: "bleu" }, { fn: "strobe" }],
+  },
 ];
 
 /**
