@@ -168,6 +168,7 @@ export function direct(input: DirectorInput): Uint8Array {
         hueMix: 0,
         color: "accent",
         glow: 0,
+        whiteSpike: false,
         strobeStyle: "couleur",
         strength: 0,
         rank: 0,
@@ -370,7 +371,11 @@ export function direct(input: DirectorInput): Uint8Array {
         // Après le blanc, le strobe de drop reprend sur la teinte choisie par la
         // signature : accent, thème ou bicolore. Le blanc reste rare et bref.
         const accentMix = dropChoreo.phase === "accent" ? dropChoreo.hueMix : 0;
-        const white = accentMix <= 0 && strobe.color === "blanc";
+        // La pointe blanche de seconde moitié (mono uniquement, dropChoreo est
+        // nul hors singleFixture) prend le pas sur l'excursion de teinte ce
+        // temps-là : un seul effet par frame, jamais le blanc et la teinte.
+        const white =
+          strobe.color === "blanc" && (accentMix <= 0 || dropChoreo.whiteSpike);
         const baseHue =
           white
             ? 0

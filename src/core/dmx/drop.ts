@@ -48,6 +48,14 @@ export interface DropChoreography {
   color: DropColorMode;
   /** Afterglow restant, 0..1 : décroît sur la durée réelle de la section. */
   glow: number;
+  /**
+   * Pointe blanche de seconde moitié, dernier temps de mesure.
+   *
+   * Vrai seulement en drop mono après le seuil de voyage : le strobe blanc du
+   * groove prend alors le pas sur l'excursion de teinte le temps de ce temps,
+   * jamais les deux sur la même frame.
+   */
+  whiteSpike: boolean;
   strobeStyle: StrobeStyle;
   strength: number;
   rank: number;
@@ -62,6 +70,7 @@ const AUCUNE: DropChoreography = {
   hueMix: 0,
   color: "accent",
   glow: 0,
+  whiteSpike: false,
   strobeStyle: "couleur",
   strength: 0,
   rank: 0,
@@ -161,6 +170,7 @@ export function dropChoreography(
     hueMix: 0,
     color: profile.color,
     glow: 0,
+    whiteSpike: false,
     strobeStyle: profile.strobeStyle,
     strength: profile.strength,
     rank: profile.rank,
@@ -187,7 +197,29 @@ export function dropChoreography(
     phase: "accent",
     hueMix: afterglowHueMix(frame, profile, offset, glow),
     glow,
+    whiteSpike: singleDropWhiteSpike(frame, profile),
   };
+}
+
+/**
+ * Pointe blanche du drop mono en seconde moitié.
+ *
+ * Même seuil que le voyage de teinte : après le partage de départ, le dernier
+ * temps de chaque mesure est la pointe. Le groove de drop la joue en blanc
+ * (voir strobe.ts, mode solo uniquement) et le directeur lui donne le pas sur
+ * l'excursion de teinte ce temps-là. Fonction pure de la frame et du profil.
+ */
+export function singleDropWhiteSpike(frame: FrameState, profile: DropProfile): boolean {
+  if (!Number.isFinite(frame.dropAge) || frame.dropAge < 0) return false;
+  const offset = frame.dropAge - profile.blackoutSec - profile.whiteSec;
+  if (offset < profile.afterglowSec * TUNING.singleDropTravelStartShare) return false;
+  const beats = frame.meterBeats === 3 ? 3 : 4;
+  const rawBeat =
+    frame.beatInBar !== undefined && Number.isFinite(frame.beatInBar)
+      ? frame.beatInBar
+      : frame.beatIndex % beats;
+  const beatInBar = ((Math.floor(rawBeat) % beats) + beats) % beats;
+  return beatInBar === beats - 1;
 }
 
 /**
