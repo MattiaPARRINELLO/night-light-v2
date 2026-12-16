@@ -261,6 +261,10 @@ export function direct(input: DirectorInput): Uint8Array {
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
   const rig = rigProfile(input.patch);
+  // Couple exact fixe + mobile : deux appareils dont un seul mobile. Seul ce
+  // cas reçoit des règles dédiées ; mono, duo de mobiles et troupe gardent
+  // leur chemin historique octet pour octet.
+  const isPair = fixtures.length === 2 && rig.mobileCount === 1;
   const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
   const negativeSpace = negativeSpaceFor(input.frame, input.settings.reduced);
@@ -492,7 +496,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
         // appareils, sur un côté, jamais sur les deux.
         let hue = ambient.hue;
-        const sideAccent = accentWeightFor(look, singleFixture, fixture, accentAllowed);
+        const sideAccent = accentWeightFor(look, singleFixture || isPair, fixture, accentAllowed);
         if (sideAccent > 0) {
           hue = mixHue(hue, input.frame.palette.accent, sideAccent);
         }
