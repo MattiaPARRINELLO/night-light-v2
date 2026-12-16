@@ -24,8 +24,8 @@ import type { Fixture, Patch } from "../../src/core/dmx/types";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 function parFixStrobe(): { patch: Patch; fixture: Fixture } {
-  const template = TEMPLATES.find((entry) => entry.id === "par-rgb-strobe-4ch");
-  if (template === undefined) throw new Error("gabarit PAR RGB + strobe absent");
+  const template = TEMPLATES.find((entry) => entry.id === "par-rgb-strobe-5ch");
+  if (template === undefined) throw new Error("gabarit PAR 5 canaux dimmer RGB + strobe absent");
   const fixture = instantiateTemplate(template, 1, "par-strobe");
   fixture.placement.position = { x: -5, y: 0, z: 3.5 };
   fixture.placement.orientation = {
@@ -58,7 +58,7 @@ describe("table mesurée du strobe", () => {
 describe("sortie réelle du canal strobe", () => {
   test("le PAR fixe écrit la table calibrée et tient chaque valeur au moins cinq secondes", () => {
     const { patch } = parFixStrobe();
-    const strobeChannel = 4; // rouge, vert, bleu, strobe
+    const strobeChannel = 5; // dimmer, rouge, vert, bleu, strobe
     let current: number | null = null;
     let since = 0;
     let changes = 0;

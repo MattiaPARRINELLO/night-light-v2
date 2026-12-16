@@ -15,7 +15,7 @@ export type Effect = "couleur" | "mouvement" | "strobe" | "gobo" | "zoom";
 
 /** Capacités déclarées par catégorie, indépendamment des canaux présents. */
 export const CATEGORY_CAPABILITIES: Record<FixtureCategory, readonly Effect[]> = {
-  // Un PAR fixe peut porter un canal strobe dédié (voir le gabarit RGB + strobe) ;
+  // Un PAR fixe peut porter un canal strobe dédié (voir le gabarit 5 canaux) ;
   // la présence effective du canal reste exigée par `canApply`.
   "wash-fixe": ["couleur", "strobe"],
   // Un wash mobile de petite salle embarque souvent un strobe : le gabarit 9

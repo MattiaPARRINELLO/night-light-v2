@@ -28,7 +28,7 @@ describe("gabarits", () => {
       "lyre-spot-13ch",
       "strobe-2ch",
       "barre-rgbw-7ch",
-      "par-rgb-strobe-4ch",
+      "par-rgb-strobe-5ch",
     ]);
   });
 
@@ -133,11 +133,12 @@ describe("PAR RGBW 4 canaux", () => {
   });
 });
 
-describe("PAR RGB + strobe 4 canaux", () => {
-  test("expose rouge, vert, bleu et le canal strobe", () => {
-    const par = TEMPLATES.find((template) => template.id === "par-rgb-strobe-4ch");
+describe("PAR 5 canaux dimmer RGB + strobe", () => {
+  test("expose dimmer, rouge, vert, bleu et strobe dans l'ordre du matériel", () => {
+    const par = TEMPLATES.find((template) => template.id === "par-rgb-strobe-5ch");
 
     expect(par?.channels.map((channel) => channel.fn)).toEqual([
+      "dimmer",
       "rouge",
       "vert",
       "bleu",
