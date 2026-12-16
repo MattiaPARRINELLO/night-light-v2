@@ -160,9 +160,9 @@ describe("multi-appareils inchangé par l'enrichissement mono", () => {
     expect(strobeFor(sample.frame, DEFAULT_SETTINGS, "troupe").color).toBe("couleur");
   });
 
-  test("la chorégraphie de drop reste nulle hors mono", () => {
-    // dropChoreography n'est appelé qu'avec singleFixture dans le directeur ;
-    // en duo, la phase accent ne doit jamais porter de voyage ni de pointe.
+  test("la chorégraphie de drop reste nulle hors mono et couple exact", () => {
+    // Ce duo aligne deux appareils fixes sans tête mobile : ni mono, ni couple
+    // fixe + mobile, donc dropChoreography n'est pas appelé dans le directeur.
     const sample = frames.find((entry) => Math.abs(entry.time - 37.5) < 0.02)!;
     const univers = direct({ frame: sample.frame, settings: DEFAULT_SETTINGS, patch });
     expect(univers.length).toBe(512);
