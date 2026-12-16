@@ -509,12 +509,12 @@ export function direct(input: DirectorInput): Uint8Array {
           hue = mixHue(hue, input.frame.palette.accent, accentMix);
         }
         // L'afterglow de drop tient sa teinte puis s'efface vers la palette.
+        // Mélange mono uniquement : hueMix ne vient que de dropChoreo, nul hors
+        // singleFixture. En seconde moitié, hueMix porte l'excursion vers
+        // l'accent même pour une signature thème (voir drop.ts) : la cible est
+        // donc toujours l'accent, le thème reste le point de départ et de retour.
         if (dropChoreo.phase === "accent" && dropChoreo.hueMix > 0) {
-          hue = mixHue(
-            hue,
-            dropChoreo.color === "theme" ? input.frame.palette.hue : input.frame.palette.accent,
-            dropChoreo.hueMix,
-          );
+          hue = mixHue(hue, input.frame.palette.accent, dropChoreo.hueMix);
         }
         // L'afterglow ajoute une nappe qui décroît sur la durée réelle de la
         // section : l'impact retombe progressivement au lieu de couper net.

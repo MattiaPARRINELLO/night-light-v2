@@ -190,18 +190,45 @@ export function dropChoreography(
   };
 }
 
-/** Part de virage vers l'accent pendant l'afterglow, 0..1. */
+/**
+ * Part de virage vers l'accent pendant l'afterglow, 0..1.
+ *
+ * Première partie : la signature garde son comportement d'origine (thème tenu,
+ * accent qui décroît avec l'afterglow, bicolore alterné par temps). Seconde
+ * partie (drop mono uniquement, ce module n'est appelé que si singleFixture) :
+ * la teinte part en excursion brève vers l'accent puis revient au thème, par
+ * cycles alignés sur les temps. Une excursion par cycle, deux temps de repos
+ * sur le thème : le voyage se lit en pleine puissance sans déplacer la
+ * moyenne de teinte de la section, le retour régulier au thème l'ancre.
+ * Le fondu sur le premier temps évite une coupe de teinte pour la signature
+ * accent, dont le mélange hérité n'est pas nul au seuil du voyage.
+ */
 function afterglowHueMix(
   frame: FrameState,
   profile: DropProfile,
   offset: number,
   glow: number,
 ): number {
-  if (profile.color === "theme") return 0;
-  if (profile.color === "accent") return glow;
   const beatSec = beatPeriodSec(frame);
-  const beat = Math.floor(offset / beatSec);
-  return beat % 2 === 0 ? glow : 0;
+  if (profile.color === "bicolore") {
+    const beat = Math.floor(offset / beatSec);
+    return beat % 2 === 0 ? glow : 0;
+  }
+  const legacy = profile.color === "theme" ? 0 : glow;
+  const travelStartSec = profile.afterglowSec * TUNING.singleDropTravelStartShare;
+  const startBeat = Math.ceil(travelStartSec / beatSec);
+  const offsetBeats = offset / beatSec;
+  if (!Number.isFinite(offsetBeats) || offsetBeats < startBeat) return legacy;
+
+  const localBeats = offsetBeats - startBeat;
+  const cycle = Math.max(2, TUNING.singleDropTravelCycleBeats);
+  const position = localBeats % cycle;
+  const excursion = position < 1 ? position : position < 2 ? 2 - position : 0;
+  const depth =
+    TUNING.singleDropTravelDepth * (0.65 + 0.35 * clamp01(profile.strength));
+  const travel = excursion * depth;
+  const blend = clamp01(localBeats);
+  return clamp01(legacy * (1 - blend) + travel * blend);
 }
 
 /** Période d'alternance bicolore, bornée pour rester lisible. */
