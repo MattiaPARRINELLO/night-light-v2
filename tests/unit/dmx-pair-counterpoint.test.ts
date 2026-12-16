@@ -420,7 +420,9 @@ describe("contrepoint fixe + mobile", () => {
     const spec = MONOLIGHT_SECTIONS.find((section) => section.name === "drop")!;
     const fixedHues = drop.map((row) => row.hues[0]).filter((h): h is number => h !== null);
     const mobileHues = drop.map((row) => row.hues[1]).filter((h): h is number => h !== null);
-    expect(circularDistance(circularMean(fixedHues)!, spec.palette.accent)).toBeLessThan(15);
+    // En drop, la chorégraphie tient les deux appareils sur le thème : le
+    // voyage de teinte porte l'accent, le contrepoint se tait dans cette phase.
+    expect(circularDistance(circularMean(fixedHues)!, spec.palette.hue)).toBeLessThan(15);
     expect(circularDistance(circularMean(mobileHues)!, spec.palette.hue)).toBeLessThan(15);
     // En drop, la ponctuation du fixe est dosée par pairWhiteDropScale et le
     // blanc vient surtout du strobe du mobile : on vérifie le blanc combiné.
@@ -441,7 +443,8 @@ describe("contrepoint fixe + mobile", () => {
     const spec = MONOLIGHT_SECTIONS.find((section) => section.name === "drop")!;
     const fixedHues = drop.map((row) => row.hues[0]).filter((h): h is number => h !== null);
     const mobileHues = drop.map((row) => row.hues[1]).filter((h): h is number => h !== null);
-    expect(circularDistance(circularMean(fixedHues)!, spec.palette.accent)).toBeLessThan(15);
+    // En drop, la chorégraphie tient les deux appareils sur le thème.
+    expect(circularDistance(circularMean(fixedHues)!, spec.palette.hue)).toBeLessThan(15);
     expect(circularDistance(circularMean(mobileHues)!, spec.palette.hue)).toBeLessThan(15);
     const combinedWhite =
       drop.filter((row) => row.whites[0] || row.whites[1]).length / drop.length;
