@@ -23,6 +23,8 @@ import {
   type MonolightObservation,
 } from "../../src/core/dmx/monolight";
 import { direct } from "../../src/core/dmx/director";
+import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { strobeFor } from "../../src/core/dmx/strobe";
 import { TUNING } from "../../src/core/dmx/tuning";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
@@ -486,6 +488,67 @@ describe("show monolight mesuré", () => {
     expect(blackout.hue.meanDeg).toBeNull();
     expect(blackout.flashEventCount).toBe(0);
     expect(blackout.strobeEventCount).toBe(0);
+  });
+});
+
+describe("drop monolight enrichi : voyage et pointes blanches (seed 7)", () => {
+  const metrics = measureMonolight({ seed: 7 });
+  const drop = metrics.sections.find((section) => section.name === "drop")!;
+
+  test("le voyage de teinte du drop dépasse largement la tenue historique", () => {
+    // Tenue historique mesurée : 153 deg en 8 s. L'excursion thème-accent de
+    // la seconde moitié doit porter la section au-delà de 300 deg.
+    expect(drop.hue.travelDeg).toBeGreaterThan(300);
+    expect(drop.hue.meanDeg).not.toBeNull();
+    expect(circularDistance(drop.hue.meanDeg!, 325)).toBeLessThan(15);
+    expect(drop.dimmer.p95).toBeGreaterThan(0.8);
+  });
+
+  test("le blanc de strobe du drop remonte en pointes, sans laver la section", () => {
+    // Historique : 9 % de blanc en strobe sur le drop.
+    expect(drop.whiteStrobeShare).toBeGreaterThan(0.18);
+    expect(drop.whiteStrobeShare).toBeLessThan(0.5);
+    const finDeDrop = monolightObservations({ seed: 7 }).filter(
+      (sample) => sample.section === "drop" && sample.time >= 36,
+    );
+    const strobes = finDeDrop.filter((sample) => sample.strobe);
+    expect(strobes.length).toBeGreaterThan(0);
+    expect(strobes.filter((sample) => sample.strobeWhite).length).toBeGreaterThan(0);
+    // Le blanc reste une pointe : la part globale ne grimpe pas.
+    expect(metrics.whiteShare).toBeLessThan(0.25);
+  });
+
+  test("le multi-appareils est bit à bit inchangé (référence avant enrichissement)", () => {
+    const base = createMonolightPatch();
+    const first = base.fixtures[0]!;
+    const second = {
+      ...first,
+      id: "second",
+      name: "second",
+      channels: first.channels.map((channel) => ({ ...channel, address: channel.address + 10 })),
+      placement: { ...first.placement, position: { x: 2, y: 0, z: 0 } },
+    };
+    const patch = { ...createEmptyPatch(), fixtures: [first, second] };
+    const frames = monolightFrames({ seed: 7 });
+    const attendu = new Map<number, string>([
+      [10, "3,9,8,1,61|3,10,9,1,63"],
+      [33.25, "226,104,175,18,141|226,104,175,18,141"],
+      [35, "226,104,175,18,0|77,25,56,4,137"],
+      [37.5, "226,104,175,18,166|34,14,25,2,128"],
+      [44, "22,68,29,5,129|32,13,42,3,99"],
+    ]);
+    for (const [time, expected] of attendu) {
+      const sample = frames.find((entry) => Math.abs(entry.time - time) < 0.02)!;
+      const univers = direct({ frame: sample.frame, settings: DEFAULT_SETTINGS, patch });
+      const got = `${Array.from(univers.slice(0, 5)).join(",")}|${Array.from(univers.slice(10, 15)).join(",")}`;
+      expect(got).toBe(expected);
+    }
+    // La pointe blanche du groove est réservée au solo : en troupe ou duo,
+    // le même instant reste coloré.
+    const pointe = frames.find((entry) => Math.abs(entry.time - 37.5) < 0.02)!;
+    expect(strobeFor(pointe.frame, DEFAULT_SETTINGS, "solo").color).toBe("blanc");
+    expect(strobeFor(pointe.frame, DEFAULT_SETTINGS, "troupe").color).toBe("couleur");
+    expect(strobeFor(pointe.frame, DEFAULT_SETTINGS, "duo").color).toBe("couleur");
   });
 });
 
