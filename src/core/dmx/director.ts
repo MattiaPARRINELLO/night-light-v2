@@ -70,7 +70,7 @@ import {
 import { isMobile, rigProfile, type RigMode } from "./rig";
 import { cueColorAt } from "../score";
 import { spatialRoom, type SpatialFixture } from "./spatial";
-import { strobeChannelDmx, strobeFor } from "./strobe";
+import { heldStrobeFrequency, strobeChannelDmx, strobeFor } from "./strobe";
 import type {
   AimZone,
   ChannelSlot,
@@ -842,18 +842,24 @@ export function direct(input: DirectorInput): Uint8Array {
       }
     }
 
-    // Sans capacité de strobe, le canal reste à zéro : on ne touche pas à un
-    // canal que l'appareil ne sait pas interpréter.
+    // Le canal strobe porte une vitesse, jamais une intensité : on écrit la
+    // table calibrée d'une fréquence tenue, ou zéro quand aucun éclat n'est
+    // actif. Le niveau lumineux reste porté par le dimmer ou la couleur.
     if (hardwareStrobe) {
       const activeFrequency =
         planFrequency > 0 ? planFrequency : strobe.frequencyHz;
-      const value = dropSilence
-        ? 0
-        : onStrobeWithPlan && !strobe.blackout
-          ? Math.round(strobeChannelDmx(activeFrequency) * strobeWeight)
+      // Un micro-strobe d'accent garde la même vitesse tenue que le reste de
+      // la phrase, même quand la couche strobe principale est au repos.
+      const pulse =
+        planStrobe === null && !onStrobeWithPlan && accents.accentPulse;
+      const value =
+        dropSilence || strobe.blackout
+          ? 0
           : onStrobeWithPlan
-            ? 0
-            : Math.round(accents.strobeDmx * strobeWeight);
+            ? strobeChannelDmx(activeFrequency)
+            : pulse
+              ? strobeChannelDmx(heldStrobeFrequency(input.frame))
+              : 0;
       // Pendant la sortie, plus aucun éclat : le strobe s'éteint dès la descente.
       writeChannel(
         univers,
@@ -1210,9 +1216,10 @@ function pairCounterpoint(
   return { dimmerGain: 1 + lift, hueAccent: 0 };
 }
 
-/** Accents lumineux d'une frame : strobe codé en DMX et flash de dimmer. */
+/** Accents lumineux d'une frame : flash de dimmer et accents de couleur. */
 interface Accents {
-  strobeDmx: number;
+  /** Vrai quand un impact ou un temps fort ouvre le micro-strobe d'accent. */
+  accentPulse: boolean;
   /** Flash ajouté au dimmer d'un appareil d'ambiance. */
   flash: number;
   /** Blanc d'accent d'un appareil dédié, 0..1. */
@@ -1230,9 +1237,9 @@ interface Accents {
 /**
  * Traduit l'âge d'un impact et d'un temps fort en accents.
  *
- * Le strobe suit une fréquence : plus l'événement est récent, plus elle est
- * haute. Le budget de flashs règle cette fréquence, pas la lumière elle-même.
- * Le mode réduit annule les deux, sans toucher au reste de l'univers.
+ * Le budget de flashs règle les accents, pas le canal strobe matériel : celui-ci
+ * ne reçoit qu'une fréquence tenue par la couche strobe, ou zéro.
+ * Le mode réduit annule les accents, sans toucher au reste de l'univers.
  *
  * Un appareil d'accent ne reçoit pas de flash d'ambiance : il est éteint au
  * repos, s'allume en blanc sur l'impact et claque un micro-strobe sur les temps
@@ -1241,7 +1248,7 @@ interface Accents {
  */
 function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolean): Accents {
   if (settings.reduced) {
-    return { strobeDmx: 0, flash: 0, punch: 0, white: 0, kickWhite: 0, cold: 0, body: 0 };
+    return { accentPulse: false, flash: 0, punch: 0, white: 0, kickWhite: 0, cold: 0, body: 0 };
   }
 
   // 1.5 est le maximum du réglage : à 1.5 on ouvre tout le budget, à 0 rien.
@@ -1255,14 +1262,6 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
   // de bande : un hat est une attaque, pas une moyenne d'aigus.
   const hatTick = transientValue(frame.hat, frame.hatAge, TUNING.hatTickDecaySec);
   const snareBody = transientValue(frame.snare, frame.snareAge, TUNING.snareBodyDecaySec);
-  const impact = envelopeAt(frame.dropAge, {
-    attackSec: 0,
-    decaySec: TUNING.dropStrobeWindowSec,
-  });
-  const tempsFort = envelopeAt(frame.beatAge, {
-    attackSec: 0,
-    decaySec: TUNING.beatStrobeWindowSec,
-  });
   const flashImpact = envelopeAt(frame.dropAge, {
     attackSec: 0,
     decaySec: TUNING.dropFlashDecaySec,
@@ -1296,20 +1295,26 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
   const kickWhite = whiteAllowed
     ? clamp01(doublé.strength * beatWhite * TUNING.whiteKickGain * budget * flashCap)
     : 0;
+  const impact = envelopeAt(frame.dropAge, {
+    attackSec: 0,
+    decaySec: TUNING.accentPulseDropWindowSec,
+  });
+  const tempsFort = envelopeAt(frame.beatAge, {
+    attackSec: 0,
+    decaySec: TUNING.accentPulseBeatWindowSec,
+  });
+  const accentPulse =
+    budget > 0 &&
+    strobeCap > 0 &&
+    (impact > TUNING.accentPulseFloor || tempsFort > TUNING.accentPulseFloor);
 
   if (!ambient) {
     const punch = clamp01(
       clamp01(frame.drop) * dropPunch * TUNING.accentDropGain +
         clamp01(frame.beat) * TUNING.accentBeatGain,
     );
-    const frequence = Math.max(
-      TUNING.accentDropStrobeHz * impact,
-      TUNING.accentBeatStrobeHz * tempsFort,
-    );
     return {
-      strobeDmx: Math.round(
-        clamp01(frequence / TUNING.strobeMaxHz) * budget * strobeCap * 255,
-      ),
+      accentPulse,
       flash: 0,
       punch,
       white: 0,
@@ -1319,14 +1324,8 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     };
   }
 
-  const frequence = Math.max(
-    TUNING.dropStrobeHz * impact,
-    TUNING.beatStrobeHz * tempsFort,
-  );
   return {
-    strobeDmx: Math.round(
-      clamp01(frequence / TUNING.strobeMaxHz) * budget * strobeCap * 255,
-    ),
+    accentPulse,
     flash: clamp01(
       budget *
         flashCap *

@@ -5,7 +5,8 @@
  * jamais déborder sur le mono, le duo de mobiles ni la troupe. Ces empreintes
  * SHA-256 de l'univers complet (512 octets) ont été relevées sur e87de79,
  * avant les règles du couple, sur six instants couvrant intro, couplet,
- * montée, drop et refrain.
+ * montée, drop et refrain, puis mises à jour le 2026-12-16 pour la
+ * calibration et la tenue globales du strobe.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -57,24 +58,24 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     name: "duo de 2 mobiles",
     patch: DUO,
     hashes: [
-      "23dbdf10d06ed76b3c6da41a6a3634b5e8faa7b6d56e4709d299b1a1314a09fd",
-      "e55bdeec6e133cb3308b8e1d0c2c75e6fd73f036e4b7e06e497903e7dd77f080",
-      "79d5ddc9664386211bf85a41772c9821e3c0e30719e0c1de4154ce3c64157ab0",
-      "81ab252b27ba74c578839659f6bb1cf63d333c60b69e2bf47aca17e1983ad7a0",
-      "5025803f3491be4121f4fc91f4812777c66337972dec8784a118e140d8146a0c",
-      "3a4e6829278c2c76cbe2dc248ad6650cc39ef24bd2869fec06caa75a002128e5",
+      "27c86f3f0e148ead93cb47136aeff7dbf1a2b6e21f7fc715b1a25ccc158c7151",
+      "1b7aaed7954d89789e2f684d0872ed1ab6815a8fc17286789ec448eb633e5bc3",
+      "7f65b8115e6b965dfe95d98c13fbf7337dc4a7caf149826a50a7f40da019d114",
+      "1ad0e26cf2e8dfa536d0469ba020cb0f486bf48de7f95d0c0fe28f625d547d3a",
+      "2cf27f82c37cddc5f9a0bca01ff71a85f923b2e57c3b52642f2d74c7065bff46",
+      "4574a4f63c00c087c0f040bd69a7a0aa446eb39b3d7bbe10441ae8f13a36b8ff",
     ],
   },
   {
     name: "troupe 4 fixtures",
     patch: TROUPE,
     hashes: [
-      "5863bc4d02394200ec0cb4f7b028fb95ff0f7cd3d7ed2f782e0e3285a6cb81de",
-      "0c79728e6811e9e9f2e6f5418d8134dd8dc839cc6c6e656887767a0ec70510ef",
-      "bc7d04f660c01b4b5e37e5fcabc3d6a494452ec6b668fe6bc81aeb9a73b7020c",
-      "add0302a16427063afbaef5543b3884d87a8a45a6f214851571daf24319eba6a",
-      "5be41243837e13bd88e9a89190231a67ef7f2afcca9a96f126cd076611004e7e",
-      "b60f4f80e38d9a541b581fa62c3560cb9116574832103afcd68401dd4421e90c",
+      "c6c0e06d74d0d9470f05fbbf6d04d9fa44a61729393ee58a6a710715aa14b7be",
+      "9e4a2164fddcc195efc27db551408bdeb2d35c105b9ce915974b9b2748277a3a",
+      "d810bff0df78d7cb54715564d96ef880da33805bcaea024d7c69b6991ace2677",
+      "97957df0e7c5378bb859e57a86944ba0e9cc77d6a25c91944d689e358fdad4ee",
+      "894ac36edb8d151b0f393dc9032b7f80a185b0e805f0cba4191b44bf1198551d",
+      "fc006efa8a6246d44728c712463415d5b6260f065701a90e62810604beea7920",
     ],
   },
 ];

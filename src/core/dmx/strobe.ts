@@ -150,11 +150,101 @@ export function strobeFor(
   return best;
 }
 
-/** Valeur DMX d'un canal strobe pour une fréquence donnée. */
+/** Point de calibration mesuré au matériel : valeur DMX vers fréquence réelle. */
+export interface StrobeCalibrationPoint {
+  dmx: number;
+  hz: number;
+}
+
+/**
+ * Courbe du canal strobe du wash, mesurée à partir des vidéos ralenties x8.
+ *
+ * Le palier DMX 0 à 7 laisse l'appareil allumé fixe, le strobe démarre à 8
+ * vers 2,29 Hz et sature à 255 vers 19,70 Hz. La courbe n'est ni linéaire ni
+ * exponentielle simple : on interpole par morceaux entre les points mesurés.
+ */
+export const STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
+  { dmx: 8, hz: 2.2933 },
+  { dmx: 16, hz: 2.4238 },
+  { dmx: 32, hz: 2.5863 },
+  { dmx: 64, hz: 2.9820 },
+  { dmx: 96, hz: 3.5174 },
+  { dmx: 128, hz: 4.3003 },
+  { dmx: 160, hz: 5.5602 },
+  { dmx: 192, hz: 7.7998 },
+  { dmx: 224, hz: 13.1095 },
+  { dmx: 255, hz: 19.7046 },
+];
+
+/** Fréquence réellement émise pour une valeur DMX du canal strobe. */
+export function strobeDmxFrequencyHz(dmxValue: number): number {
+  const calibration = STROBE_CALIBRATION;
+  const first = calibration[0]!;
+  const last = calibration[calibration.length - 1]!;
+  if (!Number.isFinite(dmxValue) || dmxValue < first.dmx) return 0;
+  if (dmxValue >= last.dmx) return last.hz;
+  for (let index = 1; index < calibration.length; index += 1) {
+    const lower = calibration[index - 1]!;
+    const upper = calibration[index]!;
+    if (dmxValue <= upper.dmx) {
+      const ratio = (dmxValue - lower.dmx) / (upper.dmx - lower.dmx);
+      return lower.hz + (upper.hz - lower.hz) * ratio;
+    }
+  }
+  return last.hz;
+}
+
+/** Valeur DMX du canal strobe pour une fréquence demandée, par table mesurée. */
 export function strobeChannelDmx(frequencyHz: number): number {
-  const span = TUNING.strobeMaxDmxHz - TUNING.strobeMinHz;
-  const ratio = clamp01((frequencyHz - TUNING.strobeMinHz) / Math.max(span, 0.001));
-  return Math.round(ratio * 255);
+  const calibration = STROBE_CALIBRATION;
+  const first = calibration[0]!;
+  const last = calibration[calibration.length - 1]!;
+  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) return 0;
+  if (frequencyHz <= first.hz) return first.dmx;
+  if (frequencyHz >= last.hz) return last.dmx;
+  for (let index = 1; index < calibration.length; index += 1) {
+    const lower = calibration[index - 1]!;
+    const upper = calibration[index]!;
+    if (frequencyHz <= upper.hz) {
+      const ratio = (frequencyHz - lower.hz) / (upper.hz - lower.hz);
+      return Math.round(lower.dmx + (upper.dmx - lower.dmx) * ratio);
+    }
+  }
+  return last.dmx;
+}
+
+/**
+ * Bloc de tenue du strobe : une fréquence reste fixe pendant au moins cinq
+ * secondes, calée sur les phrases musicales (une phrase fait huit secondes à
+ * 120 BPM). Si une phrase est plus courte que la tenue, plusieurs phrases
+ * consécutives partagent la même valeur.
+ */
+export function strobeHoldBlock(frame: FrameState): number {
+  const phraseBeats =
+    frame.phraseBeats !== undefined && frame.phraseBeats > 0 ? frame.phraseBeats : 16;
+  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
+  const beatSec =
+    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
+      ? rawBeatSec
+      : TUNING.strobeDefaultBeatSec;
+  const phraseSec = phraseBeats * beatSec;
+  const phrasesPerHold = Math.max(
+    1,
+    Math.ceil(TUNING.strobeHoldSec / Math.max(phraseSec, 0.001)),
+  );
+  const rawPhrase =
+    frame.phraseIndex !== undefined && Number.isFinite(frame.phraseIndex)
+      ? Math.max(0, Math.floor(frame.phraseIndex))
+      : Math.floor(Math.max(0, frame.beatIndex) / phraseBeats);
+  return Math.floor(rawPhrase / phrasesPerHold);
+}
+
+/** Fréquence tenue du strobe : tirée une fois par bloc, jamais d'une frame à l'autre. */
+export function heldStrobeFrequency(frame: FrameState): number {
+  const block = strobeHoldBlock(frame);
+  const draw = hash01(frame.seed, frame.scene.index, block + 977);
+  const frequency = TUNING.strobeHoldMinHz + draw * TUNING.strobeHoldSpanHz;
+  return clamp(frequency, TUNING.strobeMinHz, TUNING.strobeMaxDmxHz);
 }
 
 /**
@@ -169,7 +259,11 @@ export function strobeChannelDmx(frequencyHz: number): number {
 export function quantizeSoftwareFrequency(frequencyHz: number): number {
   if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) return 0;
   const capped = Math.min(frequencyHz, TUNING.strobeSoftwareMaxHz);
-  const framesPerCycle = Math.max(2, Math.round(TUNING.dmxRefreshHz / capped));
+  const rawFrames = Math.max(3, Math.round(TUNING.dmxRefreshHz / capped));
+  // Un nombre impair de trames par cycle garde la même énergie que l'ancien
+  // hachage (deux trames ouvertes sur trois vers 13 Hz) : la vitesse change,
+  // pas la luminosité moyenne perçue.
+  const framesPerCycle = rawFrames % 2 === 1 ? rawFrames : rawFrames - 1;
   return TUNING.dmxRefreshHz / framesPerCycle;
 }
 
@@ -224,12 +318,7 @@ function dropStrobe(
         (0.5 + 0.5 * fade) *
         (0.75 + 0.25 * profile.strength),
     ) * force;
-  return stateOf(
-    frame,
-    profile.strobeStyle,
-    intensity,
-    TUNING.dropStrobeBaseHz + variant * TUNING.dropStrobeHzSpan,
-  );
+  return stateOf(frame, profile.strobeStyle, intensity);
 }
 
 /**
@@ -307,15 +396,10 @@ function dropGrooveStrobe(
     : profile.strobeStyle === "coupe"
       ? "couleur"
       : profile.strobeStyle;
-  const frequency =
-    TUNING.dropGrooveBaseHz +
-    (0.3 + 0.7 * profile.strength) *
-      hash01(frame.seed, frame.scene.index, barIndex + 907 + rankSalt) *
-      TUNING.dropGrooveHzSpan;
-  return stateOf(frame, style, level * force, frequency);
+  return stateOf(frame, style, level * force);
 }
 
-/** Strobe de montée : il accélère à mesure que la salle monte. */
+/** Strobe de montée : il frappe par vagues, à vitesse tenue par la phrase. */
 function buildStrobe(
   frame: FrameState,
   force: number,
@@ -348,11 +432,7 @@ function buildStrobe(
   // Le blanc, signature du strobe, reste majoritaire sur les montées.
   const style: StrobeStyle =
     hash01(frame.seed, frame.scene.index, 37) < 0.72 ? "blanc" : "couleur";
-  // Une montée du signal (surge) pousse la fréquence : le riser accélère avant
-  // même que l'énergie de scène ait fini de grimper.
-  const frequency =
-    TUNING.buildStrobeBaseHz + progress * TUNING.buildStrobeHzSpan + surge * TUNING.buildSurgeHzSpan;
-  return stateOf(frame, style, intensity, frequency);
+  return stateOf(frame, style, intensity);
 }
 
 /**
@@ -391,7 +471,7 @@ function chorusStrobe(
 
   const intensity = clamp01((0.3 + 0.55 * chorus) * frame.beat) * force;
   const style: StrobeStyle = chance < 0.22 ? "blanc" : "couleur";
-  return stateOf(frame, style, intensity, TUNING.chorusStrobeHz + chance * 4);
+  return stateOf(frame, style, intensity);
 }
 
 /** Strobe explosif : un coup de temps en temps dans les passages chauds. */
@@ -416,7 +496,7 @@ function explosiveStrobe(
 
   const intensity = clamp01(frame.beat * 0.55 + frame.energy * 0.2) * force;
   const style: StrobeStyle = chance < 0.12 ? "cotes" : "blanc";
-  return stateOf(frame, style, intensity, TUNING.explosiveStrobeHz);
+  return stateOf(frame, style, intensity);
 }
 
 /**
@@ -450,7 +530,7 @@ function pulseStrobe(
 
   const intensity = clamp01(clamp01(frame.beat) * TUNING.beatPulseGain) * force;
   const style: StrobeStyle = chance < TUNING.beatPulseChance * 0.5 ? "couleur" : "blanc";
-  return stateOf(frame, style, intensity, TUNING.beatPulseHz);
+  return stateOf(frame, style, intensity);
 }
 
 /**
@@ -492,16 +572,16 @@ function hatStrobe(
   const strength = (level - threshold) / Math.max(1 - threshold, 0.001);
   const intensity = clamp01(TUNING.hatStrobeGain * strength + 0.15 * level) * force;
   const style: StrobeStyle = chance < TUNING.hatStrobeChance * 0.4 ? "couleur" : "blanc";
-  return stateOf(frame, style, intensity, TUNING.hatStrobeHz);
+  return stateOf(frame, style, intensity);
 }
 
-function stateOf(
-  frame: FrameState,
-  style: StrobeStyle,
-  intensity: number,
-  frequencyHz: number,
-): StrobeState {
-  const frequency = clamp(frequencyHz, TUNING.strobeMinHz, TUNING.strobeMaxDmxHz);
+/**
+ * État d'un strobe. La vitesse ne dépend plus de la source qui gagne : une
+ * même valeur tenue par bloc s'applique à toutes les salves, pour ne jamais
+ * voir la fréquence bouger d'une frame à l'autre.
+ */
+function stateOf(frame: FrameState, style: StrobeStyle, intensity: number): StrobeState {
+  const frequency = heldStrobeFrequency(frame);
   const blackout = style === "coupe" && frame.dropAge < 0.18;
   const side: -1 | 0 | 1 =
     style === "cotes" ? (Math.floor(frame.t * TUNING.strobeSideSwitchHz) % 2 === 0 ? -1 : 1) : 0;

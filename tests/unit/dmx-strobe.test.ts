@@ -11,10 +11,13 @@ import { describe, expect, test } from "bun:test";
 import { hash01 } from "../../src/core/dmx/hash";
 import { TUNING } from "../../src/core/dmx/tuning";
 import {
+  heldStrobeFrequency,
   quantizeSoftwareFrequency,
   strobeChannelDmx,
+  strobeDmxFrequencyHz,
   strobeFor,
   strobeGate,
+  strobeHoldBlock,
   strobeRestWindow,
   type StrobeStyle,
 } from "../../src/core/dmx/strobe";
@@ -105,9 +108,9 @@ describe("strobeFor : sources", () => {
     expect(state.active).toBe(false);
   });
 
-  test("la montée strobe de plus en plus vite", () => {
+  test("la montée strobe gagne en intensité sans changer de vitesse en phrase", () => {
     const debut = strobeFor(
-      frame({ build: 0.3, scene: scene({ role: "montee", reason: "build" }) }),
+      frame({ build: 0.5, scene: scene({ role: "montee", reason: "build" }) }),
       settings({ flashes: 1.5 }),
     );
     const fin = strobeFor(
@@ -115,8 +118,10 @@ describe("strobeFor : sources", () => {
       settings({ flashes: 1.5 }),
     );
 
-    expect(debut.frequencyHz).toBeLessThan(fin.frequencyHz);
-    expect(fin.intensity).toBeGreaterThan(0);
+    expect(debut.active).toBe(true);
+    expect(fin.active).toBe(true);
+    expect(fin.frequencyHz).toBe(debut.frequencyHz);
+    expect(fin.intensity).toBeGreaterThan(debut.intensity);
   });
 
   test("le refrain ne claque pas à chaque temps, mais parfois", () => {
@@ -210,10 +215,41 @@ describe("strobeGate et canal strobe", () => {
     expect(ouvert).toBe(1);
     expect(ferme).toBe(0);
   });
-  test("le canal strobe est croissant avec la fréquence", () => {
-    expect(strobeChannelDmx(4)).toBe(0);
+  test("le canal strobe suit la table mesurée du wash", () => {
+    expect(strobeChannelDmx(0)).toBe(0);
+    expect(strobeChannelDmx(2.2933)).toBe(8);
+    expect(strobeChannelDmx(4)).toBe(116);
+    expect(strobeChannelDmx(4.3003)).toBe(128);
+    expect(strobeChannelDmx(19.7046)).toBe(255);
     expect(strobeChannelDmx(25)).toBe(255);
-    expect(strobeChannelDmx(15)).toBeGreaterThan(strobeChannelDmx(8));
+    expect(strobeDmxFrequencyHz(0)).toBe(0);
+    expect(strobeDmxFrequencyHz(7)).toBe(0);
+    expect(strobeDmxFrequencyHz(8)).toBeCloseTo(2.2933, 3);
+    expect(strobeDmxFrequencyHz(255)).toBeCloseTo(19.7046, 3);
+    expect(strobeDmxFrequencyHz(100)).toBeGreaterThan(strobeDmxFrequencyHz(64));
+  });
+
+  test("une fréquence tenue reste fixe sur au moins cinq secondes", () => {
+    const base = frame({
+      beatGap: 0.5,
+      beatGapAverage: 0.5,
+      phraseBeats: 16,
+      phraseIndex: 0,
+      scene: scene({ role: "drop", reason: "drop", mood: "explosif" }),
+      drop: 1,
+      dropAge: 0.4,
+      build: 0.8,
+    });
+    expect(strobeHoldBlock(base)).toBe(0);
+    const reference = heldStrobeFrequency(base);
+    for (const t of [0, 1, 2, 3, 4, 4.9]) {
+      expect(heldStrobeFrequency({ ...base, t })).toBe(reference);
+    }
+    // Une phrase plus courte que 5 s regroupe plusieurs phrases dans le même bloc.
+    const court = { ...base, phraseBeats: 4, beatGap: 0.25, beatGapAverage: 0.25 };
+    expect(strobeHoldBlock({ ...court, phraseIndex: 0 })).toBe(0);
+    expect(strobeHoldBlock({ ...court, phraseIndex: 4 })).toBe(0);
+    expect(strobeHoldBlock({ ...court, phraseIndex: 5 })).toBe(1);
   });
 
   test("le hachage reste stable et borné", () => {
@@ -323,7 +359,8 @@ describe("strobeFor : aigus, montée et cadence", () => {
       expect(fin(beat).active).toBe(true);
     }
     expect(fin(3).intensity).toBeGreaterThan(debut(3).intensity);
-    expect(fin(3).frequencyHz).toBeGreaterThan(debut(3).frequencyHz);
+    // La vitesse ne bouge pas d'une frame à l'autre : elle est tenue par phrase.
+    expect(fin(3).frequencyHz).toBe(debut(3).frequencyHz);
   });
 
   test("un drop long garde des salves de strobe après l'éclat initial", () => {
@@ -482,7 +519,7 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(actifs).toBeGreaterThan(0);
   });
 
-  test("une montée du signal accélère le riser", () => {
+  test("une montée du signal ne change pas la vitesse tenue du strobe", () => {
     const base = frame({
       build: 0.55,
       buildStrength: 0.5,
@@ -492,7 +529,9 @@ describe("strobeFor : aigus, montée et cadence", () => {
     const calme = strobeFor({ ...base, surge: 0 }, settings({ flashes: 1.5 }));
     const monte = strobeFor({ ...base, surge: 1 }, settings({ flashes: 1.5 }));
 
-    expect(monte.frequencyHz).toBeGreaterThan(calme.frequencyHz);
+    expect(calme.active).toBe(true);
+    expect(monte.frequencyHz).toBe(calme.frequencyHz);
+    expect(monte.frequencyHz).toBe(heldStrobeFrequency({ ...base, surge: 1 }));
   });
 
   test("la fréquence logicielle tombe sur la grille 40 Hz", () => {
@@ -517,7 +556,11 @@ describe("strobeFor : aigus, montée et cadence", () => {
       ouverts += strobeGate(trame / TUNING.dmxRefreshHz, frequence);
     }
 
-    expect(ouverts).toBe(Math.round(TUNING.dmxRefreshHz * TUNING.strobeDutyCycle));
+    const framesPerCycle = Math.round(TUNING.dmxRefreshHz / frequence);
+    const openPerCycle = Math.ceil(framesPerCycle * TUNING.strobeDutyCycle);
+    expect(ouverts).toBe(
+      Math.round((TUNING.dmxRefreshHz / framesPerCycle) * openPerCycle),
+    );
   });
 
   test("le garde-fou impose des fenêtres de repos déterministes", () => {

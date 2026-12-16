@@ -383,14 +383,8 @@ export const TUNING = {
   levelSmoothAttackSec: 0.02,
   /** Retombée du lissage de niveau, en secondes. */
   levelSmoothReleaseSec: 0.12,
-  /** Fenêtre après un impact pendant laquelle le strobe est actif, en secondes. */
-  dropStrobeWindowSec: 0.5,
-  /** Fenêtre après un temps fort pendant laquelle le strobe pulse, en secondes. */
-  beatStrobeWindowSec: 0.12,
-  /** Fréquence visée du strobe sur un impact, en hertz. */
+  /** Fréquence du strobe de plan sur un impact, en hertz. */
   dropStrobeHz: 14,
-  /** Fréquence visée du strobe sur un temps fort, en hertz. */
-  beatStrobeHz: 6,
   /** Fréquence maximale acceptée par le matériel, en hertz. */
   strobeMaxHz: 25,
   /** Gain de flash sur le dimmer lors d'un impact. */
@@ -431,14 +425,17 @@ export const TUNING = {
   dropChoreographyMin: 0.04,
   /** Gain du blanc d'accent sur un impact (appareil de rôle accent). */
   accentDropGain: 1.35,
-  /** Gain du blanc d'accent sur un temps fort, pour le micro-strobe. */
+  /** Gain du blanc d'accent sur un temps fort. */
   accentBeatGain: 0.55,
-  /** Fréquence du strobe d'accent sur un impact, en hertz. */
-  accentDropStrobeHz: 22,
-  /** Fréquence du micro-strobe d'accent sur un temps fort, en hertz. */
-  accentBeatStrobeHz: 18,
+  /** Fenêtre du micro-strobe d'accent après un impact, en secondes. */
+  accentPulseDropWindowSec: 0.5,
+  /** Fenêtre du micro-strobe d'accent après un temps fort, en secondes. */
+  accentPulseBeatWindowSec: 0.12,
+  /** Enveloppe minimale pour allumer le micro-strobe d'accent, 0..1. */
+  accentPulseFloor: 0.01,
   /** Durée du flash de kick doublé après l'attaque, en secondes. */
   doubleKickWindowSec: 0.16,
+
   /** Durée d'attaque des enveloppes d'accent, en secondes. */
   envelopeAttackSec: 0.012,
   /** Exposant de descente des enveloppes : 1 est linéaire. */
@@ -485,20 +482,24 @@ export const TUNING = {
   doubleKickSideMarginM: 0.35,
   /** Part du cycle où le shutter est ouvert dans un strobe logiciel. */
   strobeDutyCycle: 0.5,
-  /** Fréquence minimale d'un strobe matériel, en hertz. */
-  strobeMinHz: 4,
-  /** Fréquence maximale d'un strobe matériel, en hertz. */
-  strobeMaxDmxHz: 25,
+  /** Fréquence minimale d'un strobe matériel mesurée, en hertz (DMX 8). */
+  strobeMinHz: 2.2933,
+  /** Fréquence maximale d'un strobe matériel mesurée, en hertz (DMX 255). */
+  strobeMaxDmxHz: 19.7046,
   /** Fréquence maximale d'un strobe logiciel, limitée par la cadence DMX. */
   strobeSoftwareMaxHz: 14,
+  /** Durée minimale de tenue d'une même fréquence de strobe, en secondes. */
+  strobeHoldSec: 5,
+  /** Fréquence basse du tirage tenu du strobe, en hertz. */
+  strobeHoldMinHz: 4,
+  /** Plage de fréquence disponible pour le tirage tenu, en hertz. */
+  strobeHoldSpanHz: 15.7,
+  /** Durée d'un temps supposée quand la frame n'en fournit pas, en secondes. */
+  strobeDefaultBeatSec: 0.5,
   /** Durée minimale d'un strobe de drop, en secondes. */
   dropStrobeMinSec: 0.55,
   /** Durée supplémentaire possible d'un strobe de drop, en secondes. */
   dropStrobeSecSpan: 0.85,
-  /** Fréquence de base d'un strobe de drop, en hertz. */
-  dropStrobeBaseHz: 11,
-  /** Fréquence gagnée par variation de style sur un drop, en hertz. */
-  dropStrobeHzSpan: 11,
   /**
    * Maintien du strobe pendant la scène de drop, après l'éclat initial.
    *
@@ -508,10 +509,6 @@ export const TUNING = {
    * de la scène, sans devenir un strobe continu.
    */
   dropGrooveLevel: 0.8,
-  /** Fréquence de base du groove de drop, en hertz. */
-  dropGrooveBaseHz: 9,
-  /** Variation de fréquence du groove d'une mesure à l'autre, en hertz. */
-  dropGrooveHzSpan: 5,
   /**
    * Part des mesures de drop où le groove est blanc plutôt que coloré, 0..1.
    *
@@ -523,14 +520,8 @@ export const TUNING = {
   dropGrooveStrengthFloor: 0.62,
   /** Part de montée à partir de laquelle le riser strobe. */
   buildStrobeStart: 0.4,
-  /** Fréquence gagnée quand le signal monte fort pendant la montée, en hertz. */
-  buildSurgeHzSpan: 8,
   /** Abaissement du seuil de montée quand le signal monte fort. */
   buildSurgeRelief: 0.12,
-  /** Fréquence de base d'un strobe de montée, en hertz. */
-  buildStrobeBaseHz: 6,
-  /** Fréquence gagnée à la fin d'une montée, en hertz. */
-  buildStrobeHzSpan: 18,
   /**
    * Part de la montée (après le seuil) où le strobe reste parcimonieux : un
    * seul temps par mesure, le dernier. Il ne doit pas saturer toute la montée.
@@ -553,20 +544,14 @@ export const TUNING = {
   buildStrobeGain: 0.85,
   /** Probabilité qu'un temps de refrain claque, 0..1. */
   chorusStrobeChance: 0.65,
-  /** Fréquence d'un strobe de refrain, en hertz. */
-  chorusStrobeHz: 15,
   /** Probabilité qu'un temps explosif claque, 0..1. */
   explosiveStrobeChance: 0.38,
-  /** Fréquence d'un strobe explosif, en hertz. */
-  explosiveStrobeHz: 18,
   /** Fenêtre après un temps fort où un pouls de strobe peut partir, en secondes. */
   beatPulseWindowSec: 0.18,
   /** Probabilité qu'un temps fort isolé claque, 0..1. */
   beatPulseChance: 0.22,
   /** Part de l'attaque convertie en intensité de pouls. */
   beatPulseGain: 0.5,
-  /** Fréquence d'un pouls de strobe, en hertz. */
-  beatPulseHz: 13,
   /** Seuil d'aigus à partir duquel les hats claquent, 0..1. */
   hatStrobeHigh: 0.62,
   /** Seuil de l'enveloppe de hat quand la frame fournit le transitoire, 0..1. */
@@ -575,8 +560,6 @@ export const TUNING = {
   hatStrobeWindowSec: 0.14,
   /** Probabilité qu'un hat claque, 0..1. */
   hatStrobeChance: 0.45,
-  /** Fréquence d'un strobe de hats, en hertz. */
-  hatStrobeHz: 14,
   /** Intensité maximale d'un strobe de hats, 0..1. */
   hatStrobeGain: 0.5,
   /** Descente du tick d'ambiance après une attaque aiguë, en secondes. */

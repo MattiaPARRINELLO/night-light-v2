@@ -135,13 +135,13 @@ describe("multi-appareils inchangé par l'enrichissement mono", () => {
   const frames = monolightFrames({ seed: 7 });
 
   test("les octets duo de référence sont identiques avant et après", () => {
-    // Référence relevée sur la branche de départ (HEAD 05410a4) : mêmes
-    // canaux, mêmes valeurs, sur cinq instants couvrant couplet, drop et
-    // refrain. Tout écart ici signifie une régression multi.
+    // Référence relevée sur la branche de départ (HEAD 05410a4), puis mise à
+    // jour le 2026-12-16 pour la tenue globale du strobe logiciel, qui change
+    // l'ouverture du hachage au drop à 35 s. Tout autre écart est une régression.
     const attendu = new Map<number, string>([
       [10, "3,9,8,1,61|3,10,9,1,63"],
       [33.25, "226,104,175,18,141|226,104,175,18,141"],
-      [35, "226,104,175,18,0|77,25,56,4,137"],
+      [35, "226,104,175,18,166|77,25,56,4,137"],
       [37.5, "226,104,175,18,166|34,14,25,2,128"],
       [44, "22,68,29,5,129|32,13,42,3,99"],
     ]);

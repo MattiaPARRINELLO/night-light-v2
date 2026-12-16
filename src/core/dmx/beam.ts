@@ -13,6 +13,7 @@
  */
 
 import { aimAngles, angularDeltaDeg, dmxToDegrees, dmxToDegrees16 } from "./aim";
+import { strobeDmxFrequencyHz } from "./strobe";
 import type { ChannelFunction, Fixture, Patch, Room } from "./types";
 import { TUNING } from "./tuning";
 import { zoneCenterPoint } from "./zone";
@@ -328,16 +329,15 @@ function rimPoints(center: Point3, direction: Point3, radius: number): Point3[] 
 }
 
 /**
- * Fréquence d'un strobe matériel, inversant `strobeChannelDmx`.
+ * Fréquence d'un strobe matériel, lue par la table mesurée du canal strobe.
  *
- * L'échelle est linéaire entre la fréquence minimale et maximale du matériel.
+ * Le simulateur montre ainsi la vitesse réelle : palier allumé fixe sous DMX 8,
+ * puis interpolation par morceaux jusqu'à 19,70 Hz à 255.
  */
 export function strobeFrequencyHz(fixture: Fixture, universe: Uint8Array): number {
   const value = channelValue(universe, fixture, "strobe");
   if (value === null || value === 0) return 0;
-
-  const ratio = clamp(value / 255, 0, 1);
-  return TUNING.strobeMinHz + ratio * (TUNING.strobeMaxDmxHz - TUNING.strobeMinHz);
+  return strobeDmxFrequencyHz(value);
 }
 
 /**
