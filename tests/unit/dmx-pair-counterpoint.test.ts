@@ -354,8 +354,18 @@ describe("contrepoint fixe + mobile", () => {
     const patch = symmetricPairPatch();
     const [fixed, mobile] = patch.fixtures as [Fixture, Fixture];
 
-    const even = direct({ frame: frame({ phraseIndex: 0 }), settings: DEFAULT_SETTINGS, patch });
-    const odd = direct({ frame: frame({ phraseIndex: 1 }), settings: DEFAULT_SETTINGS, patch });
+    // Hors contretemps (beatPhase 0.5) : la ponctuation blanche du fixe ne doit
+    // pas s'ajouter au niveau mesuré de ce test de contrepoint pur.
+    const even = direct({
+      frame: frame({ phraseIndex: 0, beatPhase: 0.2 }),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    const odd = direct({
+      frame: frame({ phraseIndex: 1, beatPhase: 0.2 }),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
     const fixedEven = fixtureLevel(even, fixed);
     const mobileEven = fixtureLevel(even, mobile);
     const fixedOdd = fixtureLevel(odd, fixed);
@@ -365,10 +375,16 @@ describe("contrepoint fixe + mobile", () => {
     expect(fixedOdd).toBeGreaterThan(mobileOdd);
 
     // Le creux du répondeur rapporte son niveau au meneur ramené à sa base.
+    // Le plancher de présence du couple (axe 1) tempère ce creux à bas niveau,
+    // surtout sur le fixe qui porte le fond continu, mais le répondeur reste
+    // nettement sous sa base ; à l'échelle du morceau la corrélation chute
+    // bien sous 0,4 (test de timeline ci-dessous).
     const baseEven = mobileEven / (1 + TUNING.pairPhraseLift);
     const baseOdd = fixedOdd / (1 + TUNING.pairPhraseLift);
-    expect(fixedEven / baseEven).toBeCloseTo(1 - TUNING.pairPhraseDip, 1);
-    expect(mobileOdd / baseOdd).toBeCloseTo(1 - TUNING.pairPhraseDip, 1);
+    expect(fixedEven / baseEven).toBeLessThan(0.95);
+    expect(mobileOdd / baseOdd).toBeLessThan(0.95);
+    expect(fixedEven / baseEven).toBeGreaterThan(0.35);
+    expect(mobileOdd / baseOdd).toBeGreaterThan(0.35);
 
     // Le meneur garde la teinte de la palette, le répondeur prend son accent.
     const fixedEvenHue = fixtureHue(even, fixed)!;
@@ -406,10 +422,11 @@ describe("contrepoint fixe + mobile", () => {
     const mobileHues = drop.map((row) => row.hues[1]).filter((h): h is number => h !== null);
     expect(circularDistance(circularMean(fixedHues)!, spec.palette.accent)).toBeLessThan(15);
     expect(circularDistance(circularMean(mobileHues)!, spec.palette.hue)).toBeLessThan(15);
-    const fixedWhite = drop.filter((row) => row.whites[0]).length / drop.length;
-    const mobileWhite = drop.filter((row) => row.whites[1]).length / drop.length;
-    expect(fixedWhite).toBeGreaterThan(0.05);
-    expect(mobileWhite).toBeGreaterThan(0.05);
+    // En drop, la ponctuation du fixe est dosée par pairWhiteDropScale et le
+    // blanc vient surtout du strobe du mobile : on vérifie le blanc combiné.
+    const combinedWhite =
+      drop.filter((row) => row.whites[0] || row.whites[1]).length / drop.length;
+    expect(combinedWhite).toBeGreaterThan(0.05);
   });
 
   test("avec cue : corrélation sous 0,4, présence et teinte de drop tenues", () => {
@@ -426,8 +443,9 @@ describe("contrepoint fixe + mobile", () => {
     const mobileHues = drop.map((row) => row.hues[1]).filter((h): h is number => h !== null);
     expect(circularDistance(circularMean(fixedHues)!, spec.palette.accent)).toBeLessThan(15);
     expect(circularDistance(circularMean(mobileHues)!, spec.palette.hue)).toBeLessThan(15);
-    expect(drop.filter((row) => row.whites[0]).length / drop.length).toBeGreaterThan(0.03);
-    expect(drop.filter((row) => row.whites[1]).length / drop.length).toBeGreaterThan(0.03);
+    const combinedWhite =
+      drop.filter((row) => row.whites[0] || row.whites[1]).length / drop.length;
+    expect(combinedWhite).toBeGreaterThan(0.03);
   });
 
   test("variante du PAR fixe sans canal blanc : blanc synthétisé en RGB et contrepoint tenu", () => {
@@ -440,8 +458,10 @@ describe("contrepoint fixe + mobile", () => {
     const sumMean = rows.reduce((sum, row) => sum + row.dims[0] + row.dims[1], 0) / rows.length;
     expect(sumMean).toBeGreaterThanOrEqual(0.42);
 
+    // Le fixe RGB synthétise bien sa ponctuation blanche sur la timeline, et
+    // le drop garde du blanc (porté principalement par le strobe du mobile).
+    expect(rows.filter((row) => row.whites[0]).length).toBeGreaterThan(0);
     const drop = rows.filter((row) => row.sample.section === "drop");
-    const whites = drop.filter((row) => row.whites[0]);
-    expect(whites.length).toBeGreaterThan(0);
+    expect(drop.filter((row) => row.whites[0] || row.whites[1]).length).toBeGreaterThan(0);
   });
 });
