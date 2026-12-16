@@ -68,6 +68,40 @@ export const TUNING = {
    * et le refrain ne saturent pas, et l'écart avec l'intro reste lisible.
    */
   singlePresenceCompression: 0.75,
+  /**
+   * Ponctuation blanche hors strobe d'une source unique, 0..1.
+   *
+   * Le blanc d'un appareil seul vivait presque seulement dans ses strobes : la
+   * frappe blanche brève sur contretemps lui donne un accent propre, sans
+   * transformer le fond en blanc permanent. La profondeur reste assez haute
+   * pour que le canal W l'emporte sur la composante dominante le temps de la
+   * fenêtre, puis la teinte de la palette reprend.
+   */
+  singleWhiteDepth: 0.95,
+  /** Fenêtre tenue au sommet de la frappe blanche solo, en secondes. */
+  singleWhiteHoldSec: 0.03,
+  /** Descente de la frappe blanche solo autour du contretemps, en secondes. */
+  singleWhiteWindowSec: 0.07,
+  /** Position du contretemps dans le temps, en fraction de la période. */
+  singleWhiteOffbeatRatio: 0.5,
+  /** Probabilité qu'un temps porte la frappe blanche solo, 0..1. */
+  singleWhiteChance: 0.55,
+  /** Énergie minimale pour une frappe blanche solo, 0..1. */
+  singleWhiteMinEnergy: 0.35,
+  /**
+   * Part de la frappe blanche solo gardée pendant un drop, 0..1.
+   *
+   * Le drop réserve déjà son éclat blanc à la chorégraphie : la ponctuation
+   * ordinaire s'y fait discrète pour ne pas laver la section.
+   */
+  singleWhiteDropScale: 0.25,
+  /**
+   * Part de la frappe blanche solo gardée au sommet d'une montée, 0..1.
+   *
+   * La montée blanchit déjà par son strobe : au fil du build, la ponctuation
+   * de contretemps s'efface pour laisser la montée porter son propre blanc.
+   */
+  singleWhiteBuildScale: 0.3,
   /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
   soloPulseFloor: 0.42,
   /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */

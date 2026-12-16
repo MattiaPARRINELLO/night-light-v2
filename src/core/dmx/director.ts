@@ -615,18 +615,29 @@ export function direct(input: DirectorInput): Uint8Array {
         const beatWhite =
           singleFixture && planWhite ? accents.white * cueKeep : 0;
         const kickWhite = onKick && planWhite ? accents.kickWhite * cueKeep : 0;
+        // Source unique : une frappe blanche brève sur le contretemps, hors
+        // strobe. Elle ne se joue que dans cette branche, jamais en multi.
+        const soloWhite = singleFixture
+          ? singleOffbeatWhite(input.frame, input.settings, planWhite) * cueKeep
+          : 0;
         const whiteMix =
           whiteSlot === undefined
             ? 0
             : clamp01(
-                Math.max(wash, beatWhite, kickWhite, cueWhite, planWashWhite),
+                Math.max(wash, beatWhite, kickWhite, cueWhite, planWashWhite, soloWhite),
               );
+        // Sans canal W, la même frappe passe par les trois composantes : la
+        // saturation tombe le temps de la fenêtre et l'appareil blanchit. Le
+        // carré resserre le résidu chromatique : un reste de saturation même
+        // faible garderait une teinte marquée sur les trois canaux.
+        const soloRgbWhite = whiteSlot === undefined ? soloWhite : 0;
+        const effectiveSaturation = clamp01(saturation * (1 - soloRgbWhite) ** 2);
         if (canApply(fixture, "couleur")) {
           writeColor(
             univers,
             fixture,
             hue,
-            saturation,
+            effectiveSaturation,
             lightness,
             dimmerSlot === undefined ? outputLevel : dimmer01 * sortie,
             whiteMix,
@@ -1178,6 +1189,44 @@ function buildWhiteWash(frame: FrameState, settings: RenderSettings): number {
     decaySec: TUNING.buildWhiteBeatSec,
   });
   return TUNING.buildWhiteDepth * budget * cueFlashCap(frame) * rise * pulse;
+}
+
+/**
+ * Frappe blanche brève sur le contretemps, pour une source unique.
+ *
+ * Hors strobe, le blanc ne pesait presque rien : l'appareil seul réservait
+ * son canal W aux éclats de strobe. Cette ponctuation suit le temps musical,
+ * choisit ses temps par hachage de la graine et reste éteinte en mode réduit,
+ * sans budget de flashs, sous l'énergie minimale et presque toujours pendant
+ * un drop. Le retrait planifié (`cueKeep`) est appliqué par l'appelant.
+ */
+function singleOffbeatWhite(
+  frame: FrameState,
+  settings: RenderSettings,
+  allowed: boolean,
+): number {
+  if (!allowed || settings.reduced || frame.reduced === true) return 0;
+  if (!cueWhiteAllowed(frame)) return 0;
+  const budget = clamp01(settings.flashes / 1.5);
+  const flashCap = cueFlashCap(frame);
+  if (budget <= 0 || flashCap <= 0) return 0;
+  if (!Number.isFinite(frame.beatAge) || !Number.isFinite(frame.beatIndex)) return 0;
+  if (clamp01(frame.energy) < TUNING.singleWhiteMinEnergy) return 0;
+  if (hash01(frame.seed, frame.scene.index, frame.beatIndex + 7919) >= TUNING.singleWhiteChance) {
+    return 0;
+  }
+  const period = beatPeriodSec(frame);
+  const age = ((frame.beatAge % period) + period) % period;
+  const offbeat = TUNING.singleWhiteOffbeatRatio * period;
+  const pulse = envelopeAt(Math.abs(age - offbeat), {
+    attackSec: TUNING.singleWhiteHoldSec,
+    decaySec: TUNING.singleWhiteWindowSec,
+  });
+  if (pulse <= 0) return 0;
+  const dropScale = frame.scene.role === "drop" ? TUNING.singleWhiteDropScale : 1;
+  const buildScale =
+    1 - clamp01(frame.build) * (1 - TUNING.singleWhiteBuildScale);
+  return clamp01(TUNING.singleWhiteDepth * budget * flashCap * dropScale * buildScale * pulse);
 }
 
 /**
