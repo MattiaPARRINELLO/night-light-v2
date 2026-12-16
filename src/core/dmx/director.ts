@@ -378,8 +378,28 @@ export function direct(input: DirectorInput): Uint8Array {
         // La pointe blanche de seconde moitié (mono uniquement, dropChoreo est
         // nul hors singleFixture) prend le pas sur l'excursion de teinte ce
         // temps-là : un seul effet par frame, jamais le blanc et la teinte.
-        const white =
+        const requestedWhite =
           strobe.color === "blanc" && (accentMix <= 0 || dropChoreo.whiteSpike);
+        const pairMobile = isPair && isMobile(fixture);
+        const pairFixed = isPair && !isMobile(fixture);
+        // Dans le couple, le fixe garde son blanc pour les kicks et
+        // contretemps : son strobe claque en couleur. Le mobile reçoit un
+        // strobe blanc dosé par la graine et l'intensité, pour contenir le
+        // blanc global sans priver la salle de son éclat.
+        const pairWhiteStrobe =
+          requestedWhite &&
+          pairMobile &&
+          hash01(input.frame.seed, input.frame.scene.index, input.frame.beatIndex + 10103) <
+            TUNING.pairWhiteStrobeChance;
+        const white = isPair
+          ? pairFixed
+            ? false
+            : pairWhiteStrobe
+          : requestedWhite;
+        const localStrobeLevel =
+          isPair && pairMobile && white
+            ? strobeLevel * TUNING.pairWhiteStrobeScale
+            : strobeLevel;
         const baseHue =
           white
             ? 0
@@ -391,7 +411,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // Avec un master dimmer, la couleur reste pleine et le dimmer porte le
         // shutter. Sans lui, la couleur porte les deux : on l'écrit au niveau
         // du strobe pour que les extinctions soient réelles.
-        const colorLevel = dimmerSlot === undefined ? strobeLevel : sortie > 0 ? 1 : 0;
+        const colorLevel = dimmerSlot === undefined ? localStrobeLevel : sortie > 0 ? 1 : 0;
         if (canApply(fixture, "couleur")) {
           if (white) {
             // Même règle que pour un accent : sans canal W, blanchir exige
@@ -408,7 +428,7 @@ export function direct(input: DirectorInput): Uint8Array {
             );
           }
         }
-        writeChannel(univers, dimmerSlot, Math.round(255 * strobeLevel));
+        writeChannel(univers, dimmerSlot, Math.round(255 * localStrobeLevel));
       } else {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
@@ -608,7 +628,12 @@ export function direct(input: DirectorInput): Uint8Array {
         // teinte vers un blanc froid, et certains temps forts ou kicks doublés
         // font une frappe blanche brève. Sans canal blanc, la teinte reste
         // intacte : on ne délave pas un appareil qui n'a que du RVB.
-        const wash = whiteSlot === undefined ? 0 : buildWhiteWash(input.frame, input.settings);
+        const wash =
+          isPair
+            ? 0
+            : whiteSlot === undefined
+              ? 0
+              : buildWhiteWash(input.frame, input.settings);
         const planWashWhite =
           planWash !== null &&
           planWash.color === "white" &&
@@ -618,34 +643,69 @@ export function direct(input: DirectorInput): Uint8Array {
             : 0;
         const beatWhite =
           singleFixture && planWhite ? accents.white * cueKeep : 0;
-        const kickWhite = onKick && planWhite ? accents.kickWhite * cueKeep : 0;
+        const pairFixed = isPair && !isMobile(fixture);
+        const pairMobile = isPair && isMobile(fixture);
+        const kickWhite =
+          onKick && (isPair || planWhite)
+            ? isPair
+              ? pairMobile
+                ? 0
+                : accents.kickWhite * TUNING.pairWhiteKickGain * cueKeep
+              : accents.kickWhite * cueKeep
+            : 0;
         // Source unique : une frappe blanche brève sur le contretemps, hors
         // strobe. Elle ne se joue que dans cette branche, jamais en multi.
         const soloWhite = singleFixture
           ? singleOffbeatWhite(input.frame, input.settings, planWhite) * cueKeep
           : 0;
+        // Couple fixe + mobile : même ponctuation de contretemps, réservée au
+        // fixe avec ses propres clés `pairWhite*`.
+        const pairWhite =
+          pairFixed
+            ? pairOffbeatWhite(input.frame, input.settings, true) * cueKeep
+            : 0;
         const whiteMix =
           whiteSlot === undefined
             ? 0
             : clamp01(
-                Math.max(wash, beatWhite, kickWhite, cueWhite, planWashWhite, soloWhite),
+                Math.max(
+                  wash,
+                  beatWhite,
+                  kickWhite,
+                  cueWhite,
+                  planWashWhite,
+                  soloWhite,
+                  pairWhite,
+                ),
               );
         // Sans canal W, la même frappe passe par les trois composantes : la
         // saturation tombe le temps de la fenêtre et l'appareil blanchit. Le
         // carré resserre le résidu chromatique : un reste de saturation même
         // faible garderait une teinte marquée sur les trois canaux.
         const soloRgbWhite = whiteSlot === undefined ? soloWhite : 0;
-        const effectiveSaturation = clamp01(saturation * (1 - soloRgbWhite) ** 2);
+        const pairRgbWhite =
+          pairFixed && whiteSlot === undefined
+            ? clamp01(Math.max(pairWhite, kickWhite))
+            : 0;
+        const rgbWhite = clamp01(Math.max(soloRgbWhite, pairRgbWhite));
+        const effectiveSaturation = clamp01(saturation * (1 - rgbWhite) ** 2);
         if (canApply(fixture, "couleur")) {
-          writeColor(
-            univers,
-            fixture,
-            hue,
-            effectiveSaturation,
-            lightness,
-            dimmerSlot === undefined ? outputLevel : dimmer01 * sortie,
-            whiteMix,
-          );
+          if (pairRgbWhite > 0) {
+            // Fixe RGB sans canal W du couple : la frappe blanche est
+            // synthétisée sur les trois composantes, à la place de la teinte,
+            // pour que le blanc claque réellement au lieu de s'assombrir.
+            writeAccentColor(univers, fixture, outputLevel);
+          } else {
+            writeColor(
+              univers,
+              fixture,
+              hue,
+              effectiveSaturation,
+              lightness,
+              dimmerSlot === undefined ? outputLevel : dimmer01 * sortie,
+              whiteMix,
+            );
+          }
         }
         writeChannel(univers, dimmerSlot, Math.round(255 * outputLevel));
       }
@@ -1231,6 +1291,42 @@ function singleOffbeatWhite(
   const buildScale =
     1 - clamp01(frame.build) * (1 - TUNING.singleWhiteBuildScale);
   return clamp01(TUNING.singleWhiteDepth * budget * flashCap * dropScale * buildScale * pulse);
+}
+
+/**
+ * Frappe blanche brève sur le contretemps, pour le couple fixe + mobile.
+ *
+ * Réservée au fixe : il ponctue sur une fraction des temps tirée par la
+ * graine, hors strobe, et s'efface en mode réduit, sous l'énergie minimale,
+ * pendant un drop ou au sommet d'une montée. Le mobile, lui, garde son blanc
+ * pour le strobe dosé. Les clés `pairWhite*` restent distinctes du mono.
+ */
+function pairOffbeatWhite(
+  frame: FrameState,
+  settings: RenderSettings,
+  allowed: boolean,
+): number {
+  if (!allowed || settings.reduced || frame.reduced === true) return 0;
+  if (!cueWhiteAllowed(frame)) return 0;
+  const budget = clamp01(settings.flashes / 1.5);
+  const flashCap = cueFlashCap(frame);
+  if (budget <= 0 || flashCap <= 0) return 0;
+  if (!Number.isFinite(frame.beatAge) || !Number.isFinite(frame.beatIndex)) return 0;
+  if (clamp01(frame.energy) < TUNING.pairWhiteMinEnergy) return 0;
+  if (hash01(frame.seed, frame.scene.index, frame.beatIndex + 9973) >= TUNING.pairWhiteChance) {
+    return 0;
+  }
+  const period = beatPeriodSec(frame);
+  const age = ((frame.beatAge % period) + period) % period;
+  const offbeat = TUNING.pairWhiteOffbeatRatio * period;
+  const pulse = envelopeAt(Math.abs(age - offbeat), {
+    attackSec: TUNING.pairWhiteHoldSec,
+    decaySec: TUNING.pairWhiteWindowSec,
+  });
+  if (pulse <= 0) return 0;
+  const dropScale = frame.scene.role === "drop" ? TUNING.pairWhiteDropScale : 1;
+  const buildScale = 1 - clamp01(frame.build) * (1 - TUNING.pairWhiteBuildScale);
+  return clamp01(TUNING.pairWhiteDepth * budget * flashCap * dropScale * buildScale * pulse);
 }
 
 /**
