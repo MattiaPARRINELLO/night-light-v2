@@ -120,6 +120,25 @@ export const TUNING = {
   soloBreathFloor: 0.55,
   /** Gain de luminosité de la respiration solo avec l'énergie. */
   soloBreathLightness: 0.08,
+  /**
+   * Part de lumière qui reste entre deux éclats du motif syncopé solo, 0..1.
+   *
+   * L'éclat est bref et sec, à l'inverse du pouls qui descend doucement : il ne
+   * tient la salle qu'au moment du temps, puis la laisse retomber.
+   */
+  soloMonoEclatFloor: 0.5,
+  /** Exposant de descente de l'éclat syncopé solo : plus grand, plus bref. */
+  soloMonoEclatDecay: 4,
+  /** Poids d'un éclat sur un temps impair du motif syncopé, 0..1. */
+  soloMonoEclatOffWeight: 0.35,
+  /** Gain de luminosité de l'éclat syncopé au sommet du temps, avec l'énergie. */
+  soloMonoEclatLightness: 0.15,
+  /** Période de l'onde lente de luminosité solo, en temps forts. */
+  soloMonoOndeBeats: 32,
+  /** Part de lumière qui reste au creux de l'onde lente solo, 0..1. */
+  soloMonoOndeFloor: 0.6,
+  /** Gain de luminosité de l'onde lente solo avec l'énergie. */
+  soloMonoOndeLightness: 0.06,
   /** Luminosité de base de la couleur. */
   baseLightness: 0.45,
   /** Gain de luminosité avec l'intensité. */
