@@ -53,7 +53,12 @@ import {
   type LookState,
   type SoloLookState,
 } from "./looks";
-import { movementPoint, planMovement, type MovementLimits } from "./movements";
+import {
+  movementPoint,
+  pairMovementPoint,
+  planMovement,
+  type MovementLimits,
+} from "./movements";
 import { UNIVERSE_SIZE } from "./patch";
 import {
   spatialDevicesForEffect,
@@ -879,20 +884,35 @@ export function direct(input: DirectorInput): Uint8Array {
                 input.patch.zone.area.radius,
               )
             : null;
-        const target = targetFor(
-          input.patch.zone,
-          screen,
+        const pairMobile = isPair && isMobile(fixture);
+        const target = pairMobile
+          ? pairMovementPoint({
+              position: fixture.placement.position,
+              panZeroDeg: fixture.placement.orientation.panZeroDeg,
+              screen,
+              beatIndex: input.frame.beatIndex,
+              beatPhase: input.frame.beatPhase,
+            })
+          : targetFor(
+              input.patch.zone,
+              screen,
+              fixture,
+              rank,
+              mobileCount,
+              spatialById.get(fixture.id),
+              input.frame,
+              rig.mode,
+              arc,
+              look,
+              planTarget,
+            );
+        writeMovement(
+          univers,
           fixture,
-          rank,
-          mobileCount,
-          spatialById.get(fixture.id),
           input.frame,
-          rig.mode,
-          arc,
-          look,
-          planTarget,
+          target,
+          pairMobile ? TUNING.pairMoveTiltLiftDeg : 0,
         );
-        writeMovement(univers, fixture, input.frame, target);
       }
     }
   });
@@ -1593,14 +1613,16 @@ function writeMovement(
   fixture: Fixture,
   frame: FrameState,
   target: Point3,
+  extraTiltLiftDeg = 0,
 ): void {
   const { panDeg, tiltDeg } = aimAngles(fixture.placement.position, target);
 
   // Le tilt ne suit pas la zone : il lève les faisceaux pendant une montée et
-  // les abaisse à l'impact, pour que le corps suive la musique.
+  // les abaisse à l'impact, pour que le corps suive la musique. La tête mobile
+  // du couple reçoit une levée supplémentaire pour amplifier le build.
   const tiltCible =
     tiltDeg +
-    TUNING.tiltLiftDeg * clamp01(frame.build) -
+    (TUNING.tiltLiftDeg + extraTiltLiftDeg) * clamp01(frame.build) -
     TUNING.tiltDropDeg * clamp01(frame.drop);
 
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
