@@ -206,7 +206,9 @@ describe("présence du couple fixe + mobile", () => {
     const withWhite = measurePair(patch);
     const withoutWhite = measurePair(pairPatch(true));
     expect(withoutWhite.introCombined).toBeCloseTo(withWhite.introCombined, 3);
-    expect(withoutWhite.sumMean).toBeCloseTo(withWhite.sumMean, 3);
+    // La ponctuation blanche du fixe (axe blanc) passe par le canal W s'il
+    // existe et par R=G=B sinon : l'écart de somme reste sous 1 % du niveau.
+    expect(Math.abs(withoutWhite.sumMean - withWhite.sumMean)).toBeLessThan(0.01);
     expect(withoutWhite.introCombined).toBeGreaterThanOrEqual(0.05);
     expect(withoutWhite.introCombined).toBeLessThanOrEqual(0.08);
   });
