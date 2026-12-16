@@ -556,7 +556,23 @@ export function direct(input: DirectorInput): Uint8Array {
         // L'afterglow du drop ajoute une nappe qui décroît sur toute la section,
         // sous les flashes et les strobes qui gardent leur punch.
         const afterglow = dropChoreo.glow * TUNING.dropAfterglowGain;
-        dimmer01 = perceptualDimmer(clamp01(dimmer01 * negativeFactor + afterglow));
+        const preGamma = clamp01(dimmer01 * negativeFactor + afterglow);
+        if (singleFixture) {
+          // Présence d'une source unique : l'appareil est toute la lumière de
+          // la salle, le gamma partagé ne doit donc pas écraser l'intro au
+          // noir. On compresse les bas niveaux avant le gamma et on pose un
+          // plancher qui suit l'excitation, sans jamais combler un creux
+          // planifié : le plancher subit le même espace négatif que le niveau.
+          const presenceFloor =
+            (TUNING.singlePresenceFloorCalm +
+              (TUNING.singlePresenceFloorFull - TUNING.singlePresenceFloorCalm) *
+                clamp01(arc.excitement)) *
+            negativeFactor;
+          const compressed = Math.pow(preGamma, TUNING.singlePresenceCompression);
+          dimmer01 = perceptualDimmer(clamp01(Math.max(compressed, presenceFloor)));
+        } else {
+          dimmer01 = perceptualDimmer(preGamma);
+        }
 
         // Accents de transitoires : un hat éclaircit brièvement l'appareil et une
         // caisse claire ajoute un corps plus chaud. La teinte, elle, ne bouge

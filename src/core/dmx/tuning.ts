@@ -48,6 +48,26 @@ export const TUNING = {
   singlePumpDepth: 0.1,
   /** Descente du pouls de temps sur une source unique, en secondes. */
   singlePumpDecaySec: 0.18,
+  /**
+   * Plancher de présence d'une source unique quand l'arc est calme, 0..1.
+   *
+   * Le gamma partagé écrase les bas niveaux : à source unique, l'intro tombe
+   * presque au noir alors que l'appareil est toute la lumière de la salle. Ce
+   * plancher, lu avant le gamma, suit l'excitation de l'arc comme le plancher
+   * d'ambiance, mais il ne s'applique jamais après un creux planifié : il est
+   * multiplié par le même facteur d'espace négatif que le niveau.
+   */
+  singlePresenceFloorCalm: 0.18,
+  /** Plancher de présence d'une source unique à pleine excitation, 0..1. */
+  singlePresenceFloorFull: 0.52,
+  /**
+   * Exposant de compression des bas niveaux d'une source unique, 0..1.
+   *
+   * Appliqué avant le gamma partagé, il relève surtout les niveaux faibles
+   * (intro, couplet) et laisse les hauts niveaux presque inchangés : le drop
+   * et le refrain ne saturent pas, et l'écart avec l'intro reste lisible.
+   */
+  singlePresenceCompression: 0.75,
   /** Part de lumière qui reste au creux d'un pouls solo, 0..1. */
   soloPulseFloor: 0.42,
   /** Exposant de descente du pouls solo : plus grand, plus sec après le temps. */
