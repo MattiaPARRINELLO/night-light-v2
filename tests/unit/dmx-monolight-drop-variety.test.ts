@@ -16,8 +16,10 @@ import {
   monolightObservations,
   reduceMonolightMetrics,
 } from "../../src/core/dmx/monolight";
+import { soloAmbientLook } from "../../src/core/dmx/ambient";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { strobeFor } from "../../src/core/dmx/strobe";
+import { TUNING } from "../../src/core/dmx/tuning";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 function circularDistance(a: number, b: number): number {
@@ -95,9 +97,27 @@ describe("drop monolight enrichi (seed 7)", () => {
 
   test("la dérive élargie du couplet parcourt plus de teinte qu'avant", () => {
     const couplet = metrics.sections.find((section) => section.name === "couplet")!;
-    expect(couplet.hue.travelDeg).toBeGreaterThan(400);
+    // Le seuil ne porte plus sur le voyage mesuré du couplet : la compression
+    // de présence (axe 1) relève les bas niveaux et fait disparaître le bruit
+    // de quantification qui gonflait cette mesure à 676 deg avant. On vérifie
+    // le signal réel (> 100 deg) et, directement, l'amplitude de la dérive.
+    expect(couplet.hue.travelDeg).toBeGreaterThan(100);
     expect(couplet.hue.meanDeg).not.toBeNull();
     expect(circularDistance(couplet.hue.meanDeg!, 170)).toBeLessThan(5);
+    const base = monolightFrames({ seed: 7 }).find((sample) => sample.section === "couplet")!.frame;
+    let amplitude = 0;
+    for (let beat = 0; beat < TUNING.soloDriftBeats; beat += 0.05) {
+      const beatIndex = Math.floor(beat);
+      const look = soloAmbientLook({
+        frame: { ...base, beatIndex, beatPhase: beat - beatIndex },
+        hue: 170,
+        pattern: "derive",
+      });
+      amplitude = Math.max(amplitude, circularDistance(look.hue, 170));
+    }
+    expect(amplitude).toBeGreaterThan(20);
+    expect(amplitude).toBeLessThanOrEqual(TUNING.soloMonoDriftHueDeg + 0.01);
+    expect(TUNING.soloMonoDriftHueDeg).toBeGreaterThan(TUNING.soloDriftHueDeg);
   });
 });
 
