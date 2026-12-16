@@ -11,7 +11,11 @@
 import { describe, expect, test } from "bun:test";
 
 import { direct } from "../../src/core/dmx/director";
-import { monolightFrames, type MonolightFrameSample } from "../../src/core/dmx/monolight";
+import {
+  MONOLIGHT_BEAT_SEC,
+  monolightFrames,
+  type MonolightFrameSample,
+} from "../../src/core/dmx/monolight";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import { TUNING } from "../../src/core/dmx/tuning";
@@ -119,6 +123,65 @@ describe("couple fixe + mobile : mouvement borné de la tête mobile", () => {
         }
         previous = sample.rawPan;
       }
+    }
+  });
+
+  test("la vitesse pan reste sous la limite moteur sur toute la timeline", () => {
+    for (const patch of [pairPatch(5, -90), pairPatch(0, -90), pairPatch(-5, 90)]) {
+      const samples = tracePan(patch);
+      let maxSpeedDegPerSec = 0;
+      for (let index = 1; index < samples.length; index += 1) {
+        const previous = samples[index - 1]!;
+        const current = samples[index]!;
+        const dtSec = current.time - previous.time;
+        expect(dtSec).toBeGreaterThan(0);
+        const speedDegPerSec = Math.abs(current.panDeg - previous.panDeg) / dtSec;
+        maxSpeedDegPerSec = Math.max(maxSpeedDegPerSec, speedDegPerSec);
+      }
+      expect(maxSpeedDegPerSec).toBeGreaterThan(0);
+      expect(maxSpeedDegPerSec).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
+    }
+  });
+
+  test("le pan traverse chaque frontière de section sans saut, drop compris", () => {
+    const patch = pairPatch();
+    const samples = tracePan(patch);
+    const boundaries = samples
+      .map((sample, index) =>
+        index > 0 && sample.section !== samples[index - 1]!.section ? index : -1,
+      )
+      .filter((index) => index >= 0);
+    expect(boundaries.length).toBeGreaterThanOrEqual(4);
+
+    for (const boundary of boundaries) {
+      const start = Math.max(1, boundary - 2);
+      const end = Math.min(samples.length, boundary + 3);
+      for (let index = start; index < end; index += 1) {
+        const previous = samples[index - 1]!;
+        const current = samples[index]!;
+        const dtSec = current.time - previous.time;
+        expect(Math.abs(current.rawPan - previous.rawPan)).toBeLessThanOrEqual(1);
+        expect(Math.abs(current.panDeg - previous.panDeg) / dtSec).toBeLessThanOrEqual(
+          TUNING.panMaxSpeedDegPerSec,
+        );
+      }
+    }
+
+    // En fin de montée, le pan est déjà sur le balayage écran : un cycle complet
+    // se déroule avant le drop et l'entrée de drop ne fait que prolonger le pas.
+    const dropIndex = samples.findIndex((sample) => sample.section === "drop");
+    expect(dropIndex).toBeGreaterThan(0);
+    const dtSec = samples[1]!.time - samples[0]!.time;
+    const cycleFrames = Math.round((TUNING.pairMoveCycleBeats * MONOLIGHT_BEAT_SEC) / dtSec);
+    const lateBuild = samples.slice(Math.max(0, dropIndex - cycleFrames), dropIndex);
+    expect(lateBuild.length).toBeGreaterThan(0);
+    expect(new Set(lateBuild.map((sample) => sample.rawPan)).size).toBeGreaterThanOrEqual(8);
+    const dropEntry = samples.slice(dropIndex - 1, Math.min(samples.length, dropIndex + 8));
+    const floorRaw = (TUNING.pairMovePanFloorDeg / PAN_RANGE) * 255;
+    const ceilRaw = (TUNING.pairMovePanCeilDeg / PAN_RANGE) * 255;
+    for (const sample of dropEntry) {
+      expect(sample.rawPan).toBeGreaterThanOrEqual(Math.ceil(floorRaw));
+      expect(sample.rawPan).toBeLessThanOrEqual(Math.floor(ceilRaw));
     }
   });
 
