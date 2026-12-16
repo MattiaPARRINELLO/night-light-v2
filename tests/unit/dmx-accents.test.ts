@@ -134,7 +134,14 @@ function dimmerSansFlash01(f: FrameState): number {
     1,
     base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
   );
-  return perceptualDimmer(raw);
+  // Miroir du chemin mono : compression des bas niveaux avant le gamma et
+  // plancher de présence qui suit l'excitation de l'arc.
+  const presenceFloor =
+    TUNING.singlePresenceFloorCalm +
+    (TUNING.singlePresenceFloorFull - TUNING.singlePresenceFloorCalm) *
+      lightArc(f).excitement;
+  const compressed = Math.pow(raw, TUNING.singlePresenceCompression);
+  return perceptualDimmer(Math.max(compressed, presenceFloor));
 }
 
 describe("direct : strobes et impacts", () => {

@@ -22,7 +22,9 @@ import {
   reduceMonolightMetrics,
   type MonolightObservation,
 } from "../../src/core/dmx/monolight";
+import { direct } from "../../src/core/dmx/director";
 import { TUNING } from "../../src/core/dmx/tuning";
+import { DEFAULT_SETTINGS } from "../../src/types";
 
 function obs(
   time: number,
@@ -422,6 +424,56 @@ describe("show monolight mesuré", () => {
     expect(drop.flashEventCount).toBe(0);
     expect(drop.strobeEventCount).toBe(0);
     expect(drop.whiteShare).toBeLessThan(0.1);
+  });
+
+  test("présence relevée en intro et couplet sans saturer le drop", () => {
+    const byName = new Map(normal.sections.map((section) => [section.name, section]));
+    const intro = byName.get("intro")!;
+    const couplet = byName.get("couplet")!;
+    const drop = byName.get("drop")!;
+    const refrain = byName.get("refrain")!;
+
+    // L'unique wash fixe est toute la lumière de la salle : le plancher et la
+    // compression réservés au mono relèvent durablement les sections calmes
+    // (avant : intro 7 %, couplet 16 %, moyenne 23 %) sans gain uniforme.
+    expect(normal.dimmer.mean).toBeGreaterThan(0.27);
+    expect(intro.dimmer.mean).toBeGreaterThan(0.11);
+    expect(couplet.dimmer.mean).toBeGreaterThan(0.2);
+    // Le contraste reste lisible et les sections déjà fortes ne saturent pas.
+    expect(drop.dimmer.mean).toBeGreaterThan(intro.dimmer.mean * 3);
+    expect(refrain.dimmer.mean).toBeLessThan(0.6);
+    expect(normal.dimmer.p95).toBeLessThan(0.8);
+  });
+
+  test("la présence ne relève que le mono : les valeurs duo sont inchangées", () => {
+    const mono = createMonolightPatch();
+    const premier = mono.fixtures[0]!;
+    const deuxieme = {
+      ...premier,
+      id: "deuxieme",
+      channels: premier.channels.map((channel) => ({
+        ...channel,
+        address: channel.address + 10,
+      })),
+    };
+    const duo = { ...mono, fixtures: [premier, deuxieme] };
+    const frames = monolightFrames({ seed: 7 });
+    const dimmerAt = (patch: typeof duo, index: number, canal: number): number => {
+      const sample = frames[index]!;
+      return direct({ frame: sample.frame, settings: DEFAULT_SETTINGS, patch })[canal]!;
+    };
+
+    // Valeurs de référence du chemin multi-appareils, mesurées avant le
+    // plancher de présence solo : elles ne doivent pas bouger.
+    expect(dimmerAt(duo, 80, 4)).toBe(19);
+    expect(dimmerAt(duo, 80, 14)).toBe(28);
+    expect(dimmerAt(duo, 480, 4)).toBe(85);
+    expect(dimmerAt(duo, 480, 14)).toBe(85);
+    expect(dimmerAt(duo, 1200, 4)).toBe(55);
+    expect(dimmerAt(duo, 1200, 14)).toBe(53);
+    // Sur la même frame d'intro, l'appareil seul émet nettement plus fort
+    // que chacun des deux appareils du duo.
+    expect(dimmerAt(mono, 80, 4)).toBeGreaterThan(dimmerAt(duo, 80, 4) * 2);
   });
 
   test("le blackout garde une ambiance blanche stable", () => {

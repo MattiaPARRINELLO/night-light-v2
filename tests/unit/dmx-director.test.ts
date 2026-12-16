@@ -175,7 +175,15 @@ function expectedDimmer01(f: FrameState, singleFixture = true): number {
     1,
     base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
   );
-  return perceptualDimmer(raw);
+  if (!singleFixture) return perceptualDimmer(raw);
+  // Miroir du chemin mono : compression des bas niveaux avant le gamma et
+  // plancher de présence qui suit l'excitation de l'arc.
+  const presenceFloor =
+    TUNING.singlePresenceFloorCalm +
+    (TUNING.singlePresenceFloorFull - TUNING.singlePresenceFloorCalm) *
+      lightArc(f).excitement;
+  const compressed = Math.pow(raw, TUNING.singlePresenceCompression);
+  return perceptualDimmer(Math.max(compressed, presenceFloor));
 }
 
 function expectedDimmer(f: FrameState): number {
@@ -1067,6 +1075,7 @@ describe("direct : règles d'écriture", () => {  test("deux appels identiques d
   });
 
   test("min, max et inversion sont appliqués à chaque canal", () => {
+    const zero = frame({ intensity: 0, energy: 0 });
     const univers = run({
       patch: patchWith(
         fixture("a", "wash-fixe", [
@@ -1074,12 +1083,14 @@ describe("direct : règles d'écriture", () => {  test("deux appels identiques d
           { address: 2, fn: "blanc", invert: true },
         ]),
       ),
-      frame: frame({ intensity: 0, energy: 0 }),
+      frame: zero,
     });
 
     expect(univers[0]).toBeGreaterThanOrEqual(100);
     expect(univers[0]).toBeLessThanOrEqual(200);
-    expect(univers[1]).toBe(255);
+    // Appareil seul : le plancher de présence garde un niveau non nul même à
+    // énergie nulle, et le canal blanc inversé vaut son complémentaire.
+    expect(univers[1]).toBe(255 - Math.round(255 * expectedDimmer01(zero)));
   });
 
   test("toutes les valeurs écrites restent dans 0..255", () => {

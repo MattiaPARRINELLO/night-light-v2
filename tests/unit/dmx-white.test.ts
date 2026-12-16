@@ -283,7 +283,8 @@ describe("direct : délavage de montée", () => {
       settings: settings(),
     });
     const resting = direct({ frame: frame({ build: 0.6 }), patch, settings: settings({ flashes: 0 }) });
-    expect(after[3]).toBe(resting[3] ?? 0);
+    // À 1 LSB près (quantification du canal blanc) : la pointe est retombée.
+    expect(Math.abs((after[3] ?? 0) - (resting[3] ?? 0))).toBeLessThanOrEqual(1);
   });
 
   test("le budget de flashs à zéro annule aussi le délavage", () => {
@@ -358,6 +359,7 @@ describe("direct : blanc ponctuel du cue", () => {
     });
 
     expect(impact[3]).toBeGreaterThan(withoutCue[3] ?? 0);
-    expect(returned[3]).toBe(returnedWithout[3] ?? 0);
+    // À 1 LSB près (quantification du canal blanc) : l'étape de blanc est finie.
+    expect(Math.abs((returned[3] ?? 0) - (returnedWithout[3] ?? 0))).toBeLessThanOrEqual(1);
   });
 });
