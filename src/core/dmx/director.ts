@@ -157,25 +157,34 @@ export function direct(input: DirectorInput): Uint8Array {
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
   const singleFixture = fixtures.length === 1;
-  // Une chorégraphie de drop n'a de sens qu'avec une seule lampe : avec
-  // plusieurs appareils, un impact se lit déjà par le jeu des côtés et des
-  // strobes. Un appareil seul a besoin d'une séquence à lui.
+  const rig = rigProfile(input.patch);
+  // Couple exact fixe + mobile : deux appareils dont une seule tête mobile.
+  // Toute la chorégraphie de drop du couple passe par ce prédicat unique.
+  const isPair = fixtures.length === 2 && rig.mobileCount === 1;
+  const inDropScene =
+    input.frame.scene.role === "drop" || input.frame.scene.reason === "drop";
+  // Une chorégraphie de drop n'a de sens qu'avec une seule lampe ou le couple
+  // fixe + mobile : avec plus d'appareils, un impact se lit déjà par le jeu des
+  // côtés et des strobes. Un appareil seul a besoin d'une séquence à lui, le
+  // couple en reprend le creux, le blinder et le voyage de teinte.
   const dropChoreo: DropChoreography = singleFixture
     ? dropChoreography(input.frame, input.settings)
-    : {
-        phase: "aucune",
-        white: 0,
-        hueMix: 0,
-        color: "accent",
-        glow: 0,
-        whiteSpike: false,
-        strobeStyle: "couleur",
-        strength: 0,
-        rank: 0,
-        blackoutSec: 0,
-        whiteSec: 0,
-        afterglowSec: 0,
-      };
+    : isPair && inDropScene
+      ? dropChoreography(input.frame, input.settings, true)
+      : {
+          phase: "aucune",
+          white: 0,
+          hueMix: 0,
+          color: "accent",
+          glow: 0,
+          whiteSpike: false,
+          strobeStyle: "couleur",
+          strength: 0,
+          rank: 0,
+          blackoutSec: 0,
+          whiteSec: 0,
+          afterglowSec: 0,
+        };
   // Un accent n'a de sens que s'il y a une ambiance autour : un appareil seul
   // tient le fond de la salle, même si le patch le déclare en accent.
   const isAmbient = (fixture: Fixture): boolean =>
@@ -260,11 +269,6 @@ export function direct(input: DirectorInput): Uint8Array {
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
-  const rig = rigProfile(input.patch);
-  // Un couple, exactement : un PAR fixe et une seule tête mobile. Ce prédicat
-  // garde les règles propres au couple, dont le contrepoint fixe/mobile, sans
-  // toucher au mono, au duo de têtes ni à la troupe.
-  const isPair = fixtures.length === 2 && rig.mobileCount === 1;
   const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
   const negativeSpace = negativeSpaceFor(input.frame, input.settings.reduced);
