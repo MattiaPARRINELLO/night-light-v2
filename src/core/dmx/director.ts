@@ -350,6 +350,10 @@ export function direct(input: DirectorInput): Uint8Array {
     // pas en phase. Facteur multiplicatif, nul hors du couple exact.
     const pair = isPair ? pairCounterpoint(input.frame, fixture) : null;
     const pairGain = pair === null ? 1 : pair.dimmerGain;
+    // En phase accent du drop du couple, les deux appareils partent du thème :
+    // le voyage de teinte porte l'accent, le contrepoint ne doit pas coller le
+    // répondeur à l'accent avant le voyage (branches strobe et ambiance).
+    const pairDropTheme = isPair && dropChoreo.phase === "accent";
 
     if (veilleuseActive) {
       // Mode veilleuse : lumière fixe dans la teinte affichée, sans flash, sans
@@ -425,7 +429,7 @@ export function direct(input: DirectorInput): Uint8Array {
               : screenHue;
         let hue =
           accentMix > 0 ? mixHue(baseHue, input.frame.palette.accent, accentMix) : baseHue;
-        if (pair !== null && pair.hueAccent > 0) {
+        if (pair !== null && pair.hueAccent > 0 && !pairDropTheme) {
           hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
         }
         // Le contrepoint module aussi le niveau du strobe, après la dose
@@ -550,7 +554,6 @@ export function direct(input: DirectorInput): Uint8Array {
         // voyage de teinte et le strobe coloré portent l'accent, sans qu'un côté
         // reste collé à l'accent toute la section, ni que le répondeur du
         // contrepoint prenne l'accent trop tôt.
-        const pairDropTheme = isPair && dropChoreo.phase === "accent";
         if (pair !== null) {
           // Le répondeur prend l'accent de palette pendant que le meneur
           // garde la teinte de section ; les rôles s'échangent à la phrase.
