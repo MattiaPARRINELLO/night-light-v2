@@ -13,10 +13,10 @@
 
 import type { Mood, SceneRole } from "../show";
 import type { Point3 } from "./aim";
-import { offsetAngleDeg, tiltOffsetAngleDeg } from "./aim";
+import { aimAngles, offsetAngleDeg, tiltOffsetAngleDeg } from "./aim";
 import { hash01 } from "./hash";
 import { TUNING } from "./tuning";
-import type { AimZone } from "./types";
+import type { AimZone, ProjectionScreen } from "./types";
 import { clampToArea, pushOutOfDead, zonePoint } from "./zone";
 
 /** Figure jouée par les washes pendant une phrase. */
@@ -418,6 +418,98 @@ function spatialSpreadIndex(input: MovementInput): number {
     return ((clamp(input.lateral, -1, 1) + 1) / 2) * (count - 1);
   }
   return input.deviceIndex;
+}
+
+/** Paramètres du balayage angulaire de la tête mobile du couple. */
+export interface PairMovementInput {
+  /** Position réelle de la tête mobile. */
+  position: Point3;
+  /** Zéro mécanique du pan de l'appareil, en degrés. */
+  panZeroDeg: number;
+  /** Écran de la salle, dont les bords élargis bornent la visée. */
+  screen: ProjectionScreen;
+  beatIndex: number;
+  beatPhase: number;
+}
+
+/**
+ * Cible angulaire bornée de la tête mobile du couple fixe + mobile.
+ *
+ * Les bords élargis de l'écran donnent deux repères pan relatifs au zéro du
+ * moteur. S'ils restent tous deux dans la plage intérieure sans traverser le
+ * zéro ni le repli de tour, le balayage sinus les parcourt ; sinon on retombe
+ * sur une plage intérieure centrée sur la direction de l'écran. Une fonction
+ * pure des temps musicaux : même frame, même point, aucun état.
+ */
+export function pairMovementPoint(input: PairMovementInput): Point3 {
+  const { position, panZeroDeg, screen } = input;
+  const leads = Number.isFinite(input.beatIndex) ? input.beatIndex : 0;
+  const beats = leads + clampPhase(input.beatPhase);
+  const cycle = Math.max(1, TUNING.pairMoveCycleBeats);
+  const wave = Math.sin((2 * Math.PI * beats) / cycle);
+  const bounds = pairPanBounds(position, panZeroDeg, screen);
+  const relativeDeg = bounds.centerDeg + bounds.halfSpanDeg * wave;
+  const panRad = ((panZeroDeg + relativeDeg) * Math.PI) / 180;
+  const distance = Math.max(
+    1,
+    Math.hypot(screen.center.x - position.x, screen.center.z - position.z),
+  );
+  return {
+    x: position.x + Math.sin(panRad) * distance,
+    y: screen.center.y,
+    z: position.z + Math.cos(panRad) * distance,
+  };
+}
+
+/** Centre et demi-écart du pan relatif balayé, toujours hors zéro et repli. */
+function pairPanBounds(
+  position: Point3,
+  panZeroDeg: number,
+  screen: ProjectionScreen,
+): { centerDeg: number; halfSpanDeg: number } {
+  const yaw = (screen.yawDeg * Math.PI) / 180;
+  const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+  const halfWidth = (screen.width / 2) * TUNING.pairMoveScreenSpread;
+  const edgeRelative = (side: number): number => {
+    const point = {
+      x: screen.center.x + right.x * side * halfWidth,
+      y: screen.center.y,
+      z: screen.center.z + right.z * side * halfWidth,
+    };
+    return wrapPositiveDeg(aimAngles(position, point).panDeg - panZeroDeg, 360);
+  };
+  const left = edgeRelative(-1);
+  const rightEdge = edgeRelative(1);
+  const floor = TUNING.pairMovePanFloorDeg;
+  const ceil = TUNING.pairMovePanCeilDeg;
+  const inside = (angle: number): boolean => angle >= floor && angle <= ceil;
+  const span = Math.abs(rightEdge - left);
+  const maxHalf = TUNING.pairMoveMaxHalfSpanDeg;
+  if (inside(left) && inside(rightEdge) && span <= 2 * maxHalf) {
+    return {
+      centerDeg: (left + rightEdge) / 2,
+      halfSpanDeg: spacingHalf(span, maxHalf),
+    };
+  }
+  const center = aimAngles(position, {
+    x: screen.center.x,
+    y: screen.center.y,
+    z: screen.center.z,
+  });
+  const centerRelative = wrapPositiveDeg(center.panDeg - panZeroDeg, 360);
+  const halfSpan = TUNING.pairMovePanHalfSpanDeg;
+  const low = floor + halfSpan;
+  const high = ceil - halfSpan;
+  const anchor = Math.min(high, Math.max(low, centerRelative));
+  return { centerDeg: anchor, halfSpanDeg: halfSpan };
+}
+
+function spacingHalf(span: number, maxHalf: number): number {
+  return Math.max(0, Math.min(maxHalf, span / 2));
+}
+
+function wrapPositiveDeg(deg: number, period: number): number {
+  return (((deg % period) + period) % period);
 }
 
 function clampPhase(value: number): number {
