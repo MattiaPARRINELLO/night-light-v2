@@ -599,4 +599,36 @@ export const TUNING = {
    * rendre la main au directeur sans qu'on ait à recliquer.
    */
   manualReleaseSec: 4,
+  /**
+   * Couple fixe + mobile : profondeur maximale du creux du répondeur, 0..1.
+   *
+   * Quand un appareil accentue (kick, impact, phrase), l'autre se retire de
+   * 20 à 30 % pour laisser lire l'appel, puis les rôles s'échangent à la phrase
+   * suivante. Ce creux est un facteur multiplicatif appliqué au dimmer rendu :
+   * un relevé de plancher de présence en amont reste donc atténué dans la
+   * même proportion.
+   */
+  pairDipDepth: 0.3,
+  /** Couple fixe + mobile : part du creux tenue entre deux accents, 0..1. */
+  pairPhraseDip: 0.26,
+  /** Couple fixe + mobile : relèvement du meneur au sommet d'un accent, 0..1. */
+  pairLeadLift: 0.46,
+  /** Couple fixe + mobile : part du relèvement tenue sur toute la phrase, 0..1. */
+  pairPhraseLift: 0.38,
+  /** Couple fixe + mobile : attaque de l'enveloppe d'accent, en secondes. */
+  pairBeatAttackSec: 0.012,
+  /** Couple fixe + mobile : descente de l'enveloppe de temps fort, en secondes. */
+  pairBeatDecaySec: 0.16,
+  /** Couple fixe + mobile : attaque de l'enveloppe d'impact, en secondes. */
+  pairDropAttackSec: 0.012,
+  /** Couple fixe + mobile : descente de l'enveloppe d'impact, en secondes. */
+  pairDropDecaySec: 0.35,
+  /**
+   * Couple fixe + mobile : part de la teinte d'accent prise par le répondeur.
+   *
+   * Le meneur garde la teinte de la palette, le répondeur prend l'accent de la
+   * même palette ; l'échange à la phrase suivante fait vivre les deux appareils
+   * autour de la palette de la section sans inventer de couleur hors palette.
+   */
+  pairHueAccentMix: 1,
 } as const;
