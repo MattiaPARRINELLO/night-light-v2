@@ -208,6 +208,21 @@ export const TUNING = {
   singleDropTravelCycleBeats: 4,
   /** Profondeur de l'excursion vers l'accent en drop mono, 0..1 de l'écart thème-accent. */
   singleDropTravelDepth: 0.9,
+  /**
+   * Niveau du blinder blanc du fixe pendant le drop du couple, 0..1.
+   *
+   * En couple fixe + mobile, le fixe porte seul le blinder blanc : le mobile
+   * s'éteint le temps de l'éclat et garde sa visée continue. Un fixe RVB sans
+   * canal blanc synthétise le blanc avec ses trois composantes.
+   */
+  pairDropBlinderLevel: 1,
+  /**
+   * Profondeur de l'excursion de teinte du drop du couple, 0..1.
+   *
+   * Même modèle que le drop mono : en seconde moitié, la teinte voyage vers
+   * l'accent puis revient au thème par cycles alignés sur les temps.
+   */
+  pairDropTravelDepth: 0.9,
   /** Période de la respiration solo, en temps forts. */
   soloBreathBeats: 16,
   /** Part de lumière qui reste au creux d'une respiration solo, 0..1. */
