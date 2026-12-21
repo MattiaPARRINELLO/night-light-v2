@@ -33,5 +33,6 @@ export const FUNCTION_LABELS: Record<ChannelFunction, string> = {
   prisme: "Prisme",
   zoom: "Zoom",
   macro: "Macro",
+  reset: "Reset",
   reserve: "Réservé (non utilisé)",
 };
