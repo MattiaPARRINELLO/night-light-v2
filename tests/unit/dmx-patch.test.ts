@@ -118,7 +118,7 @@ describe("createEmptyPatch", () => {
     const patch = createEmptyPatch();
 
     expect(validatePatch(patch)).toEqual({ ok: true, patch });
-    expect(patch.version).toBe(4);
+    expect(patch.version).toBe(5);
     expect(patch.fixtures).toEqual([]);
     expect(patch.room.width).toBeGreaterThan(0);
     expect(patch.room.trussHeight).toBeLessThanOrEqual(patch.room.height);
@@ -370,7 +370,7 @@ describe("validatePatch", () => {
       { address: 0, fn: "dimmer" },
     ]);
 
-    const result = validatePatch({ ...patchWith(broken), version: 4 });
+    const result = validatePatch({ ...patchWith(broken), version: 5 });
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -794,7 +794,7 @@ describe("persistance", () => {
     const patch = patchWith(lyre("lyre-1", 10), wash("wash-1", 1));
     const json = serializePatch(patch);
 
-    expect(json).toContain('\n  "version": 4');
+    expect(json).toContain('\n  "version": 5');
     expect(parsePatch(json)).toEqual({ ok: true, patch });
   });
 
@@ -809,6 +809,28 @@ describe("persistance", () => {
     if (!result.ok) return;
     expect(result.patch.version).toBe(PATCH_VERSION);
     expect(result.patch.points).toEqual([]);
+  });
+
+  test("migre un patch version 4 en mode écran activé par défaut", () => {
+    const current = createEmptyPatch();
+    const legacy: Record<string, unknown> = { ...current, version: 4 };
+    delete legacy.screenEnabled;
+
+    const result = validatePatch(migratePatch(legacy));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.version).toBe(PATCH_VERSION);
+    expect(result.patch.screenEnabled).toBe(true);
+  });
+
+  test("accepte le mode sans écran et refuse une valeur non booléenne", () => {
+    const current = createEmptyPatch();
+    const sansEcran = validatePatch({ ...current, screenEnabled: false });
+    expect(sansEcran.ok).toBe(true);
+    if (sansEcran.ok) expect(sansEcran.patch.screenEnabled).toBe(false);
+    const invalide = validatePatch({ ...current, screenEnabled: "non" });
+    expect(invalide.ok).toBe(false);
   });
 
   test("refuse des points personnalisés invalides", () => {

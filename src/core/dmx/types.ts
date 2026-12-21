@@ -219,7 +219,7 @@ export interface TransportConfig {
 }
 
 export interface Patch {
-  version: 4;
+  version: 5;
   room: Room;
   fixtures: Fixture[];
   transport: TransportConfig;
@@ -227,6 +227,11 @@ export interface Patch {
   zone: AimZone;
   /** Écran de projection, toujours présent après validation. */
   screen: ProjectionScreen;
+  /**
+   * Faux quand la salle n'a pas d'écran de projection : les points écran sont
+   * omis et les chorégraphies visent la salle, les murs et le plafond.
+   */
+  screenEnabled: boolean;
   /** Points de visée personnalisés ; les points automatiques dérivent de la géométrie. */
   points: AimPoint[];
 }

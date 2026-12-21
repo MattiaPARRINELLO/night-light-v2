@@ -357,3 +357,63 @@ describe("transitions et duo progressif", () => {
     expect(leader).not.toEqual(responder);
   });
 });
+
+
+describe("chorégraphie sans écran", () => {
+  test("le refrain et le chorus ne visent plus de toile absent", () => {
+    const { patch, fixture } = sideWash();
+    patch.screenEnabled = false;
+    fixture.role = "ambiance";
+    for (let beat = 0; beat < 8; beat += 1) {
+      for (const figure of ["balayage", "vague", "croisement", "cercle"] as const) {
+        const target = mobileAimTarget({
+          patch,
+          fixture,
+          frame: frameOf({
+            scene: { ...frameOf().scene, role: "refrain" },
+            beatIndex: beat,
+            beatPhase: 0.5,
+            chorus: 1,
+          }),
+          figure,
+          deviceIndex: 0,
+          deviceCount: 1,
+        });
+        expect(Math.abs(target.z - patch.screen.center.z)).toBeGreaterThan(0.2);
+      }
+    }
+  });
+
+  test("deux têtes sans écran gardent un point complémentaire dans la salle", () => {
+    const { patch, fixture } = sideWash();
+    patch.screenEnabled = false;
+    const frame = frameOf({
+      scene: { ...frameOf().scene, role: "refrain" },
+      beatIndex: 2,
+      beatPhase: 0.25,
+      chorus: 1,
+    });
+    const leader = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "balayage",
+      deviceIndex: 0,
+      deviceCount: 2,
+      lateral: -1,
+    });
+    const responder = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "balayage",
+      deviceIndex: 1,
+      deviceCount: 2,
+      lateral: 1,
+    });
+    expect(leader).not.toEqual(responder);
+    for (const target of [leader, responder]) {
+      expect(Math.abs(target.z - patch.screen.center.z)).toBeGreaterThan(0.2);
+    }
+  });
+});

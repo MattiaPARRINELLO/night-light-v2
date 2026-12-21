@@ -103,8 +103,13 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
 
   const chorus =
     frame.chorus !== undefined && Number.isFinite(frame.chorus) ? clamp01(frame.chorus) : 0;
-  const alreadyScreen = prefersScreen(input.frame);
-  if (chorus > 0.01 && !alreadyScreen && figure !== "saut") {
+  const alreadyScreen = prefersScreen(input);
+  if (
+    patchHasScreen(input) &&
+    chorus > 0.01 &&
+    !alreadyScreen &&
+    figure !== "saut"
+  ) {
     const screen = figureAim(input, pool, figure, beats, phrase, true);
     target = lerpPoint(target, screen, chorus);
   }
@@ -161,7 +166,9 @@ function duoResponderTarget(
   phrase: number,
 ): Point3 {
   const { patch, frame } = input;
-  const screenMode = frame.scene.role === "refrain" || (frame.chorus ?? 0) > 0.35;
+  const screenMode =
+    patchHasScreen(input) &&
+    (frame.scene.role === "refrain" || (frame.chorus ?? 0) > 0.35);
   const lane = input.deviceIndex % 2 === 0 ? -1 : 1;
   if (screenMode) {
     const yaw = (patch.screen.yawDeg * Math.PI) / 180;
@@ -207,8 +214,12 @@ function mobileFigure(kind: MovementKind, frame: FrameState, accent = false): Mo
   }
 }
 
-function prefersScreen(frame: FrameState): boolean {
-  return frame.scene.role === "refrain";
+function prefersScreen(input: MobileAimInput): boolean {
+  return patchHasScreen(input) && input.frame.scene.role === "refrain";
+}
+
+function patchHasScreen(input: MobileAimInput): boolean {
+  return input.patch.screenEnabled !== false;
 }
 
 function reachablePoints(input: MobileAimInput): ReachablePoint[] {
@@ -415,7 +426,10 @@ function shapeTarget(point: Point3, input: MobileAimInput, figure: MobileFigure)
 function anchorPoint(input: MobileAimInput): Point3 {
   const frame = input.frame;
   const role = frame.scene.role;
-  if (role === "refrain" || (frame.chorus ?? 0) > 0.35) {
+  if (
+    patchHasScreen(input) &&
+    (role === "refrain" || (frame.chorus ?? 0) > 0.35)
+  ) {
     return {
       x: input.patch.screen.center.x,
       y: input.patch.screen.center.y,

@@ -14,7 +14,7 @@ import type { AimPoint, AimPointKind, Patch, ProjectionScreen, Room } from "./ty
 import { pushOutOfDead } from "./zone";
 
 /** Patch réduit à ce dont la bibliothèque de points a besoin. */
-export type PointGeometry = Pick<Patch, "room" | "zone" | "screen">;
+export type PointGeometry = Pick<Patch, "room" | "zone" | "screen" | "screenEnabled">;
 
 /** Point automatique, avec ses métadonnées de construction. */
 function point(
@@ -41,7 +41,9 @@ export function autoAimPoints(geometry: PointGeometry): AimPoint[] {
   };
 
   for (const entry of zonePoints(zone, room)) push(entry);
-  for (const entry of screenPoints(screen)) push(entry);
+  if (geometry.screenEnabled !== false) {
+    for (const entry of screenPoints(screen)) push(entry);
+  }
   for (const entry of publicPoints(room, zone.height)) push(entry);
   for (const entry of wallPoints(room)) push(entry);
   for (const entry of ceilingPoints(room, zone.height)) push(entry);
