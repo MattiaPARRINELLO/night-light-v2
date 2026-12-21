@@ -85,7 +85,18 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
   const phrase = Math.max(0, Math.floor(beats / phraseBeats));
   const figure = mobileFigure(input.figure, frame);
   const pool = reachablePoints(input);
-  const base = pathTarget(input, pool, figure, beats, phrase, false);
+  let base: Point3;
+  if (frame.scene.role === "montee" && figure !== "saut") {
+    const low = pathTarget(input, pool, figure, beats, phrase, false, ["zone", "public"]);
+    const high = pathTarget(input, pool, figure, beats, phrase, false, [
+      "plafond",
+      "ecran",
+      "mur",
+    ]);
+    base = lerpPoint(low, high, 0.15 + 0.85 * clamp01(frame.build));
+  } else {
+    base = pathTarget(input, pool, figure, beats, phrase, false);
+  }
   const chorus = frame.chorus !== undefined && Number.isFinite(frame.chorus) ? clamp01(frame.chorus) : 0;
   const alreadyScreen = prefersScreen(input.frame);
   let target = base;
@@ -157,9 +168,10 @@ function pathTarget(
   beats: number,
   phrase: number,
   forceScreen: boolean,
+  overrideKinds?: readonly AimPointKind[],
 ): Point3 {
   if (pool.length === 0) return zoneCenterPoint(input.patch.zone);
-  const kinds = preferredKinds(input, figure, forceScreen);
+  const kinds = overrideKinds ?? preferredKinds(input, figure, forceScreen);
   const group = pickGroup(pool, kinds);
   const cycleBeats = cycleBeatsFor(input.frame, figure);
   const cycle = beats / cycleBeats;
@@ -314,7 +326,7 @@ function shapeTarget(point: Point3, input: MobileAimInput, figure: MobileFigure)
   const build = clamp01(frame.build);
   const drop = clamp01(frame.drop);
   const rest = clamp01(Math.max(frame.rest ?? 0, frame.withdrawal ?? 0));
-  const lift = build * room.height * (frame.scene.role === "montee" ? 0.3 : 0.16);
+  const lift = build * room.height * (frame.scene.role === "montee" ? 0.04 : 0.16);
   const anchor = anchorPoint(input);
   let x = point.x;
   let y = clamp(point.y + lift, 0.15, room.height - 0.1);
