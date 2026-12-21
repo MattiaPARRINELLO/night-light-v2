@@ -98,7 +98,11 @@ export interface FixturePlacement {
 /** Valeurs DMX pan et tilt d'un point calibré, telles qu'envoyées sur le câble. */
 export interface FixtureCalibrationPoint {
   pan: number;
+  /** Octet fin pan, présent si la tête a un canal pan-fin. */
+  panFine?: number;
   tilt: number;
+  /** Octet fin tilt, présent si la tête a un canal tilt-fin. */
+  tiltFine?: number;
 }
 
 /** Points calibrés en direct qui remplacent le calcul géométrique du show. */
@@ -117,7 +121,9 @@ export interface CalibrationSample {
   target: { x: number; y: number; z: number };
   /** Valeurs DMX coarse pan et tilt au moment où le faisceau touche la cible. */
   pan: number;
+  panFine?: number;
   tilt: number;
+  tiltFine?: number;
   enabled: boolean;
 }
 

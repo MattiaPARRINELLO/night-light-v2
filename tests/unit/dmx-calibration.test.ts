@@ -13,8 +13,10 @@ import {
   calibratedOrExpectedDmx,
   calibrationAngles,
   calibrationCorrection,
+  calibrationAnglesForTarget,
   calibrationDmxForPoint,
   calibrationDmxForTarget,
+  calibrationFrameFor,
   calibrationTarget,
   canCalibrateLive,
   solveMultiCalibration,
@@ -52,12 +54,12 @@ describe("canCalibrateLive", () => {
     expect(canCalibrateLive(washFixture())).toBe(true);
   });
 
-  test("refuse un appareil fixe ou une lyre à canaux fins", () => {
+  test("accepte une lyre 16 bits et refuse un appareil fixe", () => {
     const par = TEMPLATES.find((entry) => entry.id === "par-rgbw-4ch");
     const lyre = TEMPLATES.find((entry) => entry.id === "lyre-spot-13ch");
     if (par === undefined || lyre === undefined) throw new Error("gabarit absent");
     expect(canCalibrateLive(instantiateTemplate(par, 1, "par"))).toBe(false);
-    expect(canCalibrateLive(instantiateTemplate(lyre, 1, "lyre"))).toBe(false);
+    expect(canCalibrateLive(instantiateTemplate(lyre, 1, "lyre"))).toBe(true);
   });
 });
 
@@ -249,5 +251,97 @@ describe("calibrage multi-points", () => {
 
     expect(solution.orientation).toEqual(before);
     expect(solution.residuals).toEqual([]);
+  });
+});
+
+
+describe("calibrage 16 bits et trame de test", () => {
+  function lyreFixture(): Fixture {
+    const template = TEMPLATES.find((entry) => entry.id === "lyre-spot-13ch")!;
+    const fixture = instantiateTemplate(template, 1, "lyre");
+    fixture.placement = {
+      position: { x: -4, y: 3, z: 0 },
+      mount: "pont",
+      orientation: {
+        panZeroDeg: -90,
+        tiltZeroDeg: -30,
+        panRangeDeg: 540,
+        tiltRangeDeg: 180,
+      },
+      invert: { pan: false, tilt: false },
+    };
+    return fixture;
+  }
+
+  test("les valeurs DMX attendues d'une lyre incluent les octets fins", () => {
+    const lyre = lyreFixture();
+    const patch = patchWith(lyre);
+    const dmx = calibrationDmxForPoint(patch, lyre, "center");
+
+    expect(dmx.panFine).toBeDefined();
+    expect(dmx.tiltFine).toBeDefined();
+    expect(calibratedOrExpectedDmx(patch, lyre, "center")).toEqual(dmx);
+  });
+
+  test("le calibrage multi-points retrouve le zéro avec des relevés 16 bits", () => {
+    const reference = lyreFixture();
+    const targets = [
+      { x: 0, y: 1.5, z: 0 },
+      { x: 2, y: 1.5, z: 2 },
+      { x: -2, y: 2.5, z: -2 },
+    ];
+    const samples = targets.map((target, index) => {
+      const pan = calibrationDmxForTarget(reference, target);
+      return {
+        id: `s${index}`,
+        pointId: `p${index}`,
+        label: `P${index}`,
+        target,
+        pan: pan.pan,
+        panFine: pan.panFine,
+        tilt: pan.tilt,
+        tiltFine: pan.tiltFine,
+        enabled: true,
+      };
+    });
+    const wrong = lyreFixture();
+    wrong.placement.orientation = { ...wrong.placement.orientation, panZeroDeg: 20, tiltZeroDeg: -10 };
+
+    const solution = solveMultiCalibration(wrong, samples);
+
+    expect(Math.abs(solution.orientation.panZeroDeg - -90)).toBeLessThan(1);
+    expect(Math.abs(solution.orientation.tiltZeroDeg - -30)).toBeLessThan(1);
+    expect(solution.rmsDeg).toBeLessThan(1);
+    expect(calibrationAnglesForTarget(reference, targets[0]!)).toBeDefined();
+  });
+
+  test("la trame de test n'allume que l'appareil et respecte min, max et invert", () => {
+    const fixture = washFixture();
+    const dimmer = fixture.channels.find((channel) => channel.fn === "dimmer")!;
+    dimmer.min = 20;
+    dimmer.max = 200;
+    dimmer.invert = true;
+    const rouge = fixture.channels.find((channel) => channel.fn === "rouge")!;
+    rouge.min = 10;
+    rouge.max = 180;
+
+    const frame = calibrationFrameFor(fixture, 12, 34, 56, 78);
+
+    expect(frame[dimmer.address - 1]).toBe(255 - 200);
+    expect(frame[rouge.address - 1]).toBe(180);
+    expect(frame[fixture.channels[0]!.address - 1]).toBe(12);
+    expect(frame[fixture.channels[1]!.address - 1]).toBe(34);
+    expect(frame.reduce((total, value) => total + value, 0)).toBeLessThan(255 * 8);
+  });
+
+  test("la trame de test écrit les canaux fins quand ils existent", () => {
+    const lyre = lyreFixture();
+    const panFine = lyre.channels.find((channel) => channel.fn === "pan-fin")!;
+    const tiltFine = lyre.channels.find((channel) => channel.fn === "tilt-fin")!;
+
+    const frame = calibrationFrameFor(lyre, 10, 20, 30, 40);
+
+    expect(frame[panFine.address - 1]).toBe(30);
+    expect(frame[tiltFine.address - 1]).toBe(40);
   });
 });

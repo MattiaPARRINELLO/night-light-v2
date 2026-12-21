@@ -20,6 +20,7 @@ import {
 import {
   calibratedOrExpectedDmx,
   calibrationDmxForTarget,
+  calibrationFrameFor,
   canCalibrateLive,
   solveMultiCalibration,
   type CalibrationPoint,
@@ -170,6 +171,12 @@ const calibrationPan = byId<HTMLInputElement>("calibration-pan");
 const calibrationTilt = byId<HTMLInputElement>("calibration-tilt");
 const calibrationPanReadout = byId("calibration-pan-readout");
 const calibrationTiltReadout = byId("calibration-tilt-readout");
+const calibrationPanFine = byId<HTMLInputElement>("calibration-pan-fine");
+const calibrationTiltFine = byId<HTMLInputElement>("calibration-tilt-fine");
+const calibrationPanFineReadout = byId("calibration-pan-fine-readout");
+const calibrationTiltFineReadout = byId("calibration-tilt-fine-readout");
+const calibrationPanFineField = byId<HTMLElement>("calibration-pan-fine-field");
+const calibrationTiltFineField = byId<HTMLElement>("calibration-tilt-fine-field");
 const calibrationCenterSend = byId<HTMLButtonElement>("calibration-center-send");
 const calibrationCenterRecord = byId<HTMLButtonElement>("calibration-center-record");
 const calibrationScreenSend = byId<HTMLButtonElement>("calibration-screen-send");
@@ -258,42 +265,43 @@ function selectedFixture(): Fixture | null {
 
 /* ------------------------------------------------------ Calibrage mobile */
 
-const CALIBRATION_LIGHT_FUNCTIONS: ReadonlySet<ChannelFunction> = new Set<ChannelFunction>([
-  "dimmer",
-  "rouge",
-  "vert",
-  "bleu",
-  "blanc",
-]);
-
-function setCalibrationSliders(pan: number, tilt: number): void {
+function setCalibrationSliders(
+  pan: number,
+  tilt: number,
+  panFine = 0,
+  tiltFine = 0,
+): void {
   calibrationPan.value = String(pan);
   calibrationTilt.value = String(tilt);
   calibrationPanReadout.textContent = String(pan);
   calibrationTiltReadout.textContent = String(tilt);
+  calibrationPanFine.value = String(panFine);
+  calibrationTiltFine.value = String(tiltFine);
+  calibrationPanFineReadout.textContent = String(panFine);
+  calibrationTiltFineReadout.textContent = String(tiltFine);
 }
 
-/** Écrit la trame de test de l'appareil : pan/tilt des curseurs et éclairage blanc plein. */
-function writeCalibrationFrame(fixture: Fixture, pan: number, tilt: number): void {
-  for (const channel of fixture.channels) {
-    const index = channel.address - 1;
-    if (index < 0 || index >= UNIVERSE_SIZE) continue;
-    if (channel.fn === "reserve") continue;
-    if (channel.fn === "pan") universe[index] = pan;
-    else if (channel.fn === "tilt") universe[index] = tilt;
-    else if (CALIBRATION_LIGHT_FUNCTIONS.has(channel.fn)) universe[index] = 255;
-    else universe[index] = 0;
-  }
+/** Hauteur d'un appareil : canaux fins nécessaires au calibrage 16 bits. */
+function hasFineAxis(fixture: Fixture, axis: "pan" | "tilt"): boolean {
+  return fixture.channels.some((channel) => channel.fn === (axis === "pan" ? "pan-fin" : "tilt-fin"));
+}
+
+/** Écrit la trame de test de l'appareil : lui seul s'allume, en blanc plein. */
+function writeCalibrationFrame(
+  fixture: Fixture,
+  pan: number,
+  tilt: number,
+  panFine = 0,
+  tiltFine = 0,
+): void {
+  const frame = calibrationFrameFor(fixture, pan, tilt, panFine, tiltFine);
+  universe.set(frame);
   transport.send(universe);
 }
 
-/** Coupe les canaux de l'appareil dans la trame de test. */
-function clearCalibrationFixture(fixture: Fixture): void {
-  for (const channel of fixture.channels) {
-    if (channel.fn === "reserve") continue;
-    const index = channel.address - 1;
-    if (index >= 0 && index < UNIVERSE_SIZE) universe[index] = 0;
-  }
+/** Coupe toute la trame de test. */
+function clearCalibrationFixture(_fixture: Fixture): void {
+  universe.fill(0);
   transport.send(universe);
 }
 
@@ -330,6 +338,10 @@ function renderCalibration(fixture: Fixture | null): void {
   }
   calibrationPanReadout.textContent = calibrationPan.value;
   calibrationTiltReadout.textContent = calibrationTilt.value;
+  calibrationPanFineReadout.textContent = calibrationPanFine.value;
+  calibrationTiltFineReadout.textContent = calibrationTiltFine.value;
+  calibrationPanFineField.hidden = !hasFineAxis(fixture, "pan");
+  calibrationTiltFineField.hidden = !hasFineAxis(fixture, "tilt");
   renderCalibrationPointOptions();
   renderCalibrationSamples(fixture);
 }
@@ -396,8 +408,8 @@ function enterCalibration(fixture: Fixture): void {
   calibrating = true;
   calibrationId = fixture.id;
   const expected = calibratedOrExpectedDmx(patch, fixture, "center");
-  setCalibrationSliders(expected.pan, expected.tilt);
-  writeCalibrationFrame(fixture, expected.pan, expected.tilt);
+  setCalibrationSliders(expected.pan, expected.tilt, expected.panFine ?? 0, expected.tiltFine ?? 0);
+  writeCalibrationFrame(fixture, expected.pan, expected.tilt, expected.panFine ?? 0, expected.tiltFine ?? 0);
   calibrationStatus.textContent = `centre · pan ${expected.pan} · tilt ${expected.tilt}`;
   renderCalibration(fixture);
   paintSimulator();
@@ -405,8 +417,8 @@ function enterCalibration(fixture: Fixture): void {
 
 function sendCalibrationPoint(fixture: Fixture, point: CalibrationPoint, label: string): void {
   const dmx = calibratedOrExpectedDmx(patch, fixture, point);
-  setCalibrationSliders(dmx.pan, dmx.tilt);
-  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt);
+  setCalibrationSliders(dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
+  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
   calibrationStatus.textContent = `${label} · pan ${dmx.pan} · tilt ${dmx.tilt}`;
   paintSimulator();
 }
@@ -418,16 +430,24 @@ function recordCalibrationPoint(
 ): void {
   const pan = Number(calibrationPan.value);
   const tilt = Number(calibrationTilt.value);
+  const panFine = hasFineAxis(fixture, "pan") ? Number(calibrationPanFine.value) : undefined;
+  const tiltFine = hasFineAxis(fixture, "tilt") ? Number(calibrationTiltFine.value) : undefined;
+  const saved = {
+    pan,
+    tilt,
+    ...(panFine !== undefined ? { panFine } : {}),
+    ...(tiltFine !== undefined ? { tiltFine } : {}),
+  };
   const next = {
     ...fixture.calibration,
-    [point]: { pan, tilt },
+    [point]: saved,
   };
   commit(() => {
     fixture.calibration = next;
   });
   calibrationStatus.textContent = `${label} enregistré · pan ${pan} · tilt ${tilt}`;
   renderFixtureDetail();
-  writeCalibrationFrame(fixture, pan, tilt);
+  writeCalibrationFrame(fixture, pan, tilt, panFine ?? 0, tiltFine ?? 0);
   paintSimulator();
 }
 
@@ -1115,13 +1135,19 @@ function onCalibrationSlider(): void {
   if (fixture === null || !calibrating || calibrationId !== fixture.id) return;
   const pan = Number(calibrationPan.value);
   const tilt = Number(calibrationTilt.value);
+  const panFine = Number(calibrationPanFine.value);
+  const tiltFine = Number(calibrationTiltFine.value);
   calibrationPanReadout.textContent = String(pan);
   calibrationTiltReadout.textContent = String(tilt);
-  writeCalibrationFrame(fixture, pan, tilt);
+  calibrationPanFineReadout.textContent = String(panFine);
+  calibrationTiltFineReadout.textContent = String(tiltFine);
+  writeCalibrationFrame(fixture, pan, tilt, panFine, tiltFine);
 }
 
 calibrationPan.addEventListener("input", onCalibrationSlider);
 calibrationTilt.addEventListener("input", onCalibrationSlider);
+calibrationPanFine.addEventListener("input", onCalibrationSlider);
+calibrationTiltFine.addEventListener("input", onCalibrationSlider);
 
 calibrationPointSend.addEventListener("click", () => {
   const fixture = selectedFixture();
@@ -1129,8 +1155,8 @@ calibrationPointSend.addEventListener("click", () => {
   const point = allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value);
   if (point === undefined) return;
   const dmx = calibrationDmxForTarget(fixture, point.position);
-  setCalibrationSliders(dmx.pan, dmx.tilt);
-  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt);
+  setCalibrationSliders(dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
+  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
   calibrationStatus.textContent = `${point.name} · pan ${dmx.pan} · tilt ${dmx.tilt}`;
   paintSimulator();
 });
@@ -1142,6 +1168,8 @@ calibrationPointRecord.addEventListener("click", () => {
   if (point === undefined) return;
   const pan = Number(calibrationPan.value);
   const tilt = Number(calibrationTilt.value);
+  const panFine = hasFineAxis(fixture, "pan") ? Number(calibrationPanFine.value) : undefined;
+  const tiltFine = hasFineAxis(fixture, "tilt") ? Number(calibrationTiltFine.value) : undefined;
   const sample: CalibrationSample = {
     id: `releve-${(fixture.calibrationSamples?.length ?? 0) + 1}-${Math.round(performance.now())}`,
     pointId: point.id,
@@ -1149,6 +1177,8 @@ calibrationPointRecord.addEventListener("click", () => {
     target: { ...point.position },
     pan,
     tilt,
+    ...(panFine !== undefined ? { panFine } : {}),
+    ...(tiltFine !== undefined ? { tiltFine } : {}),
     enabled: true,
   };
   const existing = (fixture.calibrationSamples ?? []).filter((entry) => entry.pointId !== point.id);
@@ -1160,7 +1190,7 @@ calibrationPointRecord.addEventListener("click", () => {
   });
   calibrationStatus.textContent = `${point.name} relevé · pan zéro ${solution.orientation.panZeroDeg}° · tilt zéro ${solution.orientation.tiltZeroDeg}°`;
   renderFixtureDetail();
-  writeCalibrationFrame(fixture, pan, tilt);
+  writeCalibrationFrame(fixture, pan, tilt, panFine ?? 0, tiltFine ?? 0);
   paintSimulator();
 });
 

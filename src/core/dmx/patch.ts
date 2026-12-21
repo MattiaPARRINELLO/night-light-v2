@@ -773,6 +773,12 @@ function validateCalibrationSamples(value: unknown, fixtureLabel: string, errors
     }
     if (!isDmxValue(entry.pan)) errors.push(`${where} : pan entre 0 et 255 attendu`);
     if (!isDmxValue(entry.tilt)) errors.push(`${where} : tilt entre 0 et 255 attendu`);
+    if (entry.panFine !== undefined && !isDmxValue(entry.panFine)) {
+      errors.push(`${where} : panFine entre 0 et 255 attendu`);
+    }
+    if (entry.tiltFine !== undefined && !isDmxValue(entry.tiltFine)) {
+      errors.push(`${where} : tiltFine entre 0 et 255 attendu`);
+    }
     if (!isRecord(entry.target)) {
       errors.push(`${where} : target doit être un objet`);
     } else {
@@ -801,6 +807,11 @@ function validateCalibration(value: unknown, label: string, errors: string[]): v
     }
     for (const axis of ["pan", "tilt"] as const) {
       if (!isDmxValue(point[axis])) {
+        errors.push(`${label} : calibration.${key}.${axis} entier entre 0 et 255 attendu`);
+      }
+    }
+    for (const axis of ["panFine", "tiltFine"] as const) {
+      if (point[axis] !== undefined && !isDmxValue(point[axis])) {
         errors.push(`${label} : calibration.${key}.${axis} entier entre 0 et 255 attendu`);
       }
     }
