@@ -323,6 +323,8 @@ export const TUNING = {
   movementMinFigurePeriodSec: 0.2,
   /** Marge en degrés entre une cible et les butées mécaniques d'une tête mobile. */
   mobilePointMarginDeg: 2,
+  /** Niveau lumineux (0..255) sous lequel une tête est considérée dans le noir. */
+  moveInBlackThreshold: 4,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
   ambientPatternBeats: 8,
   /** Profondeur avec laquelle une primitive spatiale module le dimmer d'ambiance. */

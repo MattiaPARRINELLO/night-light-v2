@@ -9,7 +9,7 @@
  * modifier l'orientation mécanique de l'appareil.
  */
 
-import { aimAngles, angularDeltaDeg, degreesToDmx, type Point3 } from "./aim";
+import { aimAngles, angularDeltaDeg, degreesToDmx, degreesToDmx16, type Point3 } from "./aim";
 import { isMobile } from "./rig";
 import { spatialRoom } from "./spatial";
 import { TUNING } from "./tuning";
@@ -33,14 +33,10 @@ export interface AxisCorrection {
   tilt: number;
 }
 
-/** Un appareil peut être calibré en direct s'il est mobile et a pan + tilt 8 bits. */
+/** Un appareil peut être calibré en direct s'il est mobile et a pan + tilt. */
 export function canCalibrateLive(fixture: Fixture): boolean {
   if (!isMobile(fixture)) return false;
-  const fine =
-    findChannel(fixture, "pan-fin") !== undefined ||
-    findChannel(fixture, "tilt-fin") !== undefined;
   return (
-    !fine &&
     findChannel(fixture, "pan") !== undefined &&
     findChannel(fixture, "tilt") !== undefined
   );
@@ -88,6 +84,37 @@ export function axisDmxForAngle(fixture: Fixture, axis: Axis, angleDeg: number):
   return clamp(slot.invert === true ? 255 - scaled : scaled, 0, 255);
 }
 
+/** Couple gros/fin DMX qu'enverrait le directeur pour viser un angle. */
+export function axisDmxPairForAngle(
+  fixture: Fixture,
+  axis: Axis,
+  angleDeg: number,
+): { coarse: number; fine?: number } {
+  const fineSlot = findChannel(fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
+  const orientation = fixture.placement.orientation;
+  const zeroDeg = axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg;
+  const rangeDeg = axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
+  const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
+  if (fineSlot === undefined) {
+    return { coarse: axisDmxForAngle(fixture, axis, angleDeg) };
+  }
+  const pair = degreesToDmx16(angleDeg, zeroDeg, rangeDeg, invert);
+  return { coarse: pair.coarse, fine: pair.fine };
+}
+
+function pointDmx(
+  fixture: Fixture,
+  panDeg: number,
+  tiltDeg: number,
+): FixtureCalibrationPoint {
+  const pan = axisDmxPairForAngle(fixture, "pan", panDeg);
+  const tilt = axisDmxPairForAngle(fixture, "tilt", tiltDeg);
+  const result: FixtureCalibrationPoint = { pan: pan.coarse, tilt: tilt.coarse };
+  if (pan.fine !== undefined) result.panFine = pan.fine;
+  if (tilt.fine !== undefined) result.tiltFine = tilt.fine;
+  return result;
+}
+
 /** Valeurs DMX pan/tilt que la géométrie du show enverrait pour viser un point. */
 export function calibrationDmxForPoint(
   patch: Patch,
@@ -95,10 +122,7 @@ export function calibrationDmxForPoint(
   point: CalibrationPoint,
 ): FixtureCalibrationPoint {
   const angles = calibrationAngles(patch, fixture, point);
-  return {
-    pan: axisDmxForAngle(fixture, "pan", angles.panDeg),
-    tilt: axisDmxForAngle(fixture, "tilt", angles.tiltDeg),
-  };
+  return pointDmx(fixture, angles.panDeg, angles.tiltDeg);
 }
 
 /** Valeur enregistrée pour un point, ou valeur géométrique s'il n'est pas calibré. */
@@ -108,7 +132,12 @@ export function calibratedOrExpectedDmx(
   point: CalibrationPoint,
 ): FixtureCalibrationPoint {
   const saved = fixture.calibration?.[point];
-  if (saved !== undefined) return { pan: saved.pan, tilt: saved.tilt };
+  if (saved !== undefined) {
+    const result: FixtureCalibrationPoint = { pan: saved.pan, tilt: saved.tilt };
+    if (saved.panFine !== undefined) result.panFine = saved.panFine;
+    if (saved.tiltFine !== undefined) result.tiltFine = saved.tiltFine;
+    return result;
+  }
   return calibrationDmxForPoint(patch, fixture, point);
 }
 
@@ -251,8 +280,20 @@ export function solveMultiCalibration(
     const angles = aimAngles(fixture.placement.position, sample.target);
     return {
       sample,
-      panZero: impliedZeroFromCoarse(fixture, "pan", sample.pan, angles.panDeg),
-      tiltZero: impliedZeroFromCoarse(fixture, "tilt", sample.tilt, angles.tiltDeg),
+      panZero: impliedZeroFromDmx(
+        fixture,
+        "pan",
+        sample.pan,
+        sample.panFine,
+        angles.panDeg,
+      ),
+      tiltZero: impliedZeroFromDmx(
+        fixture,
+        "tilt",
+        sample.tilt,
+        sample.tiltFine,
+        angles.tiltDeg,
+      ),
     };
   });
 
@@ -278,6 +319,26 @@ export function solveMultiCalibration(
   return { orientation, residuals, rmsDeg };
 }
 
+/** Relevé actif d'un point de visée, ou `null` s'il n'a pas été enregistré. */
+export function recordedSampleForPoint(
+  fixture: Fixture,
+  pointId: string,
+): CalibrationSample | null {
+  return (
+    fixture.calibrationSamples?.find(
+      (sample) => sample.enabled && sample.pointId === pointId,
+    ) ?? null
+  );
+}
+
+/** Valeurs DMX exactes d'un relevé enregistré, pour renvoyer la tête sur ce point. */
+export function calibrationDmxForSample(sample: CalibrationSample): FixtureCalibrationPoint {
+  const result: FixtureCalibrationPoint = { pan: sample.pan, tilt: sample.tilt };
+  if (sample.panFine !== undefined) result.panFine = sample.panFine;
+  if (sample.tiltFine !== undefined) result.tiltFine = sample.tiltFine;
+  return result;
+}
+
 /** Angles absolus vers un point 3D quelconque, pour le calibrage guidé. */
 export function calibrationAnglesForTarget(
   fixture: Fixture,
@@ -290,34 +351,92 @@ export function calibrationAnglesForTarget(
 export function calibrationDmxForTarget(
   fixture: Fixture,
   target: Point3,
-): { pan: number; tilt: number } {
+): FixtureCalibrationPoint {
   const angles = calibrationAnglesForTarget(fixture, target);
-  return {
-    pan: axisDmxForAngle(fixture, "pan", angles.panDeg),
-    tilt: axisDmxForAngle(fixture, "tilt", angles.tiltDeg),
-  };
+  return pointDmx(fixture, angles.panDeg, angles.tiltDeg);
 }
 
-function impliedZeroFromCoarse(
+/**
+ * Trame de test du calibrage : appareil seul allumé en blanc plein, pan/tilt
+ * aux valeurs des curseurs, tous les autres canaux à zéro.
+ *
+ * Les canaux lumière respectent `min`, `max` et `invert` du patch : un canal
+ * inversé ou borné doit s'allumer au maximum réellement disponible, comme le
+ * ferait le directeur. Les octets pan/tilt et pan-fin/tilt-fin sont écrits tels
+ * quels, car les curseurs manipulent déjà la valeur sortante du câble.
+ */
+export function calibrationFrameFor(
+  fixture: Fixture,
+  pan: number,
+  tilt: number,
+  panFine?: number,
+  tiltFine?: number,
+): Uint8Array {
+  const frame = new Uint8Array(512);
+  for (const channel of fixture.channels) {
+    const index = channel.address - 1;
+    if (index < 0 || index >= frame.length) continue;
+    if (channel.fn === "pan") frame[index] = clampByte(pan);
+    else if (channel.fn === "tilt") frame[index] = clampByte(tilt);
+    else if (channel.fn === "pan-fin" && panFine !== undefined) {
+      frame[index] = clampByte(panFine);
+    } else if (channel.fn === "tilt-fin" && tiltFine !== undefined) {
+      frame[index] = clampByte(tiltFine);
+    } else if (CALIBRATION_LIGHT_FUNCTIONS.has(channel.fn)) {
+      frame[index] = fullChannelByte(channel);
+    }
+  }
+  return frame;
+}
+
+const CALIBRATION_LIGHT_FUNCTIONS: ReadonlySet<ChannelSlot["fn"]> = new Set([
+  "dimmer",
+  "rouge",
+  "vert",
+  "bleu",
+  "blanc",
+]);
+
+function fullChannelByte(channel: ChannelSlot): number {
+  const max = channel.max ?? 255;
+  const value = clamp(max, 0, 255);
+  return channel.invert === true ? 255 - value : value;
+}
+
+function clampByte(value: number): number {
+  return clamp(Math.round(Number.isFinite(value) ? value : 0), 0, 255);
+}
+
+function impliedZeroFromDmx(
   fixture: Fixture,
   axis: Axis,
   outputDmx: number,
+  outputFine: number | undefined,
   targetDeg: number,
 ): number {
   const slot = findChannel(fixture, axis);
+  const fineSlot = findChannel(fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
   const orientation = fixture.placement.orientation;
   const rangeDeg = axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
   if (slot === undefined) {
     return axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg;
   }
-  const min = slot.min ?? 0;
-  const max = slot.max ?? 255;
-  const span = max - min;
-  const scaled = clamp(slot.invert === true ? 255 - outputDmx : outputDmx, min, max);
-  const raw = span === 0 ? 0 : clamp(((scaled - min) / span) * 255, 0, 255);
-  const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
-  const k = invert ? 255 - raw : raw;
-  const relative = (k / 255) * rangeDeg;
+  let relative: number;
+  if (fineSlot !== undefined) {
+    const raw = clampByte(outputDmx) * 256 + clampByte(outputFine ?? 0);
+    const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
+    const k = invert ? 65535 - raw : raw;
+    relative = (k / 65535) * rangeDeg;
+  } else {
+    const min = slot.min ?? 0;
+    const max = slot.max ?? 255;
+    const span = max - min;
+    const scaled = clamp(slot.invert === true ? 255 - outputDmx : outputDmx, min, max);
+    const raw = span === 0 ? 0 : clamp(((scaled - min) / span) * 255, 0, 255);
+    const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
+    const k = invert ? 255 - raw : raw;
+    relative = (k / 255) * rangeDeg;
+  }
   const zero = targetDeg - relative;
   return roundAngle(rangeDeg >= 360 ? normalizeDeg(zero) : zero);
 }

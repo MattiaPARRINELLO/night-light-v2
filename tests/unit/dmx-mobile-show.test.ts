@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { mobileAim, mobileAimTarget, solveMobilePose } from "../../src/core/dmx/mobileShow";
+import {
+  duoLeadWeight,
+  mobileAim,
+  mobileAimTarget,
+  solveMobilePose,
+} from "../../src/core/dmx/mobileShow";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
@@ -84,12 +89,34 @@ describe("chorégraphie mobile sur points de visée", () => {
     expect(maxPan - minPan).toBeGreaterThan(25);
   });
 
+  test("un accent mobile se déplace par sauts plutôt qu'en balayage continu", () => {
+    const { patch, fixture } = sideWash();
+    fixture.role = "accent";
+    const a = mobileAimTarget({
+      patch,
+      fixture,
+      frame: frameOf({ beatIndex: 4, beatPhase: 0.8 }),
+      figure: "balayage",
+      deviceIndex: 0,
+      deviceCount: 1,
+    });
+    const b = mobileAimTarget({
+      patch,
+      fixture,
+      frame: frameOf({ beatIndex: 4, beatPhase: 0.9 }),
+      figure: "balayage",
+      deviceIndex: 0,
+      deviceCount: 1,
+    });
+    expect(a).toEqual(b);
+  });
+
   test("deux têtes en traversée gardent chacune le balayage complet", () => {
     const { patch, fixture } = sideWash();
     for (const deviceIndex of [0, 1]) {
       let minPan = Infinity;
       let maxPan = -Infinity;
-      for (let step = 0; step < 16; step += 1) {
+      for (let step = 0; step < 64; step += 1) {
         const beats = step / 4;
         const beatIndex = Math.floor(beats);
         const pose = mobileAim({
@@ -227,5 +254,106 @@ describe("chorégraphie mobile sur points de visée", () => {
       lateral: 1,
     });
     expect(Math.abs(left.z - right.z)).toBeGreaterThan(1);
+  });
+});
+
+
+describe("transitions et duo progressif", () => {
+  test("le fondu de look part de la figure précédente et arrive sur la courante", () => {
+    const { patch, fixture } = sideWash();
+    const frame = frameOf({ beatIndex: 5, beatPhase: 0.25 });
+    const previousOnly = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "vague",
+      previousFigure: "vague",
+      figureMix: 0,
+      deviceIndex: 0,
+      deviceCount: 1,
+    });
+    const currentOnly = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "balayage",
+      previousFigure: "balayage",
+      figureMix: 1,
+      deviceIndex: 0,
+      deviceCount: 1,
+    });
+    const start = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "balayage",
+      previousFigure: "vague",
+      figureMix: 0,
+      deviceIndex: 0,
+      deviceCount: 1,
+    });
+    const end = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "balayage",
+      previousFigure: "vague",
+      figureMix: 1,
+      deviceIndex: 0,
+      deviceCount: 1,
+    });
+    const middle = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "balayage",
+      previousFigure: "vague",
+      figureMix: 0.5,
+      deviceIndex: 0,
+      deviceCount: 1,
+    });
+
+    expect(start).toEqual(previousOnly);
+    expect(end).toEqual(currentOnly);
+    expect(middle).not.toEqual(start);
+    expect(middle).not.toEqual(end);
+  });
+
+  test("le meneur du duo passe la main progressivement sur deux temps", () => {
+    expect(duoLeadWeight(0, 0)).toBe(1);
+    expect(duoLeadWeight(1, 0)).toBe(0);
+    expect(duoLeadWeight(0, 8)).toBe(0);
+    expect(duoLeadWeight(1, 8)).toBe(1);
+    expect(duoLeadWeight(0, 10)).toBe(0);
+    expect(duoLeadWeight(0, 15)).toBeCloseTo(0.5, 6);
+    expect(duoLeadWeight(0, 16)).toBe(1);
+    // Pendant la fenêtre de passage, aucun des deux n'est à 0 ou 1 d'un coup.
+    const crossed = duoLeadWeight(0, 7);
+    expect(crossed).toBeGreaterThan(0);
+    expect(crossed).toBeLessThan(1);
+  });
+
+  test("le répondeur du duo tient un point complémentaire pendant que le meneur danse", () => {
+    const { patch, fixture } = sideWash();
+    const frame = frameOf({ beatIndex: 2, beatPhase: 0.25 });
+    const leader = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "balayage",
+      deviceIndex: 0,
+      deviceCount: 2,
+      lateral: -1,
+    });
+    const responder = mobileAimTarget({
+      patch,
+      fixture,
+      frame,
+      figure: "balayage",
+      deviceIndex: 1,
+      deviceCount: 2,
+      lateral: 1,
+    });
+    expect(leader).not.toEqual(responder);
   });
 });

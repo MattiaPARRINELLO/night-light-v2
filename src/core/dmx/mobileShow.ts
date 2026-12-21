@@ -34,6 +34,10 @@ export interface MobileAimInput {
   frame: FrameState;
   /** Figure demandée par le cue ou le look courant. */
   figure: MovementKind;
+  /** Figure de la phrase précédente, pendant un fondu de look. */
+  previousFigure?: MovementKind;
+  /** Avancement du fondu de look, 0 = figure précédente, 1 = figure courante. */
+  figureMix?: number;
   /** Rang de la tête parmi les mobiles, 0..deviceCount-1. */
   deviceIndex: number;
   deviceCount: number;
@@ -72,34 +76,122 @@ export function mobileAim(input: MobileAimInput): MobilePose {
 /** Point 3D visé par une tête mobile, avant conversion en pan/tilt. */
 export function mobileAimTarget(input: MobileAimInput): Point3 {
   const { frame } = input;
+  const accent = input.fixture.role === "accent";
   const beats = frame.beatIndex + clamp01(frame.beatPhase);
   const phraseBeats = Math.max(1, TUNING.movementPhraseBeats);
   const phrase = Math.max(0, Math.floor(beats / phraseBeats));
-  const figure = mobileFigure(input.figure, frame);
+  const figure = mobileFigure(input.figure, frame, accent);
   const pool = reachablePoints(input);
-  let base: Point3;
-  if (frame.scene.role === "montee" && figure !== "saut") {
+  let target = figureAim(input, pool, figure, beats, phrase, false);
+
+  const mix = input.figureMix === undefined ? 1 : clamp01(input.figureMix);
+  if (
+    input.previousFigure !== undefined &&
+    input.previousFigure !== input.figure &&
+    mix < 1
+  ) {
+    const previous = figureAim(
+      input,
+      pool,
+      mobileFigure(input.previousFigure, frame, accent),
+      beats,
+      phrase,
+      false,
+    );
+    target = lerpPoint(previous, target, smootherstep(mix));
+  }
+
+  const chorus =
+    frame.chorus !== undefined && Number.isFinite(frame.chorus) ? clamp01(frame.chorus) : 0;
+  const alreadyScreen = prefersScreen(input.frame);
+  if (chorus > 0.01 && !alreadyScreen && figure !== "saut") {
+    const screen = figureAim(input, pool, figure, beats, phrase, true);
+    target = lerpPoint(target, screen, chorus);
+  }
+
+  if (input.deviceCount === 2 && !accent && figure !== "saut") {
+    const lead = duoLeadWeight(input.deviceIndex, beats);
+    const responder = duoResponderTarget(input, pool, phrase);
+    target = lerpPoint(responder, target, lead);
+  }
+  return shapeTarget(target, input, figure);
+}
+
+function figureAim(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  figure: MobileFigure,
+  beats: number,
+  phrase: number,
+  forceScreen: boolean,
+): Point3 {
+  if (input.frame.scene.role === "montee" && figure !== "saut" && !forceScreen) {
     const low = pathTarget(input, pool, figure, beats, phrase, false, ["zone", "public"]);
     const high = pathTarget(input, pool, figure, beats, phrase, false, [
       "plafond",
       "ecran",
       "mur",
     ]);
-    base = lerpPoint(low, high, 0.15 + 0.85 * clamp01(frame.build));
-  } else {
-    base = pathTarget(input, pool, figure, beats, phrase, false);
+    return lerpPoint(low, high, 0.15 + 0.85 * clamp01(input.frame.build));
   }
-  const chorus = frame.chorus !== undefined && Number.isFinite(frame.chorus) ? clamp01(frame.chorus) : 0;
-  const alreadyScreen = prefersScreen(input.frame);
-  let target = base;
-  if (chorus > 0.01 && !alreadyScreen && figure !== "saut") {
-    const screen = pathTarget(input, pool, figure, beats, phrase, true);
-    target = lerpPoint(base, screen, chorus);
-  }
-  return shapeTarget(target, input, figure);
+  return pathTarget(input, pool, figure, beats, phrase, forceScreen);
 }
 
-function mobileFigure(kind: MovementKind, frame: FrameState): MobileFigure {
+/**
+ * Poids de meneur d'une tête dans un duo, avec passage de main progressif.
+ *
+ * Le duo fonctionne par cycle de 16 temps : la première tête mène six temps,
+ * les deux temps suivants font passer la main à la seconde, qui mène six temps,
+ * puis deux temps de passage inversent les rôles. Le changement est donc une
+ * transition douce de deux temps au lieu d'un basculement brutal.
+ */
+export function duoLeadWeight(deviceIndex: number, beats: number): number {
+  const phase = wrap16(beats);
+  let first: number;
+  if (phase < 6) first = 1;
+  else if (phase < 8) first = 1 - smootherstep((phase - 6) / 2);
+  else if (phase < 14) first = 0;
+  else first = smootherstep((phase - 14) / 2);
+  return deviceIndex % 2 === 0 ? first : 1 - first;
+}
+
+function duoResponderTarget(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  phrase: number,
+): Point3 {
+  const { patch, frame } = input;
+  const screenMode = frame.scene.role === "refrain" || (frame.chorus ?? 0) > 0.35;
+  const lane = input.deviceIndex % 2 === 0 ? -1 : 1;
+  if (screenMode) {
+    const yaw = (patch.screen.yawDeg * Math.PI) / 180;
+    const offset = lane * patch.screen.width * TUNING.showSpreadRatio * 0.25;
+    return {
+      x: patch.screen.center.x + Math.cos(yaw) * offset,
+      y: patch.screen.center.y,
+      z: patch.screen.center.z - Math.sin(yaw) * offset,
+    };
+  }
+  const group = pickGroup(pool, preferredKinds(input, "traversee", false));
+  if (group.length >= 2) {
+    const sorted = [...group].sort(
+      (a, b) => a.point.position.x - b.point.position.x || compareId(a.point.id, b.point.id),
+    );
+    const chosen = lane < 0 ? sorted[sorted.length - 1]! : sorted[0]!;
+    return { ...chosen.point.position };
+  }
+  const anchor = anchorPoint(input);
+  const reach = patch.zone.area.radius * 0.55;
+  const direction = phrase % 2 === 0 ? 1 : -1;
+  return {
+    x: clamp(anchor.x + lane * reach * direction, -patch.room.width / 2 + 0.1, patch.room.width / 2 - 0.1),
+    y: anchor.y,
+    z: anchor.z,
+  };
+}
+
+function mobileFigure(kind: MovementKind, frame: FrameState, accent = false): MobileFigure {
+  if (accent) return "saut";
   if (frame.scene.role === "drop" && (kind === "balayage" || kind === "vague")) return "saut";
   switch (kind) {
     case "balayage":
@@ -450,6 +542,10 @@ function compareId(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
   return 0;
+}
+
+function wrap16(value: number): number {
+  return ((value % 16) + 16) % 16;
 }
 
 function smootherstep(value: number): number {

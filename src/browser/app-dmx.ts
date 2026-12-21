@@ -395,14 +395,21 @@ export class AppDmx {
    */
   private smoothMovement(univers: Uint8Array, patch: Patch, dt: number): void {
     for (const fixture of patch.fixtures) {
+      const dark = fixtureIsDark(univers, fixture);
       for (const axis of SMOOTHED_AXES) {
-        this.smoothAxis(univers, fixture, axis, dt);
+        this.smoothAxis(univers, fixture, axis, dt, dark);
       }
     }
   }
 
   /** Lissage d'un axe, avec avance de latence et écriture 8 ou 16 bits. */
-  private smoothAxis(univers: Uint8Array, fixture: Fixture, axis: MoveAxis, dt: number): void {
+  private smoothAxis(
+    univers: Uint8Array,
+    fixture: Fixture,
+    axis: MoveAxis,
+    dt: number,
+    dark = false,
+  ): void {
     const coarse = fixture.channels.find((channel) => channel.fn === axis);
     if (coarse === undefined) return;
     const fine = fixture.channels.find(
@@ -442,6 +449,13 @@ export class AppDmx {
       return;
     }
 
+    if (dark) {
+      // Move-in-black : la tête peut sauter à sa nouvelle position pendant
+      // qu'elle est éteinte, sans traverser la salle en pleine lumière.
+      this.smoothed.set(key, targetDeg);
+      return;
+    }
+
     const lead = leadCoordinateDeg(
       targetDeg,
       previousTarget,
@@ -469,6 +483,29 @@ export class AppDmx {
     univers[index] = clampByte(pair.coarse);
     univers[fine.address - 1] = clampByte(pair.fine);
   }
+}
+
+/**
+ * Vrai si l'appareil n'émet aucune lumière dans l'univers courant.
+ *
+ * Un appareil à dimmer est sombre quand son dimmer est éteint ; un appareil
+ * sans dimmer l'est quand toutes ses composantes couleur sont éteintes.
+ */
+export function fixtureIsDark(univers: Uint8Array, fixture: Fixture): boolean {
+  const threshold = TUNING.moveInBlackThreshold;
+  const dimmer = fixture.channels.find((channel) => channel.fn === "dimmer");
+  if (dimmer !== undefined) {
+    return (univers[dimmer.address - 1] ?? 0) <= threshold;
+  }
+  const colorFns = ["rouge", "vert", "bleu", "blanc"] as const;
+  let hasColor = false;
+  for (const fn of colorFns) {
+    const channel = fixture.channels.find((candidate) => candidate.fn === fn);
+    if (channel === undefined) continue;
+    hasColor = true;
+    if ((univers[channel.address - 1] ?? 0) > threshold) return false;
+  }
+  return hasColor;
 }
 
 function clampByte(value: number): number {

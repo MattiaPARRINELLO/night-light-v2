@@ -8,7 +8,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { AppDmx } from "../../src/browser/app-dmx";
+import { AppDmx, fixtureIsDark } from "../../src/browser/app-dmx";
 import { direct } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
@@ -287,5 +287,30 @@ describe("lissage de la teinte du mur", () => {
     expect(pire).toBeLessThan(20);
 
     app.stop();
+  });
+});
+
+
+describe("move-in-black", () => {
+  test("un appareil à dimmer est sombre quand son dimmer est éteint", () => {
+    const fixture = wash("par", 1);
+    const univers = new Uint8Array(512);
+
+    expect(fixtureIsDark(univers, fixture)).toBe(true);
+    univers[0] = 20;
+    expect(fixtureIsDark(univers, fixture)).toBe(false);
+  });
+
+  test("un appareil sans dimmer suit ses composantes couleur", () => {
+    const fixture = rgbwWash("rgb", 1);
+    fixture.channels = fixture.channels.filter((channel) => channel.fn !== "dimmer");
+    const univers = new Uint8Array(512);
+
+    expect(fixtureIsDark(univers, fixture)).toBe(true);
+    univers[2] = 40;
+    expect(fixtureIsDark(univers, fixture)).toBe(false);
+    univers[2] = 0;
+    univers[3] = 30;
+    expect(fixtureIsDark(univers, fixture)).toBe(false);
   });
 });
