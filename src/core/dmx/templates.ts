@@ -76,7 +76,7 @@ export const TEMPLATES: readonly FixtureTemplate[] = [
       { fn: "bleu" },
       { fn: "blanc" },
       { fn: "reserve" },
-      { fn: "reserve" },
+      { fn: "reset" },
     ],
     panRangeDeg: 360,
     tiltRangeDeg: 180,

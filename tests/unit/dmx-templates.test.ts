@@ -150,7 +150,7 @@ describe("Wash mobile RGBW 11 canaux", () => {
       "bleu",
       "blanc",
       "reserve",
-      "reserve",
+      "reset",
     ]);
   });
 

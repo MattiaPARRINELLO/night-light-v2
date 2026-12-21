@@ -51,6 +51,7 @@ const FADER_COLORS: Record<ChannelFunction, string> = {
   prisme: "#b06fdc",
   zoom: "#6fc3ff",
   macro: "#b06fdc",
+  reset: "#ff4d5e",
   reserve: "#5a6068",
 };
 
