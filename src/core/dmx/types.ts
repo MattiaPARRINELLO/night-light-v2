@@ -146,6 +146,19 @@ export interface Room {
   trussHeight: number;
 }
 
+/** Nature d'un point de visée. Sert de vocabulaire aux chorégraphies. */
+export type AimPointKind = "zone" | "ecran" | "public" | "mur" | "plafond" | "custom";
+
+/** Point de visée 3D du spectacle, indépendant des appareils. */
+export interface AimPoint {
+  /** Identifiant stable, slug. */
+  id: string;
+  name: string;
+  /** Mètres, repère de la salle : x droite, y haut, z public. */
+  position: { x: number; y: number; z: number };
+  kind: AimPointKind;
+}
+
 /**
  * Écran de projection dans la salle (issue #161).
  *
@@ -170,7 +183,7 @@ export interface TransportConfig {
 }
 
 export interface Patch {
-  version: 3;
+  version: 4;
   room: Room;
   fixtures: Fixture[];
   transport: TransportConfig;
@@ -178,4 +191,6 @@ export interface Patch {
   zone: AimZone;
   /** Écran de projection, toujours présent après validation. */
   screen: ProjectionScreen;
+  /** Points de visée personnalisés ; les points automatiques dérivent de la géométrie. */
+  points: AimPoint[];
 }
