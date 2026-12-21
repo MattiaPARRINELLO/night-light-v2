@@ -911,6 +911,8 @@ export function direct(input: DirectorInput): Uint8Array {
           fixture,
           frame: input.frame,
           figure: planMovement?.kind ?? look.current.movement,
+          previousFigure: look.previous.movement,
+          figureMix: look.mix,
           deviceIndex: rank,
           deviceCount: Math.max(1, mobileCount),
           lateral: spatialEntry?.lateral,
