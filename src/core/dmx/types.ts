@@ -95,6 +95,20 @@ export interface FixturePlacement {
   invert: { pan: boolean; tilt: boolean };
 }
 
+/** Relevé manuel d'un point de visée, gardé pour un calibrage multi-points. */
+export interface CalibrationSample {
+  id: string;
+  /** Point de visée utilisé, ou `null` s'il a été supprimé depuis. */
+  pointId: string | null;
+  /** Instantané du nom et de la cible au moment du relevé. */
+  label: string;
+  target: { x: number; y: number; z: number };
+  /** Valeurs DMX coarse pan et tilt au moment où le faisceau touche la cible. */
+  pan: number;
+  tilt: number;
+  enabled: boolean;
+}
+
 /** Un appareil du patch. */
 export interface Fixture {
   /** Identifiant stable, unique, slug. Ne jamais réutiliser. */
@@ -110,6 +124,8 @@ export interface Fixture {
   /** Présent si et seulement si un canal `couleur` existe. */
   colorWheel?: ColorWheelStop[];
   placement: FixturePlacement;
+  /** Relevés de calibrage multi-points du zéro mécanique. Absent : aucun. */
+  calibration?: CalibrationSample[];
 }
 
 /** Disque horizontal de la salle, en mètres. */

@@ -20,7 +20,9 @@ import {
 import {
   calibratedOrientation,
   calibrationDmxForPoint,
+  calibrationDmxForTarget,
   canCalibrateLive,
+  solveMultiCalibration,
   type CalibrationPoint,
 } from "../core/dmx/calibration";
 import { allAimPoints, autoAimPoints } from "../core/dmx/points";
@@ -79,6 +81,7 @@ import { createVolumeRenderer } from "./volume";
 import type {
   AimPoint,
   AimZone,
+  CalibrationSample,
   ChannelFunction,
   Fixture,
   FixtureCategory,
@@ -172,6 +175,10 @@ const calibrationCenterSend = byId<HTMLButtonElement>("calibration-center-send")
 const calibrationCenterRecord = byId<HTMLButtonElement>("calibration-center-record");
 const calibrationScreenSend = byId<HTMLButtonElement>("calibration-screen-send");
 const calibrationScreenRecord = byId<HTMLButtonElement>("calibration-screen-record");
+const calibrationPoint = byId<HTMLSelectElement>("calibration-point");
+const calibrationPointSend = byId<HTMLButtonElement>("calibration-point-send");
+const calibrationPointRecord = byId<HTMLButtonElement>("calibration-point-record");
+const calibrationSamples = byId<HTMLDivElement>("calibration-samples");
 const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
 const fixtureChannelAdd = byId<HTMLButtonElement>("fixture-channel-add");
 const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
@@ -312,6 +319,66 @@ function renderCalibration(fixture: Fixture | null): void {
   if (!active) return;
   calibrationPanReadout.textContent = calibrationPan.value;
   calibrationTiltReadout.textContent = calibrationTilt.value;
+  renderCalibrationPointOptions();
+  renderCalibrationSamples(fixture);
+}
+
+/** Remplit la liste des points de visée du calibrage guidé. */
+function renderCalibrationPointOptions(): void {
+  const current = calibrationPoint.value;
+  calibrationPoint.replaceChildren();
+  for (const point of allAimPoints(patch)) {
+    const option = document.createElement("option");
+    option.value = point.id;
+    option.textContent = point.name;
+    calibrationPoint.append(option);
+  }
+  if (allAimPoints(patch).some((point) => point.id === current)) {
+    calibrationPoint.value = current;
+  }
+}
+
+/** Affiche les relevés persistés et leurs résidus de calibrage. */
+function renderCalibrationSamples(fixture: Fixture): void {
+  calibrationSamples.replaceChildren();
+  const samples = fixture.calibration ?? [];
+  if (samples.length === 0) {
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent = "Aucun relevé multi-points. Relever au moins deux points étalés pour fiabiliser le zéro.";
+    calibrationSamples.append(note);
+    return;
+  }
+  const solution = solveMultiCalibration(fixture, samples);
+  const summary = document.createElement("p");
+  summary.className = "note";
+  summary.textContent = `${samples.length} relevé(s), résidu moyen ${solution.rmsDeg.toFixed(1)}°.`;
+  calibrationSamples.append(summary);
+  for (const sample of samples) {
+    const residual = solution.residuals.find((entry) => entry.sampleId === sample.id);
+    const row = document.createElement("div");
+    row.className = "calibration-sample";
+    const label = document.createElement("span");
+    label.textContent = residual === undefined
+      ? sample.label
+      : `${sample.label} · pan ${residual.panErrorDeg.toFixed(1)}° · tilt ${residual.tiltErrorDeg.toFixed(1)}°`;
+    const remove = document.createElement("button");
+    remove.className = "btn";
+    remove.type = "button";
+    remove.textContent = "Retirer";
+    remove.addEventListener("click", () => {
+      const remaining = samples.filter((entry) => entry.id !== sample.id);
+      const next = solveMultiCalibration(fixture, remaining);
+      commit(() => {
+        fixture.calibration = remaining.length === 0 ? undefined : remaining;
+        fixture.placement.orientation = next.orientation;
+      });
+      renderCalibration(fixture);
+      paintSimulator();
+    });
+    row.append(label, remove);
+    calibrationSamples.append(row);
+  }
 }
 
 function enterCalibration(fixture: Fixture): void {
@@ -1042,6 +1109,47 @@ function onCalibrationSlider(): void {
 
 calibrationPan.addEventListener("input", onCalibrationSlider);
 calibrationTilt.addEventListener("input", onCalibrationSlider);
+
+calibrationPointSend.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  const point = allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value);
+  if (point === undefined) return;
+  const dmx = calibrationDmxForTarget(fixture, point.position);
+  setCalibrationSliders(dmx.pan, dmx.tilt);
+  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt);
+  calibrationStatus.textContent = `${point.name} · pan ${dmx.pan} · tilt ${dmx.tilt}`;
+  paintSimulator();
+});
+
+calibrationPointRecord.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  const point = allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value);
+  if (point === undefined) return;
+  const pan = Number(calibrationPan.value);
+  const tilt = Number(calibrationTilt.value);
+  const sample: CalibrationSample = {
+    id: `releve-${(fixture.calibration?.length ?? 0) + 1}-${Math.round(performance.now())}`,
+    pointId: point.id,
+    label: point.name,
+    target: { ...point.position },
+    pan,
+    tilt,
+    enabled: true,
+  };
+  const existing = (fixture.calibration ?? []).filter((entry) => entry.pointId !== point.id);
+  const samples = [...existing, sample].slice(-12);
+  const solution = solveMultiCalibration(fixture, samples);
+  commit(() => {
+    fixture.calibration = samples;
+    fixture.placement.orientation = solution.orientation;
+  });
+  calibrationStatus.textContent = `${point.name} relevé · pan zéro ${solution.orientation.panZeroDeg}° · tilt zéro ${solution.orientation.tiltZeroDeg}°`;
+  renderFixtureDetail();
+  writeCalibrationFrame(fixture, pan, tilt);
+  paintSimulator();
+});
 
 calibrationCenterSend.addEventListener("click", () => {
   const fixture = selectedFixture();

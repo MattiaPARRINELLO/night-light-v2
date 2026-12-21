@@ -8,11 +8,11 @@
  * page de setup ne fait que lire les curseurs et appeler ces fonctions.
  */
 
-import { aimAngles, degreesToDmx, type Point3 } from "./aim";
+import { aimAngles, degreesToDmx, angularDeltaDeg, type Point3 } from "./aim";
 import { isMobile } from "./rig";
 import { spatialRoom } from "./spatial";
 import { TUNING } from "./tuning";
-import type { ChannelSlot, Fixture, Patch, ProjectionScreen } from "./types";
+import type { CalibrationSample, ChannelSlot, Fixture, Patch, ProjectionScreen } from "./types";
 import { zoneCenterPoint } from "./zone";
 
 export type CalibrationPoint = "center" | "screen";
@@ -172,4 +172,96 @@ function roundAngle(deg: number): number {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Résidu angulaire d'un relevé après calibrage multi-points. */
+export interface CalibrationResidual {
+  sampleId: string;
+  label: string;
+  panErrorDeg: number;
+  tiltErrorDeg: number;
+}
+
+/** Solution d'un calibrage multi-points et résidus par relevé. */
+export interface CalibrationSolution {
+  orientation: Fixture["placement"]["orientation"];
+  residuals: CalibrationResidual[];
+  rmsDeg: number;
+}
+
+/**
+ * Calibre le zéro mécanique à partir de plusieurs relevés.
+ *
+ * Chaque relevé donne un zéro implicite pour le pan et le tilt ; le zéro retenu
+ * est la moyenne circulaire des zéros pan et la moyenne linéaire des zéros
+ * tilt. Les résidus mesurent l'écart de chaque relevé au zéro moyen, ce qui
+ * révèle une position ou une course mal déclarée sans tordre le calibrage.
+ */
+export function solveMultiCalibration(
+  fixture: Fixture,
+  samples: readonly CalibrationSample[],
+): CalibrationSolution {
+  const enabled = samples.filter((sample) => sample.enabled);
+  const current = fixture.placement.orientation;
+  if (enabled.length === 0) {
+    return { orientation: { ...current }, residuals: [], rmsDeg: 0 };
+  }
+
+  const implied = enabled.map((sample) => {
+    const angles = aimAngles(fixture.placement.position, sample.target);
+    return {
+      sample,
+      panZero: axisZeroFromDmx(fixture, "pan", sample.pan, angles.panDeg),
+      tiltZero: axisZeroFromDmx(fixture, "tilt", sample.tilt, angles.tiltDeg),
+    };
+  });
+
+  const panZeroDeg = averageAngleDeg(implied.map((entry) => entry.panZero));
+  const tiltZeroDeg = roundAngle(
+    implied.reduce((total, entry) => total + entry.tiltZero, 0) / implied.length,
+  );
+  const orientation = { ...current, panZeroDeg, tiltZeroDeg };
+
+  let sumSquares = 0;
+  const residuals = implied.map((entry) => {
+    const panErrorDeg = Math.abs(angularDeltaDeg(panZeroDeg, entry.panZero));
+    const tiltErrorDeg = Math.abs(entry.tiltZero - tiltZeroDeg);
+    sumSquares += panErrorDeg * panErrorDeg + tiltErrorDeg * tiltErrorDeg;
+    return {
+      sampleId: entry.sample.id,
+      label: entry.sample.label,
+      panErrorDeg,
+      tiltErrorDeg,
+    };
+  });
+  const rmsDeg = Math.sqrt(sumSquares / (2 * implied.length));
+  return { orientation, residuals, rmsDeg };
+}
+
+/** Angles absolus vers un point 3D quelconque, pour le calibrage guidé. */
+export function calibrationAnglesForTarget(
+  fixture: Fixture,
+  target: Point3,
+): { panDeg: number; tiltDeg: number } {
+  return aimAngles(fixture.placement.position, target);
+}
+
+/** Valeurs DMX pan/tilt à envoyer pour viser un point 3D quelconque. */
+export function calibrationDmxForTarget(
+  fixture: Fixture,
+  target: Point3,
+): { pan: number; tilt: number } {
+  const angles = calibrationAnglesForTarget(fixture, target);
+  return {
+    pan: axisDmxForAngle(fixture, "pan", angles.panDeg),
+    tilt: axisDmxForAngle(fixture, "tilt", angles.tiltDeg),
+  };
+}
+
+function averageAngleDeg(angles: readonly number[]): number {
+  if (angles.length === 0) return 0;
+  const x = angles.reduce((total, angle) => total + Math.cos((angle * Math.PI) / 180), 0);
+  const y = angles.reduce((total, angle) => total + Math.sin((angle * Math.PI) / 180), 0);
+  if (Math.abs(x) < 1e-9 && Math.abs(y) < 1e-9) return roundAngle(angles[0]!);
+  return roundAngle((Math.atan2(y, x) * 180) / Math.PI);
 }

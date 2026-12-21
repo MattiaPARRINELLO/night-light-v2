@@ -352,6 +352,19 @@
                   C'est l'écran (refrain)
                 </button>
               </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Point de visée</span>
+                  <select id="calibration-point"></select>
+                </label>
+                <button id="calibration-point-send" class="btn" type="button">
+                  Envoyer au point
+                </button>
+                <button id="calibration-point-record" class="btn btn-primary" type="button">
+                  Relever ce point
+                </button>
+              </div>
+              <div id="calibration-samples" class="calibration-samples"></div>
             </div>
             <p class="note">
               Le mode calibrage allume l'appareil et n'envoie que ses canaux de test. Connecte

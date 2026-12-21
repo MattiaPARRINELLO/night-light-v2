@@ -735,6 +735,54 @@ function validateFixture(
   // continue quand même pour signaler les autres champs mal formés.
   if (category !== null) validateCategoryRules(category, value, functions, label, errors);
   validatePlacement(value.placement, label, errors);
+  validateCalibration(value.calibration, label, errors);
+}
+
+/** Valide les relevés de calibrage facultatifs d'un appareil. */
+function validateCalibration(value: unknown, fixtureLabel: string, errors: string[]): void {
+  if (value === undefined) return;
+  const label = `${fixtureLabel}, calibration`;
+  if (!Array.isArray(value)) {
+    errors.push(`${label} : tableau attendu`);
+    return;
+  }
+  if (value.length > 12) errors.push(`${label} : 12 relevés au plus`);
+  const seen = new Set<string>();
+  value.forEach((entry, index) => {
+    const where = `${label} ${index + 1}`;
+    if (!isRecord(entry)) {
+      errors.push(`${where} : objet attendu`);
+      return;
+    }
+    if (typeof entry.id !== "string" || entry.id === "") {
+      errors.push(`${where} : id non vide attendu`);
+    } else if (seen.has(entry.id)) {
+      errors.push(`${where} : id ${entry.id} en double`);
+    } else {
+      seen.add(entry.id);
+    }
+    if (typeof entry.label !== "string" || entry.label === "") {
+      errors.push(`${where} : nom attendu`);
+    }
+    if (entry.pointId !== null && typeof entry.pointId !== "string") {
+      errors.push(`${where} : pointId chaîne ou null attendu`);
+    }
+    if (typeof entry.enabled !== "boolean") {
+      errors.push(`${where} : enabled booléen attendu`);
+    }
+    if (!isDmxValue(entry.pan)) errors.push(`${where} : pan entre 0 et 255 attendu`);
+    if (!isDmxValue(entry.tilt)) errors.push(`${where} : tilt entre 0 et 255 attendu`);
+    if (!isRecord(entry.target)) {
+      errors.push(`${where} : target doit être un objet`);
+    } else {
+      for (const axis of ["x", "y", "z"] as const) {
+        const coordinate = entry.target[axis];
+        if (typeof coordinate !== "number" || !Number.isFinite(coordinate)) {
+          errors.push(`${where} : target.${axis} doit être un nombre fini`);
+        }
+      }
+    }
+  });
 }
 
 function readCategory(
