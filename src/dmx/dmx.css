@@ -827,3 +827,8 @@ body {
   gap: 6px;
   flex-shrink: 0;
 }
+
+.calibration-gamepad {
+  margin: 8px 0 4px;
+  color: var(--accent);
+}

@@ -76,6 +76,7 @@ import {
 } from "./simulator";
 import { DmxPreviewClient, PREVIEW_STATE_LABELS, type PreviewState } from "./preview";
 import { CATEGORY_LABELS, FUNCTION_LABELS } from "./labels";
+import { applyGamepadSticks, GAMEPAD_BUTTONS } from "./gamepad";
 import { asShowCanvas } from "./show-source";
 import { createVolumeRenderer } from "./volume";
 import type {
@@ -183,6 +184,7 @@ const calibrationPoint = byId<HTMLSelectElement>("calibration-point");
 const calibrationPointSend = byId<HTMLButtonElement>("calibration-point-send");
 const calibrationPointRecord = byId<HTMLButtonElement>("calibration-point-record");
 const calibrationSamples = byId<HTMLDivElement>("calibration-samples");
+const calibrationGamepad = byId<HTMLParagraphElement>("calibration-gamepad");
 const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
 const fixtureChannelAdd = byId<HTMLButtonElement>("fixture-channel-add");
 const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
@@ -214,6 +216,9 @@ let selectedId: string | null = patch.fixtures[0]?.id ?? null;
 let showPointsOverlay = true;
 let calibrating = false;
 let calibrationId: string | null = null;
+let gamepadRaf = 0;
+let gamepadLastTs = 0;
+let gamepadButtons: boolean[] = [];
 /** Univers local : point de départ du test et source du moniteur. */
 const universe = new Uint8Array(UNIVERSE_SIZE);
 // La page de setup est un pilote de test : elle ne doit jamais déloger le show,
@@ -308,6 +313,7 @@ function stopCalibration(): void {
   const fixture = patch.fixtures.find((entry) => entry.id === calibrationId);
   calibrating = false;
   calibrationId = null;
+  stopGamepadLoop();
   if (fixture !== undefined) clearCalibrationFixture(fixture);
 }
 
@@ -338,6 +344,7 @@ function renderCalibration(fixture: Fixture | null): void {
   calibrationTiltFineField.hidden = !hasFineAxis(fixture, "tilt");
   renderCalibrationPointOptions();
   renderCalibrationSamples(fixture);
+  startGamepadLoop();
 }
 
 /** Remplit la liste des points de visée du calibrage guidé. */
@@ -452,6 +459,7 @@ function enterCalibration(fixture: Fixture): void {
   }
   renderCalibration(fixture);
   if (point !== undefined) calibrationPoint.value = point.id;
+  startGamepadLoop();
   paintSimulator();
 }
 
@@ -1158,11 +1166,16 @@ calibrationTilt.addEventListener("input", onCalibrationSlider);
 calibrationPanFine.addEventListener("input", onCalibrationSlider);
 calibrationTiltFine.addEventListener("input", onCalibrationSlider);
 
-calibrationPointSend.addEventListener("click", () => {
+function currentCalibrationPoint(): AimPoint | null {
+  return allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value) ?? null;
+}
+
+/** Envoie la tête sur le point sélectionné, ou sur la position relevée s'il existe. */
+function sendCalibrationToPoint(): void {
   const fixture = selectedFixture();
   if (fixture === null || !calibrating) return;
-  const point = allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value);
-  if (point === undefined) return;
+  const point = currentCalibrationPoint();
+  if (point === null) return;
   const saved = recordedSampleForPoint(fixture, point.id);
   const dmx = saved === null
     ? calibrationDmxForTarget(fixture, point.position)
@@ -1173,13 +1186,14 @@ calibrationPointSend.addEventListener("click", () => {
     ? `${point.name} · pan ${dmx.pan} · tilt ${dmx.tilt}`
     : `${point.name} · position enregistrée · pan ${dmx.pan} · tilt ${dmx.tilt}`;
   paintSimulator();
-});
+}
 
-calibrationPointRecord.addEventListener("click", () => {
+/** Enregistre la position courante comme relevé du point sélectionné. */
+function recordCalibrationPoint(): void {
   const fixture = selectedFixture();
   if (fixture === null || !calibrating) return;
-  const point = allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value);
-  if (point === undefined) return;
+  const point = currentCalibrationPoint();
+  if (point === null) return;
   const pan = Number(calibrationPan.value);
   const tilt = Number(calibrationTilt.value);
   const panFine = hasFineAxis(fixture, "pan") ? Number(calibrationPanFine.value) : undefined;
@@ -1207,7 +1221,124 @@ calibrationPointRecord.addEventListener("click", () => {
   renderFixtureDetail();
   writeCalibrationFrame(fixture, pan, tilt, panFine ?? 0, tiltFine ?? 0);
   paintSimulator();
-});
+}
+
+/** Change de point de visée et envoie la tête sur sa cible ou son relevé. */
+function selectCalibrationPoint(delta: number): void {
+  const points = allAimPoints(patch);
+  if (points.length === 0) return;
+  const current = points.findIndex((entry) => entry.id === calibrationPoint.value);
+  const index = (Math.max(0, current) + delta + points.length * 2) % points.length;
+  const point = points[index];
+  if (point === undefined) return;
+  calibrationPoint.value = point.id;
+  sendCalibrationToPoint();
+}
+
+calibrationPointSend.addEventListener("click", sendCalibrationToPoint);
+calibrationPointRecord.addEventListener("click", recordCalibrationPoint);
+
+/* --------------------------------------------------- Manette de calibrage */
+
+function firstConnectedGamepad(): Gamepad | null {
+  if (typeof navigator.getGamepads !== "function") return null;
+  for (const pad of navigator.getGamepads()) {
+    if (pad !== null && pad.connected) return pad;
+  }
+  return null;
+}
+
+function setGamepadHint(text: string): void {
+  if (calibrationGamepad.textContent !== text) calibrationGamepad.textContent = text;
+}
+
+function startGamepadLoop(): void {
+  if (gamepadRaf !== 0) return;
+  gamepadLastTs = performance.now();
+  gamepadButtons = [];
+  gamepadRaf = requestAnimationFrame(gamepadLoop);
+}
+
+function stopGamepadLoop(): void {
+  if (gamepadRaf !== 0) cancelAnimationFrame(gamepadRaf);
+  gamepadRaf = 0;
+  gamepadButtons = [];
+}
+
+function gamepadLoop(now: number): void {
+  if (!calibrating) {
+    gamepadRaf = 0;
+    return;
+  }
+  gamepadRaf = requestAnimationFrame(gamepadLoop);
+  const fixture = selectedFixture();
+  if (fixture === null || fixture.id !== calibrationId) return;
+
+  const pad = firstConnectedGamepad();
+  if (pad === null) {
+    gamepadButtons = [];
+    gamepadLastTs = now;
+    setGamepadHint(
+      "Manette : branche une manette puis appuie sur un bouton pour la détecter. " +
+        "Stick gauche pan/tilt, stick droit fin ou lent, A relever, B envoyer, LB/RB changer de point.",
+    );
+    return;
+  }
+
+  const dt = Math.min(0.05, Math.max(0, (now - gamepadLastTs) / 1000));
+  gamepadLastTs = now;
+  const pressed = pad.buttons.map((button) => button.pressed);
+  const edge = (index: number): boolean =>
+    pressed[index] === true && gamepadButtons[index] !== true;
+  const record = edge(GAMEPAD_BUTTONS.record);
+  const send = edge(GAMEPAD_BUTTONS.send);
+  const previousPoint = edge(GAMEPAD_BUTTONS.previousPoint);
+  const nextPoint = edge(GAMEPAD_BUTTONS.nextPoint);
+  gamepadButtons = pressed;
+
+  const label = pad.id.trim() === "" ? "manette connectée" : pad.id;
+  const hasPanFine = hasFineAxis(fixture, "pan");
+  const hasTiltFine = hasFineAxis(fixture, "tilt");
+  setGamepadHint(
+    `Manette : ${label} · stick gauche pan/tilt · stick droit ${hasPanFine || hasTiltFine ? "fin" : "lent"} · A relever · B envoyer · LB/RB changer de point`,
+  );
+
+  if (previousPoint || nextPoint) {
+    selectCalibrationPoint(nextPoint ? 1 : -1);
+    return;
+  }
+  if (send) {
+    sendCalibrationToPoint();
+    return;
+  }
+  if (record) {
+    recordCalibrationPoint();
+    return;
+  }
+
+  const next = applyGamepadSticks({
+    values: {
+      pan: Number(calibrationPan.value),
+      tilt: Number(calibrationTilt.value),
+      panFine: Number(calibrationPanFine.value),
+      tiltFine: Number(calibrationTiltFine.value),
+    },
+    left: { x: pad.axes[0] ?? 0, y: pad.axes[1] ?? 0 },
+    right: { x: pad.axes[2] ?? 0, y: pad.axes[3] ?? 0 },
+    hasPanFine,
+    hasTiltFine,
+    dtSec: dt,
+  });
+  if (
+    next.pan !== Number(calibrationPan.value) ||
+    next.tilt !== Number(calibrationTilt.value) ||
+    next.panFine !== Number(calibrationPanFine.value) ||
+    next.tiltFine !== Number(calibrationTiltFine.value)
+  ) {
+    setCalibrationSliders(next.pan, next.tilt, next.panFine, next.tiltFine);
+    writeCalibrationFrame(fixture, next.pan, next.tilt, next.panFine, next.tiltFine);
+  }
+}
 
 panInvert.addEventListener("change", () => {
   const fixture = selectedFixture();
