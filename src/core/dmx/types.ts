@@ -37,6 +37,8 @@ export type ChannelFunction =
   | "prisme"
   | "zoom"
   | "macro"
+  /** Canal de remise à zéro matérielle, pulsé entre deux morceaux. */
+  | "reset"
   /**
    * Canal physique présent sur l'appareil mais que le logiciel ne pilote pas
    * (preset intégré, réglage réservé à un usage futur). Il occupe son adresse

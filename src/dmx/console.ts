@@ -82,7 +82,7 @@ export function createConsoleState(patch: Patch): ConsoleState {
       name: fixture.name,
       level: 1,
       channels: fixture.channels
-        .filter((channel) => channel.fn !== "reserve")
+        .filter((channel) => channel.fn !== "reserve" && channel.fn !== "reset")
         .map((channel) => {
           const min = clampByte(channel.min ?? 0);
           const max = clampByte(channel.max ?? 255);

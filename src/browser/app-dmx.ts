@@ -29,6 +29,7 @@ import {
   type ActivePreset,
   type Preset,
 } from "../core/dmx/presets";
+import { applyResetPulse, RESET_PULSE_MS } from "../core/dmx/reset";
 import { TUNING } from "../core/dmx/tuning";
 import { DmxTransport } from "../core/dmx/transport";
 import type { ChannelSlot, Fixture, Patch, TransportConfig } from "../core/dmx/types";
@@ -127,6 +128,12 @@ export class AppDmx {
   private triggeredAt = 0;
   /** Instant de début du fondu de sortie, ou `null` tant que l'effet tient. */
   private releaseStartedAt: number | null = null;
+  /** Instant du pulse de reset matériel entre deux morceaux, ou `null`. */
+  private resetStartedAt: number | null = null;
+  /** Mode live de l'image précédente, pour repérer un retour entre morceaux. */
+  private previousLive: boolean | null = null;
+  /** Vrai dès qu'un show calé a été vu : le prochain retour au live marque la coupure. */
+  private sawSyncedShow = false;
   private readonly onStorage = (event: StorageEvent): void => {
     // Un autre onglet (ou la page de setup) a changé le patch : on le relit au
     // prochain calcul, sans toucher à l'univers en cours.
@@ -170,6 +177,9 @@ export class AppDmx {
     this.activeSerial = -1;
     this.activePreset = null;
     this.releaseStartedAt = null;
+    this.resetStartedAt = null;
+    this.previousLive = null;
+    this.sawSyncedShow = false;
   }
 
   private onFrame(frame: FrameState): void {
@@ -212,11 +222,38 @@ export class AppDmx {
         this.activePreset !== null ||
         strobeFor(frame, settings, rigProfile(patch).mode).active;
       this.smoothLevels(univers, patch, dt, passThrough);
+      this.updateResetWindow(frame, now);
+      if (this.resetStartedAt !== null) {
+        if (now - this.resetStartedAt >= RESET_PULSE_MS) {
+          this.resetStartedAt = null;
+        } else {
+          applyResetPulse(univers, patch);
+        }
+      }
       this.transport.send(univers);
     } catch {
       // Un patch incohérent ou une mesure aberrante ne doit jamais interrompre
       // le spectacle : le DMX est optionnel, le rendu ne l'est pas.
     }
+  }
+
+  /**
+   * Ouvre un pulse de reset quand le show calé bascule vers le live entre deux
+   * morceaux. Un enchaînement direct de piste en cache reste en mode calé et ne
+   * déclenche donc pas de reset au milieu du morceau suivant.
+   */
+  private updateResetWindow(frame: FrameState, now: number): void {
+    const live = frame.live === true;
+    if (!live) {
+      this.sawSyncedShow = true;
+      this.previousLive = false;
+      return;
+    }
+    if (this.previousLive === false && this.sawSyncedShow) {
+      this.sawSyncedShow = false;
+      this.resetStartedAt = now;
+    }
+    this.previousLive = true;
   }
 
   /**

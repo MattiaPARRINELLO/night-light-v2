@@ -262,7 +262,7 @@ function writeCalibrationFrame(fixture: Fixture, pan: number, tilt: number): voi
   for (const channel of fixture.channels) {
     const index = channel.address - 1;
     if (index < 0 || index >= UNIVERSE_SIZE) continue;
-    if (channel.fn === "reserve") continue;
+    if (channel.fn === "reserve" || channel.fn === "reset") continue;
     if (channel.fn === "pan") universe[index] = pan;
     else if (channel.fn === "tilt") universe[index] = tilt;
     else if (CALIBRATION_LIGHT_FUNCTIONS.has(channel.fn)) universe[index] = 255;
@@ -274,7 +274,7 @@ function writeCalibrationFrame(fixture: Fixture, pan: number, tilt: number): voi
 /** Coupe les canaux de l'appareil dans la trame de test. */
 function clearCalibrationFixture(fixture: Fixture): void {
   for (const channel of fixture.channels) {
-    if (channel.fn === "reserve") continue;
+    if (channel.fn === "reserve" || channel.fn === "reset") continue;
     const index = channel.address - 1;
     if (index >= 0 && index < UNIVERSE_SIZE) universe[index] = 0;
   }
