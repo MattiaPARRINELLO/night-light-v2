@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import {
   applyAxisDelta,
   calibratedOrExpectedDmx,
+  calibrationDmxForSample,
   calibrationAngles,
   calibrationCorrection,
   calibrationAnglesForTarget,
@@ -19,6 +20,7 @@ import {
   calibrationFrameFor,
   calibrationTarget,
   canCalibrateLive,
+  recordedSampleForPoint,
   solveMultiCalibration,
 } from "../../src/core/dmx/calibration";
 import { cloneFixture } from "../../src/core/dmx/fixtures";
@@ -343,5 +345,53 @@ describe("calibrage 16 bits et trame de test", () => {
 
     expect(frame[panFine.address - 1]).toBe(30);
     expect(frame[tiltFine.address - 1]).toBe(40);
+  });
+});
+
+
+describe("relevé enregistré réutilisable", () => {
+  test("retrouve le relevé actif d'un point et ses valeurs DMX exactes", () => {
+    const fixture = washFixture();
+    fixture.calibrationSamples = [
+      {
+        id: "s1",
+        pointId: "auto-zone-centre",
+        label: "Zone centre",
+        target: { x: 0, y: 1.5, z: 0 },
+        pan: 123,
+        tilt: 45,
+        enabled: true,
+      },
+      {
+        id: "s2",
+        pointId: "auto-ecran-centre",
+        label: "Écran centre",
+        target: { x: 0, y: 2, z: -3.98 },
+        pan: 200,
+        tilt: 70,
+        enabled: false,
+      },
+    ];
+
+    const sample = recordedSampleForPoint(fixture, "auto-zone-centre");
+    expect(sample).not.toBeNull();
+    expect(calibrationDmxForSample(sample!)).toEqual({ pan: 123, tilt: 45 });
+    expect(recordedSampleForPoint(fixture, "auto-ecran-centre")).toBeNull();
+    expect(recordedSampleForPoint(fixture, "absent")).toBeNull();
+  });
+
+  test("conserve les octets fins dans les valeurs d'un relevé", () => {
+    const dmx = calibrationDmxForSample({
+      id: "s",
+      pointId: "p",
+      label: "P",
+      target: { x: 0, y: 1, z: 0 },
+      pan: 10,
+      panFine: 20,
+      tilt: 30,
+      tiltFine: 40,
+      enabled: true,
+    });
+    expect(dmx).toEqual({ pan: 10, panFine: 20, tilt: 30, tiltFine: 40 });
   });
 });

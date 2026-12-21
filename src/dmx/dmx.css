@@ -821,3 +821,9 @@ body {
   border-radius: 6px;
   font-size: 12px;
 }
+
+.calibration-sample-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}

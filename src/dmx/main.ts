@@ -19,9 +19,11 @@ import {
 } from "../core/dmx/patch";
 import {
   calibratedOrExpectedDmx,
+  calibrationDmxForSample,
   calibrationDmxForTarget,
   calibrationFrameFor,
   canCalibrateLive,
+  recordedSampleForPoint,
   solveMultiCalibration,
   type CalibrationPoint,
 } from "../core/dmx/calibration";
@@ -382,9 +384,36 @@ function renderCalibrationSamples(fixture: Fixture): void {
     const row = document.createElement("div");
     row.className = "calibration-sample";
     const label = document.createElement("span");
-    label.textContent = residual === undefined
-      ? sample.label
-      : `${sample.label} · pan ${residual.panErrorDeg.toFixed(1)}° · tilt ${residual.tiltErrorDeg.toFixed(1)}°`;
+    const residualText = residual === undefined
+      ? ""
+      : ` · écart pan ${residual.panErrorDeg.toFixed(1)}° · tilt ${residual.tiltErrorDeg.toFixed(1)}°`;
+    label.textContent =
+      `${sample.label} · pan ${sample.pan} · tilt ${sample.tilt}${residualText}`;
+    const actions = document.createElement("span");
+    actions.className = "calibration-sample-actions";
+    const send = document.createElement("button");
+    send.className = "btn";
+    send.type = "button";
+    send.textContent = "Envoyer";
+    send.addEventListener("click", () => {
+      const dmx = calibrationDmxForSample(sample);
+      setCalibrationSliders(
+        dmx.pan,
+        dmx.tilt,
+        dmx.panFine ?? 0,
+        dmx.tiltFine ?? 0,
+      );
+      writeCalibrationFrame(
+        fixture,
+        dmx.pan,
+        dmx.tilt,
+        dmx.panFine ?? 0,
+        dmx.tiltFine ?? 0,
+      );
+      calibrationStatus.textContent =
+        `${sample.label} · position enregistrée · pan ${dmx.pan} · tilt ${dmx.tilt}`;
+      paintSimulator();
+    });
     const remove = document.createElement("button");
     remove.className = "btn";
     remove.type = "button";
@@ -399,7 +428,8 @@ function renderCalibrationSamples(fixture: Fixture): void {
       renderCalibration(fixture);
       paintSimulator();
     });
-    row.append(label, remove);
+    actions.append(send, remove);
+    row.append(label, actions);
     calibrationSamples.append(row);
   }
 }
@@ -1154,10 +1184,15 @@ calibrationPointSend.addEventListener("click", () => {
   if (fixture === null || !calibrating) return;
   const point = allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value);
   if (point === undefined) return;
-  const dmx = calibrationDmxForTarget(fixture, point.position);
+  const saved = recordedSampleForPoint(fixture, point.id);
+  const dmx = saved === null
+    ? calibrationDmxForTarget(fixture, point.position)
+    : calibrationDmxForSample(saved);
   setCalibrationSliders(dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
   writeCalibrationFrame(fixture, dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
-  calibrationStatus.textContent = `${point.name} · pan ${dmx.pan} · tilt ${dmx.tilt}`;
+  calibrationStatus.textContent = saved === null
+    ? `${point.name} · pan ${dmx.pan} · tilt ${dmx.tilt}`
+    : `${point.name} · position enregistrée · pan ${dmx.pan} · tilt ${dmx.tilt}`;
   paintSimulator();
 });
 
@@ -1188,7 +1223,8 @@ calibrationPointRecord.addEventListener("click", () => {
     fixture.calibrationSamples = samples;
     fixture.placement.orientation = solution.orientation;
   });
-  calibrationStatus.textContent = `${point.name} relevé · pan zéro ${solution.orientation.panZeroDeg}° · tilt zéro ${solution.orientation.tiltZeroDeg}°`;
+  calibrationStatus.textContent =
+    `${point.name} enregistré · pan ${pan} · tilt ${tilt} · zéro pan ${solution.orientation.panZeroDeg}° · tilt ${solution.orientation.tiltZeroDeg}°`;
   renderFixtureDetail();
   writeCalibrationFrame(fixture, pan, tilt, panFine ?? 0, tiltFine ?? 0);
   paintSimulator();

@@ -319,6 +319,26 @@ export function solveMultiCalibration(
   return { orientation, residuals, rmsDeg };
 }
 
+/** Relevé actif d'un point de visée, ou `null` s'il n'a pas été enregistré. */
+export function recordedSampleForPoint(
+  fixture: Fixture,
+  pointId: string,
+): CalibrationSample | null {
+  return (
+    fixture.calibrationSamples?.find(
+      (sample) => sample.enabled && sample.pointId === pointId,
+    ) ?? null
+  );
+}
+
+/** Valeurs DMX exactes d'un relevé enregistré, pour renvoyer la tête sur ce point. */
+export function calibrationDmxForSample(sample: CalibrationSample): FixtureCalibrationPoint {
+  const result: FixtureCalibrationPoint = { pan: sample.pan, tilt: sample.tilt };
+  if (sample.panFine !== undefined) result.panFine = sample.panFine;
+  if (sample.tiltFine !== undefined) result.tiltFine = sample.tiltFine;
+  return result;
+}
+
 /** Angles absolus vers un point 3D quelconque, pour le calibrage guidé. */
 export function calibrationAnglesForTarget(
   fixture: Fixture,
