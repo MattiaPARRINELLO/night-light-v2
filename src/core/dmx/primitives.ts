@@ -507,12 +507,18 @@ function clamp01(value: number): number {
 /** Point 3D d'une cible normalisée, exporté pour les tests de géométrie. */
 export function spatialTargetPoint(
   center: Point3,
-  target: { x: number; z: number },
+  target: { x: number; z: number; lift?: number },
   radiusM: number,
+  ceilingHeightM?: number,
 ): Point3 {
+  const ceiling =
+    ceilingHeightM !== undefined && Number.isFinite(ceilingHeightM)
+      ? Math.max(center.y, ceilingHeightM)
+      : center.y;
+  const lift = clamp01(target.lift ?? 0);
   return {
     x: center.x + target.x * radiusM,
-    y: center.y,
+    y: center.y + (ceiling - center.y) * lift,
     z: center.z + target.z * radiusM,
   };
 }

@@ -94,7 +94,7 @@ export const LOOKS: readonly Look[] = [
   {
     name: "respiration",
     ambient: "respiration",
-    movement: "croisement",
+    movement: "plafond",
     color: "palette",
     contrast: { negative: 1.35, solo: 1.2, accentWhite: 0.75 },
   },

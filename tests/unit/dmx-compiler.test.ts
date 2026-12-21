@@ -331,6 +331,35 @@ describe("compilateur d'intentions : duo, symétrie et troupe", () => {
     }
   });
 
+  test("un cue de repos garde le mouvement actif pendant que la lumière baisse", () => {
+    const patch = patchOf(1);
+    const plan = compile(
+      cue({
+        role: "couplet",
+        mood: "calme",
+        reason: "section",
+        intent: { energy: 0.1, contrast: 0.2, focus: "salle", color: "track" },
+        looks: [
+          {
+            start: 0,
+            end: 20,
+            phraseIndex: 0,
+            look: "respiration",
+            solo: "respiration",
+            movement: "plafond",
+          },
+        ],
+      }),
+      patch,
+    );
+    const movement = plan.devices[0]!.layers.movement;
+
+    expect(plan.intentions).toContain("repos");
+    expect(movement.active).toBe(true);
+    expect(movement.kind).toBe("plafond");
+    expect(movement.target.lift).toBeGreaterThan(0);
+  });
+
   test("en troupe de six têtes, les accents et strobes alternent par côté", () => {
     const patch = patchOf(6);
     const left = compile(cue(), patch, { beatIndex: 0 });

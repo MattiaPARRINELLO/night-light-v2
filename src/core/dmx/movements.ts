@@ -20,7 +20,7 @@ import type { AimZone, ProjectionScreen } from "./types";
 import { clampToArea, pushOutOfDead, zonePoint } from "./zone";
 
 /** Figure jouée par les washes pendant une phrase. */
-export type MovementKind = "balayage" | "vague" | "croisement" | "cercle";
+export type MovementKind = "balayage" | "vague" | "croisement" | "cercle" | "plafond";
 
 /** Ordre de passage des figures : une phrase chacune, puis on recommence. */
 export const MOVEMENT_KINDS: readonly MovementKind[] = [
@@ -28,6 +28,7 @@ export const MOVEMENT_KINDS: readonly MovementKind[] = [
   "vague",
   "croisement",
   "cercle",
+  "plafond",
 ];
 
 /**
@@ -37,12 +38,12 @@ export const MOVEMENT_KINDS: readonly MovementKind[] = [
  * l'intro et à la finale, traversant en montée, ample au refrain et au drop.
  */
 export const ROLE_MOVEMENTS: Record<SceneRole, readonly MovementKind[]> = {
-  intro: ["balayage", "croisement"],
-  couplet: ["balayage", "vague", "cercle"],
-  montee: ["vague", "cercle"],
-  refrain: ["vague", "cercle", "croisement"],
-  drop: ["croisement", "vague"],
-  finale: ["croisement", "balayage"],
+  intro: ["balayage", "plafond", "croisement"],
+  couplet: ["balayage", "vague", "plafond", "cercle"],
+  montee: ["vague", "plafond", "cercle"],
+  refrain: ["vague", "plafond", "cercle", "croisement"],
+  drop: ["croisement", "vague", "plafond"],
+  finale: ["croisement", "balayage", "plafond"],
 };
 
 /** Figures de repos pour un couplet calme ou sombre. */
@@ -102,6 +103,8 @@ export interface MovementInput {
   amplitudeScale?: number;
   /** Multiple entier de la période musicale, pour ralentir la figure. */
   cycleStretch?: number;
+  /** Hauteur du plafond, pour que la figure `plafond` monte vraiment au plafond. */
+  ceilingHeightM?: number;
   /**
    * Figure imposée par le look courant. Absente, la figure est tirée de la
    * graine, de la scène et de la phrase comme avant.
@@ -119,6 +122,8 @@ export interface MovementLimits {
   panSpanDeg: number;
   /** Idem pour le tilt. */
   tiltSpanDeg: number;
+  /** Écart angulaire entre la zone et le plafond, pour la figure plafond. */
+  ceilingTiltDeg?: number;
   panMaxSpeedDegPerSec: number;
   tiltMaxSpeedDegPerSec: number;
   /** Durée d'un temps fort, en secondes. */
@@ -177,7 +182,11 @@ export function movementPoint(zone: AimZone, input: MovementInput): Point3 {
     z: zone.area.center.z + offset.z * reach,
   };
   const safe = pushOutOfDead(clampToArea(candidate, zone.area), zone);
-  return zonePoint(zone, safe.x, safe.z);
+  const point = zonePoint(zone, safe.x, safe.z);
+  const ceiling = finiteOr(input.ceilingHeightM, zone.height);
+  if (figure !== "plafond" || ceiling <= zone.height) return point;
+  const lift = clamp01(input.amplitudeScale ?? 1);
+  return { ...point, y: point.y + (ceiling - point.y) * lift };
 }
 
 /**
@@ -230,8 +239,13 @@ export function planMovement(
     limits.panSpanDeg,
     peakFactor,
   );
+  const horizontalTilt = tiltOffsetAngleDeg(reach, limits.distanceM, limits.verticalM);
+  const ceilingTilt =
+    figure === "plafond" && limits.ceilingTiltDeg !== undefined && Number.isFinite(limits.ceilingTiltDeg)
+      ? Math.max(0, limits.ceilingTiltDeg)
+      : 0;
   const tilt = planSwing(
-    tiltOffsetAngleDeg(reach, limits.distanceM, limits.verticalM),
+    Math.hypot(horizontalTilt, ceilingTilt),
     periodSec,
     limits.tiltMaxSpeedDegPerSec,
     limits.tiltSpanDeg,
@@ -338,6 +352,8 @@ function pattern(
       return cross(input, cycle);
     case "cercle":
       return circle(input, cycle);
+    case "plafond":
+      return ceilingSweep(input, cycle);
   }
 }
 
@@ -394,6 +410,16 @@ function circle(input: MovementInput, cycle: number): { x: number; z: number } {
   return {
     x: Math.cos(phase),
     z: Math.sin(phase) * 0.85,
+  };
+}
+
+/** Plafond : ellipse lente au-dessus de la zone, pour laver le plafond de la salle. */
+function ceilingSweep(input: MovementInput, cycle: number): { x: number; z: number } {
+  const count = Math.max(1, input.deviceCount);
+  const phase = 2 * Math.PI * (cycle + input.deviceIndex / count);
+  return {
+    x: Math.cos(phase) * 0.75,
+    z: Math.sin(phase) * 0.55,
   };
 }
 
@@ -538,8 +564,11 @@ function clampPhase(value: number): number {
 }
 
 function clamp01(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(1, Math.max(0, value));
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+}
+
+function finiteOr(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback;
 }
 
 function clamp(value: number, min: number, max: number): number {

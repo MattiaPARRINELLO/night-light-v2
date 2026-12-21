@@ -127,7 +127,7 @@ export interface CueMovementLayer {
   mirrored: boolean;
   team: 0 | 1;
   /** Cible normalisée déjà repliée dans la mécanique de l'appareil. */
-  target: { x: number; z: number };
+  target: { x: number; z: number; lift?: number };
   amplitudeScale: number;
   cycleStretch: number;
   cycleBeats: number;
@@ -438,8 +438,10 @@ function compileResolved(
   );
 
   const cycleBeats = TUNING.movementCycleBeats * motion.cycleFactor;
-  const movementWanted =
-    motionDevices.length > 0 && safety.motion && !flags.repos && intentions.length > 0;
+  // Le repos éteint la lumière, pas les moteurs : une tête continue sa figure
+  // dans le noir et se replace ainsi avant le moment suivant. Seule une
+  // sécurité de mouvement coupée l'immobilise.
+  const movementWanted = motionDevices.length > 0 && safety.motion && intentions.length > 0;
   const movementDirectives = movementWanted
     ? spatialDirectives({
         primitive: movementPrimitive,
@@ -542,7 +544,7 @@ function compileResolved(
           )
         : directive.target
       : { x: 0, z: 0 };
-    const fit = movementActive
+    const fitted = movementActive
       ? fitSpatialTargetToLimits(
           normalizedTarget,
           TUNING.movementReach * patch.zone.area.radius * reachScale,
@@ -550,6 +552,10 @@ function compileResolved(
           cycleBeats,
         )
       : { target: { x: 0, z: 0 }, amplitudeScale: 0, cycleStretch: 1 };
+    const movementTarget =
+      movementActive && movementKind === "plafond" && fitted.amplitudeScale > 0
+        ? { ...fitted.target, lift: fitted.amplitudeScale }
+        : fitted.target;
     const movement: CueMovementLayer = {
       active: movementActive,
       kind: movementKind,
@@ -562,9 +568,9 @@ function compileResolved(
       // on ne force pas `mirrored` sur chaque appareil latéral.
       mirrored: directive.mirrored,
       team: directive.team,
-      target: fit.target,
-      amplitudeScale: fit.amplitudeScale,
-      cycleStretch: fit.cycleStretch,
+      target: movementTarget,
+      amplitudeScale: fitted.amplitudeScale,
+      cycleStretch: fitted.cycleStretch,
       cycleBeats,
     };
 
@@ -676,6 +682,7 @@ const PRIMITIVE_BY_MOVEMENT: Record<MovementKind, SpatialPrimitive> = {
   vague: "vague",
   croisement: "symetrie",
   cercle: "opposition",
+  plafond: "vague",
 };
 
 /** Rôle de couleur actif à `time`, ou `null` sans histoire de couleur. */
@@ -724,6 +731,7 @@ function monoMovementTarget(
     seed,
     sceneIndex: cue.index ?? 0,
     reachScale,
+    ceilingHeightM: patch.room.height,
     figure: kind,
   });
   const radius = Math.max(0.01, zone.area.radius);
@@ -1016,11 +1024,17 @@ function movementLimitsFor(
   const position = fixture.placement.position;
   const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } = fixture.placement.orientation;
   const centerAngles = aimAngles(position, center);
+  const ceilingAngles = aimAngles(position, {
+    x: center.x,
+    y: patch.room.height,
+    z: center.z,
+  });
   return {
     distanceM: Math.hypot(center.x - position.x, center.z - position.z),
     verticalM: center.y - position.y,
     panSpanDeg: usableSpanDeg(centerAngles.panDeg, panZeroDeg, panRangeDeg),
     tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg),
+    ceilingTiltDeg: Math.abs(ceilingAngles.tiltDeg - centerAngles.tiltDeg),
     panMaxSpeedDegPerSec: TUNING.panMaxSpeedDegPerSec,
     tiltMaxSpeedDegPerSec: TUNING.tiltMaxSpeedDegPerSec,
     beatPeriodSec,
