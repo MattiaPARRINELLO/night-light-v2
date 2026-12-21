@@ -321,6 +321,8 @@ export const TUNING = {
   movementMaxBeatSec: 1.5,
   /** Période minimale d'une figure, pour ne pas diviser par zéro. */
   movementMinFigurePeriodSec: 0.2,
+  /** Marge en degrés entre une cible et les butées mécaniques d'une tête mobile. */
+  mobilePointMarginDeg: 2,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
   ambientPatternBeats: 8,
   /** Profondeur avec laquelle une primitive spatiale module le dimmer d'ambiance. */

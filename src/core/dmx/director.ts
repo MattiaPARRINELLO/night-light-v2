@@ -16,6 +16,8 @@ import {
   aimAngles,
   degreesToDmx,
   degreesToDmx16,
+  motorDegreesToDmx,
+  motorDegreesToDmx16,
   usableSpanDeg,
   type Point3,
 } from "./aim";
@@ -59,6 +61,7 @@ import {
   type LookState,
   type SoloLookState,
 } from "./looks";
+import { mobileAim } from "./mobileShow";
 import {
   movementPoint,
   pairMovementPoint,
@@ -899,6 +902,28 @@ export function direct(input: DirectorInput): Uint8Array {
           fixture,
           input.frame,
           zoneCenterPoint(input.patch.zone),
+        );
+      } else if (isMobile(fixture) && input.frame.cue !== undefined) {
+        const rank = mobileRank.get(fixture.id) ?? 0;
+        const spatialEntry = spatialById.get(fixture.id);
+        const pose = mobileAim({
+          patch: input.patch,
+          fixture,
+          frame: input.frame,
+          figure: planMovement?.kind ?? look.current.movement,
+          deviceIndex: rank,
+          deviceCount: Math.max(1, mobileCount),
+          lateral: spatialEntry?.lateral,
+        });
+        const screenWeight =
+          input.frame.scene.role === "refrain" || (input.frame.chorus ?? 0) > 0.35 ? 1 : 0;
+        const correction = calibrationCorrection(input.patch, fixture, screenWeight);
+        writeMotorMovement(
+          univers,
+          fixture,
+          pose.panMotorDeg,
+          pose.tiltMotorDeg,
+          correction,
         );
       } else {
         const rank = mobileRank.get(fixture.id) ?? 0;
@@ -1777,6 +1802,66 @@ function writeMovement(
 
   writeAxis(univers, fixture, "pan", panDeg, panZeroDeg, panRangeDeg, invertPan);
   writeAxis(univers, fixture, "tilt", tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt);
+}
+
+/**
+ * Écrit une pose moteur déjà résolue en coordonnées continues.
+ *
+ * Le chemin chorégraphié raisonne en coordonnée moteur pour ne pas sauter au
+ * zéro du pan à chaque traversée : l'encodage moteur conserve le tour choisi.
+ */
+function writeMotorMovement(
+  univers: Uint8Array,
+  fixture: Fixture,
+  panMotorDeg: number,
+  tiltMotorDeg: number,
+  correction: AxisCorrection | null = null,
+): void {
+  const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
+  const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
+  writeMotorAxis(univers, fixture, "pan", panMotorDeg, panZeroDeg, panRangeDeg, invertPan);
+  writeMotorAxis(univers, fixture, "tilt", tiltMotorDeg, tiltZeroDeg, tiltRangeDeg, invertTilt);
+
+  const panFine = findChannel(fixture, "pan-fin");
+  const tiltFine = findChannel(fixture, "tilt-fin");
+  const panSlot = findChannel(fixture, "pan");
+  const tiltSlot = findChannel(fixture, "tilt");
+  if (
+    correction === null ||
+    panFine !== undefined ||
+    tiltFine !== undefined ||
+    panSlot === undefined ||
+    tiltSlot === undefined
+  ) {
+    return;
+  }
+  const panBase = univers[panSlot.address - 1] ?? 0;
+  const tiltBase = univers[tiltSlot.address - 1] ?? 0;
+  writeRaw(univers, panSlot, applyAxisDelta(panBase, correction.pan, panRangeDeg >= 360));
+  writeRaw(univers, tiltSlot, applyAxisDelta(tiltBase, correction.tilt, false));
+}
+
+function writeMotorAxis(
+  univers: Uint8Array,
+  fixture: Fixture,
+  axis: "pan" | "tilt",
+  deg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  invert: boolean,
+): void {
+  const coarse = findChannel(fixture, axis);
+  if (coarse === undefined) return;
+
+  const fine = findChannel(fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
+  if (fine === undefined) {
+    writeChannel(univers, coarse, motorDegreesToDmx(deg, zeroDeg, rangeDeg, invert));
+    return;
+  }
+
+  const pair = motorDegreesToDmx16(deg, zeroDeg, rangeDeg, invert);
+  writeRaw(univers, coarse, pair.coarse);
+  writeRaw(univers, fine, pair.fine);
 }
 
 /**

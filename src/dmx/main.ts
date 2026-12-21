@@ -19,9 +19,13 @@ import {
 } from "../core/dmx/patch";
 import {
   calibratedOrExpectedDmx,
+  calibrationDmxForTarget,
   canCalibrateLive,
+  solveMultiCalibration,
   type CalibrationPoint,
 } from "../core/dmx/calibration";
+import { allAimPoints, autoAimPoints } from "../core/dmx/points";
+import { aimReach } from "../core/dmx/reach";
 import { defaultScreen } from "../core/dmx/screen";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import {
@@ -74,7 +78,9 @@ import { CATEGORY_LABELS, FUNCTION_LABELS } from "./labels";
 import { asShowCanvas } from "./show-source";
 import { createVolumeRenderer } from "./volume";
 import type {
+  AimPoint,
   AimZone,
+  CalibrationSample,
   ChannelFunction,
   Fixture,
   FixtureCategory,
@@ -119,6 +125,11 @@ const zoneDeadEnabled = byId<HTMLInputElement>("zone-dead-enabled");
 const zoneDeadX = byId<HTMLInputElement>("zone-dead-x");
 const zoneDeadZ = byId<HTMLInputElement>("zone-dead-z");
 const zoneDeadRadius = byId<HTMLInputElement>("zone-dead-radius");
+const fixtureReach = byId("fixture-reach");
+const pointsCount = byId("points-count");
+const customPoints = byId("custom-points");
+const pointAdd = byId<HTMLButtonElement>("point-add");
+const simulatorPoints = byId<HTMLButtonElement>("simulator-points");
 const screenWidth = byId<HTMLInputElement>("screen-width");
 const screenHeight = byId<HTMLInputElement>("screen-height");
 const screenX = byId<HTMLInputElement>("screen-x");
@@ -163,6 +174,10 @@ const calibrationCenterSend = byId<HTMLButtonElement>("calibration-center-send")
 const calibrationCenterRecord = byId<HTMLButtonElement>("calibration-center-record");
 const calibrationScreenSend = byId<HTMLButtonElement>("calibration-screen-send");
 const calibrationScreenRecord = byId<HTMLButtonElement>("calibration-screen-record");
+const calibrationPoint = byId<HTMLSelectElement>("calibration-point");
+const calibrationPointSend = byId<HTMLButtonElement>("calibration-point-send");
+const calibrationPointRecord = byId<HTMLButtonElement>("calibration-point-record");
+const calibrationSamples = byId<HTMLDivElement>("calibration-samples");
 const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
 const fixtureChannelAdd = byId<HTMLButtonElement>("fixture-channel-add");
 const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
@@ -191,6 +206,7 @@ discardStaleActivePreset();
 
 let patch: Patch = loadPatch();
 let selectedId: string | null = patch.fixtures[0]?.id ?? null;
+let showPointsOverlay = true;
 let calibrating = false;
 let calibrationId: string | null = null;
 /** Univers local : point de départ du test et source du moniteur. */
@@ -314,6 +330,66 @@ function renderCalibration(fixture: Fixture | null): void {
   }
   calibrationPanReadout.textContent = calibrationPan.value;
   calibrationTiltReadout.textContent = calibrationTilt.value;
+  renderCalibrationPointOptions();
+  renderCalibrationSamples(fixture);
+}
+
+/** Remplit la liste des points de visée du calibrage guidé. */
+function renderCalibrationPointOptions(): void {
+  const current = calibrationPoint.value;
+  calibrationPoint.replaceChildren();
+  for (const point of allAimPoints(patch)) {
+    const option = document.createElement("option");
+    option.value = point.id;
+    option.textContent = point.name;
+    calibrationPoint.append(option);
+  }
+  if (allAimPoints(patch).some((point) => point.id === current)) {
+    calibrationPoint.value = current;
+  }
+}
+
+/** Affiche les relevés persistés et leurs résidus de calibrage. */
+function renderCalibrationSamples(fixture: Fixture): void {
+  calibrationSamples.replaceChildren();
+  const samples = fixture.calibrationSamples ?? [];
+  if (samples.length === 0) {
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent = "Aucun relevé multi-points. Relever au moins deux points étalés pour fiabiliser le zéro.";
+    calibrationSamples.append(note);
+    return;
+  }
+  const solution = solveMultiCalibration(fixture, samples);
+  const summary = document.createElement("p");
+  summary.className = "note";
+  summary.textContent = `${samples.length} relevé(s), résidu moyen ${solution.rmsDeg.toFixed(1)}°.`;
+  calibrationSamples.append(summary);
+  for (const sample of samples) {
+    const residual = solution.residuals.find((entry) => entry.sampleId === sample.id);
+    const row = document.createElement("div");
+    row.className = "calibration-sample";
+    const label = document.createElement("span");
+    label.textContent = residual === undefined
+      ? sample.label
+      : `${sample.label} · pan ${residual.panErrorDeg.toFixed(1)}° · tilt ${residual.tiltErrorDeg.toFixed(1)}°`;
+    const remove = document.createElement("button");
+    remove.className = "btn";
+    remove.type = "button";
+    remove.textContent = "Retirer";
+    remove.addEventListener("click", () => {
+      const remaining = samples.filter((entry) => entry.id !== sample.id);
+      const next = solveMultiCalibration(fixture, remaining);
+      commit(() => {
+        fixture.calibrationSamples = remaining.length === 0 ? undefined : remaining;
+        fixture.placement.orientation = next.orientation;
+      });
+      renderCalibration(fixture);
+      paintSimulator();
+    });
+    row.append(label, remove);
+    calibrationSamples.append(row);
+  }
 }
 
 function enterCalibration(fixture: Fixture): void {
@@ -362,6 +438,7 @@ function renderAll(): void {
   roomTruss.value = String(patch.room.trussHeight);
   renderZone();
   renderScreen();
+  renderPoints();
   renderFixtureList();
   renderFixtureDetail();
 }
@@ -400,6 +477,107 @@ function renderScreen(): void {
   screenZ.value = String(screen.center.z);
   screenYaw.value = String(screen.yawDeg);
 }
+
+/** Réaffiche la bibliothèque de points : compteur auto et lignes personnalisées. */
+function renderPoints(): void {
+  const auto = autoAimPoints(patch);
+  pointsCount.textContent = `${auto.length} points automatiques dérivés de la salle, de la zone et de l'écran.`;
+  customPoints.replaceChildren();
+  if (patch.points.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "note";
+    empty.textContent = "Aucun point personnalisé pour l'instant.";
+    customPoints.append(empty);
+    return;
+  }
+  for (const point of patch.points) {
+    customPoints.append(pointRow(point));
+  }
+}
+
+function pointRow(point: AimPoint): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "point-row";
+  row.dataset.pointId = point.id;
+  const fields: Array<[string, "name" | "x" | "y" | "z"]> = [
+    ["Nom", "name"],
+    ["X", "x"],
+    ["Y", "y"],
+    ["Z", "z"],
+  ];
+  for (const [label, field] of fields) {
+    const wrapper = document.createElement("label");
+    wrapper.className = "field";
+    const caption = document.createElement("span");
+    caption.textContent = label;
+    const input = document.createElement("input");
+    if (field === "name") {
+      input.type = "text";
+      input.value = point.name;
+    } else {
+      input.type = "number";
+      input.step = "0.1";
+      input.value = String(point.position[field]);
+    }
+    input.addEventListener("input", () => {
+      if (field === "name") {
+        if (input.value.trim() === "") return;
+        commit(() => {
+          point.name = input.value.trim().slice(0, 40);
+        });
+      } else {
+        if (input.value.trim() === "") return;
+        const value = readNumber(input);
+        if (!Number.isFinite(value)) return;
+        commit(() => {
+          point.position[field] = value;
+        });
+        const selected = selectedFixture();
+        if (selected !== null) renderReach(selected);
+      }
+      paintSimulator();
+    });
+    wrapper.append(caption, input);
+    row.append(wrapper);
+  }
+  const remove = document.createElement("button");
+  remove.className = "btn";
+  remove.type = "button";
+  remove.textContent = "Supprimer";
+  remove.addEventListener("click", () => {
+    commit(() => {
+      patch.points = patch.points.filter((entry) => entry.id !== point.id);
+    });
+    renderPoints();
+    const selected = selectedFixture();
+    if (selected !== null) renderReach(selected);
+    paintSimulator();
+  });
+  row.append(remove);
+  return row;
+}
+
+pointAdd.addEventListener("click", () => {
+  let index = patch.points.length + 1;
+  while (patch.points.some((entry) => entry.id === `point-${index}`)) index += 1;
+  const point: AimPoint = {
+    id: `point-${index}`,
+    name: `Point ${index}`,
+    position: {
+      x: patch.zone.area.center.x,
+      y: patch.zone.height,
+      z: patch.zone.area.center.z,
+    },
+    kind: "custom",
+  };
+  commit(() => {
+    patch.points = [...patch.points, point];
+  });
+  renderPoints();
+  const selected = selectedFixture();
+  if (selected !== null) renderReach(selected);
+  paintSimulator();
+});
 
 function renderFixtureList(): void {
   fixtureList.replaceChildren();
@@ -489,6 +667,7 @@ function renderFixtureDetail(): void {
     panInvert.checked = false;
     tiltInvert.checked = false;
     renderCalibration(null);
+    fixtureReach.replaceChildren();
     fixtureRole.value = "ambiance";
     return;
   }
@@ -515,6 +694,37 @@ function renderFixtureDetail(): void {
     fixtureChannels.append(channelRow(fixture, index));
   });
   renderCalibration(fixture);
+  renderReach(fixture);
+}
+
+/** Diagnostic d'atteignabilité des points de visée pour la tête sélectionnée. */
+function renderReach(fixture: Fixture): void {
+  fixtureReach.replaceChildren();
+  if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
+    fixtureReach.hidden = true;
+    return;
+  }
+  fixtureReach.hidden = false;
+  const heading = document.createElement("p");
+  heading.className = "note";
+  const reach = allAimPoints(patch).map((point) => aimReach(fixture, point));
+  const ok = reach.filter((entry) => entry.reachable);
+  heading.textContent = `Visée : ${ok.length} / ${reach.length} points atteignables par cette tête.`;
+  fixtureReach.append(heading);
+  const limit = reach
+    .filter((entry) => !entry.reachable)
+    .sort((a, b) => b.panMarginDeg - a.panMarginDeg);
+  if (limit.length === 0) return;
+  const list = document.createElement("ul");
+  for (const entry of limit.slice(0, 6)) {
+    const item = document.createElement("li");
+    item.textContent =
+      `${entry.point.name} : pan ${entry.panRelDeg.toFixed(0)}°, ` +
+      `tilt ${entry.tiltRelDeg.toFixed(0)}° (course ${fixture.placement.orientation.panRangeDeg}° / ` +
+      `${fixture.placement.orientation.tiltRangeDeg}°)`;
+    list.append(item);
+  }
+  fixtureReach.append(list);
 }
 
 /** Accroche déduite de la hauteur, pour un patch migré sans `mount`. */
@@ -913,6 +1123,47 @@ function onCalibrationSlider(): void {
 calibrationPan.addEventListener("input", onCalibrationSlider);
 calibrationTilt.addEventListener("input", onCalibrationSlider);
 
+calibrationPointSend.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  const point = allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value);
+  if (point === undefined) return;
+  const dmx = calibrationDmxForTarget(fixture, point.position);
+  setCalibrationSliders(dmx.pan, dmx.tilt);
+  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt);
+  calibrationStatus.textContent = `${point.name} · pan ${dmx.pan} · tilt ${dmx.tilt}`;
+  paintSimulator();
+});
+
+calibrationPointRecord.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  const point = allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value);
+  if (point === undefined) return;
+  const pan = Number(calibrationPan.value);
+  const tilt = Number(calibrationTilt.value);
+  const sample: CalibrationSample = {
+    id: `releve-${(fixture.calibrationSamples?.length ?? 0) + 1}-${Math.round(performance.now())}`,
+    pointId: point.id,
+    label: point.name,
+    target: { ...point.position },
+    pan,
+    tilt,
+    enabled: true,
+  };
+  const existing = (fixture.calibrationSamples ?? []).filter((entry) => entry.pointId !== point.id);
+  const samples = [...existing, sample].slice(-12);
+  const solution = solveMultiCalibration(fixture, samples);
+  commit(() => {
+    fixture.calibrationSamples = samples;
+    fixture.placement.orientation = solution.orientation;
+  });
+  calibrationStatus.textContent = `${point.name} relevé · pan zéro ${solution.orientation.panZeroDeg}° · tilt zéro ${solution.orientation.tiltZeroDeg}°`;
+  renderFixtureDetail();
+  writeCalibrationFrame(fixture, pan, tilt);
+  paintSimulator();
+});
+
 calibrationCenterSend.addEventListener("click", () => {
   const fixture = selectedFixture();
   if (fixture === null || !calibrating) return;
@@ -963,6 +1214,8 @@ for (const [input, axis] of [
     commit(() => {
       patch.room[axis] = readNumber(input);
     });
+    renderPoints();
+    paintSimulator();
   });
 }
 
@@ -984,6 +1237,7 @@ function bindZoneNumber(
     commit(() => {
       write(patch.zone, value);
     });
+    renderPoints();
     paintSimulator();
   });
 }
@@ -1050,6 +1304,7 @@ function bindScreenNumber(
     commit(() => {
       write(patch.screen, value);
     });
+    renderPoints();
     paintSimulator();
   });
 }
@@ -1690,6 +1945,12 @@ function renderPreviewState(state: PreviewState): void {
   followButton.setAttribute("aria-pressed", String(followingShow));
 }
 
+simulatorPoints.addEventListener("click", () => {
+  showPointsOverlay = !showPointsOverlay;
+  simulatorPoints.setAttribute("aria-pressed", String(showPointsOverlay));
+  paintSimulator();
+});
+
 followButton.addEventListener("click", () => {
   followingShow = !followingShow;
   if (followingShow) previewClient.start();
@@ -1741,6 +2002,7 @@ function paintSimulator(): void {
     size.height,
     {
       selectedId,
+      showPoints: showPointsOverlay,
       screenSource: showCanvas(),
       volumeSource: volumeRenderer?.canvas ?? null,
       nowMs,

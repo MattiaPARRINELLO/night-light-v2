@@ -14,8 +14,10 @@ import {
   calibrationAngles,
   calibrationCorrection,
   calibrationDmxForPoint,
+  calibrationDmxForTarget,
   calibrationTarget,
   canCalibrateLive,
+  solveMultiCalibration,
 } from "../../src/core/dmx/calibration";
 import { cloneFixture } from "../../src/core/dmx/fixtures";
 import { createEmptyPatch, validatePatch } from "../../src/core/dmx/patch";
@@ -180,5 +182,72 @@ describe("points calibrés prioritaires sur la géométrie", () => {
     clone.calibration.center.pan = 99;
     expect(source.calibration.center.pan).toBe(11);
     expect(clone.calibration.screen).toEqual({ pan: 33, tilt: 44 });
+  });
+});
+
+describe("calibrage multi-points", () => {
+  /** Relevant un échantillon tel que le ferait le setup sur un point donné. */
+  function sample(
+    reference: Fixture,
+    id: string,
+    target: { x: number; y: number; z: number },
+  ) {
+    const dmx = calibrationDmxForTarget(reference, target);
+    return {
+      id,
+      pointId: `point-${id}`,
+      label: id,
+      target,
+      pan: dmx.pan,
+      tilt: dmx.tilt,
+      enabled: true,
+    };
+  }
+
+  test("retrouve le zéro depuis plusieurs points étalés", () => {
+    const reference = washFixture();
+    const samples = [
+      sample(reference, "centre", { x: 0, y: 1.5, z: 0 }),
+      sample(reference, "avant", { x: 0, y: 1.5, z: 2.5 }),
+      sample(reference, "arriere", { x: 0, y: 2.4, z: -2.5 }),
+    ];
+    const wrong = washFixture();
+    wrong.placement.orientation = { ...wrong.placement.orientation, panZeroDeg: 20, tiltZeroDeg: -10 };
+
+    const solution = solveMultiCalibration(wrong, samples);
+
+    expect(Math.abs(solution.orientation.panZeroDeg - -90)).toBeLessThan(1);
+    expect(Math.abs(solution.orientation.tiltZeroDeg - 16.7)).toBeLessThan(1);
+    expect(solution.rmsDeg).toBeLessThan(1.5);
+    expect(solution.residuals).toHaveLength(3);
+  });
+
+  test("un relevé incohérent laisse un résidu visible", () => {
+    const reference = washFixture();
+    const samples = [
+      sample(reference, "centre", { x: 0, y: 1.5, z: 0 }),
+      sample(reference, "avant", { x: 0, y: 1.5, z: 2.5 }),
+    ];
+    samples[1]!.pan = (samples[1]!.pan + 30) % 256;
+
+    const solution = solveMultiCalibration(washFixture(), samples);
+
+    expect(solution.rmsDeg).toBeGreaterThan(5);
+    expect(Math.max(...solution.residuals.map((entry) => entry.panErrorDeg))).toBeGreaterThan(5);
+  });
+
+  test("ignore les relevés désactivés et ne modifie rien sans relevé actif", () => {
+    const reference = washFixture();
+    const sampleOff = {
+      ...sample(reference, "centre", { x: 0, y: 1.5, z: 0 }),
+      enabled: false,
+    };
+    const fixture = washFixture();
+    const before = { ...fixture.placement.orientation };
+
+    const solution = solveMultiCalibration(fixture, [sampleOff]);
+
+    expect(solution.orientation).toEqual(before);
+    expect(solution.residuals).toEqual([]);
   });
 });

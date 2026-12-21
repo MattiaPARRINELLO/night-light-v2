@@ -9,11 +9,12 @@
  * modifier l'orientation mécanique de l'appareil.
  */
 
-import { aimAngles, degreesToDmx, type Point3 } from "./aim";
+import { aimAngles, angularDeltaDeg, degreesToDmx, type Point3 } from "./aim";
 import { isMobile } from "./rig";
 import { spatialRoom } from "./spatial";
 import { TUNING } from "./tuning";
 import type {
+  CalibrationSample,
   ChannelSlot,
   Fixture,
   FixtureCalibrationPoint,
@@ -210,4 +211,130 @@ function clamp(value: number, min: number, max: number): number {
 
 function clamp01(value: number): number {
   return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+}
+
+
+/** Résidu angulaire d'un relevé après calibrage multi-points. */
+export interface CalibrationResidual {
+  sampleId: string;
+  label: string;
+  panErrorDeg: number;
+  tiltErrorDeg: number;
+}
+
+/** Solution d'un calibrage multi-points et résidus par relevé. */
+export interface CalibrationSolution {
+  orientation: Fixture["placement"]["orientation"];
+  residuals: CalibrationResidual[];
+  rmsDeg: number;
+}
+
+/**
+ * Calibre le zéro mécanique à partir de plusieurs relevés.
+ *
+ * Chaque relevé donne un zéro implicite pour le pan et le tilt ; le zéro retenu
+ * est la moyenne circulaire des zéros pan et la moyenne linéaire des zéros
+ * tilt. Les résidus mesurent l'écart de chaque relevé au zéro moyen, ce qui
+ * révèle une position ou une course mal déclarée sans tordre le calibrage.
+ */
+export function solveMultiCalibration(
+  fixture: Fixture,
+  samples: readonly CalibrationSample[],
+): CalibrationSolution {
+  const enabled = samples.filter((sample) => sample.enabled);
+  const current = fixture.placement.orientation;
+  if (enabled.length === 0) {
+    return { orientation: { ...current }, residuals: [], rmsDeg: 0 };
+  }
+
+  const implied = enabled.map((sample) => {
+    const angles = aimAngles(fixture.placement.position, sample.target);
+    return {
+      sample,
+      panZero: impliedZeroFromCoarse(fixture, "pan", sample.pan, angles.panDeg),
+      tiltZero: impliedZeroFromCoarse(fixture, "tilt", sample.tilt, angles.tiltDeg),
+    };
+  });
+
+  const panZeroDeg = averageAngleDeg(implied.map((entry) => entry.panZero));
+  const tiltZeroDeg = roundAngle(
+    implied.reduce((total, entry) => total + entry.tiltZero, 0) / implied.length,
+  );
+  const orientation = { ...current, panZeroDeg, tiltZeroDeg };
+
+  let sumSquares = 0;
+  const residuals = implied.map((entry) => {
+    const panErrorDeg = Math.abs(angularDeltaDeg(panZeroDeg, entry.panZero));
+    const tiltErrorDeg = Math.abs(entry.tiltZero - tiltZeroDeg);
+    sumSquares += panErrorDeg * panErrorDeg + tiltErrorDeg * tiltErrorDeg;
+    return {
+      sampleId: entry.sample.id,
+      label: entry.sample.label,
+      panErrorDeg,
+      tiltErrorDeg,
+    };
+  });
+  const rmsDeg = Math.sqrt(sumSquares / (2 * implied.length));
+  return { orientation, residuals, rmsDeg };
+}
+
+/** Angles absolus vers un point 3D quelconque, pour le calibrage guidé. */
+export function calibrationAnglesForTarget(
+  fixture: Fixture,
+  target: Point3,
+): { panDeg: number; tiltDeg: number } {
+  return aimAngles(fixture.placement.position, target);
+}
+
+/** Valeurs DMX pan/tilt à envoyer pour viser un point 3D quelconque. */
+export function calibrationDmxForTarget(
+  fixture: Fixture,
+  target: Point3,
+): { pan: number; tilt: number } {
+  const angles = calibrationAnglesForTarget(fixture, target);
+  return {
+    pan: axisDmxForAngle(fixture, "pan", angles.panDeg),
+    tilt: axisDmxForAngle(fixture, "tilt", angles.tiltDeg),
+  };
+}
+
+function impliedZeroFromCoarse(
+  fixture: Fixture,
+  axis: Axis,
+  outputDmx: number,
+  targetDeg: number,
+): number {
+  const slot = findChannel(fixture, axis);
+  const orientation = fixture.placement.orientation;
+  const rangeDeg = axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
+  if (slot === undefined) {
+    return axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg;
+  }
+  const min = slot.min ?? 0;
+  const max = slot.max ?? 255;
+  const span = max - min;
+  const scaled = clamp(slot.invert === true ? 255 - outputDmx : outputDmx, min, max);
+  const raw = span === 0 ? 0 : clamp(((scaled - min) / span) * 255, 0, 255);
+  const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
+  const k = invert ? 255 - raw : raw;
+  const relative = (k / 255) * rangeDeg;
+  const zero = targetDeg - relative;
+  return roundAngle(rangeDeg >= 360 ? normalizeDeg(zero) : zero);
+}
+
+function averageAngleDeg(angles: readonly number[]): number {
+  if (angles.length === 0) return 0;
+  const x = angles.reduce((total, angle) => total + Math.cos((angle * Math.PI) / 180), 0);
+  const y = angles.reduce((total, angle) => total + Math.sin((angle * Math.PI) / 180), 0);
+  if (Math.abs(x) < 1e-9 && Math.abs(y) < 1e-9) return roundAngle(angles[0]!);
+  return roundAngle((Math.atan2(y, x) * 180) / Math.PI);
+}
+
+function normalizeDeg(deg: number): number {
+  return ((((deg + 180) % 360) + 360) % 360) - 180;
+}
+
+function roundAngle(deg: number): number {
+  const rounded = Math.round(deg * 10) / 10;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }

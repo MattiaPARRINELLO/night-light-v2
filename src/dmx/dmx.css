@@ -750,6 +750,27 @@ body {
   font: inherit;
 }
 
+.point-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.point-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.point-row .field {
+  flex: 1 1 90px;
+}
+
 .preset-editor .actions-row {
   margin-top: 12px;
 }
@@ -770,4 +791,33 @@ body {
   .field {
     flex-basis: 100%;
   }
+}
+
+.reach-block {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.reach-block ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.calibration-samples {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.calibration-sample {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
 }

@@ -1,0 +1,231 @@
+import { describe, expect, test } from "bun:test";
+
+import { mobileAim, mobileAimTarget, solveMobilePose } from "../../src/core/dmx/mobileShow";
+import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
+import type { Fixture, Patch } from "../../src/core/dmx/types";
+import type { FrameState } from "../../src/core/families/types";
+
+function sideWash(panRangeDeg = 360): { patch: Patch; fixture: Fixture } {
+  const patch = createEmptyPatch();
+  patch.zone = { area: { center: { x: 0, z: 0 }, radius: 2.4 }, dead: null, height: 1.5 };
+  const template = TEMPLATES.find((entry) => entry.id === "wash-rgbw-11ch")!;
+  const fixture = instantiateTemplate(template, 1, "wash-mobile");
+  fixture.placement.position = { x: 5, y: 0, z: 0 };
+  fixture.placement.mount = "sol";
+  fixture.placement.orientation = {
+    panZeroDeg: 73.8,
+    tiltZeroDeg: 5.4,
+    panRangeDeg,
+    tiltRangeDeg: 180,
+  };
+  patch.fixtures = [fixture];
+  return { patch, fixture };
+}
+
+function frameOf(overrides: Partial<FrameState> = {}): FrameState {
+  const beatIndex = overrides.beatIndex ?? 0;
+  const beatPhase = overrides.beatPhase ?? 0;
+  return {
+    t: beatIndex * 0.5 + beatPhase * 0.5,
+    width: 800,
+    height: 600,
+    dpr: 1,
+    scene: {
+      role: "couplet",
+      mood: "energetique",
+      reason: "ouverture",
+      index: 0,
+      start: 0,
+      end: 10,
+      family: "nappe",
+      variant: "x",
+    } as unknown as FrameState["scene"],
+    palette: { hue: 0, accent: 120, saturation: 1 } as unknown as FrameState["palette"],
+    energy: 0.6,
+    bass: 0.5,
+    mid: 0.4,
+    high: 0.3,
+    beat: 0.5,
+    beatPhase,
+    beatIndex,
+    build: 0,
+    buildStrength: 0,
+    drop: 0,
+    beatAge: 0,
+    dropAge: 0,
+    surge: 0,
+    intensity: 1,
+    alpha: 1,
+    reduced: false,
+    ...overrides,
+  } as unknown as FrameState;
+}
+
+describe("chorégraphie mobile sur points de visée", () => {
+  test("un balayage latéral fait vraiment tourner le pan de la tête", () => {
+    const { patch, fixture } = sideWash();
+    let minPan = Infinity;
+    let maxPan = -Infinity;
+    for (let step = 0; step < 16; step += 1) {
+      const beats = step / 4;
+      const beatIndex = Math.floor(beats);
+      const pose = mobileAim({
+        patch,
+        fixture,
+        frame: frameOf({ beatIndex, beatPhase: beats - beatIndex }),
+        figure: "balayage",
+        deviceIndex: 0,
+        deviceCount: 1,
+      });
+      minPan = Math.min(minPan, pose.panMotorDeg);
+      maxPan = Math.max(maxPan, pose.panMotorDeg);
+    }
+    expect(maxPan - minPan).toBeGreaterThan(25);
+  });
+
+  test("deux têtes en traversée gardent chacune le balayage complet", () => {
+    const { patch, fixture } = sideWash();
+    for (const deviceIndex of [0, 1]) {
+      let minPan = Infinity;
+      let maxPan = -Infinity;
+      for (let step = 0; step < 16; step += 1) {
+        const beats = step / 4;
+        const beatIndex = Math.floor(beats);
+        const pose = mobileAim({
+          patch,
+          fixture,
+          frame: frameOf({ beatIndex, beatPhase: beats - beatIndex }),
+          figure: "balayage",
+          deviceIndex,
+          deviceCount: 2,
+          lateral: deviceIndex === 0 ? -1 : 1,
+        });
+        minPan = Math.min(minPan, pose.panMotorDeg);
+        maxPan = Math.max(maxPan, pose.panMotorDeg);
+      }
+      expect(maxPan - minPan).toBeGreaterThan(25);
+    }
+  });
+
+  test("les figures montent en hauteur au lieu de rester dans un plan", () => {
+    const { patch, fixture } = sideWash();
+    const heights: number[] = [];
+    for (let beat = 0; beat < 8; beat += 1) {
+      for (const phase of [0, 0.5]) {
+        const target = mobileAimTarget({
+          patch,
+          fixture,
+          frame: frameOf({ beatIndex: beat, beatPhase: phase }),
+          figure: "vague",
+          deviceIndex: 0,
+          deviceCount: 1,
+        });
+        heights.push(target.y);
+      }
+    }
+    expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(0.8);
+  });
+
+  test("chaque figure produit une cible différente au même instant", () => {
+    const { patch, fixture } = sideWash();
+    const targets = (["balayage", "vague", "croisement", "cercle"] as const).map((figure) =>
+      mobileAimTarget({
+        patch,
+        fixture,
+        frame: frameOf({ beatIndex: 3, beatPhase: 0.25 }),
+        figure,
+        deviceIndex: 0,
+        deviceCount: 1,
+      }),
+    );
+    const signatures = new Set(
+      targets.map((point) => `${point.x.toFixed(2)}:${point.y.toFixed(2)}:${point.z.toFixed(2)}`),
+    );
+    expect(signatures.size).toBeGreaterThanOrEqual(3);
+  });
+
+  test("le refrain parcourt l'écran au lieu de figer les têtes", () => {
+    const { patch, fixture } = sideWash();
+    const targets: Array<{ x: number; y: number; z: number }> = [];
+    for (let beat = 0; beat < 4; beat += 1) {
+      targets.push(
+        mobileAimTarget({
+          patch,
+          fixture,
+          frame: frameOf({
+            scene: { ...frameOf().scene, role: "refrain" },
+            beatIndex: beat,
+            beatPhase: 0.5,
+            chorus: 1,
+          }),
+          figure: "balayage",
+          deviceIndex: 0,
+          deviceCount: 1,
+        }),
+      );
+    }
+    const unique = new Set(targets.map((point) => point.x.toFixed(2)));
+    expect(unique.size).toBeGreaterThan(1);
+    for (const point of targets) {
+      expect(Math.abs(point.z - patch.screen.center.z)).toBeLessThan(0.1);
+    }
+  });
+
+  test("la pose moteur reste dans la course mécanique même pour un point hors portée", () => {
+    const { fixture } = sideWash(120);
+    const pose = solveMobilePose(fixture, { x: -4, y: 3, z: 3 });
+    const orientation = fixture.placement.orientation;
+
+    expect(pose.panMotorDeg).toBeGreaterThanOrEqual(orientation.panZeroDeg);
+    expect(pose.panMotorDeg).toBeLessThanOrEqual(orientation.panZeroDeg + orientation.panRangeDeg);
+    expect(pose.tiltMotorDeg).toBeGreaterThanOrEqual(orientation.tiltZeroDeg);
+    expect(pose.tiltMotorDeg).toBeLessThanOrEqual(orientation.tiltZeroDeg + orientation.tiltRangeDeg);
+  });
+
+  test("l'impact du drop alterne par sauts et reste déterministe", () => {
+    const { patch, fixture } = sideWash();
+    const input = (beatIndex: number, beatPhase: number) => ({
+      patch,
+      fixture,
+      frame: frameOf({
+        scene: { ...frameOf().scene, role: "drop" },
+        beatIndex,
+        beatPhase,
+        drop: 0.8,
+      }),
+      figure: "balayage" as const,
+      deviceIndex: 0,
+      deviceCount: 1,
+    });
+    const first = mobileAim(input(4, 0));
+    const second = mobileAim(input(5, 0));
+    const repeat = mobileAim(input(4, 0));
+
+    expect(first.target).not.toEqual(second.target);
+    expect(first).toEqual(repeat);
+  });
+
+  test("deux têtes latérales croisent par des côtés opposés", () => {
+    const { patch, fixture } = sideWash();
+    const left = mobileAimTarget({
+      patch,
+      fixture,
+      frame: frameOf({ beatIndex: 2, beatPhase: 0.5 }),
+      figure: "croisement",
+      deviceIndex: 0,
+      deviceCount: 2,
+      lateral: -1,
+    });
+    const right = mobileAimTarget({
+      patch,
+      fixture,
+      frame: frameOf({ beatIndex: 2, beatPhase: 0.5 }),
+      figure: "croisement",
+      deviceIndex: 1,
+      deviceCount: 2,
+      lateral: 1,
+    });
+    expect(Math.abs(left.z - right.z)).toBeGreaterThan(1);
+  });
+});

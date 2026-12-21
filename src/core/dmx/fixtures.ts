@@ -172,6 +172,12 @@ export function cloneFixture(
   if (source.calibration !== undefined) {
     clone.calibration = cloneCalibration(source.calibration);
   }
+  if (source.calibrationSamples !== undefined) {
+    clone.calibrationSamples = source.calibrationSamples.map((sample) => ({
+      ...sample,
+      target: { ...sample.target },
+    }));
+  }
 
   return clone;
 }

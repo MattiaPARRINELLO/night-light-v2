@@ -826,14 +826,13 @@ describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", 
     expect([...offUnivers]).not.toEqual([...baseUnivers]);
   });
 
-  test("changer la cible du mouvement change les canaux pan et tilt", () => {
+  test("changer la figure du mouvement change les canaux pan et tilt", () => {
     const patch = patchOf(4);
     const source = cue();
     const base = structuredClone(planFor(patch, source));
     const baseUnivers = universeFor(patch, source, base);
     for (const device of base.devices) {
-      device.layers.movement.target.x = -0.8;
-      device.layers.movement.target.z = 0.8;
+      device.layers.movement.kind = device.layers.movement.kind === "balayage" ? "cercle" : "balayage";
     }
     const moved = universeFor(patch, source, base);
     const fixture = patch.fixtures[0]!;

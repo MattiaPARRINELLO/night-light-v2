@@ -11,6 +11,8 @@
 import { persistDmx } from "./persist";
 import { defaultTrussHeight } from "./placement";
 import type {
+  AimPoint,
+  AimPointKind,
   AimZone,
   ChannelFunction,
   FixtureCategory,
@@ -31,13 +33,26 @@ export const UNIVERSE_SIZE = 512;
  * Version du format écrit par l'application.
  *
  * La version 2 ajoute la hauteur de pont et le type d'accroche, la version 3
- * l'écran de projection. Les patchs plus anciens restent lisibles : `parsePatch`
- * les migre avant validation.
+ * l'écran de projection, la version 4 les points de visée personnalisés. Les
+ * patchs plus anciens restent lisibles : `parsePatch` les migre avant
+ * validation.
  */
-export const PATCH_VERSION = 3;
+export const PATCH_VERSION = 4;
 
 /** Au-delà, la page de setup devient impraticable et le patch suspect. */
 const MAX_FIXTURES = 64;
+/** Plafond des points personnalisés : garde le patch lisible et sous la limite serveur. */
+const MAX_POINTS = 64;
+/** Longueur maximale d'un nom de point de visée. */
+const MAX_POINT_NAME = 40;
+const POINT_KINDS: readonly AimPointKind[] = [
+  "zone",
+  "ecran",
+  "public",
+  "mur",
+  "plafond",
+  "custom",
+];
 
 const CATEGORIES: readonly FixtureCategory[] = [
   "wash-fixe",
@@ -98,6 +113,7 @@ export function createEmptyPatch(): Patch {
     transport: { protocol: "open-dmx", device: "" },
     zone: defaultZone(room),
     screen: defaultScreen(room),
+    points: [],
   };
 }
 
@@ -135,6 +151,7 @@ export function validatePatch(value: unknown): Validation {
   // avant #182 ou #161 doit rester valide et recevoir sa valeur par défaut.
   const zone = readZone(value.zone, room, errors);
   const screen = readScreen(value.screen, room, errors);
+  const points = readAimPoints(value.points, room, errors);
 
   if (errors.length > 0) return { ok: false, errors };
   return {
@@ -145,6 +162,7 @@ export function validatePatch(value: unknown): Validation {
       ...(value as unknown as Patch),
       zone: zone as AimZone,
       screen: screen as ProjectionScreen,
+      points: points ?? [],
     },
   };
 }
@@ -176,11 +194,21 @@ export function migratePatch(value: unknown): unknown {
     const fixtures = Array.isArray(value.fixtures)
       ? value.fixtures.map((fixture) => migrateFixture(fixture, height))
       : value.fixtures;
-    return withDefaultScreen({ ...value, room, fixtures });
+    return withDefaultPoints(withDefaultScreen({ ...value, room, fixtures }));
   }
 
-  if (value.version === 2) return withDefaultScreen(value);
+  if (value.version === 2) return withDefaultPoints(withDefaultScreen(value));
+  if (value.version === 3) return withDefaultPoints(value);
   return value;
+}
+
+/** Ajoute la liste de points vide manquante et passe le patch en version courante. */
+function withDefaultPoints(patch: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...patch,
+    version: PATCH_VERSION,
+    points: patch.points === undefined ? [] : patch.points,
+  };
 }
 
 /**
@@ -191,7 +219,7 @@ export function migratePatch(value: unknown): unknown {
  * cascade qui masquerait la vraie cause.
  */
 function withDefaultScreen(patch: Record<string, unknown>): Record<string, unknown> {
-  const next = { ...patch, version: PATCH_VERSION };
+  const next = { ...patch };
   if (patch.screen !== undefined) return next;
 
   const room = patch.room;
@@ -500,6 +528,104 @@ function readScreen(
   return screen;
 }
 
+/** Valide les points de visée personnalisés ; absents, ils valent une liste vide. */
+function readAimPoints(value: unknown, room: Room | null, errors: string[]): AimPoint[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    errors.push("points : tableau attendu");
+    return null;
+  }
+  if (value.length > MAX_POINTS) {
+    errors.push(`points : ${MAX_POINTS} points au plus`);
+  }
+
+  const seen = new Set<string>();
+  const points: AimPoint[] = [];
+  let valid = true;
+  value.forEach((entry, index) => {
+    const label = `points[${index}]`;
+    if (!isRecord(entry)) {
+      errors.push(`${label} : objet attendu`);
+      valid = false;
+      return;
+    }
+    const id = entry.id;
+    if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(id)) {
+      errors.push(`${label}.id : slug minuscule attendu`);
+      valid = false;
+    } else if (id.startsWith("auto-")) {
+      errors.push(`${label}.id : préfixe auto- réservé aux points automatiques`);
+      valid = false;
+    } else if (seen.has(id)) {
+      errors.push(`${label}.id : identifiant ${id} déjà utilisé`);
+      valid = false;
+    } else {
+      seen.add(id);
+    }
+
+    const name = entry.name;
+    if (typeof name !== "string" || name.trim() === "" || name.length > MAX_POINT_NAME) {
+      errors.push(`${label}.name : nom non vide de ${MAX_POINT_NAME} caractères au plus attendu`);
+      valid = false;
+    }
+
+    const kind = entry.kind;
+    if (typeof kind !== "string" || !POINT_KINDS.includes(kind as AimPointKind)) {
+      errors.push(`${label}.kind : type de point inconnu`);
+      valid = false;
+    }
+
+    const position = readPointPosition(entry.position, label, room, errors);
+    if (position === null) {
+      valid = false;
+      return;
+    }
+    if (valid || (typeof id === "string" && typeof name === "string" && typeof kind === "string")) {
+      points.push({
+        id: id as string,
+        name: name as string,
+        position,
+        kind: kind as AimPointKind,
+      });
+    }
+  });
+  return valid ? points : null;
+}
+
+function readPointPosition(
+  value: unknown,
+  label: string,
+  room: Room | null,
+  errors: string[],
+): AimPoint["position"] | null {
+  if (!isRecord(value)) {
+    errors.push(`${label}.position : objet attendu`);
+    return null;
+  }
+  let valid = true;
+  for (const axis of ["x", "y", "z"] as const) {
+    const coordinate = value[axis];
+    if (typeof coordinate !== "number" || !Number.isFinite(coordinate)) {
+      errors.push(`${label}.position.${axis} : nombre fini attendu`);
+      valid = false;
+    }
+  }
+  if (!valid) return null;
+  const position = { x: value.x as number, y: value.y as number, z: value.z as number };
+  if (room !== null) {
+    const tolerance = 0.05;
+    if (
+      Math.abs(position.x) > room.width / 2 + tolerance ||
+      position.y < -tolerance ||
+      position.y > room.height + tolerance ||
+      Math.abs(position.z) > room.depth / 2 + tolerance
+    ) {
+      errors.push(`${label}.position : le point doit rester dans la salle`);
+    }
+  }
+  return position;
+}
+
 /** Lit un disque au sol et vérifie qu'il tient entièrement dans la salle. */
 function readCircle(
   value: unknown,
@@ -610,6 +736,54 @@ function validateFixture(
   if (category !== null) validateCategoryRules(category, value, functions, label, errors);
   validatePlacement(value.placement, label, errors);
   validateCalibration(value.calibration, label, errors);
+  validateCalibrationSamples(value.calibrationSamples, label, errors);
+}
+
+/** Valide les relevés de calibrage facultatifs d'un appareil. */
+function validateCalibrationSamples(value: unknown, fixtureLabel: string, errors: string[]): void {
+  if (value === undefined) return;
+  const label = `${fixtureLabel}, calibrationSamples`;
+  if (!Array.isArray(value)) {
+    errors.push(`${label} : tableau attendu`);
+    return;
+  }
+  if (value.length > 12) errors.push(`${label} : 12 relevés au plus`);
+  const seen = new Set<string>();
+  value.forEach((entry, index) => {
+    const where = `${label} ${index + 1}`;
+    if (!isRecord(entry)) {
+      errors.push(`${where} : objet attendu`);
+      return;
+    }
+    if (typeof entry.id !== "string" || entry.id === "") {
+      errors.push(`${where} : id non vide attendu`);
+    } else if (seen.has(entry.id)) {
+      errors.push(`${where} : id ${entry.id} en double`);
+    } else {
+      seen.add(entry.id);
+    }
+    if (typeof entry.label !== "string" || entry.label === "") {
+      errors.push(`${where} : nom attendu`);
+    }
+    if (entry.pointId !== null && typeof entry.pointId !== "string") {
+      errors.push(`${where} : pointId chaîne ou null attendu`);
+    }
+    if (typeof entry.enabled !== "boolean") {
+      errors.push(`${where} : enabled booléen attendu`);
+    }
+    if (!isDmxValue(entry.pan)) errors.push(`${where} : pan entre 0 et 255 attendu`);
+    if (!isDmxValue(entry.tilt)) errors.push(`${where} : tilt entre 0 et 255 attendu`);
+    if (!isRecord(entry.target)) {
+      errors.push(`${where} : target doit être un objet`);
+    } else {
+      for (const axis of ["x", "y", "z"] as const) {
+        const coordinate = entry.target[axis];
+        if (typeof coordinate !== "number" || !Number.isFinite(coordinate)) {
+          errors.push(`${where} : target.${axis} doit être un nombre fini`);
+        }
+      }
+    }
+  });
 }
 
 function validateCalibration(value: unknown, label: string, errors: string[]): void {

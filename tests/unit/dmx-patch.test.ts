@@ -118,7 +118,7 @@ describe("createEmptyPatch", () => {
     const patch = createEmptyPatch();
 
     expect(validatePatch(patch)).toEqual({ ok: true, patch });
-    expect(patch.version).toBe(3);
+    expect(patch.version).toBe(4);
     expect(patch.fixtures).toEqual([]);
     expect(patch.room.width).toBeGreaterThan(0);
     expect(patch.room.trussHeight).toBeLessThanOrEqual(patch.room.height);
@@ -370,7 +370,7 @@ describe("validatePatch", () => {
       { address: 0, fn: "dimmer" },
     ]);
 
-    const result = validatePatch({ ...patchWith(broken), version: 3 });
+    const result = validatePatch({ ...patchWith(broken), version: 4 });
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -794,8 +794,40 @@ describe("persistance", () => {
     const patch = patchWith(lyre("lyre-1", 10), wash("wash-1", 1));
     const json = serializePatch(patch);
 
-    expect(json).toContain('\n  "version": 3');
+    expect(json).toContain('\n  "version": 4');
     expect(parsePatch(json)).toEqual({ ok: true, patch });
+  });
+
+  test("migre un patch version 3 en ajoutant les points personnalisés", () => {
+    const current = createEmptyPatch();
+    const legacy: Record<string, unknown> = { ...current, version: 3 };
+    delete legacy.points;
+
+    const result = validatePatch(migratePatch(legacy));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.patch.version).toBe(PATCH_VERSION);
+    expect(result.patch.points).toEqual([]);
+  });
+
+  test("refuse des points personnalisés invalides", () => {
+    const current = createEmptyPatch();
+    const result = validatePatch({
+      ...current,
+      points: [
+        { id: "auto-interdit", name: "Interdit", position: { x: 0, y: 1, z: 0 }, kind: "custom" },
+        { id: "hors-salle", name: "Hors salle", position: { x: 99, y: 1, z: 0 }, kind: "custom" },
+        { id: "type-inconnu", name: "Type", position: { x: 0, y: 1, z: 0 }, kind: "inconnu" },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const joined = result.errors.join(" ");
+    expect(joined).toContain("auto- réservé");
+    expect(joined).toContain("dans la salle");
+    expect(joined).toContain("type de point inconnu");
   });
   test("parsePatch ne lève pas sur un JSON invalide", () => {
     const result = parsePatch("{ pas du json");

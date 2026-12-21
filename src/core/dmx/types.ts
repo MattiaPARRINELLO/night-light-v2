@@ -107,6 +107,20 @@ export interface FixtureCalibration {
   screen?: FixtureCalibrationPoint;
 }
 
+/** Relevé manuel d'un point de visée, gardé pour un calibrage multi-points. */
+export interface CalibrationSample {
+  id: string;
+  /** Point de visée utilisé, ou `null` s'il a été supprimé depuis. */
+  pointId: string | null;
+  /** Instantané du nom et de la cible au moment du relevé. */
+  label: string;
+  target: { x: number; y: number; z: number };
+  /** Valeurs DMX coarse pan et tilt au moment où le faisceau touche la cible. */
+  pan: number;
+  tilt: number;
+  enabled: boolean;
+}
+
 /** Un appareil du patch. */
 export interface Fixture {
   /** Identifiant stable, unique, slug. Ne jamais réutiliser. */
@@ -124,6 +138,8 @@ export interface Fixture {
   placement: FixturePlacement;
   /** Points de visée calibrés en direct, prioritaires sur la géométrie. */
   calibration?: FixtureCalibration;
+  /** Relevés de calibrage multi-points du zéro mécanique. Absent : aucun. */
+  calibrationSamples?: CalibrationSample[];
 }
 
 /** Disque horizontal de la salle, en mètres. */
@@ -160,6 +176,19 @@ export interface Room {
   trussHeight: number;
 }
 
+/** Nature d'un point de visée. Sert de vocabulaire aux chorégraphies. */
+export type AimPointKind = "zone" | "ecran" | "public" | "mur" | "plafond" | "custom";
+
+/** Point de visée 3D du spectacle, indépendant des appareils. */
+export interface AimPoint {
+  /** Identifiant stable, slug. */
+  id: string;
+  name: string;
+  /** Mètres, repère de la salle : x droite, y haut, z public. */
+  position: { x: number; y: number; z: number };
+  kind: AimPointKind;
+}
+
 /**
  * Écran de projection dans la salle (issue #161).
  *
@@ -184,7 +213,7 @@ export interface TransportConfig {
 }
 
 export interface Patch {
-  version: 3;
+  version: 4;
   room: Room;
   fixtures: Fixture[];
   transport: TransportConfig;
@@ -192,4 +221,6 @@ export interface Patch {
   zone: AimZone;
   /** Écran de projection, toujours présent après validation. */
   screen: ProjectionScreen;
+  /** Points de visée personnalisés ; les points automatiques dérivent de la géométrie. */
+  points: AimPoint[];
 }

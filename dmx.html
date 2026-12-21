@@ -194,6 +194,20 @@
           </p>
         </fieldset>
 
+        <fieldset class="group" id="patch-points">
+          <legend>Points de visée</legend>
+          <p class="note">
+            Les points automatiques suivent la salle, la zone et l'écran. Ajoute des points
+            personnalisés pour les endroits que tu veux vraiment éclairer : la chorégraphie
+            des têtes mobiles s'en sert comme ancres.
+          </p>
+          <p class="note" id="points-count"></p>
+          <div id="custom-points" class="point-list"></div>
+          <div class="actions-row">
+            <button id="point-add" class="btn" type="button">Ajouter un point</button>
+          </div>
+        </fieldset>
+
         <div class="field-row add-row">
           <label class="field">
             <span>Gabarit</span>
@@ -338,6 +352,19 @@
                   C'est l'écran (refrain)
                 </button>
               </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Point de visée</span>
+                  <select id="calibration-point"></select>
+                </label>
+                <button id="calibration-point-send" class="btn" type="button">
+                  Envoyer au point
+                </button>
+                <button id="calibration-point-record" class="btn btn-primary" type="button">
+                  Relever ce point
+                </button>
+              </div>
+              <div id="calibration-samples" class="calibration-samples"></div>
             </div>
             <p class="note">
               Le mode calibrage allume l'appareil et n'envoie que ses canaux de test. Connecte
@@ -346,6 +373,8 @@
               géométrique du show pour cette tête, sans modifier son orientation.
             </p>
           </div>
+
+          <div id="fixture-reach" class="reach-block" aria-live="polite"></div>
         </fieldset>
 
         <div class="channels-wrap">
@@ -445,6 +474,15 @@
               aria-controls="simulator"
             >
               Suivre le show
+            </button>
+            <button
+              id="simulator-points"
+              class="btn"
+              type="button"
+              aria-pressed="true"
+              aria-controls="simulator"
+            >
+              Points de visée
             </button>
             <button
               id="simulator-fullscreen"
