@@ -95,6 +95,18 @@ export interface FixturePlacement {
   invert: { pan: boolean; tilt: boolean };
 }
 
+/** Valeurs DMX pan et tilt d'un point calibré, telles qu'envoyées sur le câble. */
+export interface FixtureCalibrationPoint {
+  pan: number;
+  tilt: number;
+}
+
+/** Points calibrés en direct qui remplacent le calcul géométrique du show. */
+export interface FixtureCalibration {
+  center?: FixtureCalibrationPoint;
+  screen?: FixtureCalibrationPoint;
+}
+
 /** Un appareil du patch. */
 export interface Fixture {
   /** Identifiant stable, unique, slug. Ne jamais réutiliser. */
@@ -110,6 +122,8 @@ export interface Fixture {
   /** Présent si et seulement si un canal `couleur` existe. */
   colorWheel?: ColorWheelStop[];
   placement: FixturePlacement;
+  /** Points de visée calibrés en direct, prioritaires sur la géométrie. */
+  calibration?: FixtureCalibration;
 }
 
 /** Disque horizontal de la salle, en mètres. */

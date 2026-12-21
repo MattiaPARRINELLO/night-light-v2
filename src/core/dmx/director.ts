@@ -29,6 +29,12 @@ import {
   type SoloAmbientPattern,
 } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
+import {
+  applyAxisDelta,
+  axisDmxForAngle,
+  calibrationCorrection,
+  type AxisCorrection,
+} from "./calibration";
 import { canApply } from "./capabilities";
 import { compileCue, type CompiledCuePlan } from "./compiler";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
@@ -916,9 +922,13 @@ export function direct(input: DirectorInput): Uint8Array {
               beatPhase: input.frame.beatPhase,
             })
           : null;
-        const target =
-          pairTarget ??
-          targetFor(
+        let target: Point3;
+        let screenWeight = 0;
+        if (pairTarget !== null) {
+          target = pairTarget;
+          screenWeight = 1;
+        } else {
+          const solved = targetFor(
             input.patch.zone,
             screen,
             fixture,
@@ -932,12 +942,17 @@ export function direct(input: DirectorInput): Uint8Array {
             input.patch.room,
             planTarget,
           );
+          target = solved.point;
+          screenWeight = solved.screenWeight;
+        }
+        const correction = calibrationCorrection(input.patch, fixture, screenWeight);
         writeMovement(
           univers,
           fixture,
           input.frame,
           target,
           pairMobile ? TUNING.pairMoveTiltLiftDeg : 0,
+          correction,
         );
       }
     }
@@ -987,14 +1002,16 @@ function targetFor(
   look: LookState,
   room: Room,
   planTarget: Point3 | null = null,
-): Point3 {
+): { point: Point3; screenWeight: number } {
   // Un appareil d'accent fixe frappe une cible fixe : son éclat doit tomber au
   // même endroit à chaque impact, pas balayer la salle. Un accent mobile, lui,
   // se replace pendant qu'il est éteint (move-in-black) : le déplacement est
   // invisible entre deux frappes, et l'éclat suivant tombe dans la figure.
-  if (fixture.role === "accent" && !isMobile(fixture)) return zoneCenterPoint(zone);
+  if (fixture.role === "accent" && !isMobile(fixture)) {
+    return { point: zoneCenterPoint(zone), screenWeight: 0 };
+  }
   if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
-    return zoneCenterPoint(zone);
+    return { point: zoneCenterPoint(zone), screenWeight: 0 };
   }
 
   const danceInput = {
@@ -1104,7 +1121,9 @@ function targetFor(
     y: zoneCenter.y + offset.y * motionScale,
     z: zoneCenter.z + offset.z * motionScale,
   };
-  if (screenWeight <= 0) return clampAimPoint(zoneTarget, room);
+  if (screenWeight <= 0) {
+    return { point: clampAimPoint(zoneTarget, room), screenWeight: 0 };
+  }
 
   const yaw = (screen.yawDeg * Math.PI) / 180;
   const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
@@ -1121,7 +1140,10 @@ function targetFor(
     y: screenAim.y + offset.y * motionScale,
     z: screen.center.z + right.z * lateral,
   };
-  return clampAimPoint(lerpPoint(zoneTarget, screenTarget, screenWeight), room);
+  return {
+    point: clampAimPoint(lerpPoint(zoneTarget, screenTarget, screenWeight), room),
+    screenWeight,
+  };
 }
 
 /** Garde une cible dans la salle pour ne jamais viser derrière un mur. */
@@ -1713,6 +1735,7 @@ function writeMovement(
   frame: FrameState,
   target: Point3,
   extraTiltLiftDeg = 0,
+  correction: AxisCorrection | null = null,
 ): void {
   const { panDeg, tiltDeg } = aimAngles(fixture.placement.position, target);
 
@@ -1726,6 +1749,31 @@ function writeMovement(
 
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
   const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
+
+  // Un relevé de calibrage décale la sortie DMX de l'axe 8 bits, après les
+  // conversions d'orientation et de canal : il remplace le calcul géométrique
+  // pour le centre et l'écran sans toucher aux zéros du patch.
+  const panFine = findChannel(fixture, "pan-fin");
+  const tiltFine = findChannel(fixture, "tilt-fin");
+  const panSlot = findChannel(fixture, "pan");
+  const tiltSlot = findChannel(fixture, "tilt");
+  if (
+    correction !== null &&
+    panFine === undefined &&
+    tiltFine === undefined &&
+    panSlot !== undefined &&
+    tiltSlot !== undefined
+  ) {
+    const panBase = axisDmxForAngle(fixture, "pan", panDeg);
+    const tiltBase = axisDmxForAngle(fixture, "tilt", tiltCible);
+    writeRaw(
+      univers,
+      panSlot,
+      applyAxisDelta(panBase, correction.pan, panRangeDeg >= 360),
+    );
+    writeRaw(univers, tiltSlot, applyAxisDelta(tiltBase, correction.tilt, false));
+    return;
+  }
 
   writeAxis(univers, fixture, "pan", panDeg, panZeroDeg, panRangeDeg, invertPan);
   writeAxis(univers, fixture, "tilt", tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt);

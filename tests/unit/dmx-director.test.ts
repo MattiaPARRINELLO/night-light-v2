@@ -9,6 +9,7 @@
 
 import { describe, expect, test } from "bun:test";
 
+import { calibrationDmxForPoint } from "../../src/core/dmx/calibration";
 import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
 import {
   aimAngles,
@@ -753,6 +754,35 @@ describe("direct : refrain et écran du show", () => {
       expect(z).toBeLessThanOrEqual(-1.5);
     });
   });
+  test("un point calibré remplace le calcul géométrique du centre et de l'écran", () => {
+    const fixture = frontLyre();
+    const patch = patchWith(fixture);
+    const centerFrame = frame({ beatIndex: 3 });
+    const geometricCenter = run({ patch, frame: centerFrame });
+    const expectedCenter = calibrationDmxForPoint(patch, fixture, "center");
+    fixture.calibration = {
+      center: { pan: (expectedCenter.pan + 5) % 256, tilt: expectedCenter.tilt - 3 },
+    };
+    const calibratedCenter = run({ patch, frame: centerFrame });
+    expect(calibratedCenter[0]).toBe((geometricCenter[0]! + 5) % 256);
+    expect(calibratedCenter[1]).toBe(geometricCenter[1]! - 3);
+
+    fixture.calibration = undefined;
+    const chorusFrame = frame({ chorus: 1 });
+    const geometricChorus = run({ patch, frame: chorusFrame });
+    const expectedScreen = calibrationDmxForPoint(patch, fixture, "screen");
+    fixture.calibration = {
+      screen: { pan: (expectedScreen.pan + 4) % 256, tilt: expectedScreen.tilt + 2 },
+    };
+    const calibratedChorus = run({ patch, frame: chorusFrame });
+    expect(calibratedChorus[0]).toBe((geometricChorus[0]! + 4) % 256);
+    expect(calibratedChorus[1]).toBe(geometricChorus[1]! + 2);
+
+    // Le relevé ne modifie pas les zéros mécaniques du patch.
+    expect(fixture.placement.orientation.panZeroDeg).toBe(-180);
+    expect(fixture.placement.orientation.tiltZeroDeg).toBe(-90);
+  });
+
   test("une seule tête mobile reçoit aussi le kick du côté opposé", () => {
     const solo = fixture("solo", "wash-mobile", [
       { address: 1, fn: "pan" },
