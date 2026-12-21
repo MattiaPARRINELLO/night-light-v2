@@ -75,7 +75,7 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
   const beats = frame.beatIndex + clamp01(frame.beatPhase);
   const phraseBeats = Math.max(1, TUNING.movementPhraseBeats);
   const phrase = Math.max(0, Math.floor(beats / phraseBeats));
-  const figure = mobileFigure(input.figure, frame);
+  const figure = mobileFigure(input.figure, frame, input.fixture.role === "accent");
   const pool = reachablePoints(input);
   let base: Point3;
   if (frame.scene.role === "montee" && figure !== "saut") {
@@ -99,7 +99,8 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
   return shapeTarget(target, input, figure);
 }
 
-function mobileFigure(kind: MovementKind, frame: FrameState): MobileFigure {
+function mobileFigure(kind: MovementKind, frame: FrameState, accent = false): MobileFigure {
+  if (accent) return "saut";
   if (frame.scene.role === "drop" && (kind === "balayage" || kind === "vague")) return "saut";
   switch (kind) {
     case "balayage":
