@@ -18,14 +18,12 @@ import {
   validatePatch,
 } from "../core/dmx/patch";
 import {
-  calibratedOrExpectedDmx,
   calibrationDmxForSample,
   calibrationDmxForTarget,
   calibrationFrameFor,
   canCalibrateLive,
   recordedSampleForPoint,
   solveMultiCalibration,
-  type CalibrationPoint,
 } from "../core/dmx/calibration";
 import { allAimPoints, autoAimPoints } from "../core/dmx/points";
 import { aimReach } from "../core/dmx/reach";
@@ -181,10 +179,6 @@ const calibrationPanFineReadout = byId("calibration-pan-fine-readout");
 const calibrationTiltFineReadout = byId("calibration-tilt-fine-readout");
 const calibrationPanFineField = byId<HTMLElement>("calibration-pan-fine-field");
 const calibrationTiltFineField = byId<HTMLElement>("calibration-tilt-fine-field");
-const calibrationCenterSend = byId<HTMLButtonElement>("calibration-center-send");
-const calibrationCenterRecord = byId<HTMLButtonElement>("calibration-center-record");
-const calibrationScreenSend = byId<HTMLButtonElement>("calibration-screen-send");
-const calibrationScreenRecord = byId<HTMLButtonElement>("calibration-screen-record");
 const calibrationPoint = byId<HTMLSelectElement>("calibration-point");
 const calibrationPointSend = byId<HTMLButtonElement>("calibration-point-send");
 const calibrationPointRecord = byId<HTMLButtonElement>("calibration-point-record");
@@ -318,13 +312,9 @@ function stopCalibration(): void {
 }
 
 function calibrationSummary(fixture: Fixture): string {
-  const points = fixture.calibration ?? {};
-  const saved: string[] = [];
-  if (points.center !== undefined) saved.push("centre");
-  if (points.screen !== undefined) saved.push("écran");
-  return saved.length === 0
-    ? "aucun point calibré"
-    : `points calibrés · ${saved.join(" + ")}`;
+  const count = fixture.calibrationSamples?.length ?? 0;
+  if (count === 0) return "aucun point calibré";
+  return count === 1 ? "1 point calibré" : `${count} points calibrés`;
 }
 
 function renderCalibration(fixture: Fixture | null): void {
@@ -346,9 +336,6 @@ function renderCalibration(fixture: Fixture | null): void {
   calibrationTiltFineReadout.textContent = calibrationTiltFine.value;
   calibrationPanFineField.hidden = !hasFineAxis(fixture, "pan");
   calibrationTiltFineField.hidden = !hasFineAxis(fixture, "tilt");
-  const noScreen = patch.screenEnabled === false;
-  calibrationScreenSend.hidden = noScreen;
-  calibrationScreenRecord.hidden = noScreen;
   renderCalibrationPointOptions();
   renderCalibrationSamples(fixture);
 }
@@ -442,47 +429,29 @@ function renderCalibrationSamples(fixture: Fixture): void {
 function enterCalibration(fixture: Fixture): void {
   calibrating = true;
   calibrationId = fixture.id;
-  const expected = calibratedOrExpectedDmx(patch, fixture, "center");
-  setCalibrationSliders(expected.pan, expected.tilt, expected.panFine ?? 0, expected.tiltFine ?? 0);
-  writeCalibrationFrame(fixture, expected.pan, expected.tilt, expected.panFine ?? 0, expected.tiltFine ?? 0);
-  calibrationStatus.textContent = `centre · pan ${expected.pan} · tilt ${expected.tilt}`;
+  const points = allAimPoints(patch);
+  const point =
+    points.find((entry) => entry.id === "auto-zone-centre") ?? points[0];
+  if (point !== undefined) {
+    const saved = recordedSampleForPoint(fixture, point.id);
+    const dmx = saved === null
+      ? calibrationDmxForTarget(fixture, point.position)
+      : calibrationDmxForSample(saved);
+    calibrationPoint.value = point.id;
+    setCalibrationSliders(dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
+    writeCalibrationFrame(
+      fixture,
+      dmx.pan,
+      dmx.tilt,
+      dmx.panFine ?? 0,
+      dmx.tiltFine ?? 0,
+    );
+    calibrationStatus.textContent = saved === null
+      ? `${point.name} · pan ${dmx.pan} · tilt ${dmx.tilt}`
+      : `${point.name} · position enregistrée · pan ${dmx.pan} · tilt ${dmx.tilt}`;
+  }
   renderCalibration(fixture);
-  paintSimulator();
-}
-
-function sendCalibrationPoint(fixture: Fixture, point: CalibrationPoint, label: string): void {
-  const dmx = calibratedOrExpectedDmx(patch, fixture, point);
-  setCalibrationSliders(dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
-  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
-  calibrationStatus.textContent = `${label} · pan ${dmx.pan} · tilt ${dmx.tilt}`;
-  paintSimulator();
-}
-
-function recordCalibrationPoint(
-  fixture: Fixture,
-  point: CalibrationPoint,
-  label: string,
-): void {
-  const pan = Number(calibrationPan.value);
-  const tilt = Number(calibrationTilt.value);
-  const panFine = hasFineAxis(fixture, "pan") ? Number(calibrationPanFine.value) : undefined;
-  const tiltFine = hasFineAxis(fixture, "tilt") ? Number(calibrationTiltFine.value) : undefined;
-  const saved = {
-    pan,
-    tilt,
-    ...(panFine !== undefined ? { panFine } : {}),
-    ...(tiltFine !== undefined ? { tiltFine } : {}),
-  };
-  const next = {
-    ...fixture.calibration,
-    [point]: saved,
-  };
-  commit(() => {
-    fixture.calibration = next;
-  });
-  calibrationStatus.textContent = `${label} enregistré · pan ${pan} · tilt ${tilt}`;
-  renderFixtureDetail();
-  writeCalibrationFrame(fixture, pan, tilt, panFine ?? 0, tiltFine ?? 0);
+  if (point !== undefined) calibrationPoint.value = point.id;
   paintSimulator();
 }
 
@@ -1238,30 +1207,6 @@ calibrationPointRecord.addEventListener("click", () => {
   renderFixtureDetail();
   writeCalibrationFrame(fixture, pan, tilt, panFine ?? 0, tiltFine ?? 0);
   paintSimulator();
-});
-
-calibrationCenterSend.addEventListener("click", () => {
-  const fixture = selectedFixture();
-  if (fixture === null || !calibrating) return;
-  sendCalibrationPoint(fixture, "center", "centre");
-});
-
-calibrationCenterRecord.addEventListener("click", () => {
-  const fixture = selectedFixture();
-  if (fixture === null || !calibrating) return;
-  recordCalibrationPoint(fixture, "center", "Centre");
-});
-
-calibrationScreenSend.addEventListener("click", () => {
-  const fixture = selectedFixture();
-  if (fixture === null || !calibrating) return;
-  sendCalibrationPoint(fixture, "screen", "écran");
-});
-
-calibrationScreenRecord.addEventListener("click", () => {
-  const fixture = selectedFixture();
-  if (fixture === null || !calibrating) return;
-  recordCalibrationPoint(fixture, "screen", "Écran");
 });
 
 panInvert.addEventListener("change", () => {

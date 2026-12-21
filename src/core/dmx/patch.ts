@@ -748,7 +748,6 @@ function validateFixture(
   // continue quand même pour signaler les autres champs mal formés.
   if (category !== null) validateCategoryRules(category, value, functions, label, errors);
   validatePlacement(value.placement, label, errors);
-  validateCalibration(value.calibration, label, errors);
   validateCalibrationSamples(value.calibrationSamples, label, errors);
 }
 
@@ -803,32 +802,6 @@ function validateCalibrationSamples(value: unknown, fixtureLabel: string, errors
       }
     }
   });
-}
-
-function validateCalibration(value: unknown, label: string, errors: string[]): void {
-  if (value === undefined) return;
-  if (!isRecord(value)) {
-    errors.push(`${label} : calibration doit être un objet`);
-    return;
-  }
-  for (const key of ["center", "screen"] as const) {
-    const point = value[key];
-    if (point === undefined) continue;
-    if (!isRecord(point)) {
-      errors.push(`${label} : calibration.${key} doit être un objet`);
-      continue;
-    }
-    for (const axis of ["pan", "tilt"] as const) {
-      if (!isDmxValue(point[axis])) {
-        errors.push(`${label} : calibration.${key}.${axis} entier entre 0 et 255 attendu`);
-      }
-    }
-    for (const axis of ["panFine", "tiltFine"] as const) {
-      if (point[axis] !== undefined && !isDmxValue(point[axis])) {
-        errors.push(`${label} : calibration.${key}.${axis} entier entre 0 et 255 attendu`);
-      }
-    }
-  }
 }
 
 function readCategory(

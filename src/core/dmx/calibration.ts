@@ -1,37 +1,22 @@
 /**
- * Calibrage en direct des têtes mobiles sur les points du show.
+ * Calibrage en direct des têtes mobiles sur les points de visée du show.
  *
- * Le spectacle vise deux repères géométriques pour une tête mobile : le centre
- * de la zone utile au repos et l'écran au refrain. Quand le faisceau réel ne
- * tombe pas exactement là où la géométrie le prévoit, un relevé fait à la main
- * enregistre les valeurs DMX pan/tilt qui touchent vraiment chaque point. Ces
- * relevés remplacent alors le calcul du directeur pour ces points, sans
- * modifier l'orientation mécanique de l'appareil.
+ * Un seul mécanisme : l'utilisateur relève la position DMX exacte qui touche
+ * chaque point 3D choisi. Les relevés sont moyennés pour recalculer le zéro
+ * mécanique pan/tilt de l'appareil, et chaque relevé mémorise sa position pour
+ * pouvoir y renvoyer la tête directement. Tout est une fonction pure du patch.
  */
 
 import { aimAngles, angularDeltaDeg, degreesToDmx, degreesToDmx16, type Point3 } from "./aim";
 import { isMobile } from "./rig";
-import { spatialRoom } from "./spatial";
-import { TUNING } from "./tuning";
 import type {
   CalibrationSample,
   ChannelSlot,
   Fixture,
   FixtureCalibrationPoint,
-  Patch,
-  ProjectionScreen,
 } from "./types";
-import { zoneCenterPoint } from "./zone";
-
-export type CalibrationPoint = "center" | "screen";
 
 type Axis = "pan" | "tilt";
-
-/** Correction à ajouter aux octets DMX pan et tilt calculés par le directeur. */
-export interface AxisCorrection {
-  pan: number;
-  tilt: number;
-}
 
 /** Un appareil peut être calibré en direct s'il est mobile et a pan + tilt. */
 export function canCalibrateLive(fixture: Fixture): boolean {
@@ -40,25 +25,6 @@ export function canCalibrateLive(fixture: Fixture): boolean {
     findChannel(fixture, "pan") !== undefined &&
     findChannel(fixture, "tilt") !== undefined
   );
-}
-
-/** Cible réelle du point demandé, avec la même géométrie que le directeur. */
-export function calibrationTarget(
-  patch: Patch,
-  fixture: Fixture,
-  point: CalibrationPoint,
-): Point3 {
-  if (point === "center") return zoneCenterPoint(patch.zone);
-  return screenTargetFor(patch, fixture);
-}
-
-/** Angles absolus qu'une tête doit prendre pour viser le point demandé. */
-export function calibrationAngles(
-  patch: Patch,
-  fixture: Fixture,
-  point: CalibrationPoint,
-): { panDeg: number; tiltDeg: number } {
-  return aimAngles(fixture.placement.position, calibrationTarget(patch, fixture, point));
 }
 
 /**
@@ -115,133 +81,42 @@ function pointDmx(
   return result;
 }
 
-/** Valeurs DMX pan/tilt que la géométrie du show enverrait pour viser un point. */
-export function calibrationDmxForPoint(
-  patch: Patch,
+/** Angles absolus vers un point 3D quelconque. */
+export function calibrationAnglesForTarget(
   fixture: Fixture,
-  point: CalibrationPoint,
+  target: Point3,
+): { panDeg: number; tiltDeg: number } {
+  return aimAngles(fixture.placement.position, target);
+}
+
+/** Valeurs DMX pan/tilt que la géométrie enverrait pour viser un point 3D. */
+export function calibrationDmxForTarget(
+  fixture: Fixture,
+  target: Point3,
 ): FixtureCalibrationPoint {
-  const angles = calibrationAngles(patch, fixture, point);
+  const angles = calibrationAnglesForTarget(fixture, target);
   return pointDmx(fixture, angles.panDeg, angles.tiltDeg);
 }
 
-/** Valeur enregistrée pour un point, ou valeur géométrique s'il n'est pas calibré. */
-export function calibratedOrExpectedDmx(
-  patch: Patch,
+/** Relevé actif d'un point de visée, ou `null` s'il n'a pas été enregistré. */
+export function recordedSampleForPoint(
   fixture: Fixture,
-  point: CalibrationPoint,
-): FixtureCalibrationPoint {
-  const saved = fixture.calibration?.[point];
-  if (saved !== undefined) {
-    const result: FixtureCalibrationPoint = { pan: saved.pan, tilt: saved.tilt };
-    if (saved.panFine !== undefined) result.panFine = saved.panFine;
-    if (saved.tiltFine !== undefined) result.tiltFine = saved.tiltFine;
-    return result;
-  }
-  return calibrationDmxForPoint(patch, fixture, point);
+  pointId: string,
+): CalibrationSample | null {
+  return (
+    fixture.calibrationSamples?.find(
+      (sample) => sample.enabled && sample.pointId === pointId,
+    ) ?? null
+  );
 }
 
-/**
- * Décalage DMX à appliquer pour qu'un calcul géométrique tombe sur le relevé.
- *
- * Le panoramique sur une course d'au moins un tour est un cercle d'octets : le
- * plus court écart peut passer par 255 vers 0. Le tilt reste borné à sa course.
- */
-export function calibrationCorrection(
-  patch: Patch,
-  fixture: Fixture,
-  screenWeight: number,
-): AxisCorrection | null {
-  const centerPoint = fixture.calibration?.center;
-  const screenPoint = fixture.calibration?.screen;
-  if (centerPoint === undefined && screenPoint === undefined) return null;
-
-  const centerDelta =
-    centerPoint === undefined ? null : pointDelta(patch, fixture, "center", centerPoint);
-  const screenDelta =
-    screenPoint === undefined ? null : pointDelta(patch, fixture, "screen", screenPoint);
-  const fallback = centerDelta ?? screenDelta ?? { pan: 0, tilt: 0 };
-  const center = centerDelta ?? fallback;
-  const screen = screenDelta ?? fallback;
-  const weight = clamp01(screenWeight);
-  return {
-    pan: center.pan + (screen.pan - center.pan) * weight,
-    tilt: center.tilt + (screen.tilt - center.tilt) * weight,
-  };
+/** Valeurs DMX exactes d'un relevé enregistré, pour renvoyer la tête sur ce point. */
+export function calibrationDmxForSample(sample: CalibrationSample): FixtureCalibrationPoint {
+  const result: FixtureCalibrationPoint = { pan: sample.pan, tilt: sample.tilt };
+  if (sample.panFine !== undefined) result.panFine = sample.panFine;
+  if (sample.tiltFine !== undefined) result.tiltFine = sample.tiltFine;
+  return result;
 }
-
-/** Ajoute un décalage à un octet DMX, avec repli circulaire pour un pan complet. */
-export function applyAxisDelta(baseByte: number, delta: number, wrap: boolean): number {
-  const value = Math.round(baseByte + delta);
-  if (wrap) return ((value % 256) + 256) % 256;
-  return clamp(value, 0, 255);
-}
-
-function pointDelta(
-  patch: Patch,
-  fixture: Fixture,
-  point: CalibrationPoint,
-  saved: FixtureCalibrationPoint,
-): AxisCorrection {
-  const expected = calibrationDmxForPoint(patch, fixture, point);
-  const fullTurnPan = fixture.placement.orientation.panRangeDeg >= 360;
-  return {
-    pan: fullTurnPan
-      ? wrapByteDelta(saved.pan - expected.pan)
-      : saved.pan - expected.pan,
-    tilt: saved.tilt - expected.tilt,
-  };
-}
-
-function wrapByteDelta(delta: number): number {
-  return (((delta + 128) % 256) + 256) % 256 - 128;
-}
-
-/** Point de l'écran visé par une tête pendant le refrain, même répartition que le directeur. */
-function screenTargetFor(patch: Patch, fixture: Fixture): Point3 {
-  const byId = new Map(patch.fixtures.map((entry) => [entry.id, entry]));
-  let rank = 0;
-  let count = 0;
-  for (const entry of spatialRoom(patch).fixtures) {
-    const candidate = byId.get(entry.fixtureId);
-    if (candidate === undefined || !isMobile(candidate)) continue;
-    if (candidate.id === fixture.id) rank = count;
-    count += 1;
-  }
-  return screenAimPoint(patch.screen, rank, Math.max(1, count));
-}
-
-function screenAimPoint(
-  screen: ProjectionScreen,
-  deviceIndex: number,
-  deviceCount: number,
-): Point3 {
-  const count = Math.max(1, deviceCount);
-  const lane = count === 1 ? 0 : (deviceIndex / (count - 1)) * 2 - 1;
-  const yaw = (screen.yawDeg * Math.PI) / 180;
-  const offset = (lane * screen.width * TUNING.showSpreadRatio) / 2;
-  return {
-    x: screen.center.x + Math.cos(yaw) * offset,
-    y: screen.center.y,
-    z: screen.center.z - Math.sin(yaw) * offset,
-  };
-}
-
-function findChannel(
-  fixture: Fixture,
-  fn: "pan" | "tilt" | "pan-fin" | "tilt-fin",
-): ChannelSlot | undefined {
-  return fixture.channels.find((channel) => channel.fn === fn);
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function clamp01(value: number): number {
-  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
-}
-
 
 /** Résidu angulaire d'un relevé après calibrage multi-points. */
 export interface CalibrationResidual {
@@ -317,43 +192,6 @@ export function solveMultiCalibration(
   });
   const rmsDeg = Math.sqrt(sumSquares / (2 * implied.length));
   return { orientation, residuals, rmsDeg };
-}
-
-/** Relevé actif d'un point de visée, ou `null` s'il n'a pas été enregistré. */
-export function recordedSampleForPoint(
-  fixture: Fixture,
-  pointId: string,
-): CalibrationSample | null {
-  return (
-    fixture.calibrationSamples?.find(
-      (sample) => sample.enabled && sample.pointId === pointId,
-    ) ?? null
-  );
-}
-
-/** Valeurs DMX exactes d'un relevé enregistré, pour renvoyer la tête sur ce point. */
-export function calibrationDmxForSample(sample: CalibrationSample): FixtureCalibrationPoint {
-  const result: FixtureCalibrationPoint = { pan: sample.pan, tilt: sample.tilt };
-  if (sample.panFine !== undefined) result.panFine = sample.panFine;
-  if (sample.tiltFine !== undefined) result.tiltFine = sample.tiltFine;
-  return result;
-}
-
-/** Angles absolus vers un point 3D quelconque, pour le calibrage guidé. */
-export function calibrationAnglesForTarget(
-  fixture: Fixture,
-  target: Point3,
-): { panDeg: number; tiltDeg: number } {
-  return aimAngles(fixture.placement.position, target);
-}
-
-/** Valeurs DMX pan/tilt à envoyer pour viser un point 3D quelconque. */
-export function calibrationDmxForTarget(
-  fixture: Fixture,
-  target: Point3,
-): FixtureCalibrationPoint {
-  const angles = calibrationAnglesForTarget(fixture, target);
-  return pointDmx(fixture, angles.panDeg, angles.tiltDeg);
 }
 
 /**
@@ -449,6 +287,13 @@ function averageAngleDeg(angles: readonly number[]): number {
   return roundAngle((Math.atan2(y, x) * 180) / Math.PI);
 }
 
+function findChannel(
+  fixture: Fixture,
+  fn: "pan" | "tilt" | "pan-fin" | "tilt-fin",
+): ChannelSlot | undefined {
+  return fixture.channels.find((channel) => channel.fn === fn);
+}
+
 function normalizeDeg(deg: number): number {
   return ((((deg + 180) % 360) + 360) % 360) - 180;
 }
@@ -456,4 +301,8 @@ function normalizeDeg(deg: number): number {
 function roundAngle(deg: number): number {
   const rounded = Math.round(deg * 10) / 10;
   return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
