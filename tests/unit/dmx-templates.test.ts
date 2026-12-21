@@ -21,10 +21,11 @@ function addresses(fixture: Fixture): number[] {
 }
 
 describe("gabarits", () => {
-  test("expose les six profils dans l'ordre attendu", () => {
+  test("expose les sept profils dans l'ordre attendu", () => {
     expect(TEMPLATES.map((template) => template.id)).toEqual([
       "par-rgbw-4ch",
       "wash-rgbw-9ch",
+      "wash-rgbw-11ch",
       "lyre-spot-13ch",
       "strobe-2ch",
       "barre-rgbw-7ch",
@@ -130,6 +131,38 @@ describe("PAR RGBW 4 canaux", () => {
       "bleu",
       "blanc",
     ]);
+  });
+});
+
+describe("Wash mobile RGBW 11 canaux", () => {
+  test("suit l'ordre du matériel avec les deux canaux intégrés réservés", () => {
+    const wash = TEMPLATES.find((template) => template.id === "wash-rgbw-11ch");
+
+    expect(wash?.category).toBe("wash-mobile");
+    expect(wash?.channels.map((channel) => channel.fn)).toEqual([
+      "pan",
+      "tilt",
+      "vitesse",
+      "dimmer",
+      "strobe",
+      "rouge",
+      "vert",
+      "bleu",
+      "blanc",
+      "reserve",
+      "reserve",
+    ]);
+  });
+
+  test("instancie onze adresses consécutives et une course de pan de 360°", () => {
+    const wash = TEMPLATES.find((template) => template.id === "wash-rgbw-11ch");
+    if (wash === undefined) throw new Error("gabarit wash 11 canaux absent");
+
+    const fixture = instantiateTemplate(wash, 1, "wash-1");
+
+    expect(addresses(fixture)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(fixture.placement.orientation.panRangeDeg).toBe(360);
+    expect(fixture.placement.orientation.tiltRangeDeg).toBe(180);
   });
 });
 
