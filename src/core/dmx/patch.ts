@@ -33,11 +33,11 @@ export const UNIVERSE_SIZE = 512;
  * Version du format écrit par l'application.
  *
  * La version 2 ajoute la hauteur de pont et le type d'accroche, la version 3
- * l'écran de projection, la version 4 les points de visée personnalisés. Les
- * patchs plus anciens restent lisibles : `parsePatch` les migre avant
- * validation.
+ * l'écran de projection, la version 4 les points de visée personnalisés, la
+ * version 5 le mode sans écran. Les patchs plus anciens restent lisibles :
+ * `parsePatch` les migre avant validation.
  */
-export const PATCH_VERSION = 4;
+export const PATCH_VERSION = 5;
 
 /** Au-delà, la page de setup devient impraticable et le patch suspect. */
 const MAX_FIXTURES = 64;
@@ -113,6 +113,7 @@ export function createEmptyPatch(): Patch {
     transport: { protocol: "open-dmx", device: "" },
     zone: defaultZone(room),
     screen: defaultScreen(room),
+    screenEnabled: true,
     points: [],
   };
 }
@@ -151,6 +152,7 @@ export function validatePatch(value: unknown): Validation {
   // avant #182 ou #161 doit rester valide et recevoir sa valeur par défaut.
   const zone = readZone(value.zone, room, errors);
   const screen = readScreen(value.screen, room, errors);
+  const screenEnabled = readScreenEnabled(value.screenEnabled, errors);
   const points = readAimPoints(value.points, room, errors);
 
   if (errors.length > 0) return { ok: false, errors };
@@ -162,6 +164,7 @@ export function validatePatch(value: unknown): Validation {
       ...(value as unknown as Patch),
       zone: zone as AimZone,
       screen: screen as ProjectionScreen,
+      screenEnabled,
       points: points ?? [],
     },
   };
@@ -198,17 +201,27 @@ export function migratePatch(value: unknown): unknown {
   }
 
   if (value.version === 2) return withDefaultPoints(withDefaultScreen(value));
-  if (value.version === 3) return withDefaultPoints(value);
+  if (value.version === 3 || value.version === 4) return withDefaultPoints(value);
   return value;
 }
 
-/** Ajoute la liste de points vide manquante et passe le patch en version courante. */
+/** Ajoute les champs optionnels manquants et passe le patch en version courante. */
 function withDefaultPoints(patch: Record<string, unknown>): Record<string, unknown> {
   return {
     ...patch,
     version: PATCH_VERSION,
+    screenEnabled: patch.screenEnabled === undefined ? true : patch.screenEnabled,
     points: patch.points === undefined ? [] : patch.points,
   };
+}
+
+function readScreenEnabled(value: unknown, errors: string[]): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "boolean") {
+    errors.push("screenEnabled : booléen attendu");
+    return true;
+  }
+  return value;
 }
 
 /**

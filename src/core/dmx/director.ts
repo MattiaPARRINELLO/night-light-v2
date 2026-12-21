@@ -918,7 +918,10 @@ export function direct(input: DirectorInput): Uint8Array {
           lateral: spatialEntry?.lateral,
         });
         const screenWeight =
-          input.frame.scene.role === "refrain" || (input.frame.chorus ?? 0) > 0.35 ? 1 : 0;
+          input.patch.screenEnabled !== false &&
+          (input.frame.scene.role === "refrain" || (input.frame.chorus ?? 0) > 0.35)
+            ? 1
+            : 0;
         const correction = calibrationCorrection(input.patch, fixture, screenWeight);
         writeMotorMovement(
           univers,
@@ -967,6 +970,7 @@ export function direct(input: DirectorInput): Uint8Array {
             arc,
             look,
             input.patch.room,
+            input.patch.screenEnabled,
             planTarget,
           );
           target = solved.point;
@@ -1028,6 +1032,7 @@ function targetFor(
   arc: LightArc,
   look: LookState,
   room: Room,
+  screenEnabled: boolean,
   planTarget: Point3 | null = null,
 ): { point: Point3; screenWeight: number } {
   // Un appareil d'accent fixe frappe une cible fixe : son éclat doit tomber au
@@ -1102,7 +1107,8 @@ function targetFor(
     z: dance.z - zoneCenter.z,
   };
   const screenAim = screenAimPoint(screen, deviceIndex, deviceCount);
-  const chorusBlend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
+  const chorusBlend =
+    screenEnabled ? clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend : 0;
   const withdrawal = clamp01(frame.withdrawal ?? 0);
 
   // La figure tourne autour d'une ancre au lieu d'être remplacée par un point
@@ -1116,11 +1122,16 @@ function targetFor(
     if (arc.focus === "sol") {
       motionScale *= TUNING.soloFocusSolMotionScale;
     }
-    if (arc.focus === "ecran") {
+    if (arc.focus === "ecran" && screenEnabled) {
       screenWeight = Math.max(screenWeight, TUNING.soloFocusScreenAnchor);
       motionScale *= TUNING.soloFocusScreenMotionScale;
     }
-  } else if (mode === "duo" && arc.excitement < 0.75 && arc.focus !== "ecran") {
+  } else if (
+    mode === "duo" &&
+    screenEnabled &&
+    arc.excitement < 0.75 &&
+    arc.focus !== "ecran"
+  ) {
     // Deux têtes : l'une mène, l'autre répond en tenant l'écran. Elles échangent
     // leur rôle toutes les huit pulsations, au lieu de faire le même geste.
     const leader = Math.floor(frame.beatIndex / 8) % 2;
@@ -1139,7 +1150,7 @@ function targetFor(
   // se replace vers l'écran pendant cette descente, au lieu de traverser la
   // scène une fois le drop rallumé.
   if (withdrawal > 0) {
-    screenWeight += (1 - screenWeight) * withdrawal;
+    if (screenEnabled) screenWeight += (1 - screenWeight) * withdrawal;
     motionScale *= 1 - (1 - TUNING.withdrawalMotionScale) * withdrawal;
   }
 

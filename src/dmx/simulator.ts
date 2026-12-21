@@ -313,7 +313,9 @@ export function drawSimulator(
   ctx.fillRect(0, 0, width, height);
 
   drawRoomEdges(ctx, patch, view, width, height);
-  drawProjectionScreen(ctx, patch, view, width, height, screenSource);
+  if (patch.screenEnabled !== false) {
+    drawProjectionScreen(ctx, patch, view, width, height, screenSource);
+  }
 
   // Les zones passent avant les appareils et les faisceaux : elles indiquent le
   // sol, pas une lumière, et ne doivent jamais masquer un faisceau.

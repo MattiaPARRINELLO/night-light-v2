@@ -133,6 +133,8 @@ const pointsCount = byId("points-count");
 const customPoints = byId("custom-points");
 const pointAdd = byId<HTMLButtonElement>("point-add");
 const simulatorPoints = byId<HTMLButtonElement>("simulator-points");
+const screenEnabled = byId<HTMLInputElement>("screen-enabled");
+const screenFields = byId<HTMLElement>("patch-screen");
 const screenWidth = byId<HTMLInputElement>("screen-width");
 const screenHeight = byId<HTMLInputElement>("screen-height");
 const screenX = byId<HTMLInputElement>("screen-x");
@@ -344,6 +346,9 @@ function renderCalibration(fixture: Fixture | null): void {
   calibrationTiltFineReadout.textContent = calibrationTiltFine.value;
   calibrationPanFineField.hidden = !hasFineAxis(fixture, "pan");
   calibrationTiltFineField.hidden = !hasFineAxis(fixture, "tilt");
+  const noScreen = patch.screenEnabled === false;
+  calibrationScreenSend.hidden = noScreen;
+  calibrationScreenRecord.hidden = noScreen;
   renderCalibrationPointOptions();
   renderCalibrationSamples(fixture);
 }
@@ -519,6 +524,8 @@ function renderZone(): void {
 
 /** Réaffiche l'écran de projection dans le panneau. */
 function renderScreen(): void {
+  screenEnabled.checked = patch.screenEnabled !== false;
+  screenFields.hidden = patch.screenEnabled === false;
   const screen = patch.screen;
   screenWidth.value = String(screen.width);
   screenHeight.value = String(screen.height);
@@ -531,7 +538,10 @@ function renderScreen(): void {
 /** Réaffiche la bibliothèque de points : compteur auto et lignes personnalisées. */
 function renderPoints(): void {
   const auto = autoAimPoints(patch);
-  pointsCount.textContent = `${auto.length} points automatiques dérivés de la salle, de la zone et de l'écran.`;
+  pointsCount.textContent =
+    patch.screenEnabled === false
+      ? `${auto.length} points automatiques dérivés de la salle et de la zone.`
+      : `${auto.length} points automatiques dérivés de la salle, de la zone et de l'écran.`;
   customPoints.replaceChildren();
   if (patch.points.length === 0) {
     const empty = document.createElement("p");
@@ -1399,6 +1409,17 @@ screenReset.addEventListener("click", () => {
     patch.screen = defaultScreen(patch.room);
   });
   renderScreen();
+  paintSimulator();
+});
+
+screenEnabled.addEventListener("change", () => {
+  commit(() => {
+    patch.screenEnabled = screenEnabled.checked;
+  });
+  renderScreen();
+  renderPoints();
+  const selected = selectedFixture();
+  if (selected !== null) renderFixtureDetail();
   paintSimulator();
 });
 

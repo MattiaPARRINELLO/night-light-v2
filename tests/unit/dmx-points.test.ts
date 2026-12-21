@@ -72,3 +72,18 @@ describe("points de visée automatiques", () => {
     expect(autoAimPoints(patch)).toEqual(autoAimPoints(patch));
   });
 });
+
+
+describe("points de visée sans écran", () => {
+  test("omet tous les points de l'écran quand il n'y en a pas", () => {
+    const patch = createEmptyPatch();
+    patch.screenEnabled = false;
+    const points = autoAimPoints(patch);
+
+    expect(points.some((point) => point.kind === "ecran")).toBe(false);
+    expect(points.some((point) => point.id.startsWith("auto-ecran"))).toBe(false);
+    expect(points.some((point) => point.kind === "zone")).toBe(true);
+    expect(points.some((point) => point.kind === "plafond")).toBe(true);
+    expect(points.some((point) => point.kind === "public")).toBe(true);
+  });
+});
