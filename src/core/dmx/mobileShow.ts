@@ -330,11 +330,11 @@ function anchorPoint(input: MobileAimInput): Point3 {
   return zoneCenterPoint(input.patch.zone);
 }
 
-function liftLane(point: Point3, input: MobileAimInput, group: readonly ReachablePoint[]): Point3 {
+function liftLane(point: Point3, input: MobileAimInput, _group: readonly ReachablePoint[]): Point3 {
   if (input.deviceCount <= 1) return point;
-  const box = boundsOf(group);
   const lane = (input.deviceIndex / Math.max(1, input.deviceCount - 1)) * 2 - 1;
-  const z = box.center.z + lane * Math.min(0.8, box.halfZ + 0.4);
+  const halfDepth = input.patch.room.depth / 2 - 0.1;
+  const z = clamp(point.z + lane * 0.3, -halfDepth, halfDepth);
   return { x: point.x, y: point.y, z };
 }
 

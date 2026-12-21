@@ -84,6 +84,30 @@ describe("chorégraphie mobile sur points de visée", () => {
     expect(maxPan - minPan).toBeGreaterThan(25);
   });
 
+  test("deux têtes en traversée gardent chacune le balayage complet", () => {
+    const { patch, fixture } = sideWash();
+    for (const deviceIndex of [0, 1]) {
+      let minPan = Infinity;
+      let maxPan = -Infinity;
+      for (let step = 0; step < 16; step += 1) {
+        const beats = step / 4;
+        const beatIndex = Math.floor(beats);
+        const pose = mobileAim({
+          patch,
+          fixture,
+          frame: frameOf({ beatIndex, beatPhase: beats - beatIndex }),
+          figure: "balayage",
+          deviceIndex,
+          deviceCount: 2,
+          lateral: deviceIndex === 0 ? -1 : 1,
+        });
+        minPan = Math.min(minPan, pose.panMotorDeg);
+        maxPan = Math.max(maxPan, pose.panMotorDeg);
+      }
+      expect(maxPan - minPan).toBeGreaterThan(25);
+    }
+  });
+
   test("les figures montent en hauteur au lieu de rester dans un plan", () => {
     const { patch, fixture } = sideWash();
     const heights: number[] = [];
