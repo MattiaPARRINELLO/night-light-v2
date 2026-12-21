@@ -1,26 +1,26 @@
 /**
  * Tests du calibrage en direct des têtes mobiles.
  *
- * Un relevé DMX fait quand le faisceau touche le centre ou l'écran doit
- * recalibrer le zéro du patch, en gardant les courses, inversions et échelles
- * de canaux. Le test fait le trajet complet : orientation de référence, valeur
- * DMX produite par le directeur, puis retour au zéro.
+ * Un relevé DMX fait quand le faisceau touche le centre ou l'écran enregistre
+ * les octets pan/tilt de ce point. Le directeur les utilise comme correction
+ * prioritaire sur son calcul géométrique, sans modifier l'orientation.
  */
 
 import { describe, expect, test } from "bun:test";
 
 import {
-  axisDmxForAngle,
-  axisZeroFromDmx,
-  calibratedOrientation,
+  applyAxisDelta,
+  calibratedOrExpectedDmx,
   calibrationAngles,
+  calibrationCorrection,
   calibrationDmxForPoint,
   calibrationDmxForTarget,
   calibrationTarget,
   canCalibrateLive,
   solveMultiCalibration,
 } from "../../src/core/dmx/calibration";
-import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { cloneFixture } from "../../src/core/dmx/fixtures";
+import { createEmptyPatch, validatePatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
 import { zoneCenterPoint } from "../../src/core/dmx/zone";
@@ -92,60 +92,96 @@ describe("cibles du calibrage", () => {
   });
 });
 
-describe("relevé DMX vers zéro mécanique", () => {
-  test("retrouve le zéro à partir de la valeur DMX envoyée pour le centre", () => {
-    const reference = washFixture();
-    const patch = patchWith(reference);
-    const angles = calibrationAngles(patch, reference, "center");
-    expect(angles.panDeg).toBeCloseTo(-90, 5);
-    expect(angles.tiltDeg).toBeCloseTo(16.7, 1);
+describe("points calibrés prioritaires sur la géométrie", () => {
+  test("sans relevé, la valeur reste celle calculée par la géométrie", () => {
+    const fixture = washFixture();
+    const patch = patchWith(fixture);
+    const expected = calibrationDmxForPoint(patch, fixture, "center");
 
-    const panDmx = axisDmxForAngle(reference, "pan", angles.panDeg);
-    const tiltDmx = axisDmxForAngle(reference, "tilt", angles.tiltDeg);
-    const wrong = washFixture();
-    wrong.placement.orientation = {
-      ...wrong.placement.orientation,
-      panZeroDeg: 0,
-      tiltZeroDeg: 0,
-    };
-
-    const result = calibratedOrientation(patch, wrong, "center", panDmx, tiltDmx);
-    expect(result.panZeroDeg).toBeCloseTo(-90, 0);
-    expect(result.tiltZeroDeg).toBeCloseTo(16.7, 0);
-    expect(result.panRangeDeg).toBe(360);
-    expect(result.tiltRangeDeg).toBe(180);
+    expect(calibratedOrExpectedDmx(patch, fixture, "center")).toEqual(expected);
+    expect(calibrationCorrection(patch, fixture, 0)).toBeNull();
   });
 
-  test("retrouve le zéro depuis l'écran", () => {
-    const reference = washFixture();
-    const patch = patchWith(reference);
-    const dmx = calibrationDmxForPoint(patch, reference, "screen");
-    const wrong = washFixture();
-    wrong.placement.orientation = {
-      ...wrong.placement.orientation,
-      panZeroDeg: 10,
-      tiltZeroDeg: -5,
-    };
+  test("un relevé enregistré est renvoyé tel quel pour son point", () => {
+    const fixture = washFixture();
+    fixture.calibration = { center: { pan: 123, tilt: 45 } };
+    const patch = patchWith(fixture);
 
-    const result = calibratedOrientation(patch, wrong, "screen", dmx.pan, dmx.tilt);
-    expect(result.panZeroDeg).toBeCloseTo(-90, 0);
-    expect(result.tiltZeroDeg).toBeCloseTo(16.7, 0);
+    expect(calibratedOrExpectedDmx(patch, fixture, "center")).toEqual({
+      pan: 123,
+      tilt: 45,
+    });
+    expect(calibratedOrExpectedDmx(patch, fixture, "screen")).toEqual(
+      calibrationDmxForPoint(patch, fixture, "screen"),
+    );
   });
 
-  test("tient compte des inversions de placement et du canal", () => {
-    const reference = washFixture();
-    reference.placement.orientation.panZeroDeg = 30;
-    reference.placement.invert.pan = true;
-    const panSlot = reference.channels.find((channel) => channel.fn === "pan");
-    if (panSlot === undefined) throw new Error("canal pan absent");
-    panSlot.invert = true;
-    panSlot.min = 10;
-    panSlot.max = 250;
+  test("le décalage du centre ne touche pas l'écran et inversement", () => {
+    const fixture = washFixture();
+    const patch = patchWith(fixture);
+    const center = calibrationDmxForPoint(patch, fixture, "center");
+    fixture.calibration = {
+      center: { pan: center.pan + 10, tilt: center.tilt - 5 },
+    };
 
-    const patch = patchWith(reference);
-    const angle = calibrationAngles(patch, reference, "center").panDeg;
-    const dmx = axisDmxForAngle(reference, "pan", angle);
-    expect(axisZeroFromDmx(reference, "pan", dmx, angle)).toBeCloseTo(30, 0);
+    expect(calibrationCorrection(patch, fixture, 0)).toEqual({ pan: 10, tilt: -5 });
+    // Un seul point calibré sert de repli partout tant que l'autre manque.
+    expect(calibrationCorrection(patch, fixture, 1)).toEqual({ pan: 10, tilt: -5 });
+
+    const screen = calibrationDmxForPoint(patch, fixture, "screen");
+    fixture.calibration.screen = { pan: screen.pan - 7, tilt: screen.tilt + 3 };
+    expect(calibrationCorrection(patch, fixture, 1)).toEqual({ pan: -7, tilt: 3 });
+    expect(calibrationCorrection(patch, fixture, 0.5)).toEqual({
+      pan: 1.5,
+      tilt: -1,
+    });
+  });
+
+  test("un pan sur un tour complet passe par le plus court chemin autour de 255", () => {
+    const fixture = washFixture();
+    const patch = patchWith(fixture);
+    const centerAngle = calibrationAngles(patch, fixture, "center").panDeg;
+    // Règle le zéro pour que le calcul géométrique produise l'octet 254.
+    fixture.placement.orientation.panZeroDeg =
+      centerAngle - (254 / 255) * fixture.placement.orientation.panRangeDeg;
+    const expected = calibrationDmxForPoint(patch, fixture, "center");
+    expect(expected.pan).toBe(254);
+    fixture.calibration = { center: { pan: 2, tilt: expected.tilt } };
+
+    expect(calibrationCorrection(patch, fixture, 0)).toEqual({ pan: 4, tilt: 0 });
+    expect(applyAxisDelta(254, 3, true)).toBe(1);
+    expect(applyAxisDelta(254, 3, false)).toBe(255);
+  });
+
+  test("le patch valide les points calibrés et refuse une valeur hors octet", () => {
+    const valid = washFixture();
+    valid.calibration = {
+      center: { pan: 12, tilt: 34 },
+      screen: { pan: 56, tilt: 78 },
+    };
+    expect(validatePatch(patchWith(valid)).ok).toBe(true);
+
+    const invalid = washFixture("wash-2");
+    invalid.placement.position = { x: -5, y: 0, z: 0 };
+    invalid.calibration = { center: { pan: 300, tilt: 20 } };
+    const result = validatePatch(patchWith(valid, invalid));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.some((error) => error.includes("calibration.center.pan"))).toBe(true);
+    }
+  });
+
+  test("cloneFixture copie les points calibrés sans les partager", () => {
+    const source = washFixture();
+    source.calibration = { center: { pan: 11, tilt: 22 }, screen: { pan: 33, tilt: 44 } };
+    const clone = cloneFixture(source, 20, "copie", "Copie");
+    if (clone.calibration?.center === undefined || source.calibration?.center === undefined) {
+      throw new Error("point centre absent");
+    }
+
+    clone.calibration.center.pan = 99;
+    expect(source.calibration.center.pan).toBe(11);
+    expect(clone.calibration.screen).toEqual({ pan: 33, tilt: 44 });
   });
 });
 

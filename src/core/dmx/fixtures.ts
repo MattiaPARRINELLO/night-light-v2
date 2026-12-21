@@ -169,7 +169,25 @@ export function cloneFixture(
   if (source.colorWheel !== undefined) {
     clone.colorWheel = source.colorWheel.map((stop) => ({ ...stop }));
   }
+  if (source.calibration !== undefined) {
+    clone.calibration = cloneCalibration(source.calibration);
+  }
+  if (source.calibrationSamples !== undefined) {
+    clone.calibrationSamples = source.calibrationSamples.map((sample) => ({
+      ...sample,
+      target: { ...sample.target },
+    }));
+  }
 
+  return clone;
+}
+
+function cloneCalibration(
+  calibration: NonNullable<Fixture["calibration"]>,
+): NonNullable<Fixture["calibration"]> {
+  const clone: NonNullable<Fixture["calibration"]> = {};
+  if (calibration.center !== undefined) clone.center = { ...calibration.center };
+  if (calibration.screen !== undefined) clone.screen = { ...calibration.screen };
   return clone;
 }
 

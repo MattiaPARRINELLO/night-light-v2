@@ -110,6 +110,8 @@ function mobileFigure(kind: MovementKind, frame: FrameState): MobileFigure {
       return "croisement";
     case "cercle":
       return "orbite";
+    case "plafond":
+      return "orbite";
   }
 }
 
@@ -162,6 +164,7 @@ function pathTarget(
 
 function preferredKinds(input: MobileAimInput, figure: MobileFigure, forceScreen: boolean): AimPointKind[] {
   if (forceScreen) return ["ecran", "public", "zone"];
+  if (input.figure === "plafond") return ["plafond", "ecran", "mur"];
   const role = input.frame.scene.role;
   if (figure === "saut") return ["ecran", "zone", "public", "plafond", "mur"];
   if (role === "refrain") return ["ecran", "public", "zone"];

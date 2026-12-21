@@ -9,6 +9,7 @@
 
 import { describe, expect, test } from "bun:test";
 
+import { calibrationDmxForPoint } from "../../src/core/dmx/calibration";
 import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
 import {
   aimAngles,
@@ -122,19 +123,13 @@ function run(overrides: Partial<DirectorInput> = {}): Uint8Array {
   });
 }
 
-/**
- * Reconstruit le point visé au sol depuis l'univers écrit.
- *
- * Le test ne refait pas le calcul de la zone : il relit pan et tilt comme le
- * ferait un appareil, puis prolonge le faisceau jusqu'au plan visé. C'est la
- * seule façon de vérifier que le directeur écrit bien un point de la zone et
- * pas seulement une valeur non nulle.
- */
-function decodedTarget(
+/** Vrai si le faisceau traverse le prisme utile sans passer dans la zone morte. */
+function rayTouchesUsefulZone(
   universe: Uint8Array,
   placement: Fixture["placement"],
   zone: AimZone,
-): { inArea: boolean; inDead: boolean } {
+  ceilingHeight: number,
+): boolean {
   const { panZeroDeg, tiltZeroDeg, panRangeDeg, tiltRangeDeg } = placement.orientation;
   const panDeg = panZeroDeg + ((universe[0] ?? 0) / 255) * panRangeDeg;
   const tiltDeg = tiltZeroDeg + ((universe[1] ?? 0) / 255) * tiltRangeDeg;
@@ -145,23 +140,22 @@ function decodedTarget(
     y: Math.sin(tilt),
     z: Math.cos(tilt) * Math.cos(pan),
   };
-
   const from = placement.position;
-  const ratio = (zone.height - from.y) / direction.y;
-  const x = from.x + direction.x * ratio;
-  const z = from.z + direction.z * ratio;
-  const areaDistance = Math.hypot(x - zone.area.center.x, z - zone.area.center.z);
-  const deadDistance =
-    zone.dead === null
-      ? Infinity
-      : Math.hypot(x - zone.dead.center.x, z - zone.dead.center.z);
-
-  // La quantification 8 bits décale le point de quelques centimètres : la zone
-  // utile tolère cette marge, la zone morte n'en a pas besoin.
-  return {
-    inArea: areaDistance <= zone.area.radius + 0.15,
-    inDead: zone.dead === null ? false : deadDistance < zone.dead.radius - 0.01,
-  };
+  for (let distance = 0; distance <= 20; distance += 0.02) {
+    const y = from.y + direction.y * distance;
+    if (y < zone.height - 0.05 || y > ceilingHeight + 0.05) continue;
+    const x = from.x + direction.x * distance;
+    const z = from.z + direction.z * distance;
+    const areaDistance = Math.hypot(x - zone.area.center.x, z - zone.area.center.z);
+    if (areaDistance > zone.area.radius + 0.15) continue;
+    const deadDistance =
+      zone.dead === null
+        ? Infinity
+        : Math.hypot(x - zone.dead.center.x, z - zone.dead.center.z);
+    if (deadDistance < (zone.dead?.radius ?? 0) - 0.01) continue;
+    return true;
+  }
+  return false;
 }
 
 /** Dimmer attendu, recalculé depuis la formule de la spécification. */
@@ -607,10 +601,9 @@ describe("direct : mouvement", () => {
     for (let beatIndex = 0; beatIndex < 64; beatIndex += 1) {
       for (const beatPhase of [0, 0.25, 0.5, 0.75]) {
         const univers = run({ patch, frame: frame({ beatIndex, beatPhase }) });
-        const point = decodedTarget(univers, aimedPlacement(), patch.zone);
-
-        expect(point.inArea).toBe(true);
-        expect(point.inDead).toBe(false);
+        expect(
+          rayTouchesUsefulZone(univers, aimedPlacement(), patch.zone, patch.room.height),
+        ).toBe(true);
       }
     }
   });
@@ -631,23 +624,73 @@ describe("direct : refrain et écran du show", () => {
     });
   }
 
+  /** Point d'impact du faisceau sur le plan vertical z = planeZ. */
+  function hitOnWall(
+    universe: Uint8Array,
+    placement: Fixture["placement"],
+    planeZ: number,
+  ): { x: number; y: number } | null {
+    const panDeg =
+      placement.orientation.panZeroDeg +
+      ((universe[0] ?? 0) / 255) * placement.orientation.panRangeDeg;
+    const tiltDeg =
+      placement.orientation.tiltZeroDeg +
+      ((universe[1] ?? 0) / 255) * placement.orientation.tiltRangeDeg;
+    const pan = (panDeg * Math.PI) / 180;
+    const tilt = (tiltDeg * Math.PI) / 180;
+    const direction = {
+      x: Math.cos(tilt) * Math.sin(pan),
+      y: Math.sin(tilt),
+      z: Math.cos(tilt) * Math.cos(pan),
+    };
+    if (Math.abs(direction.z) < 1e-6) return null;
+    const from = placement.position;
+    const ratio = (planeZ - from.z) / direction.z;
+    if (ratio <= 0) return null;
+    return {
+      x: from.x + direction.x * ratio,
+      y: from.y + direction.y * ratio,
+    };
+  }
+
   test("un refrain chanté fait monter la tête vers le show", () => {
     const lyre = frontLyre();
     const patch = patchWith(lyre);
-    const show = patch.screen.center;
+    const screen = patch.screen;
 
     const sansChant = run({ patch, frame: frame({ chorus: 0 }) });
     const avecChant = run({ patch, frame: frame({ chorus: 1 }) });
+    const autrePhase = run({ patch, frame: frame({ chorus: 1, beatIndex: 4 }) });
 
-    // La position attendue se déduit de la géométrie, pas d'une valeur recopiée.
-    const angles = aimAngles(lyre.placement.position, show);
-    const orientation = lyre.placement.orientation;
-    const pan = degreesToDmx(angles.panDeg, orientation.panZeroDeg, orientation.panRangeDeg, false);
-    const tilt = degreesToDmx(angles.tiltDeg, orientation.tiltZeroDeg, orientation.tiltRangeDeg, false);
-
-    expect(Math.abs((avecChant[0] ?? 0) - pan)).toBeLessThanOrEqual(1);
-    expect(Math.abs((avecChant[1] ?? 0) - tilt)).toBeLessThanOrEqual(1);
+    // Au refrain, le faisceau tombe sur l'écran, et la tête continue de bouger
+    // dans son plan au lieu de se figer sur le mur.
+    const hit = hitOnWall(avecChant, lyre.placement, screen.center.z);
+    expect(hit).not.toBeNull();
+    expect(Math.abs((hit?.x ?? Infinity) - screen.center.x)).toBeLessThanOrEqual(
+      screen.width / 2 + 0.01,
+    );
+    expect(Math.abs((hit?.y ?? Infinity) - screen.center.y)).toBeLessThanOrEqual(
+      screen.height / 2 + 0.01,
+    );
     expect(avecChant[0]).not.toBe(sansChant[0]);
+    expect(autrePhase[0] !== avecChant[0] || autrePhase[1] !== avecChant[1]).toBe(true);
+  });
+
+  test("un retrait avant impact replace la tête vers l'écran pendant le noir", () => {
+    const lyre = frontLyre();
+    const patch = patchWith(lyre);
+    const sansRetrait = run({ patch, frame: frame({ withdrawal: 0 }) });
+    const retrait = run({ patch, frame: frame({ withdrawal: 1 }) });
+    const hit = hitOnWall(retrait, lyre.placement, patch.screen.center.z);
+
+    expect(retrait[0]).not.toBe(sansRetrait[0]);
+    expect(hit).not.toBeNull();
+    expect(Math.abs((hit?.x ?? Infinity) - patch.screen.center.x)).toBeLessThanOrEqual(
+      patch.screen.width / 2 + 0.01,
+    );
+    expect(Math.abs((hit?.y ?? Infinity) - patch.screen.center.y)).toBeLessThanOrEqual(
+      patch.screen.height / 2 + 0.01,
+    );
   });
 
   test("le mélange suit le poids des paroles au lieu de sauter", () => {
@@ -683,19 +726,63 @@ describe("direct : refrain et écran du show", () => {
 
     const univers = run({ patch, frame: frame({ chorus: 1 }) });
     // Écran tourné à 90° : sa largeur part dans l'axe z, pas dans x. Les têtes
-    // ont alors le même pan mais un tilt différent, puisque la distance change.
-    const targets = [-1.7, -3.3];
-    [first, second].forEach((lyre, index) => {
-      const angles = aimAngles(lyre.placement.position, { x: 0, y: 2, z: targets[index]! });
-      const orientation = lyre.placement.orientation;
-      const expectedPan = degreesToDmx(angles.panDeg, orientation.panZeroDeg, orientation.panRangeDeg, false);
-      const expectedTilt = degreesToDmx(angles.tiltDeg, orientation.tiltZeroDeg, orientation.tiltRangeDeg, false);
+    // gardent donc le même pan et se répartissent par leur tilt, tout en
+    // continuant leur figure à l'intérieur de la largeur de l'écran.
+    const decode = (index: number): { pan: number; tilt: number } => {
+      const lyre = index === 0 ? first : second;
+      const panDeg =
+        lyre.placement.orientation.panZeroDeg +
+        ((univers[index * 2] ?? 0) / 255) * lyre.placement.orientation.panRangeDeg;
+      const tiltDeg =
+        lyre.placement.orientation.tiltZeroDeg +
+        ((univers[index * 2 + 1] ?? 0) / 255) * lyre.placement.orientation.tiltRangeDeg;
+      return { pan: panDeg, tilt: tiltDeg };
+    };
+    const left = decode(0);
+    const right = decode(1);
+    expect(Math.abs(left.pan - right.pan)).toBeLessThanOrEqual(1);
+    expect(Math.abs(left.tilt - right.tilt)).toBeGreaterThan(2);
 
-      expect(Math.abs((univers[index * 2] ?? 0) - expectedPan)).toBeLessThanOrEqual(1);
-      expect(Math.abs((univers[index * 2 + 1] ?? 0) - expectedTilt)).toBeLessThanOrEqual(1);
+    [left, right].forEach(({ pan, tilt }) => {
+      const panRad = (pan * Math.PI) / 180;
+      const tiltRad = (tilt * Math.PI) / 180;
+      const dy = Math.sin(tiltRad);
+      expect(Math.abs(dy)).toBeGreaterThan(1e-6);
+      const ratio = (2 - 3) / dy;
+      const z = 4 + Math.cos(tiltRad) * Math.cos(panRad) * ratio;
+      expect(z).toBeGreaterThanOrEqual(-3.5);
+      expect(z).toBeLessThanOrEqual(-1.5);
     });
-    expect(univers[1]).not.toBe(univers[3]);
   });
+  test("un point calibré remplace le calcul géométrique du centre et de l'écran", () => {
+    const fixture = frontLyre();
+    const patch = patchWith(fixture);
+    const centerFrame = frame({ beatIndex: 3 });
+    const geometricCenter = run({ patch, frame: centerFrame });
+    const expectedCenter = calibrationDmxForPoint(patch, fixture, "center");
+    fixture.calibration = {
+      center: { pan: (expectedCenter.pan + 5) % 256, tilt: expectedCenter.tilt - 3 },
+    };
+    const calibratedCenter = run({ patch, frame: centerFrame });
+    expect(calibratedCenter[0]).toBe((geometricCenter[0]! + 5) % 256);
+    expect(calibratedCenter[1]).toBe(geometricCenter[1]! - 3);
+
+    fixture.calibration = undefined;
+    const chorusFrame = frame({ chorus: 1 });
+    const geometricChorus = run({ patch, frame: chorusFrame });
+    const expectedScreen = calibrationDmxForPoint(patch, fixture, "screen");
+    fixture.calibration = {
+      screen: { pan: (expectedScreen.pan + 4) % 256, tilt: expectedScreen.tilt + 2 },
+    };
+    const calibratedChorus = run({ patch, frame: chorusFrame });
+    expect(calibratedChorus[0]).toBe((geometricChorus[0]! + 4) % 256);
+    expect(calibratedChorus[1]).toBe(geometricChorus[1]! + 2);
+
+    // Le relevé ne modifie pas les zéros mécaniques du patch.
+    expect(fixture.placement.orientation.panZeroDeg).toBe(-180);
+    expect(fixture.placement.orientation.tiltZeroDeg).toBe(-90);
+  });
+
   test("une seule tête mobile reçoit aussi le kick du côté opposé", () => {
     const solo = fixture("solo", "wash-mobile", [
       { address: 1, fn: "pan" },
@@ -883,8 +970,10 @@ describe("direct : duo de têtes mobiles", () => {
     const expectedPan = degreesToDmx(angles.panDeg, -180, 360, false);
     const expectedTilt = degreesToDmx(angles.tiltDeg, 0, 180, false);
 
-    expect(Math.abs((univers[3] ?? 0) - expectedPan)).toBeLessThanOrEqual(1);
-    expect(Math.abs((univers[4] ?? 0) - expectedTilt)).toBeLessThanOrEqual(1);
+    // La figure garde son parcours autour du point de réponse : la tête reste
+    // dans la direction centre-écran sans se figer sur un point unique.
+    expect(Math.abs((univers[3] ?? 0) - expectedPan)).toBeLessThanOrEqual(3);
+    expect(Math.abs((univers[4] ?? 0) - expectedTilt)).toBeLessThanOrEqual(3);
     expect(univers[3]).not.toBe(univers[0]);
   });
 });

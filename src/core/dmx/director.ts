@@ -31,6 +31,12 @@ import {
   type SoloAmbientPattern,
 } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
+import {
+  applyAxisDelta,
+  axisDmxForAngle,
+  calibrationCorrection,
+  type AxisCorrection,
+} from "./calibration";
 import { canApply } from "./capabilities";
 import { compileCue, type CompiledCuePlan } from "./compiler";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
@@ -80,6 +86,7 @@ import type {
   Fixture,
   Patch,
   ProjectionScreen,
+  Room,
 } from "./types";
 import { TUNING } from "./tuning";
 import { zoneCenterPoint } from "./zone";
@@ -908,7 +915,16 @@ export function direct(input: DirectorInput): Uint8Array {
           deviceCount: Math.max(1, mobileCount),
           lateral: spatialEntry?.lateral,
         });
-        writeMotorMovement(univers, fixture, pose.panMotorDeg, pose.tiltMotorDeg);
+        const screenWeight =
+          input.frame.scene.role === "refrain" || (input.frame.chorus ?? 0) > 0.35 ? 1 : 0;
+        const correction = calibrationCorrection(input.patch, fixture, screenWeight);
+        writeMotorMovement(
+          univers,
+          fixture,
+          pose.panMotorDeg,
+          pose.tiltMotorDeg,
+          correction,
+        );
       } else {
         const rank = mobileRank.get(fixture.id) ?? 0;
         const planTarget =
@@ -917,6 +933,7 @@ export function direct(input: DirectorInput): Uint8Array {
                 zoneCenterPoint(input.patch.zone),
                 planMovement.target,
                 input.patch.zone.area.radius,
+                input.patch.room.height,
               )
             : null;
         const pairMobile = isPair && isMobile(fixture);
@@ -930,9 +947,13 @@ export function direct(input: DirectorInput): Uint8Array {
               beatPhase: input.frame.beatPhase,
             })
           : null;
-        const target =
-          pairTarget ??
-          targetFor(
+        let target: Point3;
+        let screenWeight = 0;
+        if (pairTarget !== null) {
+          target = pairTarget;
+          screenWeight = 1;
+        } else {
+          const solved = targetFor(
             input.patch.zone,
             screen,
             fixture,
@@ -943,14 +964,20 @@ export function direct(input: DirectorInput): Uint8Array {
             rig.mode,
             arc,
             look,
+            input.patch.room,
             planTarget,
           );
+          target = solved.point;
+          screenWeight = solved.screenWeight;
+        }
+        const correction = calibrationCorrection(input.patch, fixture, screenWeight);
         writeMovement(
           univers,
           fixture,
           input.frame,
           target,
           pairMobile ? TUNING.pairMoveTiltLiftDeg : 0,
+          correction,
         );
       }
     }
@@ -998,15 +1025,18 @@ function targetFor(
   mode: RigMode,
   arc: LightArc,
   look: LookState,
+  room: Room,
   planTarget: Point3 | null = null,
-): Point3 {
+): { point: Point3; screenWeight: number } {
   // Un appareil d'accent fixe frappe une cible fixe : son éclat doit tomber au
   // même endroit à chaque impact, pas balayer la salle. Un accent mobile, lui,
   // se replace pendant qu'il est éteint (move-in-black) : le déplacement est
   // invisible entre deux frappes, et l'éclat suivant tombe dans la figure.
-  if (fixture.role === "accent" && !isMobile(fixture)) return zoneCenterPoint(zone);
+  if (fixture.role === "accent" && !isMobile(fixture)) {
+    return { point: zoneCenterPoint(zone), screenWeight: 0 };
+  }
   if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
-    return zoneCenterPoint(zone);
+    return { point: zoneCenterPoint(zone), screenWeight: 0 };
   }
 
   const danceInput = {
@@ -1021,6 +1051,7 @@ function targetFor(
     seed: frame.seed,
     sceneIndex: frame.scene.index,
     reachScale: 0.55 + 0.45 * arc.motion,
+    ceilingHeightM: room.height,
   };
   // La figure est pliée aux limites mécaniques de cet appareil avant d'être
   // traduite en angles : une cible inatteignable finirait en butée. Pendant le
@@ -1030,7 +1061,7 @@ function targetFor(
   if (planTarget !== null) {
     dance = planTarget;
   } else {
-    const limits = movementLimits(fixture, zone, frame);
+    const limits = movementLimits(fixture, zone, frame, room.height);
     const currentPlan = planMovement(
       zone,
       { ...danceInput, figure: look.current.movement },
@@ -1062,28 +1093,94 @@ function targetFor(
     }
   }
 
+  const zoneCenter = zoneCenterPoint(zone);
+  const offset = {
+    x: dance.x - zoneCenter.x,
+    y: dance.y - zoneCenter.y,
+    z: dance.z - zoneCenter.z,
+  };
   const screenAim = screenAimPoint(screen, deviceIndex, deviceCount);
   const chorusBlend = clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend;
+  const withdrawal = clamp01(frame.withdrawal ?? 0);
 
-  let base = dance;
-  let blend = chorusBlend;
+  // La figure tourne autour d'une ancre au lieu d'être remplacée par un point
+  // fixe : même quand la tête vise l'écran, elle continue sa course et ne colle
+  // pas le faisceau sur le mur. Sur l'écran, le parcours est projeté dans son
+  // plan (largeur orientée et hauteur) pour rester lisible.
+  let screenWeight = 0;
+  let motionScale = 1;
 
   if (mode === "solo") {
-    // Une seule tête : l'arc choisit où poser le faisceau. Calme au sol, peaks
-    // vers l'écran, sinon balayage de la salle.
-    if (arc.focus === "sol") base = lerpPoint(dance, zoneCenterPoint(zone), 0.75);
-    if (arc.focus === "ecran") blend = Math.max(blend, 0.85);
+    if (arc.focus === "sol") {
+      motionScale *= TUNING.soloFocusSolMotionScale;
+    }
+    if (arc.focus === "ecran") {
+      screenWeight = Math.max(screenWeight, TUNING.soloFocusScreenAnchor);
+      motionScale *= TUNING.soloFocusScreenMotionScale;
+    }
   } else if (mode === "duo" && arc.excitement < 0.75 && arc.focus !== "ecran") {
     // Deux têtes : l'une mène, l'autre répond en tenant l'écran. Elles échangent
     // leur rôle toutes les huit pulsations, au lieu de faire le même geste.
     const leader = Math.floor(frame.beatIndex / 8) % 2;
     if (deviceIndex !== leader) {
-      base = lerpPoint(zoneCenterPoint(zone), screenAim, 0.6);
+      screenWeight = Math.max(screenWeight, 0.6);
+      motionScale *= 0.5;
     }
   }
 
-  if (blend <= 0) return base;
-  return lerpPoint(base, screenAim, blend);
+  if (chorusBlend > 0) {
+    screenWeight += (1 - screenWeight) * chorusBlend;
+    motionScale *= 1 - (1 - TUNING.chorusMotionScale) * chorusBlend;
+  }
+
+  // Le retrait avant un grand moment est sombre : la tête prend de l'avance et
+  // se replace vers l'écran pendant cette descente, au lieu de traverser la
+  // scène une fois le drop rallumé.
+  if (withdrawal > 0) {
+    screenWeight += (1 - screenWeight) * withdrawal;
+    motionScale *= 1 - (1 - TUNING.withdrawalMotionScale) * withdrawal;
+  }
+
+  const zoneTarget = {
+    x: zoneCenter.x + offset.x * motionScale,
+    y: zoneCenter.y + offset.y * motionScale,
+    z: zoneCenter.z + offset.z * motionScale,
+  };
+  if (screenWeight <= 0) {
+    return { point: clampAimPoint(zoneTarget, room), screenWeight: 0 };
+  }
+
+  const yaw = (screen.yawDeg * Math.PI) / 180;
+  const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+  const lane = (screenAim.x - screen.center.x) * right.x + (screenAim.z - screen.center.z) * right.z;
+  const half = Math.max(0.01, screen.width / 2);
+  const lateral = clamp(
+    lane +
+      offset.x * motionScale * TUNING.screenMotionHorizontalScale,
+    -half,
+    half,
+  );
+  const screenTarget = {
+    x: screen.center.x + right.x * lateral,
+    y: screenAim.y + offset.y * motionScale,
+    z: screen.center.z + right.z * lateral,
+  };
+  return {
+    point: clampAimPoint(lerpPoint(zoneTarget, screenTarget, screenWeight), room),
+    screenWeight,
+  };
+}
+
+/** Garde une cible dans la salle pour ne jamais viser derrière un mur. */
+function clampAimPoint(point: Point3, room: Room): Point3 {
+  const halfWidth = Math.max(0, room.width / 2);
+  const halfDepth = Math.max(0, room.depth / 2);
+  const height = Math.max(0, room.height);
+  return {
+    x: Math.min(halfWidth, Math.max(-halfWidth, point.x)),
+    y: Math.min(height, Math.max(0, point.y)),
+    z: Math.min(halfDepth, Math.max(-halfDepth, point.z)),
+  };
 }
 
 /**
@@ -1153,17 +1250,28 @@ function accentWeightFor(
  * eux qui traduisent un parcours en mètres en amplitude angulaire. La course
  * utile et les vitesses viennent du patch.
  */
-function movementLimits(fixture: Fixture, zone: AimZone, frame: FrameState): MovementLimits {
+function movementLimits(
+  fixture: Fixture,
+  zone: AimZone,
+  frame: FrameState,
+  ceilingHeightM: number,
+): MovementLimits {
   const center = zoneCenterPoint(zone);
   const position = fixture.placement.position;
   const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } = fixture.placement.orientation;
   const centerAngles = aimAngles(position, center);
+  const ceilingAngles = aimAngles(position, {
+    x: center.x,
+    y: Math.max(center.y, ceilingHeightM),
+    z: center.z,
+  });
 
   return {
     distanceM: Math.hypot(center.x - position.x, center.z - position.z),
     verticalM: center.y - position.y,
     panSpanDeg: usableSpanDeg(centerAngles.panDeg, panZeroDeg, panRangeDeg),
     tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg),
+    ceilingTiltDeg: Math.abs(ceilingAngles.tiltDeg - centerAngles.tiltDeg),
     panMaxSpeedDegPerSec: TUNING.panMaxSpeedDegPerSec,
     tiltMaxSpeedDegPerSec: TUNING.tiltMaxSpeedDegPerSec,
     beatPeriodSec: beatPeriodSec(frame),
@@ -1652,6 +1760,7 @@ function writeMovement(
   frame: FrameState,
   target: Point3,
   extraTiltLiftDeg = 0,
+  correction: AxisCorrection | null = null,
 ): void {
   const { panDeg, tiltDeg } = aimAngles(fixture.placement.position, target);
 
@@ -1665,6 +1774,31 @@ function writeMovement(
 
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
   const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
+
+  // Un relevé de calibrage décale la sortie DMX de l'axe 8 bits, après les
+  // conversions d'orientation et de canal : il remplace le calcul géométrique
+  // pour le centre et l'écran sans toucher aux zéros du patch.
+  const panFine = findChannel(fixture, "pan-fin");
+  const tiltFine = findChannel(fixture, "tilt-fin");
+  const panSlot = findChannel(fixture, "pan");
+  const tiltSlot = findChannel(fixture, "tilt");
+  if (
+    correction !== null &&
+    panFine === undefined &&
+    tiltFine === undefined &&
+    panSlot !== undefined &&
+    tiltSlot !== undefined
+  ) {
+    const panBase = axisDmxForAngle(fixture, "pan", panDeg);
+    const tiltBase = axisDmxForAngle(fixture, "tilt", tiltCible);
+    writeRaw(
+      univers,
+      panSlot,
+      applyAxisDelta(panBase, correction.pan, panRangeDeg >= 360),
+    );
+    writeRaw(univers, tiltSlot, applyAxisDelta(tiltBase, correction.tilt, false));
+    return;
+  }
 
   writeAxis(univers, fixture, "pan", panDeg, panZeroDeg, panRangeDeg, invertPan);
   writeAxis(univers, fixture, "tilt", tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt);
@@ -1681,11 +1815,30 @@ function writeMotorMovement(
   fixture: Fixture,
   panMotorDeg: number,
   tiltMotorDeg: number,
+  correction: AxisCorrection | null = null,
 ): void {
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
   const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
   writeMotorAxis(univers, fixture, "pan", panMotorDeg, panZeroDeg, panRangeDeg, invertPan);
   writeMotorAxis(univers, fixture, "tilt", tiltMotorDeg, tiltZeroDeg, tiltRangeDeg, invertTilt);
+
+  const panFine = findChannel(fixture, "pan-fin");
+  const tiltFine = findChannel(fixture, "tilt-fin");
+  const panSlot = findChannel(fixture, "pan");
+  const tiltSlot = findChannel(fixture, "tilt");
+  if (
+    correction === null ||
+    panFine !== undefined ||
+    tiltFine !== undefined ||
+    panSlot === undefined ||
+    tiltSlot === undefined
+  ) {
+    return;
+  }
+  const panBase = univers[panSlot.address - 1] ?? 0;
+  const tiltBase = univers[tiltSlot.address - 1] ?? 0;
+  writeRaw(univers, panSlot, applyAxisDelta(panBase, correction.pan, panRangeDeg >= 360));
+  writeRaw(univers, tiltSlot, applyAxisDelta(tiltBase, correction.tilt, false));
 }
 
 function writeMotorAxis(
