@@ -7,6 +7,7 @@
  * dans l'interface, sans modifier ce fichier.
  */
 
+import { DEFAULT_PAN_RANGE_DEG, DEFAULT_TILT_RANGE_DEG } from "./placement";
 import { UNIVERSE_SIZE } from "./patch";
 import type { ChannelSlot, ColorWheelStop, Fixture, FixtureCategory } from "./types";
 
@@ -19,6 +20,10 @@ export interface FixtureTemplate {
   name: string;
   category: FixtureCategory;
   channels: TemplateChannel[];
+  /** Amplitude mécanique du pan, 540° par défaut. */
+  panRangeDeg?: number;
+  /** Amplitude mécanique du tilt, 180° par défaut. */
+  tiltRangeDeg?: number;
   /**
    * Roue de couleurs du gabarit, présente si et seulement si un canal `couleur`
    * existe. Le modèle l'exige, sans quoi le directeur n'aurait pas de valeur de
@@ -52,6 +57,29 @@ export const TEMPLATES: readonly FixtureTemplate[] = [
       { fn: "blanc" },
       { fn: "macro" },
     ],
+  },
+  {
+    id: "wash-rgbw-11ch",
+    name: "Wash mobile RGBW 11 canaux",
+    category: "wash-mobile",
+    // Ordre du matériel : pan, tilt, vitesse pan/tilt, dimmer maître, flicker,
+    // rouge, vert, bleu, blanc, puis deux canaux macro intégrés inutilisables
+    // (laissés réservés et à zéro pour ne pas décaler l'adressage).
+    channels: [
+      { fn: "pan" },
+      { fn: "tilt" },
+      { fn: "vitesse" },
+      { fn: "dimmer" },
+      { fn: "strobe" },
+      { fn: "rouge" },
+      { fn: "vert" },
+      { fn: "bleu" },
+      { fn: "blanc" },
+      { fn: "reserve" },
+      { fn: "reserve" },
+    ],
+    panRangeDeg: 360,
+    tiltRangeDeg: 180,
   },
   {
     id: "lyre-spot-13ch",
@@ -161,8 +189,8 @@ export function instantiateTemplate(
       orientation: {
         panZeroDeg: 0,
         tiltZeroDeg: 0,
-        panRangeDeg: 540,
-        tiltRangeDeg: 180,
+        panRangeDeg: template.panRangeDeg ?? DEFAULT_PAN_RANGE_DEG,
+        tiltRangeDeg: template.tiltRangeDeg ?? DEFAULT_TILT_RANGE_DEG,
       },
       invert: { pan: false, tilt: false },
     },
