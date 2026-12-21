@@ -303,6 +303,48 @@
               <span>Inverser le tilt</span>
             </label>
           </div>
+
+          <div id="fixture-calibration" hidden>
+            <div class="actions-row">
+              <button id="calibration-toggle" class="btn" type="button" aria-pressed="false">
+                Mode calibrage
+              </button>
+              <span class="aim-readout" id="calibration-status">orientation non calibrée</span>
+            </div>
+            <div id="calibration-body" hidden>
+              <div class="field-row">
+                <label class="field field-range">
+                  <span>Pan DMX <b id="calibration-pan-readout">0</b></span>
+                  <input id="calibration-pan" type="range" min="0" max="255" step="1" value="128" />
+                </label>
+                <label class="field field-range">
+                  <span>Tilt DMX <b id="calibration-tilt-readout">0</b></span>
+                  <input id="calibration-tilt" type="range" min="0" max="255" step="1" value="128" />
+                </label>
+              </div>
+              <div class="actions-row">
+                <button id="calibration-center-send" class="btn" type="button">
+                  Envoyer au centre
+                </button>
+                <button id="calibration-center-record" class="btn btn-primary" type="button">
+                  C'est le centre
+                </button>
+              </div>
+              <div class="actions-row">
+                <button id="calibration-screen-send" class="btn" type="button">
+                  Envoyer à l'écran
+                </button>
+                <button id="calibration-screen-record" class="btn btn-primary" type="button">
+                  C'est l'écran (refrain)
+                </button>
+              </div>
+            </div>
+            <p class="note">
+              Le mode calibrage allume l'appareil et n'envoie que ses canaux de test. Connecte
+              le transport, déplace les curseurs jusqu'à ce que le faisceau touche le point,
+              puis enregistre : le patch recale l'orientation de la tête.
+            </p>
+          </div>
         </fieldset>
 
         <div class="channels-wrap">

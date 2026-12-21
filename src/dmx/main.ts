@@ -17,6 +17,12 @@ import {
   serializePatch,
   validatePatch,
 } from "../core/dmx/patch";
+import {
+  calibratedOrientation,
+  calibrationDmxForPoint,
+  canCalibrateLive,
+  type CalibrationPoint,
+} from "../core/dmx/calibration";
 import { defaultScreen } from "../core/dmx/screen";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import {
@@ -146,6 +152,18 @@ const panRange = byId<HTMLInputElement>("fixture-pan-range");
 const tiltRange = byId<HTMLInputElement>("fixture-tilt-range");
 const panInvert = byId<HTMLInputElement>("fixture-pan-invert");
 const tiltInvert = byId<HTMLInputElement>("fixture-tilt-invert");
+const calibrationBlock = byId<HTMLElement>("fixture-calibration");
+const calibrationToggle = byId<HTMLButtonElement>("calibration-toggle");
+const calibrationStatus = byId("calibration-status");
+const calibrationBody = byId<HTMLElement>("calibration-body");
+const calibrationPan = byId<HTMLInputElement>("calibration-pan");
+const calibrationTilt = byId<HTMLInputElement>("calibration-tilt");
+const calibrationPanReadout = byId("calibration-pan-readout");
+const calibrationTiltReadout = byId("calibration-tilt-readout");
+const calibrationCenterSend = byId<HTMLButtonElement>("calibration-center-send");
+const calibrationCenterRecord = byId<HTMLButtonElement>("calibration-center-record");
+const calibrationScreenSend = byId<HTMLButtonElement>("calibration-screen-send");
+const calibrationScreenRecord = byId<HTMLButtonElement>("calibration-screen-record");
 const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
 const fixtureChannelAdd = byId<HTMLButtonElement>("fixture-channel-add");
 const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
@@ -174,6 +192,8 @@ discardStaleActivePreset();
 
 let patch: Patch = loadPatch();
 let selectedId: string | null = patch.fixtures[0]?.id ?? null;
+let calibrating = false;
+let calibrationId: string | null = null;
 /** Univers local : point de départ du test et source du moniteur. */
 const universe = new Uint8Array(UNIVERSE_SIZE);
 // La page de setup est un pilote de test : elle ne doit jamais déloger le show,
@@ -219,6 +239,107 @@ function renderErrors(errors: readonly string[]): void {
 
 function selectedFixture(): Fixture | null {
   return patch.fixtures.find((fixture) => fixture.id === selectedId) ?? null;
+}
+
+/* ------------------------------------------------------ Calibrage mobile */
+
+const CALIBRATION_LIGHT_FUNCTIONS: ReadonlySet<ChannelFunction> = new Set<ChannelFunction>([
+  "dimmer",
+  "rouge",
+  "vert",
+  "bleu",
+  "blanc",
+]);
+
+function setCalibrationSliders(pan: number, tilt: number): void {
+  calibrationPan.value = String(pan);
+  calibrationTilt.value = String(tilt);
+  calibrationPanReadout.textContent = String(pan);
+  calibrationTiltReadout.textContent = String(tilt);
+}
+
+/** Écrit la trame de test de l'appareil : pan/tilt des curseurs et éclairage blanc plein. */
+function writeCalibrationFrame(fixture: Fixture, pan: number, tilt: number): void {
+  for (const channel of fixture.channels) {
+    const index = channel.address - 1;
+    if (index < 0 || index >= UNIVERSE_SIZE) continue;
+    if (channel.fn === "reserve") continue;
+    if (channel.fn === "pan") universe[index] = pan;
+    else if (channel.fn === "tilt") universe[index] = tilt;
+    else if (CALIBRATION_LIGHT_FUNCTIONS.has(channel.fn)) universe[index] = 255;
+    else universe[index] = 0;
+  }
+  transport.send(universe);
+}
+
+/** Coupe les canaux de l'appareil dans la trame de test. */
+function clearCalibrationFixture(fixture: Fixture): void {
+  for (const channel of fixture.channels) {
+    if (channel.fn === "reserve") continue;
+    const index = channel.address - 1;
+    if (index >= 0 && index < UNIVERSE_SIZE) universe[index] = 0;
+  }
+  transport.send(universe);
+}
+
+function stopCalibration(): void {
+  if (!calibrating) return;
+  const fixture = patch.fixtures.find((entry) => entry.id === calibrationId);
+  calibrating = false;
+  calibrationId = null;
+  if (fixture !== undefined) clearCalibrationFixture(fixture);
+  calibrationStatus.textContent = "orientation non calibrée";
+}
+
+function renderCalibration(fixture: Fixture | null): void {
+  const eligible = fixture !== null && canCalibrateLive(fixture);
+  calibrationBlock.hidden = !eligible;
+  if (!eligible || fixture === null) return;
+
+  const active = calibrating && calibrationId === fixture.id;
+  calibrationToggle.textContent = active ? "Quitter le calibrage" : "Mode calibrage";
+  calibrationToggle.setAttribute("aria-pressed", String(active));
+  calibrationBody.hidden = !active;
+  if (!active) return;
+  calibrationPanReadout.textContent = calibrationPan.value;
+  calibrationTiltReadout.textContent = calibrationTilt.value;
+}
+
+function enterCalibration(fixture: Fixture): void {
+  calibrating = true;
+  calibrationId = fixture.id;
+  const expected = calibrationDmxForPoint(patch, fixture, "center");
+  setCalibrationSliders(expected.pan, expected.tilt);
+  writeCalibrationFrame(fixture, expected.pan, expected.tilt);
+  calibrationStatus.textContent = `centre attendu · pan ${expected.pan} · tilt ${expected.tilt}`;
+  renderCalibration(fixture);
+  paintSimulator();
+}
+
+function sendCalibrationPoint(fixture: Fixture, point: CalibrationPoint, label: string): void {
+  const dmx = calibrationDmxForPoint(patch, fixture, point);
+  setCalibrationSliders(dmx.pan, dmx.tilt);
+  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt);
+  calibrationStatus.textContent = `${label} · pan ${dmx.pan} · tilt ${dmx.tilt}`;
+  paintSimulator();
+}
+
+function recordCalibrationPoint(
+  fixture: Fixture,
+  point: CalibrationPoint,
+  label: string,
+): void {
+  const pan = Number(calibrationPan.value);
+  const tilt = Number(calibrationTilt.value);
+  const orientation = calibratedOrientation(patch, fixture, point, pan, tilt);
+  commit(() => {
+    fixture.placement.orientation = orientation;
+  });
+  calibrationStatus.textContent =
+    `${label} enregistré · pan zéro ${orientation.panZeroDeg}° · tilt zéro ${orientation.tiltZeroDeg}°`;
+  renderFixtureDetail();
+  writeCalibrationFrame(fixture, pan, tilt);
+  paintSimulator();
 }
 
 function renderAll(): void {
@@ -318,6 +439,12 @@ function addressLabel(fixture: Fixture): string {
 function renderFixtureDetail(): void {
   fixtureChannels.replaceChildren();
   const fixture = selectedFixture();
+  if (
+    calibrating &&
+    (fixture === null || fixture.id !== calibrationId || !canCalibrateLive(fixture))
+  ) {
+    stopCalibration();
+  }
   const hasFixture = fixture !== null;
   fixtureDelete.disabled = !hasFixture;
   fixtureAddressAuto.disabled = !hasFixture;
@@ -348,6 +475,7 @@ function renderFixtureDetail(): void {
     fixtureAimReadout.textContent = "pan 0° · tilt 0°";
     panInvert.checked = false;
     tiltInvert.checked = false;
+    renderCalibration(null);
     fixtureRole.value = "ambiance";
     return;
   }
@@ -373,6 +501,7 @@ function renderFixtureDetail(): void {
   fixture.channels.forEach((_channel, index) => {
     fixtureChannels.append(channelRow(fixture, index));
   });
+  renderCalibration(fixture);
 }
 
 /** Accroche déduite de la hauteur, pour un patch migré sans `mount`. */
@@ -546,6 +675,7 @@ fixtureAdd.addEventListener("click", () => {
 fixtureDelete.addEventListener("click", () => {
   const fixture = selectedFixture();
   if (fixture === null) return;
+  stopCalibration();
   commit(() => {
     patch.fixtures = patch.fixtures.filter((entry) => entry.id !== fixture.id);
   });
@@ -743,6 +873,57 @@ fixtureAim.addEventListener("click", () => {
   renderFixtureDetail();
 });
 
+/* ------------------------------------------------------ Calibrage en direct */
+
+calibrationToggle.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null) return;
+  if (calibrating) {
+    stopCalibration();
+    renderCalibration(fixture);
+    paintSimulator();
+    return;
+  }
+  if (canCalibrateLive(fixture)) enterCalibration(fixture);
+});
+
+function onCalibrationSlider(): void {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating || calibrationId !== fixture.id) return;
+  const pan = Number(calibrationPan.value);
+  const tilt = Number(calibrationTilt.value);
+  calibrationPanReadout.textContent = String(pan);
+  calibrationTiltReadout.textContent = String(tilt);
+  writeCalibrationFrame(fixture, pan, tilt);
+}
+
+calibrationPan.addEventListener("input", onCalibrationSlider);
+calibrationTilt.addEventListener("input", onCalibrationSlider);
+
+calibrationCenterSend.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  sendCalibrationPoint(fixture, "center", "centre");
+});
+
+calibrationCenterRecord.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  recordCalibrationPoint(fixture, "center", "Centre");
+});
+
+calibrationScreenSend.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  sendCalibrationPoint(fixture, "screen", "écran");
+});
+
+calibrationScreenRecord.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  recordCalibrationPoint(fixture, "screen", "Écran");
+});
+
 panInvert.addEventListener("change", () => {
   const fixture = selectedFixture();
   if (fixture === null) return;
@@ -913,6 +1094,7 @@ patchImport.addEventListener("change", () => {
       renderErrors(result.errors);
       return;
     }
+    stopCalibration();
     patch = result.patch;
     selectedId = patch.fixtures[0]?.id ?? null;
     savePatch(patch);
@@ -1530,7 +1712,7 @@ function paintSimulator(): void {
   simulatorContext.setTransform(ratio, 0, 0, ratio, 0, 0);
   // Une trame fraîche vient du show ; sinon la page retrouve son univers de
   // test, ce qui garde le simulateur utile sans musique lancée.
-  const sample = previewClient.sample();
+  const sample = calibrating ? null : previewClient.sample();
   const frame = sample?.frame ?? universe;
   const blend = sample?.blend ?? null;
   const nowMs = performance.now();
