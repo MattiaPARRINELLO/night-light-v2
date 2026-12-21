@@ -109,12 +109,18 @@ export function axisZeroFromDmx(
   return roundAngle(rangeDeg >= 360 ? normalizeDeg(zero) : zero);
 }
 
+/** Axes à recalibrer lors d'un relevé : un axe non bougé garde son zéro. */
+export interface CalibrationAxes {
+  pan: boolean;
+  tilt: boolean;
+}
+
 /**
  * Orientation complète déduite d'un relevé pan/tilt fait sur un point.
  *
- * Les courses et les inversions restent celles du patch ; seuls les zéros sont
- * recalés pour que la valeur DMX relevée pointe désormais exactement sur la
- * cible.
+ * Les courses et les inversions restent celles du patch ; seuls les zéros des
+ * axes demandés sont recalés pour que la valeur DMX relevée pointe désormais
+ * exactement sur la cible. Sans axe précisé, les deux sont recalés.
  */
 export function calibratedOrientation(
   patch: Patch,
@@ -122,12 +128,18 @@ export function calibratedOrientation(
   point: CalibrationPoint,
   panDmx: number,
   tiltDmx: number,
+  axes: CalibrationAxes = { pan: true, tilt: true },
 ): Fixture["placement"]["orientation"] {
   const angles = calibrationAngles(patch, fixture, point);
+  const orientation = fixture.placement.orientation;
   return {
-    ...fixture.placement.orientation,
-    panZeroDeg: axisZeroFromDmx(fixture, "pan", panDmx, angles.panDeg),
-    tiltZeroDeg: axisZeroFromDmx(fixture, "tilt", tiltDmx, angles.tiltDeg),
+    ...orientation,
+    panZeroDeg: axes.pan
+      ? axisZeroFromDmx(fixture, "pan", panDmx, angles.panDeg)
+      : orientation.panZeroDeg,
+    tiltZeroDeg: axes.tilt
+      ? axisZeroFromDmx(fixture, "tilt", tiltDmx, angles.tiltDeg)
+      : orientation.tiltZeroDeg,
   };
 }
 

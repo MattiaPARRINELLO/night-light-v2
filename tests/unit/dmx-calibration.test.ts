@@ -130,6 +130,33 @@ describe("relevé DMX vers zéro mécanique", () => {
     expect(result.tiltZeroDeg).toBeCloseTo(16.7, 0);
   });
 
+  test("un relevé partiel ne recalcule que les axes déplacés", () => {
+    const reference = washFixture();
+    const patch = patchWith(reference);
+    const center = calibrationAngles(patch, reference, "center");
+    const panDmx = axisDmxForAngle(reference, "pan", center.panDeg);
+    const wrong = washFixture();
+    wrong.placement.orientation = {
+      ...wrong.placement.orientation,
+      panZeroDeg: 0,
+      tiltZeroDeg: 42,
+    };
+
+    const onlyPan = calibratedOrientation(patch, wrong, "center", panDmx, 77, {
+      pan: true,
+      tilt: false,
+    });
+    expect(onlyPan.panZeroDeg).toBeCloseTo(-90, 0);
+    expect(onlyPan.tiltZeroDeg).toBe(42);
+
+    const onlyTilt = calibratedOrientation(patch, wrong, "center", 77, 100, {
+      pan: false,
+      tilt: true,
+    });
+    expect(onlyTilt.panZeroDeg).toBe(0);
+    expect(onlyTilt.tiltZeroDeg).not.toBe(42);
+  });
+
   test("tient compte des inversions de placement et du canal", () => {
     const reference = washFixture();
     reference.placement.orientation.panZeroDeg = 30;
