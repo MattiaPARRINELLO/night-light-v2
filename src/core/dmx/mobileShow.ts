@@ -8,10 +8,11 @@
  */
 
 import type { FrameState } from "../families/types";
-import { aimAngles, angularDeltaDeg, type Point3 } from "./aim";
+import { angularDeltaDeg, type Point3 } from "./aim";
 import { hash01 } from "./hash";
 import type { MovementKind } from "./movements";
 import { allAimPoints } from "./points";
+import { aimReach, solveAimPose } from "./reach";
 import type { AimPoint, AimPointKind, Fixture, Patch } from "./types";
 import { TUNING } from "./tuning";
 import { zoneCenterPoint } from "./zone";
@@ -59,16 +60,7 @@ export interface MobilePose {
  * en douceur au lieu d'être envoyé tel quel en butée.
  */
 export function solveMobilePose(fixture: Fixture, point: Point3): MobilePose {
-  const angles = aimAngles(fixture.placement.position, point);
-  const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } = fixture.placement.orientation;
-
-  const panRel = panRelativeDeg(angles.panDeg, panZeroDeg, panRangeDeg);
-  const tiltRel = tiltRelativeDeg(angles.tiltDeg, tiltZeroDeg, tiltRangeDeg);
-  return {
-    target: point,
-    panMotorDeg: panZeroDeg + clamp(panRel, 0, panRangeDeg),
-    tiltMotorDeg: tiltZeroDeg + clamp(tiltRel, 0, tiltRangeDeg),
-  };
+  return { target: point, ...solveAimPose(fixture, point) };
 }
 
 /** Cible 3D et pose moteur d'une tête pour la frame courante. */
@@ -127,38 +119,17 @@ function prefersScreen(frame: FrameState): boolean {
 
 function reachablePoints(input: MobileAimInput): ReachablePoint[] {
   const { patch, fixture } = input;
-  const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } = fixture.placement.orientation;
   const result: ReachablePoint[] = [];
   for (const point of allAimPoints(patch)) {
-    const distance = distance3(fixture.placement.position, point.position);
-    if (distance < 0.4) continue;
-    const angles = aimAngles(fixture.placement.position, point.position);
-    const panRel = panRelativeDeg(angles.panDeg, panZeroDeg, panRangeDeg);
-    const tiltRel = tiltRelativeDeg(angles.tiltDeg, tiltZeroDeg, tiltRangeDeg);
-    const margin = TUNING.mobilePointMarginDeg;
-    const panReachable = panReachableRel(panRel, panRangeDeg, margin);
-    const tiltReachable =
-      tiltRel >= margin && tiltRel <= tiltRangeDeg - margin;
-    if (!panReachable || !tiltReachable) continue;
-    result.push({ point, panRelDeg: panRel, tiltRelDeg: tiltRel });
+    const reach = aimReach(fixture, point, TUNING.mobilePointMarginDeg);
+    if (reach.distanceM < 0.4 || !reach.reachable) continue;
+    result.push({
+      point,
+      panRelDeg: reach.panRelDeg,
+      tiltRelDeg: reach.tiltRelDeg,
+    });
   }
   return result;
-}
-
-function panReachableRel(relDeg: number, rangeDeg: number, margin: number): boolean {
-  if (rangeDeg <= 2 * margin) return false;
-  return relDeg >= margin && relDeg <= rangeDeg - margin;
-}
-
-function panRelativeDeg(angleDeg: number, zeroDeg: number, rangeDeg: number): number {
-  const raw = wrapPositive(angleDeg - zeroDeg, 360);
-  if (rangeDeg >= 360) return raw;
-  return raw <= rangeDeg ? raw : raw - 360;
-}
-
-function tiltRelativeDeg(angleDeg: number, zeroDeg: number, rangeDeg: number): number {
-  if (rangeDeg >= 360) return wrapPositive(angleDeg - zeroDeg, 360);
-  return angleDeg - zeroDeg;
 }
 
 function pathTarget(
@@ -481,10 +452,6 @@ function compareId(a: string, b: string): number {
 function smootherstep(value: number): number {
   const x = clamp01(value);
   return x * x * x * (x * (x * 6 - 15) + 10);
-}
-
-function wrapPositive(value: number, period: number): number {
-  return ((value % period) + period) % period;
 }
 
 function clamp01(value: number): number {

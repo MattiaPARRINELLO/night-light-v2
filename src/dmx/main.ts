@@ -23,7 +23,8 @@ import {
   canCalibrateLive,
   type CalibrationPoint,
 } from "../core/dmx/calibration";
-import { autoAimPoints } from "../core/dmx/points";
+import { allAimPoints, autoAimPoints } from "../core/dmx/points";
+import { aimReach } from "../core/dmx/reach";
 import { defaultScreen } from "../core/dmx/screen";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import {
@@ -122,6 +123,7 @@ const zoneDeadEnabled = byId<HTMLInputElement>("zone-dead-enabled");
 const zoneDeadX = byId<HTMLInputElement>("zone-dead-x");
 const zoneDeadZ = byId<HTMLInputElement>("zone-dead-z");
 const zoneDeadRadius = byId<HTMLInputElement>("zone-dead-radius");
+const fixtureReach = byId("fixture-reach");
 const pointsCount = byId("points-count");
 const customPoints = byId("custom-points");
 const pointAdd = byId<HTMLButtonElement>("point-add");
@@ -450,6 +452,8 @@ function pointRow(point: AimPoint): HTMLElement {
         commit(() => {
           point.position[field] = value;
         });
+        const selected = selectedFixture();
+        if (selected !== null) renderReach(selected);
       }
       paintSimulator();
     });
@@ -465,6 +469,8 @@ function pointRow(point: AimPoint): HTMLElement {
       patch.points = patch.points.filter((entry) => entry.id !== point.id);
     });
     renderPoints();
+    const selected = selectedFixture();
+    if (selected !== null) renderReach(selected);
     paintSimulator();
   });
   row.append(remove);
@@ -488,6 +494,8 @@ pointAdd.addEventListener("click", () => {
     patch.points = [...patch.points, point];
   });
   renderPoints();
+  const selected = selectedFixture();
+  if (selected !== null) renderReach(selected);
   paintSimulator();
 });
 
@@ -579,6 +587,7 @@ function renderFixtureDetail(): void {
     panInvert.checked = false;
     tiltInvert.checked = false;
     renderCalibration(null);
+    fixtureReach.replaceChildren();
     fixtureRole.value = "ambiance";
     return;
   }
@@ -605,6 +614,37 @@ function renderFixtureDetail(): void {
     fixtureChannels.append(channelRow(fixture, index));
   });
   renderCalibration(fixture);
+  renderReach(fixture);
+}
+
+/** Diagnostic d'atteignabilité des points de visée pour la tête sélectionnée. */
+function renderReach(fixture: Fixture): void {
+  fixtureReach.replaceChildren();
+  if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
+    fixtureReach.hidden = true;
+    return;
+  }
+  fixtureReach.hidden = false;
+  const heading = document.createElement("p");
+  heading.className = "note";
+  const reach = allAimPoints(patch).map((point) => aimReach(fixture, point));
+  const ok = reach.filter((entry) => entry.reachable);
+  heading.textContent = `Visée : ${ok.length} / ${reach.length} points atteignables par cette tête.`;
+  fixtureReach.append(heading);
+  const limit = reach
+    .filter((entry) => !entry.reachable)
+    .sort((a, b) => b.panMarginDeg - a.panMarginDeg);
+  if (limit.length === 0) return;
+  const list = document.createElement("ul");
+  for (const entry of limit.slice(0, 6)) {
+    const item = document.createElement("li");
+    item.textContent =
+      `${entry.point.name} : pan ${entry.panRelDeg.toFixed(0)}°, ` +
+      `tilt ${entry.tiltRelDeg.toFixed(0)}° (course ${fixture.placement.orientation.panRangeDeg}° / ` +
+      `${fixture.placement.orientation.tiltRangeDeg}°)`;
+    list.append(item);
+  }
+  fixtureReach.append(list);
 }
 
 /** Accroche déduite de la hauteur, pour un patch migré sans `mount`. */
