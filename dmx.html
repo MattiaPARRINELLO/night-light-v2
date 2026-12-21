@@ -194,6 +194,20 @@
           </p>
         </fieldset>
 
+        <fieldset class="group" id="patch-points">
+          <legend>Points de visée</legend>
+          <p class="note">
+            Les points automatiques suivent la salle, la zone et l'écran. Ajoute des points
+            personnalisés pour les endroits que tu veux vraiment éclairer : la chorégraphie
+            des têtes mobiles s'en sert comme ancres.
+          </p>
+          <p class="note" id="points-count"></p>
+          <div id="custom-points" class="point-list"></div>
+          <div class="actions-row">
+            <button id="point-add" class="btn" type="button">Ajouter un point</button>
+          </div>
+        </fieldset>
+
         <div class="field-row add-row">
           <label class="field">
             <span>Gabarit</span>
@@ -444,6 +458,15 @@
               aria-controls="simulator"
             >
               Suivre le show
+            </button>
+            <button
+              id="simulator-points"
+              class="btn"
+              type="button"
+              aria-pressed="true"
+              aria-controls="simulator"
+            >
+              Points de visée
             </button>
             <button
               id="simulator-fullscreen"

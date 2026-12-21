@@ -23,6 +23,7 @@ import {
   canCalibrateLive,
   type CalibrationPoint,
 } from "../core/dmx/calibration";
+import { autoAimPoints } from "../core/dmx/points";
 import { defaultScreen } from "../core/dmx/screen";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import {
@@ -75,6 +76,7 @@ import { CATEGORY_LABELS, FUNCTION_LABELS } from "./labels";
 import { asShowCanvas } from "./show-source";
 import { createVolumeRenderer } from "./volume";
 import type {
+  AimPoint,
   AimZone,
   ChannelFunction,
   Fixture,
@@ -120,6 +122,10 @@ const zoneDeadEnabled = byId<HTMLInputElement>("zone-dead-enabled");
 const zoneDeadX = byId<HTMLInputElement>("zone-dead-x");
 const zoneDeadZ = byId<HTMLInputElement>("zone-dead-z");
 const zoneDeadRadius = byId<HTMLInputElement>("zone-dead-radius");
+const pointsCount = byId("points-count");
+const customPoints = byId("custom-points");
+const pointAdd = byId<HTMLButtonElement>("point-add");
+const simulatorPoints = byId<HTMLButtonElement>("simulator-points");
 const screenWidth = byId<HTMLInputElement>("screen-width");
 const screenHeight = byId<HTMLInputElement>("screen-height");
 const screenX = byId<HTMLInputElement>("screen-x");
@@ -192,6 +198,7 @@ discardStaleActivePreset();
 
 let patch: Patch = loadPatch();
 let selectedId: string | null = patch.fixtures[0]?.id ?? null;
+let showPointsOverlay = true;
 let calibrating = false;
 let calibrationId: string | null = null;
 /** Univers local : point de départ du test et source du moniteur. */
@@ -349,6 +356,7 @@ function renderAll(): void {
   roomTruss.value = String(patch.room.trussHeight);
   renderZone();
   renderScreen();
+  renderPoints();
   renderFixtureList();
   renderFixtureDetail();
 }
@@ -387,6 +395,101 @@ function renderScreen(): void {
   screenZ.value = String(screen.center.z);
   screenYaw.value = String(screen.yawDeg);
 }
+
+/** Réaffiche la bibliothèque de points : compteur auto et lignes personnalisées. */
+function renderPoints(): void {
+  const auto = autoAimPoints(patch);
+  pointsCount.textContent = `${auto.length} points automatiques dérivés de la salle, de la zone et de l'écran.`;
+  customPoints.replaceChildren();
+  if (patch.points.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "note";
+    empty.textContent = "Aucun point personnalisé pour l'instant.";
+    customPoints.append(empty);
+    return;
+  }
+  for (const point of patch.points) {
+    customPoints.append(pointRow(point));
+  }
+}
+
+function pointRow(point: AimPoint): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "point-row";
+  row.dataset.pointId = point.id;
+  const fields: Array<[string, "name" | "x" | "y" | "z"]> = [
+    ["Nom", "name"],
+    ["X", "x"],
+    ["Y", "y"],
+    ["Z", "z"],
+  ];
+  for (const [label, field] of fields) {
+    const wrapper = document.createElement("label");
+    wrapper.className = "field";
+    const caption = document.createElement("span");
+    caption.textContent = label;
+    const input = document.createElement("input");
+    if (field === "name") {
+      input.type = "text";
+      input.value = point.name;
+    } else {
+      input.type = "number";
+      input.step = "0.1";
+      input.value = String(point.position[field]);
+    }
+    input.addEventListener("input", () => {
+      if (field === "name") {
+        if (input.value.trim() === "") return;
+        commit(() => {
+          point.name = input.value.trim().slice(0, 40);
+        });
+      } else {
+        if (input.value.trim() === "") return;
+        const value = readNumber(input);
+        if (!Number.isFinite(value)) return;
+        commit(() => {
+          point.position[field] = value;
+        });
+      }
+      paintSimulator();
+    });
+    wrapper.append(caption, input);
+    row.append(wrapper);
+  }
+  const remove = document.createElement("button");
+  remove.className = "btn";
+  remove.type = "button";
+  remove.textContent = "Supprimer";
+  remove.addEventListener("click", () => {
+    commit(() => {
+      patch.points = patch.points.filter((entry) => entry.id !== point.id);
+    });
+    renderPoints();
+    paintSimulator();
+  });
+  row.append(remove);
+  return row;
+}
+
+pointAdd.addEventListener("click", () => {
+  let index = patch.points.length + 1;
+  while (patch.points.some((entry) => entry.id === `point-${index}`)) index += 1;
+  const point: AimPoint = {
+    id: `point-${index}`,
+    name: `Point ${index}`,
+    position: {
+      x: patch.zone.area.center.x,
+      y: patch.zone.height,
+      z: patch.zone.area.center.z,
+    },
+    kind: "custom",
+  };
+  commit(() => {
+    patch.points = [...patch.points, point];
+  });
+  renderPoints();
+  paintSimulator();
+});
 
 function renderFixtureList(): void {
   fixtureList.replaceChildren();
@@ -950,6 +1053,8 @@ for (const [input, axis] of [
     commit(() => {
       patch.room[axis] = readNumber(input);
     });
+    renderPoints();
+    paintSimulator();
   });
 }
 
@@ -971,6 +1076,7 @@ function bindZoneNumber(
     commit(() => {
       write(patch.zone, value);
     });
+    renderPoints();
     paintSimulator();
   });
 }
@@ -1037,6 +1143,7 @@ function bindScreenNumber(
     commit(() => {
       write(patch.screen, value);
     });
+    renderPoints();
     paintSimulator();
   });
 }
@@ -1677,6 +1784,12 @@ function renderPreviewState(state: PreviewState): void {
   followButton.setAttribute("aria-pressed", String(followingShow));
 }
 
+simulatorPoints.addEventListener("click", () => {
+  showPointsOverlay = !showPointsOverlay;
+  simulatorPoints.setAttribute("aria-pressed", String(showPointsOverlay));
+  paintSimulator();
+});
+
 followButton.addEventListener("click", () => {
   followingShow = !followingShow;
   if (followingShow) previewClient.start();
@@ -1728,6 +1841,7 @@ function paintSimulator(): void {
     size.height,
     {
       selectedId,
+      showPoints: showPointsOverlay,
       screenSource: showCanvas(),
       volumeSource: volumeRenderer?.canvas ?? null,
       nowMs,

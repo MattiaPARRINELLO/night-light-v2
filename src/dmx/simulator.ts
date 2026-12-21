@@ -11,6 +11,7 @@
  */
 
 import { aimTarget } from "../core/dmx/aim";
+import { allAimPoints } from "../core/dmx/points";
 import {
   beamGeometry,
   beamIntensity,
@@ -272,6 +273,8 @@ function movedCircle(circle: ZoneCircle, dx: number, dz: number, room: Room): Zo
 export interface SimulatorOptions {
   /** Appareil mis en avant et relié à son point de visée. */
   selectedId?: string | null;
+  /** Affiche les points de visée du patch dans la salle. */
+  showPoints?: boolean;
   /** Toile du show à plaquer sur l'écran, ou `null`. */
   screenSource?: CanvasImageSource | null;
   /** Rendu volumétrique hors écran, composé en additif sous les appareils. */
@@ -322,6 +325,9 @@ export function drawSimulator(
   if (patch.zone.dead !== null) {
     drawZoneMarker(ctx, patch, view, width, height, patch.zone.dead.center, DEAD_STROKE);
   }
+  if (options.showPoints === true) {
+    drawAimPointMarkers(ctx, patch, view, width, height);
+  }
 
   // Le volume WebGL apporte l'épaisseur et les croisements ; le rendu 2D ne
   // garde alors que les corps, la salle et les zones. Sans lui, les faisceaux
@@ -370,6 +376,37 @@ export function drawSimulator(
   }
 
   ctx.restore();
+}
+
+/** Marque les points de visée du patch dans la salle. */
+function drawAimPointMarkers(
+  ctx: CanvasRenderingContext2D,
+  patch: Patch,
+  view: SimulatorView,
+  width: number,
+  height: number,
+): void {
+  const colors: Record<string, string> = {
+    zone: "#f6c453",
+    ecran: "#6fc3ff",
+    public: "#7ee0a0",
+    mur: "#d9a3ff",
+    plafond: "#ff9f6b",
+    custom: "#ffffff",
+  };
+  for (const point of allAimPoints(patch)) {
+    const projected = projectPoint(point.position, patch.room, view, width, height);
+    if (projected === null) continue;
+    ctx.fillStyle = colors[point.kind] ?? "#ffffff";
+    ctx.beginPath();
+    ctx.arc(projected.x, projected.y, point.kind === "custom" ? 4 : 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    if (point.kind === "custom") {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.font = "11px sans-serif";
+      ctx.fillText(point.name, projected.x + 6, projected.y - 4);
+    }
+  }
 }
 
 /** Encadre l'appareil sélectionné et trace sa visée vers le centre. */
