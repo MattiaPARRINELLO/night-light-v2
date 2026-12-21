@@ -29,7 +29,7 @@ import {
   type ActivePreset,
   type Preset,
 } from "../core/dmx/presets";
-import { applyResetPulse, RESET_PULSE_MS } from "../core/dmx/reset";
+import { applyResetPulse, resetCooldownAllows, RESET_PULSE_MS } from "../core/dmx/reset";
 import { TUNING } from "../core/dmx/tuning";
 import { DmxTransport } from "../core/dmx/transport";
 import type { ChannelSlot, Fixture, Patch, TransportConfig } from "../core/dmx/types";
@@ -130,6 +130,8 @@ export class AppDmx {
   private releaseStartedAt: number | null = null;
   /** Instant du pulse de reset matériel entre deux morceaux, ou `null`. */
   private resetStartedAt: number | null = null;
+  /** Instant du dernier reset matériel déclenché, pour le délai de 30 minutes. */
+  private lastResetAt: number | null = null;
   /** Mode live de l'image précédente, pour repérer un retour entre morceaux. */
   private previousLive: boolean | null = null;
   /** Vrai dès qu'un show calé a été vu : le prochain retour au live marque la coupure. */
@@ -173,6 +175,7 @@ export class AppDmx {
     this.lastTarget.clear();
     this.levels.clear();
     this.smoothedScreenHue = null;
+    this.lastResetAt = null;
     this.lastComputeAt = -Infinity;
     this.activeSerial = -1;
     this.activePreset = null;
@@ -249,9 +252,14 @@ export class AppDmx {
       this.previousLive = false;
       return;
     }
-    if (this.previousLive === false && this.sawSyncedShow) {
+    if (
+      this.previousLive === false &&
+      this.sawSyncedShow &&
+      resetCooldownAllows(this.lastResetAt, now)
+    ) {
       this.sawSyncedShow = false;
       this.resetStartedAt = now;
+      this.lastResetAt = now;
     }
     this.previousLive = true;
   }

@@ -13,6 +13,19 @@ import type { Fixture, Patch } from "./types";
 export const RESET_PULSE_MS = 3000;
 /** Valeur du canal reset qui déclenche la remise à zéro. */
 export const RESET_DMX_VALUE = 255;
+/** Délai minimal entre deux pulses de reset matériel, en millisecondes. */
+export const RESET_COOLDOWN_MS = 30 * 60 * 1000;
+
+/**
+ * Vrai si le délai depuis le dernier pulse de reset est écoulé.
+ *
+ * Un premier reset est toujours autorisé ; les suivants attendent au moins
+ * trente minutes pour ne pas relancer le zéro mécanique à chaque morceau.
+ */
+export function resetCooldownAllows(lastResetAt: number | null, now: number): boolean {
+  if (lastResetAt === null) return true;
+  return now - lastResetAt >= RESET_COOLDOWN_MS;
+}
 
 /** Vrai si l'appareil expose un canal de reset matériel. */
 export function hasResetChannel(fixture: Fixture): boolean {
