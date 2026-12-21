@@ -18,8 +18,7 @@ import {
   validatePatch,
 } from "../core/dmx/patch";
 import {
-  calibratedOrientation,
-  calibrationDmxForPoint,
+  calibratedOrExpectedDmx,
   canCalibrateLive,
   type CalibrationPoint,
 } from "../core/dmx/calibration";
@@ -158,7 +157,6 @@ const calibrationStatus = byId("calibration-status");
 const calibrationBody = byId<HTMLElement>("calibration-body");
 const calibrationPan = byId<HTMLInputElement>("calibration-pan");
 const calibrationTilt = byId<HTMLInputElement>("calibration-tilt");
-const calibrationDirty = { pan: false, tilt: false };
 const calibrationPanReadout = byId("calibration-pan-readout");
 const calibrationTiltReadout = byId("calibration-tilt-readout");
 const calibrationCenterSend = byId<HTMLButtonElement>("calibration-center-send");
@@ -288,10 +286,17 @@ function stopCalibration(): void {
   const fixture = patch.fixtures.find((entry) => entry.id === calibrationId);
   calibrating = false;
   calibrationId = null;
-  calibrationDirty.pan = false;
-  calibrationDirty.tilt = false;
   if (fixture !== undefined) clearCalibrationFixture(fixture);
-  calibrationStatus.textContent = "orientation non calibrée";
+}
+
+function calibrationSummary(fixture: Fixture): string {
+  const points = fixture.calibration ?? {};
+  const saved: string[] = [];
+  if (points.center !== undefined) saved.push("centre");
+  if (points.screen !== undefined) saved.push("écran");
+  return saved.length === 0
+    ? "aucun point calibré"
+    : `points calibrés · ${saved.join(" + ")}`;
 }
 
 function renderCalibration(fixture: Fixture | null): void {
@@ -303,7 +308,10 @@ function renderCalibration(fixture: Fixture | null): void {
   calibrationToggle.textContent = active ? "Quitter le calibrage" : "Mode calibrage";
   calibrationToggle.setAttribute("aria-pressed", String(active));
   calibrationBody.hidden = !active;
-  if (!active) return;
+  if (!active) {
+    calibrationStatus.textContent = calibrationSummary(fixture);
+    return;
+  }
   calibrationPanReadout.textContent = calibrationPan.value;
   calibrationTiltReadout.textContent = calibrationTilt.value;
 }
@@ -311,20 +319,16 @@ function renderCalibration(fixture: Fixture | null): void {
 function enterCalibration(fixture: Fixture): void {
   calibrating = true;
   calibrationId = fixture.id;
-  calibrationDirty.pan = false;
-  calibrationDirty.tilt = false;
-  const expected = calibrationDmxForPoint(patch, fixture, "center");
+  const expected = calibratedOrExpectedDmx(patch, fixture, "center");
   setCalibrationSliders(expected.pan, expected.tilt);
   writeCalibrationFrame(fixture, expected.pan, expected.tilt);
-  calibrationStatus.textContent = `centre attendu · pan ${expected.pan} · tilt ${expected.tilt}`;
+  calibrationStatus.textContent = `centre · pan ${expected.pan} · tilt ${expected.tilt}`;
   renderCalibration(fixture);
   paintSimulator();
 }
 
 function sendCalibrationPoint(fixture: Fixture, point: CalibrationPoint, label: string): void {
-  const dmx = calibrationDmxForPoint(patch, fixture, point);
-  calibrationDirty.pan = false;
-  calibrationDirty.tilt = false;
+  const dmx = calibratedOrExpectedDmx(patch, fixture, point);
   setCalibrationSliders(dmx.pan, dmx.tilt);
   writeCalibrationFrame(fixture, dmx.pan, dmx.tilt);
   calibrationStatus.textContent = `${label} · pan ${dmx.pan} · tilt ${dmx.tilt}`;
@@ -336,24 +340,16 @@ function recordCalibrationPoint(
   point: CalibrationPoint,
   label: string,
 ): void {
-  const axes = { ...calibrationDirty };
-  if (!axes.pan && !axes.tilt) {
-    calibrationStatus.textContent =
-      "déplace un curseur (pan ou tilt) avant d'enregistrer ce point";
-    return;
-  }
   const pan = Number(calibrationPan.value);
   const tilt = Number(calibrationTilt.value);
-  const orientation = calibratedOrientation(patch, fixture, point, pan, tilt, axes);
+  const next = {
+    ...fixture.calibration,
+    [point]: { pan, tilt },
+  };
   commit(() => {
-    fixture.placement.orientation = orientation;
+    fixture.calibration = next;
   });
-  calibrationDirty.pan = false;
-  calibrationDirty.tilt = false;
-  const updated =
-    axes.pan && axes.tilt ? "pan et tilt" : axes.pan ? "pan" : "tilt";
-  calibrationStatus.textContent =
-    `${label} enregistré (${updated}) · pan zéro ${orientation.panZeroDeg}° · tilt zéro ${orientation.tiltZeroDeg}°`;
+  calibrationStatus.textContent = `${label} enregistré · pan ${pan} · tilt ${tilt}`;
   renderFixtureDetail();
   writeCalibrationFrame(fixture, pan, tilt);
   paintSimulator();
@@ -904,10 +900,9 @@ calibrationToggle.addEventListener("click", () => {
   if (canCalibrateLive(fixture)) enterCalibration(fixture);
 });
 
-function onCalibrationSlider(axis: "pan" | "tilt"): void {
+function onCalibrationSlider(): void {
   const fixture = selectedFixture();
   if (fixture === null || !calibrating || calibrationId !== fixture.id) return;
-  calibrationDirty[axis] = true;
   const pan = Number(calibrationPan.value);
   const tilt = Number(calibrationTilt.value);
   calibrationPanReadout.textContent = String(pan);
@@ -915,8 +910,8 @@ function onCalibrationSlider(axis: "pan" | "tilt"): void {
   writeCalibrationFrame(fixture, pan, tilt);
 }
 
-calibrationPan.addEventListener("input", () => onCalibrationSlider("pan"));
-calibrationTilt.addEventListener("input", () => onCalibrationSlider("tilt"));
+calibrationPan.addEventListener("input", onCalibrationSlider);
+calibrationTilt.addEventListener("input", onCalibrationSlider);
 
 calibrationCenterSend.addEventListener("click", () => {
   const fixture = selectedFixture();
