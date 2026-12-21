@@ -40,8 +40,8 @@ function frameOf(overrides: Partial<FrameState> = {}): FrameState {
       end: 10,
       family: "nappe",
       variant: "x",
-    } as FrameState["scene"],
-    palette: { hue: 0, accent: 120, saturation: 1 },
+    } as unknown as FrameState["scene"],
+    palette: { hue: 0, accent: 120, saturation: 1 } as unknown as FrameState["palette"],
     energy: 0.6,
     bass: 0.5,
     mid: 0.4,
@@ -59,7 +59,7 @@ function frameOf(overrides: Partial<FrameState> = {}): FrameState {
     alpha: 1,
     reduced: false,
     ...overrides,
-  };
+  } as unknown as FrameState;
 }
 
 describe("chorégraphie mobile sur points de visée", () => {
