@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyResetPulse, hasResetChannel, RESET_DMX_VALUE } from "../../src/core/dmx/reset";
+import {
+  applyResetPulse,
+  hasResetChannel,
+  resetCooldownAllows,
+  RESET_COOLDOWN_MS,
+  RESET_DMX_VALUE,
+} from "../../src/core/dmx/reset";
 import { createEmptyPatch, validatePatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
@@ -75,5 +81,24 @@ describe("canal reset matériel", () => {
     expect(univers[19]).toBe(77);
     expect(univers[20]).toBe(88);
     expect(univers[10]).toBe(RESET_DMX_VALUE);
+  });
+});
+
+
+describe("délai entre deux resets", () => {
+  test("autorise un premier reset", () => {
+    expect(resetCooldownAllows(null, 1000)).toBe(true);
+  });
+
+  test("bloque un second reset avant trente minutes", () => {
+    const first = 1_000_000;
+    expect(resetCooldownAllows(first, first + 1000)).toBe(false);
+    expect(resetCooldownAllows(first, first + RESET_COOLDOWN_MS - 1)).toBe(false);
+  });
+
+  test("réautorise le reset une fois trente minutes écoulées", () => {
+    const first = 1_000_000;
+    expect(resetCooldownAllows(first, first + RESET_COOLDOWN_MS)).toBe(true);
+    expect(resetCooldownAllows(first, first + RESET_COOLDOWN_MS + 5000)).toBe(true);
   });
 });
