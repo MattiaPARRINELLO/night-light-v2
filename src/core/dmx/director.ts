@@ -31,12 +31,6 @@ import {
   type SoloAmbientPattern,
 } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
-import {
-  applyAxisDelta,
-  axisDmxForAngle,
-  calibrationCorrection,
-  type AxisCorrection,
-} from "./calibration";
 import { canApply } from "./capabilities";
 import { compileCue, type CompiledCuePlan } from "./compiler";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
@@ -917,19 +911,7 @@ export function direct(input: DirectorInput): Uint8Array {
           deviceCount: Math.max(1, mobileCount),
           lateral: spatialEntry?.lateral,
         });
-        const screenWeight =
-          input.patch.screenEnabled !== false &&
-          (input.frame.scene.role === "refrain" || (input.frame.chorus ?? 0) > 0.35)
-            ? 1
-            : 0;
-        const correction = calibrationCorrection(input.patch, fixture, screenWeight);
-        writeMotorMovement(
-          univers,
-          fixture,
-          pose.panMotorDeg,
-          pose.tiltMotorDeg,
-          correction,
-        );
+        writeMotorMovement(univers, fixture, pose.panMotorDeg, pose.tiltMotorDeg);
       } else {
         const rank = mobileRank.get(fixture.id) ?? 0;
         const planTarget =
@@ -953,10 +935,8 @@ export function direct(input: DirectorInput): Uint8Array {
             })
           : null;
         let target: Point3;
-        let screenWeight = 0;
         if (pairTarget !== null) {
           target = pairTarget;
-          screenWeight = 1;
         } else {
           const solved = targetFor(
             input.patch.zone,
@@ -974,16 +954,13 @@ export function direct(input: DirectorInput): Uint8Array {
             planTarget,
           );
           target = solved.point;
-          screenWeight = solved.screenWeight;
         }
-        const correction = calibrationCorrection(input.patch, fixture, screenWeight);
         writeMovement(
           univers,
           fixture,
           input.frame,
           target,
           pairMobile ? TUNING.pairMoveTiltLiftDeg : 0,
-          correction,
         );
       }
     }
@@ -1773,7 +1750,6 @@ function writeMovement(
   frame: FrameState,
   target: Point3,
   extraTiltLiftDeg = 0,
-  correction: AxisCorrection | null = null,
 ): void {
   const { panDeg, tiltDeg } = aimAngles(fixture.placement.position, target);
 
@@ -1787,31 +1763,6 @@ function writeMovement(
 
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
   const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
-
-  // Un relevé de calibrage décale la sortie DMX de l'axe 8 bits, après les
-  // conversions d'orientation et de canal : il remplace le calcul géométrique
-  // pour le centre et l'écran sans toucher aux zéros du patch.
-  const panFine = findChannel(fixture, "pan-fin");
-  const tiltFine = findChannel(fixture, "tilt-fin");
-  const panSlot = findChannel(fixture, "pan");
-  const tiltSlot = findChannel(fixture, "tilt");
-  if (
-    correction !== null &&
-    panFine === undefined &&
-    tiltFine === undefined &&
-    panSlot !== undefined &&
-    tiltSlot !== undefined
-  ) {
-    const panBase = axisDmxForAngle(fixture, "pan", panDeg);
-    const tiltBase = axisDmxForAngle(fixture, "tilt", tiltCible);
-    writeRaw(
-      univers,
-      panSlot,
-      applyAxisDelta(panBase, correction.pan, panRangeDeg >= 360),
-    );
-    writeRaw(univers, tiltSlot, applyAxisDelta(tiltBase, correction.tilt, false));
-    return;
-  }
 
   writeAxis(univers, fixture, "pan", panDeg, panZeroDeg, panRangeDeg, invertPan);
   writeAxis(univers, fixture, "tilt", tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt);
@@ -1828,30 +1779,11 @@ function writeMotorMovement(
   fixture: Fixture,
   panMotorDeg: number,
   tiltMotorDeg: number,
-  correction: AxisCorrection | null = null,
 ): void {
   const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
   const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
   writeMotorAxis(univers, fixture, "pan", panMotorDeg, panZeroDeg, panRangeDeg, invertPan);
   writeMotorAxis(univers, fixture, "tilt", tiltMotorDeg, tiltZeroDeg, tiltRangeDeg, invertTilt);
-
-  const panFine = findChannel(fixture, "pan-fin");
-  const tiltFine = findChannel(fixture, "tilt-fin");
-  const panSlot = findChannel(fixture, "pan");
-  const tiltSlot = findChannel(fixture, "tilt");
-  if (
-    correction === null ||
-    panFine !== undefined ||
-    tiltFine !== undefined ||
-    panSlot === undefined ||
-    tiltSlot === undefined
-  ) {
-    return;
-  }
-  const panBase = univers[panSlot.address - 1] ?? 0;
-  const tiltBase = univers[tiltSlot.address - 1] ?? 0;
-  writeRaw(univers, panSlot, applyAxisDelta(panBase, correction.pan, panRangeDeg >= 360));
-  writeRaw(univers, tiltSlot, applyAxisDelta(tiltBase, correction.tilt, false));
 }
 
 function writeMotorAxis(

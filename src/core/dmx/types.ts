@@ -105,12 +105,6 @@ export interface FixtureCalibrationPoint {
   tiltFine?: number;
 }
 
-/** Points calibrés en direct qui remplacent le calcul géométrique du show. */
-export interface FixtureCalibration {
-  center?: FixtureCalibrationPoint;
-  screen?: FixtureCalibrationPoint;
-}
-
 /** Relevé manuel d'un point de visée, gardé pour un calibrage multi-points. */
 export interface CalibrationSample {
   id: string;
@@ -142,9 +136,7 @@ export interface Fixture {
   /** Présent si et seulement si un canal `couleur` existe. */
   colorWheel?: ColorWheelStop[];
   placement: FixturePlacement;
-  /** Points de visée calibrés en direct, prioritaires sur la géométrie. */
-  calibration?: FixtureCalibration;
-  /** Relevés de calibrage multi-points du zéro mécanique. Absent : aucun. */
+  /** Relevés de calibrage uniques : zéro mécanique et positions par point. */
   calibrationSamples?: CalibrationSample[];
 }
 
