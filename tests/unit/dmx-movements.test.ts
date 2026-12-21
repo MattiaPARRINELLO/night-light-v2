@@ -297,6 +297,28 @@ describe("figure imposée par le look", () => {
   });
 });
 
+describe("figure plafond", () => {
+  test("monte la cible au plafond quand la hauteur de salle est fournie", () => {
+    const point = movementPoint(
+      ZONE,
+      input({ beatIndex: 5, beatPhase: 0.25, figure: "plafond", ceilingHeightM: 4 }),
+    );
+
+    expect(point.y).toBeCloseTo(4, 6);
+  });
+
+  test("sans hauteur de plafond, elle reste à la hauteur de la zone", () => {
+    const point = movementPoint(ZONE, input({ beatIndex: 5, figure: "plafond" }));
+
+    expect(point.y).toBeCloseTo(ZONE.height, 6);
+  });
+
+  test("fait partie du vocabulaire et des rôles", () => {
+    expect(MOVEMENT_KINDS).toContain("plafond");
+    expect(ROLE_MOVEMENTS.refrain).toContain("plafond");
+  });
+});
+
 describe("mouvement par rôle", () => {
   const ROLES: readonly SceneRole[] = [
     "intro",

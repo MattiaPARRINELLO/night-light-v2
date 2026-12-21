@@ -6,7 +6,8 @@
  * SHA-256 de l'univers complet (512 octets) ont été relevées sur e87de79,
  * avant les règles du couple, sur six instants couvrant intro, couplet,
  * montée, drop et refrain, puis mises à jour le 2026-12-16 pour la
- * calibration et la tenue globales du strobe.
+ * calibration et la tenue globales du strobe, et le 2026-12-21 pour la figure
+ * plafond et le mouvement continu autour de l'écran.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -58,12 +59,12 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     name: "duo de 2 mobiles",
     patch: DUO,
     hashes: [
-      "27c86f3f0e148ead93cb47136aeff7dbf1a2b6e21f7fc715b1a25ccc158c7151",
-      "1b7aaed7954d89789e2f684d0872ed1ab6815a8fc17286789ec448eb633e5bc3",
-      "7f65b8115e6b965dfe95d98c13fbf7337dc4a7caf149826a50a7f40da019d114",
+      "00a9d9552d0fb65989445932fd3c5d41fcf365cad647d02521c5565ee0fb0332",
+      "dcc3f52cc0238a73de4810da3bba6fb36d43c22482b9efc6fce0909462967190",
+      "2ed1d031f82942ea49102377ea5111401ad1817fba32f708cbf41e407d8ccc39",
       "1ad0e26cf2e8dfa536d0469ba020cb0f486bf48de7f95d0c0fe28f625d547d3a",
       "2cf27f82c37cddc5f9a0bca01ff71a85f923b2e57c3b52642f2d74c7065bff46",
-      "4574a4f63c00c087c0f040bd69a7a0aa446eb39b3d7bbe10441ae8f13a36b8ff",
+      "81da3ca1c234d185661b8ccf9fb4e713b8bb8364a097fcd8436a90cac6604052",
     ],
   },
   {
