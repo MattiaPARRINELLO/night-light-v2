@@ -255,7 +255,7 @@ export function overlayPreset(
         if (!isDmxValue(value)) continue;
         // Un canal réservé appartient à l'appareil, pas au show : aucun preset
         // ne doit l'écrire, même importé avec une cible qui le nomme.
-        if (fn === "reserve") continue;
+        if (fn === "reserve" || fn === "reset") continue;
         const slot = fixture.channels.find((channel) => channel.fn === fn);
         if (slot === undefined) continue;
         const index = slot.address - 1;
