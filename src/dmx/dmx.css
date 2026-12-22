@@ -832,3 +832,14 @@ body {
   margin: 8px 0 4px;
   color: var(--accent);
 }
+
+.calibration-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.calibration-warning {
+  color: #ff8a80;
+}

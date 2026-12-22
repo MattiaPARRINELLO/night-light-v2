@@ -14,6 +14,7 @@ import {
   calibrationDmxForTarget,
   calibrationFrameFor,
   canCalibrateLive,
+  isCalibrationCoherent,
   recordedSampleForPoint,
   solveMultiCalibration,
 } from "../../src/core/dmx/calibration";
@@ -300,5 +301,31 @@ describe("relevé enregistré réutilisable", () => {
 
     expect(source.calibrationSamples![0]!.pan).toBe(11);
     expect(source.calibrationSamples![0]!.target.x).toBe(0);
+  });
+});
+
+
+describe("cohérence des relevés", () => {
+  test("accepte des relevés géométriquement cohérents", () => {
+    const reference = washFixture();
+    const samples = [
+      sample(reference, "centre", { x: 0, y: 1.5, z: 0 }),
+      sample(reference, "avant", { x: 0, y: 1.5, z: 2.5 }),
+      sample(reference, "gauche", { x: -2, y: 1.5, z: 0 }),
+    ];
+    const solution = solveMultiCalibration(washFixture(), samples);
+    expect(isCalibrationCoherent(solution)).toBe(true);
+  });
+
+  test("refuse des relevés contradictoires", () => {
+    const reference = washFixture();
+    const samples = [
+      sample(reference, "centre", { x: 0, y: 1.5, z: 0 }),
+      sample(reference, "avant", { x: 0, y: 1.5, z: 2.5 }),
+    ];
+    samples[1]!.pan = (samples[1]!.pan + 35) % 256;
+    const solution = solveMultiCalibration(washFixture(), samples);
+    expect(solution.rmsDeg).toBeGreaterThan(8);
+    expect(isCalibrationCoherent(solution)).toBe(false);
   });
 });

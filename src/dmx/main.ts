@@ -18,10 +18,12 @@ import {
   validatePatch,
 } from "../core/dmx/patch";
 import {
+  CALIBRATION_MAX_RMS_DEG,
   calibrationDmxForSample,
   calibrationDmxForTarget,
   calibrationFrameFor,
   canCalibrateLive,
+  isCalibrationCoherent,
   recordedSampleForPoint,
   solveMultiCalibration,
 } from "../core/dmx/calibration";
@@ -318,9 +320,14 @@ function stopCalibration(): void {
 }
 
 function calibrationSummary(fixture: Fixture): string {
-  const count = fixture.calibrationSamples?.length ?? 0;
+  const samples = fixture.calibrationSamples ?? [];
+  const count = samples.length;
   if (count === 0) return "aucun point calibré";
-  return count === 1 ? "1 point calibré" : `${count} points calibrés`;
+  const solution = solveMultiCalibration(fixture, samples);
+  const base = count === 1 ? "1 point calibré" : `${count} points calibrés`;
+  return isCalibrationCoherent(solution)
+    ? base
+    : `${base} · incohérents (${solution.rmsDeg.toFixed(1)}°)`;
 }
 
 function renderCalibration(fixture: Fixture | null): void {
@@ -374,10 +381,28 @@ function renderCalibrationSamples(fixture: Fixture): void {
     return;
   }
   const solution = solveMultiCalibration(fixture, samples);
+  const coherent = isCalibrationCoherent(solution);
   const summary = document.createElement("p");
-  summary.className = "note";
-  summary.textContent = `${samples.length} relevé(s), résidu moyen ${solution.rmsDeg.toFixed(1)}°.`;
-  calibrationSamples.append(summary);
+  summary.className = coherent ? "note" : "note calibration-warning";
+  summary.textContent = coherent
+    ? `${samples.length} relevé(s), résidu moyen ${solution.rmsDeg.toFixed(1)}°.`
+    : `${samples.length} relevé(s), résidu moyen ${solution.rmsDeg.toFixed(1)}° : relevés incohérents, le faisceau peut viser à côté. Vérifie la position, les courses et les inversions, puis efface les relevés et recommence.`;
+  const clear = document.createElement("button");
+  clear.className = "btn";
+  clear.type = "button";
+  clear.textContent = "Tout effacer";
+  clear.addEventListener("click", () => {
+    commit(() => {
+      fixture.calibrationSamples = undefined;
+    });
+    calibrationStatus.textContent = "Relevés effacés · reprends le calibrage point par point";
+    renderFixtureDetail();
+    paintSimulator();
+  });
+  const summaryRow = document.createElement("div");
+  summaryRow.className = "calibration-summary";
+  summaryRow.append(summary, clear);
+  calibrationSamples.append(summaryRow);
   for (const sample of samples) {
     const residual = solution.residuals.find((entry) => entry.sampleId === sample.id);
     const row = document.createElement("div");
@@ -1212,6 +1237,12 @@ function recordCalibrationPoint(): void {
   const existing = (fixture.calibrationSamples ?? []).filter((entry) => entry.pointId !== point.id);
   const samples = [...existing, sample].slice(-12);
   const solution = solveMultiCalibration(fixture, samples);
+  if (!isCalibrationCoherent(solution)) {
+    calibrationStatus.textContent =
+      `Relevé refusé : écart moyen ${solution.rmsDeg.toFixed(1)}° (maximum ${CALIBRATION_MAX_RMS_DEG}°). ` +
+      "Vérifie la position, les courses et les inversions, ou efface les anciens relevés.";
+    return;
+  }
   commit(() => {
     fixture.calibrationSamples = samples;
     fixture.placement.orientation = solution.orientation;
