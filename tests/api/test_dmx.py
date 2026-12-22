@@ -866,3 +866,106 @@ def test_preview_hub_keeps_age_and_rejects_short_frames() -> None:
     hub.publish(bytes([8]) * UNIVERSE_SIZE)
     assert hub.snapshot() == bytes([8]) * UNIVERSE_SIZE
     assert hub.age_seconds(time.monotonic() + 2.0) >= 2.0
+
+
+def test_hotplug_reconnecte_apres_rebranchement(
+    monkeypatch: pytest.MonkeyPatch, fast_loop: None, fresh_preview_hub: PreviewHub
+) -> None:
+    """Débrancher le câble puis le rebrancher rallume la salle sans reconfigurer."""
+    outputs: list[FakeOutput] = []
+    plugged = {"on": True}
+
+    def make_output(_protocol: str, _device: str) -> FakeOutput:
+        if not plugged["on"]:
+            raise protocols.DmxUnavailable(protocols.MESSAGE_NO_FTDI)
+        output = FakeOutput()
+        outputs.append(output)
+        return output
+
+    monkeypatch.setattr(protocols, "make_output", make_output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
+        configure(socket)
+        first_frame = bytes([7]) * UNIVERSE_SIZE
+        socket.send_bytes(first_frame)
+        assert wait_until(lambda: first_frame in outputs[0].frames)
+
+        # Débranchement : l'écriture suivante signale la panne.
+        plugged["on"] = False
+        outputs[0].report_error = "câble débranché"
+        status = receive_status_until(
+            socket,
+            lambda entry: entry["connected"] is False and "câble débranché" in entry["error"],
+        )
+        assert status["connected"] is False
+
+        # Le client continue d'envoyer : la dernière trame doit repartir au retour.
+        second_frame = bytes([8]) * UNIVERSE_SIZE
+        socket.send_bytes(second_frame)
+
+        plugged["on"] = True
+        restored = receive_status_until(
+            socket,
+            lambda entry: entry["connected"] is True and entry["error"] == "",
+            timeout=5.0,
+        )
+        assert restored["connected"] is True
+        assert wait_until(
+            lambda: len(outputs) >= 2 and second_frame in outputs[1].frames, timeout=3.0
+        )
+
+
+def test_hotplug_ouvre_automatiquement_une_interface_presente_plus_tard(
+    monkeypatch: pytest.MonkeyPatch, fast_loop: None, fresh_preview_hub: PreviewHub
+) -> None:
+    """Interface absente au démarrage : la session la reprend dès son apparition."""
+    outputs: list[FakeOutput] = []
+    plugged = {"on": False}
+
+    def make_output(_protocol: str, _device: str) -> FakeOutput:
+        if not plugged["on"]:
+            raise protocols.DmxUnavailable(protocols.MESSAGE_NO_FTDI)
+        output = FakeOutput()
+        outputs.append(output)
+        return output
+
+    monkeypatch.setattr(protocols, "make_output", make_output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
+        status = configure(socket)
+        assert status["connected"] is False
+        assert status["error"] == protocols.MESSAGE_NO_FTDI
+
+        plugged["on"] = True
+        restored = receive_status_until(
+            socket,
+            lambda entry: entry["connected"] is True and entry["error"] == "",
+            timeout=5.0,
+        )
+        assert restored["connected"] is True
+        frame = bytes([5]) * UNIVERSE_SIZE
+        socket.send_bytes(frame)
+        assert wait_until(lambda: outputs and frame in outputs[0].frames, timeout=3.0)
+
+
+def test_hotplug_suit_le_port_qui_change_de_nom(
+    monkeypatch: pytest.MonkeyPatch, fast_loop: None, fresh_preview_hub: PreviewHub
+) -> None:
+    """Un port /dev/ttyUSB0 disparu est retrouvé sur /dev/ttyUSB1 après rebranchement."""
+    outputs: list[FakeOutput] = []
+    monkeypatch.setattr(protocols, "detect_device", lambda: "/dev/ttyUSB1")
+
+    def make_output(_protocol: str, device: str) -> FakeOutput:
+        if device != "/dev/ttyUSB1":
+            raise protocols.DmxUnavailable(f"ouverture de {device} impossible")
+        output = FakeOutput()
+        outputs.append(output)
+        return output
+
+    monkeypatch.setattr(protocols, "make_output", make_output)
+
+    with make_client() as client, client.websocket_connect("/ws/dmx") as socket:
+        status = configure(socket, device="/dev/ttyUSB0")
+        assert status["connected"] is True
+        assert status["device"] == "/dev/ttyUSB1"
+        assert outputs
