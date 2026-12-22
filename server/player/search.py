@@ -14,7 +14,7 @@ import urllib.request
 from typing import Any
 
 from ..tls import ssl_context
-from .deezer_account import cover_url
+from .deezer_account import cover_url, proxy_cover_url
 
 DEEZER_API = "https://api.deezer.com"
 SEARCH_LIMIT = 8
@@ -40,7 +40,7 @@ def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
         album = str(album_payload.get("title") or "").strip()
         raw_cover = album_payload.get("cover_medium") or album_payload.get("cover_big")
         if isinstance(raw_cover, str) and raw_cover.strip() != "":
-            cover = raw_cover.strip()
+            cover = proxy_cover_url(raw_cover)
     duration = payload.get("duration")
     try:
         duration_sec = max(0.0, float(duration)) if duration is not None else 0.0
@@ -96,5 +96,5 @@ def fetch_deezer_cover(deezer_id: str) -> str | None:
         return None
     raw = album.get("cover_medium") or album.get("cover_big")
     if isinstance(raw, str) and raw.strip() != "":
-        return raw.strip()
+        return proxy_cover_url(raw)
     return cover_url(album.get("cover"))

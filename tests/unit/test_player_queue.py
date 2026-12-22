@@ -734,3 +734,65 @@ def test_pochette_bibliotheque_image_voisine(tmp_path: Path) -> None:
     assert data.startswith(b"\x89PNG")
     assert media_type == "image/png"
     assert cover_for_library(str(music_dir), "absent.wav") is None
+
+
+def test_pochette_deezer_prioritaire_et_proxy(tmp_path: Path, monkeypatch) -> None:
+    from server.player import covers
+
+    music_dir = tmp_path / "music"
+    music_dir.mkdir()
+    (music_dir / "titre.wav").write_bytes(b"")
+    (music_dir / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\nlocal")
+    monkeypatch.setattr(
+        covers,
+        "_deezer_cover_url",
+        lambda title, artist, album: "https://e-cdns-images.dzcdn.net/images/cover/abc/264x264-000000-80-0-0.jpg",
+    )
+    monkeypatch.setattr(covers, "_download", lambda url: (b"\xff\xd8\xffdeezer", "image/jpeg"))
+    cover = covers.cover_for_library(
+        str(music_dir),
+        "titre.wav",
+        title="One More Time",
+        artist="Daft Punk",
+        cache_dir=tmp_path / "cache",
+    )
+    assert cover == (b"\xff\xd8\xffdeezer", "image/jpeg")
+    # Le cache disque évite de retélécharger au prochain appel.
+    monkeypatch.setattr(covers, "_download", lambda url: (_ for _ in ()).throw(AssertionError()))
+    again = covers.cover_for_library(
+        str(music_dir),
+        "titre.wav",
+        title="One More Time",
+        artist="Daft Punk",
+        cache_dir=tmp_path / "cache",
+    )
+    assert again == cover
+    assert covers.allowed_cover_url("https://e-cdns-images.dzcdn.net/images/cover/x.jpg")
+    assert not covers.allowed_cover_url("http://127.0.0.1/secret")
+    assert not covers.allowed_cover_url("https://evil.example/x.jpg")
+
+
+def test_recherche_deezer_renvoie_une_pochette_proxy(tmp_path: Path, monkeypatch) -> None:
+    from server.player import search
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    raw_cover = "https://e-cdns-images.dzcdn.net/images/cover/abc/264x264-000000-80-0-0.jpg"
+    payload = {
+        "data": [
+            {
+                "id": 3135556,
+                "title": "One More Time",
+                "artist": {"name": "Daft Punk"},
+                "album": {"title": "Discovery", "cover_medium": raw_cover},
+                "duration": 320,
+            }
+        ]
+    }
+    monkeypatch.setattr(search, "_get_json", lambda url, timeout=6.0: payload)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        response = client.get("/api/player/search/deezer", params={"q": "one more time"})
+        assert response.status_code == 200
+        cover = response.json()["items"][0]["coverUrl"]
+        assert cover.startswith("/api/player/cover?url=")
+        assert "dzcdn.net" in cover

@@ -34,10 +34,20 @@ def image_url(kind: str, picture: str, size: int = 264) -> str | None:
     return f"{DEEZER_IMAGE_BASE}/{kind}/{cleaned}/{size}x{size}-000000-80-0-0.jpg"
 
 
+def proxy_cover_url(url: str | None) -> str | None:
+    """URL relative du proxy serveur : le téléphone ne parle qu'au PC."""
+    if url is None:
+        return None
+    cleaned = url.strip()
+    if cleaned == "":
+        return None
+    return "/api/player/cover?url=" + urllib.parse.quote(cleaned, safe="")
+
+
 def cover_url(picture: Any) -> str | None:
     if not isinstance(picture, str):
         return None
-    return image_url("cover", picture)
+    return proxy_cover_url(image_url("cover", picture))
 
 
 class _Session:
