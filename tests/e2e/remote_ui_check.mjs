@@ -38,13 +38,7 @@ copyFileSync(
   join(root, "tests/fixtures/corpus/g_court.wav"),
   join(musicDir, "Justice - D.A.N.C.E.wav"),
 );
-writeFileSync(
-  join(musicDir, "cover.png"),
-  Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-    "base64",
-  ),
-);
+copyFileSync(join(root, "tests/fixtures/covers/cover-test.png"), join(musicDir, "cover.png"));
 if (!existsSync(SCREENSHOT_DIR)) mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
 const api = spawnApi(root, API_PORT, {
@@ -303,7 +297,7 @@ try {
               artist: "Artiste playlist",
               album: "Album playlist",
               durationSec: 180,
-              coverUrl: null,
+              coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
               isrc: null,
             },
           ],
@@ -320,7 +314,7 @@ try {
             id: "123",
             title: "Soirée test",
             trackCount: 12,
-            coverUrl: null,
+            coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
             owner: "Mattia",
             owned: true,
           },
