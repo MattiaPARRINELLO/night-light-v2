@@ -114,9 +114,24 @@ export function installDrop(Target: { prototype: App }): void {
       taille: `${(file.size / 1048576).toFixed(1)} Mo`,
       type: file.type || "inconnu",
     });
+    let partialShown = false;
     try {
       const { jobId, analysis } = await uploadAndAnalyze(file, {
         signal: controller.signal,
+        onPartial: (partial, partialTimings, partialJobId) => {
+          if (controller.signal.aborted || partialJobId === undefined) return;
+          partialShown = true;
+          this.jobId = partialJobId;
+          this.pendingAnalysis = partial;
+          this.pendingAnalysisKey = colorKey;
+          this.applyJobTimings(partialTimings);
+          document.body.dataset.analysisReady = "true";
+          this.debug("analyse", "analyse rapide prête · le show démarre", {
+            duree: `${partial.duration.toFixed(1)} s`,
+            tempo: Number(partial.tempo.toFixed(1)),
+          });
+          void this.tryAutoSynced(title, "", partial.duration, partial);
+        },
         onUploadProgress: (ratio) => {
           setUploadState({
             phase: "Envoi",
@@ -145,7 +160,9 @@ export function installDrop(Target: { prototype: App }): void {
         sections: analysis.sections.length,
         paroles: analysis.lyrics === undefined ? "aucune" : `${analysis.lyrics.lines.length} lignes`,
       });
-      void this.tryAutoSynced(title, "", analysis.duration, analysis);
+      if (!partialShown || !this.updateSyncedAnalysis(analysis)) {
+        void this.tryAutoSynced(title, "", analysis.duration, analysis);
+      }
     } catch (error) {
       if (error instanceof ApiError && error.code === "aborted") {
         this.debug("analyse", "analyse annulée par l'utilisateur");

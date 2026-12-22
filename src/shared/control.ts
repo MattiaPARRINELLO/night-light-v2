@@ -311,8 +311,10 @@ export type DashboardCommand =
       jobId: string;
       title: string;
       artist: string;
-      /** Analyse complète, telle que renvoyée par l'API. */
+      /** Analyse complète, ou rapide quand `partial` est vrai. */
       analysis: Analysis;
+      /** Analyse rapide de fenêtre : permet de démarrer le show tout de suite. */
+      partial?: boolean;
       /** Morceau local : le show le joue lui-même, sans chercher un lecteur. */
       local?: boolean;
       /** Chronologie serveur, pour l'affichage du dashboard. */

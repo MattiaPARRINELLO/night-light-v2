@@ -292,8 +292,9 @@ export function installResolve(Target: { prototype: App }): void {
             lastPhaseLine = line;
             this.debug("analyse", line, { progression: `${Math.round(progress * 100)} %` });
           },
-          onPartial: (partial, partialTimings) => {
+          onPartial: (partial, partialTimings, partialJobId) => {
             if (seq !== this.resolveSeq) return;
+            if (partialJobId !== undefined) this.jobId = partialJobId;
             partialShown = true;
             this.pendingAnalysis = partial;
             this.pendingAnalysisKey = colorKey;
