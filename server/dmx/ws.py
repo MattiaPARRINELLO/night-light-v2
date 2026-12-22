@@ -40,6 +40,11 @@ REPLACED_CLOSE_CODE = 4001
 # distinct évite d'attendre un rechargement de page pour rallumer la salle.
 MANUAL_TAKEOVER_CLOSE_CODE = 4002
 
+# Hot plug : quand le câble USB est débranché ou pas encore prêt, la session
+# retente l'ouverture en boucle courte. Dès que l'interface réapparaît, la
+# dernière trame reçue repart au tick suivant et la salle se rallume.
+HOTPLUG_RETRY_SEC = 0.3
+
 # Le simulateur n'a pas besoin de la cadence matérielle : 20 Hz suffisent pour
 # l'œil et divisent par deux le trafic quand plusieurs pages observent le show.
 PREVIEW_FPS = 20
@@ -81,6 +86,8 @@ class DmxSession:
         # monde, le show devant la page de test. Seuls le show et l'aperçu
         # alimentent la prévisualisation.
         self._source = "show"
+        # Sortie absente ou débranchée : boucle de réouverture automatique.
+        self._retry_task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._send_loop())
@@ -97,6 +104,7 @@ class DmxSession:
             return
         self._stopping = True
         self._closed = True
+        self._cancel_retry()
         task = self._task
         self._task = None
         if task is not None:
@@ -203,6 +211,7 @@ class DmxSession:
             self._source = "preview"
             self._error = ""
             self._frame_error = False
+            self._cancel_retry()
             self._close_output()
             await self.send_status()
             return
@@ -251,26 +260,106 @@ class DmxSession:
 
         self._error = ""
         self._frame_error = False
+        self._cancel_retry()
         self._close_output()
-        output: protocols.DmxOutput | None = None
-        try:
-            output = await asyncio.to_thread(protocols.make_output, protocol, device)
-            await asyncio.to_thread(output.open)
-        except DmxUnavailable as exc:
-            self._error = str(exc)
-            await self._close_quietly(output)
-            output = None
-        except Exception as exc:  # noqa: BLE001 - le serveur doit rester debout
-            self._error = f"ouverture impossible : {exc}"
-            await self._close_quietly(output)
-            output = None
+        # Le protocole et le port demandés sont mémorisés même si l'ouverture
+        # échoue : la boucle de hot plug saura quoi rouvrir dès le rebranchement.
+        self._protocol = protocol
+        self._device = device
+        output, error = await self._attempt_open()
+        if output is None:
+            self._error = error
+            _LOGGER.warning("ouverture DMX impossible · %s · %s", protocol, error)
+            self._start_retry()
         else:
-            self._protocol = protocol
-            self._device = device
-            _LOGGER.info("sortie DMX ouverte · %s · %s", protocol, device)
+            _LOGGER.info("sortie DMX ouverte · %s · %s", protocol, self._device)
 
         self._output = output
         await self.send_status()
+
+    async def _attempt_open(self) -> tuple[protocols.DmxOutput | None, str]:
+        """Tente d'ouvrir la sortie, puis une interface FTDI réapparue ailleurs."""
+        protocol = self._protocol
+        if not protocol:
+            return None, "protocole manquant"
+        requested = self._device
+        message = ""
+        try:
+            output = await asyncio.to_thread(protocols.make_output, protocol, requested)
+            await asyncio.to_thread(output.open)
+            if bool(getattr(output, "is_open", True)):
+                return output, ""
+            await self._close_quietly(output)
+            message = "ouverture sans sortie"
+        except DmxUnavailable as exc:
+            message = str(exc)
+        except Exception as exc:  # noqa: BLE001 - le serveur doit rester debout
+            message = f"ouverture impossible : {exc}"
+        # Un port explicite peut avoir changé de nom après rebranchement
+        # (/dev/ttyUSB0 devenu /dev/ttyUSB1) : on retente sur l'interface
+        # FTDI réellement détectée.
+        if requested.strip() != "":
+            try:
+                detected = await asyncio.to_thread(protocols.detect_device)
+            except Exception:  # noqa: BLE001 - détection facultative
+                detected = None
+            if detected is not None and detected != requested:
+                try:
+                    output = await asyncio.to_thread(protocols.make_output, protocol, detected)
+                    await asyncio.to_thread(output.open)
+                    if bool(getattr(output, "is_open", True)):
+                        self._device = detected
+                        return output, ""
+                    await self._close_quietly(output)
+                except DmxUnavailable as exc:
+                    message = str(exc)
+                except Exception as exc:  # noqa: BLE001 - voir ci-dessus
+                    message = f"ouverture impossible : {exc}"
+        return None, message
+
+    def _start_retry(self) -> None:
+        if self._closed or self._stopping or self._output is not None:
+            return
+        if not self._protocol or self._error.startswith("protocole inconnu"):
+            return
+        if self._retry_task is not None and not self._retry_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._retry_task = loop.create_task(self._retry_loop())
+
+    def _cancel_retry(self) -> None:
+        task = self._retry_task
+        self._retry_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _retry_loop(self) -> None:
+        """Retente l'ouverture jusqu'au retour de l'interface ou à la fermeture."""
+        try:
+            while not self._closed and not self._stopping and self._output is None:
+                await asyncio.sleep(HOTPLUG_RETRY_SEC)
+                if self._closed or self._stopping or self._output is not None:
+                    return
+                if self._busy:
+                    continue
+                output, error = await self._attempt_open()
+                if output is None:
+                    self._error = error or self._error
+                    continue
+                self._output = output
+                self._error = ""
+                self._frame_error = False
+                _LOGGER.info("sortie DMX rétablie · %s · %s", self._protocol, self._device)
+                await self.send_status()
+                return
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if self._retry_task is asyncio.current_task():
+                self._retry_task = None
 
     async def send_status(self, *, periodic: bool = False) -> None:
         """Publie l'état courant, sans jamais lever vers l'appelant.
@@ -321,6 +410,7 @@ class DmxSession:
 
     async def _tick(self) -> None:
         output = self._output
+        failed = False
         if output is not None:
             frame = self._universe.snapshot()
             if frame is not None:
@@ -328,17 +418,22 @@ class DmxSession:
                     await asyncio.to_thread(output.send, frame)
                 except Exception as exc:  # noqa: BLE001 - sortie factice ou pilote cassé
                     self._fail_output(f"écriture impossible : {exc}")
+                    failed = True
                 else:
                     reported = getattr(output, "error", "")
                     if reported:
                         self._fail_output(reported)
-        if not self._busy and time.monotonic() - self._last_status_at >= STATUS_INTERVAL_SEC:
+                        failed = True
+        if failed:
+            await self.send_status()
+        elif not self._busy and time.monotonic() - self._last_status_at >= STATUS_INTERVAL_SEC:
             await self.send_status(periodic=True)
 
     def _fail_output(self, message: str) -> None:
         self._error = message
         self._close_output()
         _LOGGER.warning("sortie DMX fermée · %s", message)
+        self._start_retry()
 
     def _close_output(self) -> None:
         output = self._output
@@ -354,6 +449,7 @@ class DmxSession:
 
     async def _blackout_and_close(self) -> None:
         """Zéro, trois trames noires, puis fermeture : la salle s'éteint proprement."""
+        self._cancel_retry()
         self._universe.blackout()
         # Le simulateur doit voir l'extinction du show comme le câble : sans
         # cette publication, il resterait bloqué sur le dernier univers éclairé.
