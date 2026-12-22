@@ -10,7 +10,7 @@
  * `z` vers le public, origine au sol au centre de la salle, tout en mètres.
  */
 
-import { aimTarget } from "../core/dmx/aim";
+import { aimTarget, dmxToDegrees, dmxToDegrees16 } from "../core/dmx/aim";
 import { allAimPoints } from "../core/dmx/points";
 import {
   beamGeometry,
@@ -376,8 +376,171 @@ export function drawSimulator(
   if (options.selectedId !== undefined && options.selectedId !== null) {
     drawSelection(ctx, patch, view, width, height, options.selectedId);
   }
+  drawOrientationLabels(ctx, patch, view, width, height);
+  drawMiniMap(ctx, patch, universe, width, height, options.showPoints === true);
 
   ctx.restore();
+}
+
+/** Repère les murs avant (public) et arrière (fond) dans la vue 3D. */
+function drawOrientationLabels(
+  ctx: CanvasRenderingContext2D,
+  patch: Patch,
+  view: SimulatorView,
+  width: number,
+  height: number,
+): void {
+  const room = patch.room;
+  const front = projectPoint({ x: 0, y: 0.22, z: room.depth / 2 - 0.05 }, room, view, width, height);
+  const back = projectPoint({ x: 0, y: 0.22, z: -room.depth / 2 + 0.05 }, room, view, width, height);
+  if (typeof ctx.fillText !== "function") return;
+  ctx.save();
+  ctx.font = "bold 12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (front !== null) {
+    ctx.fillStyle = "rgba(126, 224, 160, 0.9)";
+    ctx.fillText("DEVANT · PUBLIC (+Z)", front.x, front.y + 10);
+  }
+  if (back !== null) {
+    ctx.fillStyle = "rgba(111, 195, 255, 0.9)";
+    ctx.fillText("FOND · DERRIÈRE (-Z)", back.x, back.y + 10);
+  }
+  ctx.restore();
+}
+
+/**
+ * Mini plan de la salle vu de dessus, avec le devant en bas et le fond en haut.
+ *
+ * La vue perspective ne dit pas quel mur est le public : ce plan fixe le repère
+ * (x vers la droite, +z vers le bas) et montre la direction de chaque tête.
+ */
+function drawMiniMap(
+  ctx: CanvasRenderingContext2D,
+  patch: Patch,
+  universe: Uint8Array,
+  width: number,
+  height: number,
+  showPoints: boolean,
+): void {
+  const mapWidth = 202;
+  const mapHeight = 180;
+  const left = width - mapWidth - 12;
+  const top = height - mapHeight - 12;
+  const room = patch.room;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(8, 10, 14, 0.84)";
+  ctx.fillRect(left, top, mapWidth, mapHeight);
+  ctx.strokeStyle = "rgba(214, 232, 255, 0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(left, top);
+  ctx.lineTo(left + mapWidth, top);
+  ctx.lineTo(left + mapWidth, top + mapHeight);
+  ctx.lineTo(left, top + mapHeight);
+  ctx.closePath();
+  ctx.stroke();
+
+  const canText = typeof ctx.fillText === "function";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold 10px sans-serif";
+  ctx.fillStyle = "rgba(214, 232, 255, 0.85)";
+  if (canText) ctx.fillText("PLAN · VUE DE DESSUS", left + mapWidth / 2, top + 11);
+
+  const padX = 12;
+  const roomTop = top + 34;
+  const roomBottom = top + mapHeight - 34;
+  const scale = Math.min(
+    (mapWidth - padX * 2) / Math.max(0.1, room.width),
+    (roomBottom - roomTop) / Math.max(0.1, room.depth),
+  );
+  const cx = left + mapWidth / 2;
+  const cy = (roomTop + roomBottom) / 2;
+  const mapX = (x: number): number => cx + x * scale;
+  const mapY = (z: number): number => cy + z * scale;
+  const halfW = room.width / 2;
+  const halfD = room.depth / 2;
+
+  ctx.fillStyle = "rgba(111, 195, 255, 0.75)";
+  ctx.font = "9px sans-serif";
+  if (canText) ctx.fillText("FOND · DERRIÈRE", cx, top + 23);
+  ctx.fillStyle = "rgba(126, 224, 160, 0.95)";
+  if (canText) ctx.fillText("PUBLIC · DEVANT", cx, top + mapHeight - 10);
+
+  ctx.strokeStyle = "rgba(214, 232, 255, 0.55)";
+  ctx.beginPath();
+  ctx.moveTo(mapX(-halfW), mapY(-halfD));
+  ctx.lineTo(mapX(halfW), mapY(-halfD));
+  ctx.lineTo(mapX(halfW), mapY(halfD));
+  ctx.lineTo(mapX(-halfW), mapY(halfD));
+  ctx.closePath();
+  ctx.stroke();
+
+  if (showPoints) {
+    const colors: Record<string, string> = {
+      zone: "#f6c453",
+      ecran: "#6fc3ff",
+      mur: "#d9a3ff",
+      plafond: "#ff9f6b",
+      custom: "#ffffff",
+    };
+    for (const point of allAimPoints(patch)) {
+      ctx.fillStyle = colors[point.kind] ?? "#ffffff";
+      ctx.beginPath();
+      ctx.arc(mapX(point.position.x), mapY(point.position.z), 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  for (const fixture of patch.fixtures) {
+    const x = mapX(fixture.placement.position.x);
+    const y = mapY(fixture.placement.position.z);
+    const azimuth = fixtureAzimuth(fixture, universe);
+    if (azimuth !== null) {
+      const length = 15;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(
+        x + Math.sin(azimuth) * length,
+        y + Math.cos(azimuth) * length,
+      );
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#e8eef7";
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Azimut pan courant d'un appareil depuis sa valeur DMX, ou `null`. */
+function fixtureAzimuth(fixture: Fixture, universe: Uint8Array): number | null {
+  const pan = fixture.channels.find((channel) => channel.fn === "pan");
+  if (pan === undefined) return null;
+  const fine = fixture.channels.find((channel) => channel.fn === "pan-fin");
+  const orientation = fixture.placement.orientation;
+  const coarse = universe[pan.address - 1] ?? 0;
+  const deg =
+    fine === undefined
+      ? dmxToDegrees(
+          coarse,
+          orientation.panZeroDeg,
+          orientation.panRangeDeg,
+          fixture.placement.invert.pan,
+        )
+      : dmxToDegrees16(
+          coarse,
+          universe[fine.address - 1] ?? 0,
+          orientation.panZeroDeg,
+          orientation.panRangeDeg,
+          fixture.placement.invert.pan,
+        );
+  return (deg * Math.PI) / 180;
 }
 
 /** Marque les points de visée du patch dans la salle. */

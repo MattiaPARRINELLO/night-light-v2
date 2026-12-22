@@ -98,6 +98,22 @@ export function calibrationDmxForTarget(
   return pointDmx(fixture, angles.panDeg, angles.tiltDeg);
 }
 
+/**
+ * Vrai si les relevés décrivent une géométrie cohérente.
+ *
+ * Des relevés pris à des positions ou orientations différentes produisent des
+ * zéros contradictoires : appliquer leur moyenne envoie le faisceau à côté,
+ * parfois derrière la tête. Mieux vaut refuser le relevé et le signaler.
+ */
+export function isCalibrationCoherent(solution: CalibrationSolution): boolean {
+  if (solution.rmsDeg > CALIBRATION_MAX_RMS_DEG) return false;
+  return solution.residuals.every(
+    (residual) =>
+      residual.panErrorDeg <= CALIBRATION_MAX_RESIDUAL_DEG &&
+      residual.tiltErrorDeg <= CALIBRATION_MAX_RESIDUAL_DEG,
+  );
+}
+
 /** Relevé actif d'un point de visée, ou `null` s'il n'a pas été enregistré. */
 export function recordedSampleForPoint(
   fixture: Fixture,
@@ -117,6 +133,11 @@ export function calibrationDmxForSample(sample: CalibrationSample): FixtureCalib
   if (sample.tiltFine !== undefined) result.tiltFine = sample.tiltFine;
   return result;
 }
+
+/** Écart quadratique moyen toléré entre relevés, en degrés. */
+export const CALIBRATION_MAX_RMS_DEG = 8;
+/** Écart maximal toléré d'un relevé isolé, en degrés. */
+export const CALIBRATION_MAX_RESIDUAL_DEG = 18;
 
 /** Résidu angulaire d'un relevé après calibrage multi-points. */
 export interface CalibrationResidual {
