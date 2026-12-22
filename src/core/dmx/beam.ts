@@ -288,7 +288,10 @@ function distanceToRoom(
   let nearest = limit;
 
   const consider = (distance: number): void => {
-    if (distance > MIN_DISTANCE_M && distance < nearest) nearest = distance;
+    // Une distance nulle signifie que la tête est posée sur la paroi et vise
+    // vers l'extérieur : le faisceau est bloqué immédiatement, il ne doit pas
+    // traverser la salle ni être prolongé jusqu'à la longueur maximale.
+    if (distance >= 0 && distance < nearest) nearest = distance;
   };
 
   if (direction.x > 1e-9) consider((halfWidth - origin.x) / direction.x);

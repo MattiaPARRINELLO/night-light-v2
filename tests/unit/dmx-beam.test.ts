@@ -149,6 +149,24 @@ describe("géométrie", () => {
     expect(geometry?.impact.z).toBeCloseTo(4, 6);
   });
 
+  test("une tête sur une paroi qui vise vers l'extérieur n'émet pas hors salle", () => {
+    const patch = patchWith(fixtureWith());
+    const wall = fixtureWith({
+      placement: {
+        position: { x: 5, y: 2, z: 0 },
+        orientation: {
+          panZeroDeg: 90,
+          tiltZeroDeg: 0,
+          panRangeDeg: 360,
+          tiltRangeDeg: 180,
+        },
+        invert: { pan: false, tilt: false },
+      },
+    });
+
+    expect(beamGeometry(wall, patch, universe())).toBeNull();
+  });
+
   test("l'impact porte un bord de cône de la taille de l'ouverture", () => {
     const patch = patchWith(fixtureWith());
     const down = fixtureWith({
