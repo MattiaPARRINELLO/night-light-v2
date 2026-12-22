@@ -469,6 +469,62 @@ try {
   await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-08-recherche.png") });
   await page.unroute("**/api/player/search/deezer**");
 
+  // File : les rapports de lecture ne doivent pas reconstruire les lignes,
+  // et le glissement de la poignée doit réordonner côté serveur.
+  await page.click("#rm-tab-queue");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#rm-queue-list .rm-swipe").length === 4,
+    { timeout: 8000 },
+  );
+  const beforeReorder = await state();
+  const beforeIds = beforeReorder.queue.map((entry) => entry.id);
+  await page.evaluate(() => {
+    const first = document.querySelector("#rm-queue-list .rm-swipe");
+    if (first instanceof HTMLElement) first.dataset.testMarker = "keep";
+  });
+  const playing = await state();
+  for (let tick = 1; tick <= 3; tick += 1) {
+    await fetch(`${API}/api/player/playback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entryId: playing.current.id,
+        positionSec: tick * 0.4,
+        status: "playing",
+      }),
+    });
+    await page.waitForTimeout(250);
+  }
+  const markerKept = await page.evaluate(
+    () => document.querySelector("#rm-queue-list .rm-swipe")?.dataset.testMarker === "keep",
+  );
+  if (!markerKept) failures.push("les lignes de la file sont reconstruites à chaque rapport de lecture");
+
+  const handle = page.locator("#rm-queue-list .rm-handle").first();
+  const handleBox = await handle.boundingBox();
+  const firstRowBox = await page.locator("#rm-queue-list .rm-row").first().boundingBox();
+  if (handleBox !== null && firstRowBox !== null) {
+    const x = handleBox.x + handleBox.width / 2;
+    const y = handleBox.y + handleBox.height / 2;
+    const deltaY = (firstRowBox.height + 8) * 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 8; step += 1) {
+      await page.mouse.move(x, y + (deltaY * step) / 8);
+    }
+    await page.mouse.up();
+    current = await waitForState(
+      (value) => value.queue[2]?.id === beforeIds[0] && value.queue[0]?.id === beforeIds[1],
+      "réordonnancement par la poignée",
+    );
+    const afterIds = current.queue.map((entry) => entry.id);
+    if (afterIds.join(",") === beforeIds.join(",")) {
+      failures.push("la file n'a pas changé d'ordre après le glissement");
+    }
+  } else {
+    failures.push("poignée de réordonnancement introuvable");
+  }
+
   await page.click("#rm-tab-light");
   await page.waitForSelector("#rm-panel-light.is-active", { timeout: 5000 });
   await page.waitForTimeout(500);
