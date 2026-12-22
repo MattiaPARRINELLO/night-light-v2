@@ -57,6 +57,7 @@ export type QueueEntryInput =
       source: "deezer";
       title: string;
       artist: string;
+      album?: string;
       deezerId?: string | null;
       isrc?: string | null;
       durationSec?: number;
