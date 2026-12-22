@@ -20,6 +20,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from ..remote_access import effective_client_host, is_local_network_address, is_loopback_address
+from .search import search_deezer_tracks
 
 REMOTE_CLOSE_CODE = 1008
 AUTH_TIMEOUT_SEC = 5.0
@@ -238,6 +239,13 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
             deezer_id=deezer_id,
             isrc=isrc,
         )
+
+    @app.get("/api/player/search/deezer")
+    async def search_deezer(q: str = "", _: None = Depends(require_access)) -> dict[str, Any]:
+        if len(q.strip()) < 2:
+            return {"items": []}
+        items = await asyncio.to_thread(search_deezer_tracks, q)
+        return {"items": items}
 
     @app.delete("/api/player/queue/entries/{entry_id}")
     async def delete_entry(entry_id: str, _: None = Depends(require_access)) -> dict[str, Any]:

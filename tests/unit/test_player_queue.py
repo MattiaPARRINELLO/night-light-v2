@@ -601,3 +601,52 @@ def test_preparation_priorite_au_courant_et_pas_de_retentative(tmp_path: Path) -
         assert manager.revision == revisions
     finally:
         manager.stop()
+
+
+def test_recherche_deezer_route_et_parsing(tmp_path: Path, monkeypatch) -> None:
+    from server.player import search
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    payload = {
+        "data": [
+            {
+                "id": 3135556,
+                "title": "One More Time",
+                "artist": {"name": "Daft Punk"},
+                "album": {"title": "Discovery"},
+                "duration": 320,
+            },
+            {"id": 0, "title": ""},
+        ]
+    }
+    monkeypatch.setattr(search, "_get_json", lambda url, timeout=6.0: payload)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        empty = client.get("/api/player/search/deezer", params={"q": "a"})
+        assert empty.status_code == 200
+        assert empty.json() == {"items": []}
+        response = client.get("/api/player/search/deezer", params={"q": "one more time"})
+        assert response.status_code == 200
+        assert response.json() == {
+            "items": [
+                {
+                    "deezerId": "3135556",
+                    "title": "One More Time",
+                    "artist": "Daft Punk",
+                    "album": "Discovery",
+                    "durationSec": 320.0,
+                }
+            ]
+        }
+    with TestClient(app, client=("192.168.1.20", 50000)) as remote:
+        assert remote.get("/api/player/search/deezer", params={"q": "one"}).status_code == 403
+
+
+def test_recherche_deezer_indisponible_renvoie_vide(tmp_path: Path, monkeypatch) -> None:
+    from server.player import search
+
+    def boom(url: str, timeout: float = 6.0) -> dict[str, Any]:
+        raise OSError("hors ligne")
+
+    monkeypatch.setattr(search, "_get_json", boom)
+    assert search.search_deezer_tracks("one more time") == []
