@@ -157,6 +157,16 @@
             <p id="rm-search-msg" class="rm-msg" role="status" aria-live="polite"></p>
             <p class="rm-swipe-hint">Glisse un résultat à droite pour l'ajouter, à gauche pour le lire tout de suite.</p>
 
+            <section id="rm-recent-section" class="rm-result-section" hidden>
+              <div class="rm-panel-head">
+                <h2 class="rm-card-title">Recherches récentes</h2>
+                <button id="rm-recent-clear" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+                  Effacer
+                </button>
+              </div>
+              <div id="rm-recent-chips" class="rm-chips"></div>
+            </section>
+
             <section id="rm-lib-section" class="rm-result-section" aria-labelledby="rm-lib-label">
               <h2 class="rm-card-title" id="rm-lib-label">Bibliothèque</h2>
               <ul id="rm-lib-results" class="rm-results"></ul>
@@ -166,6 +176,21 @@
             <section id="rm-deezer-section" class="rm-result-section" aria-labelledby="rm-deezer-label" hidden>
               <h2 class="rm-card-title" id="rm-deezer-label">Deezer</h2>
               <ul id="rm-deezer-results" class="rm-results"></ul>
+            </section>
+
+            <section id="rm-albums-section" class="rm-result-section" aria-labelledby="rm-albums-label" hidden>
+              <h2 class="rm-card-title" id="rm-albums-label">Albums</h2>
+              <ul id="rm-albums-results" class="rm-results"></ul>
+            </section>
+
+            <section id="rm-artists-section" class="rm-result-section" aria-labelledby="rm-artists-label" hidden>
+              <h2 class="rm-card-title" id="rm-artists-label">Artistes</h2>
+              <ul id="rm-artists-results" class="rm-results"></ul>
+            </section>
+
+            <section id="rm-playlists-search-section" class="rm-result-section" aria-labelledby="rm-playlists-search-label" hidden>
+              <h2 class="rm-card-title" id="rm-playlists-search-label">Playlists Deezer</h2>
+              <ul id="rm-playlists-search-results" class="rm-results"></ul>
             </section>
 
             <button id="rm-search-more" class="rm-btn rm-btn-subtle rm-playlist-more" type="button" hidden>
@@ -200,6 +225,7 @@
                   </button>
                 </div>
               </div>
+              <span id="rm-collection-art" class="rm-art rm-collection-art" aria-hidden="true" hidden></span>
               <h2 id="rm-playlist-title" class="rm-playlist-title">Playlist</h2>
               <p id="rm-playlist-meta" class="rm-meta"></p>
               <p id="rm-playlist-msg" class="rm-msg" role="status" aria-live="polite"></p>

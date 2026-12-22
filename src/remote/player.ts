@@ -57,6 +57,33 @@ type ResultItem =
   | { kind: "library"; key: string; track: LibraryTrack }
   | { kind: "deezer"; key: string; track: DeezerTrack };
 
+interface AlbumCard {
+  kind: "album";
+  id: string;
+  title: string;
+  artist: string;
+  coverUrl: string | null;
+  trackCount: number;
+}
+
+interface ArtistCard {
+  kind: "artist";
+  id: string;
+  name: string;
+  coverUrl: string | null;
+}
+
+interface PlaylistCard {
+  kind: "playlist";
+  id: string;
+  title: string;
+  owner: string;
+  coverUrl: string | null;
+  trackCount: number;
+}
+
+type CollectionCard = AlbumCard | ArtistCard | PlaylistCard;
+
 const PREPARATION_LABELS: Record<PreparationState, string> = {
   pending: "En attente",
   preparing: "Préparation",
@@ -305,8 +332,18 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   const libraryResults = el<HTMLUListElement>("rm-lib-results");
   const libraryEmpty = el<HTMLElement>("rm-lib-empty");
   const deezerSection = el<HTMLElement>("rm-deezer-section");
+  const deezerLabel = el<HTMLElement>("rm-deezer-label");
   const deezerResults = el<HTMLUListElement>("rm-deezer-results");
   const searchMore = el<HTMLButtonElement>("rm-search-more");
+  const recentSection = el<HTMLElement>("rm-recent-section");
+  const recentChips = el<HTMLElement>("rm-recent-chips");
+  const recentClear = el<HTMLButtonElement>("rm-recent-clear");
+  const albumsSection = el<HTMLElement>("rm-albums-section");
+  const albumsResults = el<HTMLUListElement>("rm-albums-results");
+  const artistsSection = el<HTMLElement>("rm-artists-section");
+  const artistsResults = el<HTMLUListElement>("rm-artists-results");
+  const playlistsSearchSection = el<HTMLElement>("rm-playlists-search-section");
+  const playlistsSearchResults = el<HTMLUListElement>("rm-playlists-search-results");
 
   const addTabSearch = el<HTMLButtonElement>("rm-add-tab-search");
   const addTabPlaylists = el<HTMLButtonElement>("rm-add-tab-playlists");
@@ -322,6 +359,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   const playlistAddAll = el<HTMLButtonElement>("rm-playlist-add-all");
   const playlistShuffle = el<HTMLButtonElement>("rm-playlist-shuffle");
   const playlistMore = el<HTMLButtonElement>("rm-playlist-more");
+  const collectionArt = el<HTMLElement>("rm-collection-art");
   const playlistTitle = el<HTMLElement>("rm-playlist-title");
   const playlistMeta = el<HTMLElement>("rm-playlist-meta");
   const playlistMessage = el<HTMLElement>("rm-playlist-msg");
@@ -940,6 +978,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   }
 
   async function addResult(item: ResultItem, playNow: boolean, shell: HTMLElement): Promise<void> {
+    if (searchQueryText.trim() !== "") rememberSearch(searchQueryText);
     const identity = resultIdentity(item);
     if (pendingAdds.has(identity)) return;
     const existing = state === null ? undefined : findEntryInState(state, identity);
@@ -983,6 +1022,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   }
 
   /* -------------------------------------------------------------- recherche */
+  const RECENT_KEY = "night-light-recent-searches";
   let searchTimer: number | null = null;
   let searchGeneration = 0;
   let searchController: AbortController | null = null;
@@ -997,6 +1037,66 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   interface SearchPage {
     items: ResultItem[];
     total: number;
+  }
+
+  function readRecentSearches(): string[] {
+    try {
+      const raw = localStorage.getItem(RECENT_KEY);
+      if (raw === null) return [];
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is string => typeof item === "string" && item !== "").slice(0, 8);
+    } catch {
+      return [];
+    }
+  }
+
+  function rememberSearch(query: string): void {
+    const cleaned = query.trim();
+    if (cleaned.length < 2) return;
+    const next = [cleaned, ...readRecentSearches().filter((item) => item.toLowerCase() !== cleaned.toLowerCase())].slice(0, 8);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {
+      // Stockage indisponible : les récents restent absents sans casser la recherche.
+    }
+    renderRecentSearches();
+  }
+
+  function renderRecentSearches(): void {
+    const recent = readRecentSearches();
+    recentChips.replaceChildren();
+    recentSection.hidden = recent.length === 0;
+    for (const query of recent) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "rm-chip";
+      chip.textContent = query;
+      chip.addEventListener("click", () => {
+        searchQuery.value = query;
+        if (searchTimer !== null) window.clearTimeout(searchTimer);
+        void runSearch(query);
+        searchQuery.blur();
+      });
+      recentChips.append(chip);
+    }
+  }
+
+  recentClear.addEventListener("click", () => {
+    try {
+      localStorage.removeItem(RECENT_KEY);
+    } catch {
+      // Rien à effacer si le stockage est indisponible.
+    }
+    renderRecentSearches();
+  });
+
+  function deezerResultItem(track: DeezerTrack): ResultItem {
+    return {
+      kind: "deezer",
+      key: `deezer:${track.deezerId}`,
+      track,
+    };
   }
 
   async function fetchLibrary(
@@ -1054,22 +1154,88 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     const payload = (await response.json()) as { items?: unknown; total?: unknown };
     if (!Array.isArray(payload.items)) return { items: [], total: offset };
     const items = payload.items.filter(isDeezerTrack).map((track) => ({
-      kind: "deezer" as const,
-      key: `deezer:${track.deezerId}`,
-      track: {
-        deezerId: track.deezerId,
-        title: track.title,
-        artist: typeof track.artist === "string" ? track.artist : "",
-        album: typeof track.album === "string" ? track.album : "",
-        durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
-        coverUrl: typeof track.coverUrl === "string" ? track.coverUrl : null,
-      },
+      deezerId: track.deezerId,
+      title: track.title,
+      artist: typeof track.artist === "string" ? track.artist : "",
+      album: typeof track.album === "string" ? track.album : "",
+      durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
+      coverUrl: typeof track.coverUrl === "string" ? track.coverUrl : null,
     }));
     const total =
       typeof payload.total === "number" && payload.total >= offset + items.length
         ? payload.total
         : offset + items.length;
-    return { items, total };
+    return { items: items.map(deezerResultItem), total };
+  }
+
+  function isCollectionCard(raw: unknown, kind: CollectionCard["kind"]): raw is CollectionCard {
+    if (typeof raw !== "object" || raw === null) return false;
+    const item = raw as Record<string, unknown>;
+    if (item.kind !== kind || typeof item.id !== "string" || item.id === "") return false;
+    if (kind === "artist") return typeof item.name === "string";
+    return typeof item.title === "string";
+  }
+
+  async function fetchCollectionCards(
+    kind: "album" | "artist" | "playlist",
+    query: string,
+    signal: AbortSignal,
+  ): Promise<CollectionCard[]> {
+    const params = new URLSearchParams({
+      q: query,
+      kind,
+      limit: "6",
+      offset: "0",
+    });
+    const response = await fetch(`/api/player/search/deezer?${params.toString()}`, {
+      cache: "no-store",
+      headers: authHeaders(token),
+      signal,
+    });
+    if (!response.ok) return [];
+    const payload = (await response.json()) as { items?: unknown };
+    if (!Array.isArray(payload.items)) return [];
+    return payload.items.filter((item) => isCollectionCard(item, kind));
+  }
+
+  interface DiscoverPayload {
+    tracks: ResultItem[];
+    albums: CollectionCard[];
+    artists: CollectionCard[];
+    playlists: CollectionCard[];
+  }
+
+  async function fetchDiscover(signal: AbortSignal): Promise<DiscoverPayload> {
+    const response = await fetch("/api/player/discover", {
+      cache: "no-store",
+      headers: authHeaders(token),
+      signal,
+    });
+    if (!response.ok) return { tracks: [], albums: [], artists: [], playlists: [] };
+    const payload = (await response.json()) as Record<string, unknown>;
+    const tracksRaw = Array.isArray(payload.tracks) ? payload.tracks : [];
+    const tracks = tracksRaw
+      .filter(isDeezerTrack)
+      .map((track) =>
+        deezerResultItem({
+          deezerId: track.deezerId,
+          title: track.title,
+          artist: typeof track.artist === "string" ? track.artist : "",
+          album: typeof track.album === "string" ? track.album : "",
+          durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
+          coverUrl: typeof track.coverUrl === "string" ? track.coverUrl : null,
+        }),
+      );
+    const pick = (key: string, kind: CollectionCard["kind"]): CollectionCard[] =>
+      (Array.isArray(payload[key]) ? payload[key] : []).filter((item: unknown) =>
+        isCollectionCard(item, kind),
+      );
+    return {
+      tracks,
+      albums: pick("albums", "album"),
+      artists: pick("artists", "artist"),
+      playlists: pick("playlists", "playlist"),
+    };
   }
 
   function appendResults(
@@ -1079,6 +1245,69 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   ): void {
     items.forEach((item, offset) => {
       container.append(buildResultRow(item, startIndex + offset));
+    });
+  }
+
+  function cardTitle(card: CollectionCard): string {
+    return card.kind === "artist" ? card.name : card.title;
+  }
+
+  function cardSubtitle(card: CollectionCard): string {
+    if (card.kind === "album") return card.artist === "" ? "Album" : card.artist;
+    if (card.kind === "artist") return "Artiste";
+    return card.owner === "" ? "Deezer" : card.owner;
+  }
+
+  function cardMeta(card: CollectionCard): string {
+    const parts = [cardSubtitle(card)];
+    if (card.kind !== "artist" && card.trackCount > 0) {
+      parts.push(`${card.trackCount} morceau${card.trackCount > 1 ? "x" : ""}`);
+    }
+    return parts.join(" · ");
+  }
+
+  function buildCardRow(card: CollectionCard, index: number): HTMLLIElement {
+    const row = document.createElement("li");
+    row.className = "rm-playlist-row";
+    row.style.setProperty("--i", String(index));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "rm-row rm-row-button";
+    const art = document.createElement("span");
+    art.className = "rm-art";
+    art.setAttribute("aria-hidden", "true");
+    paintArt(art, cardTitle(card), cardSubtitle(card), card.coverUrl);
+    const info = document.createElement("span");
+    info.className = "rm-row-info";
+    const title = document.createElement("span");
+    title.className = "rm-row-title";
+    title.textContent = cardTitle(card);
+    const meta = document.createElement("span");
+    meta.className = "rm-row-meta";
+    meta.textContent = cardMeta(card);
+    info.append(title, meta);
+    const chevron = document.createElement("span");
+    chevron.className = "rm-row-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "›";
+    button.append(art, info, chevron);
+    button.addEventListener("click", () => {
+      rememberSearch(searchQueryText);
+      openCollectionCard(card, "search");
+    });
+    row.append(button);
+    return row;
+  }
+
+  function paintCardSection(
+    section: HTMLElement,
+    container: HTMLUListElement,
+    cards: CollectionCard[],
+  ): void {
+    container.replaceChildren();
+    section.hidden = cards.length === 0;
+    cards.forEach((card, index) => {
+      container.append(buildCardRow(card, index));
     });
   }
 
@@ -1115,6 +1344,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     const controller = new AbortController();
     searchController = controller;
     searchQueryText = query;
+    const discover = query === "";
     searchLibraryItems = [];
     searchDeezerItems = [];
     searchLibraryTotal = 0;
@@ -1127,16 +1357,41 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     searchClear.hidden = rawQuery === "";
     searchSpinner.hidden = false;
     searchMessage.textContent = "";
+    paintCardSection(albumsSection, albumsResults, []);
+    paintCardSection(artistsSection, artistsResults, []);
+    paintCardSection(playlistsSearchSection, playlistsSearchResults, []);
+    recentSection.hidden = true;
+    if (discover) renderRecentSearches();
 
     const libraryPromise = fetchLibrary(query, 0, controller.signal);
     const deezerPromise =
       query.length >= 2
         ? fetchDeezer(query, 0, controller.signal)
         : Promise.resolve<SearchPage>({ items: [], total: 0 });
-    const [libraryOutcome, deezerOutcome] = await Promise.allSettled([
-      libraryPromise,
-      deezerPromise,
-    ]);
+    const albumsPromise =
+      query.length >= 2
+        ? fetchCollectionCards("album", query, controller.signal)
+        : Promise.resolve<CollectionCard[]>([]);
+    const artistsPromise =
+      query.length >= 2
+        ? fetchCollectionCards("artist", query, controller.signal)
+        : Promise.resolve<CollectionCard[]>([]);
+    const playlistsPromise =
+      query.length >= 2
+        ? fetchCollectionCards("playlist", query, controller.signal)
+        : Promise.resolve<CollectionCard[]>([]);
+    const discoverPromise = discover
+      ? fetchDiscover(controller.signal)
+      : Promise.resolve<DiscoverPayload | null>(null);
+    const [libraryOutcome, deezerOutcome, albumsOutcome, artistsOutcome, playlistsOutcome, discoverOutcome] =
+      await Promise.allSettled([
+        libraryPromise,
+        deezerPromise,
+        albumsPromise,
+        artistsPromise,
+        playlistsPromise,
+        discoverPromise,
+      ]);
     if (generation !== searchGeneration || controller.signal.aborted) return;
     searchSpinner.hidden = true;
 
@@ -1148,11 +1403,33 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     } else {
       messages.push(errorMessage(libraryOutcome.reason));
     }
-    if (deezerOutcome.status === "fulfilled") {
-      searchDeezerItems = deezerOutcome.value.items;
-      searchDeezerTotal = deezerOutcome.value.total;
-      appendResults(deezerResults, searchDeezerItems, 0);
+
+    let albums: CollectionCard[] = [];
+    let artists: CollectionCard[] = [];
+    let playlists: CollectionCard[] = [];
+    if (discover) {
+      deezerLabel.textContent = "Suggestions";
+      if (discoverOutcome.status === "fulfilled" && discoverOutcome.value !== null) {
+        searchDeezerItems = discoverOutcome.value.tracks;
+        searchDeezerTotal = searchDeezerItems.length;
+        albums = discoverOutcome.value.albums;
+        artists = discoverOutcome.value.artists;
+        playlists = discoverOutcome.value.playlists;
+      }
+    } else {
+      deezerLabel.textContent = "Deezer";
+      if (deezerOutcome.status === "fulfilled") {
+        searchDeezerItems = deezerOutcome.value.items;
+        searchDeezerTotal = deezerOutcome.value.total;
+      }
+      if (albumsOutcome.status === "fulfilled") albums = albumsOutcome.value;
+      if (artistsOutcome.status === "fulfilled") artists = artistsOutcome.value;
+      if (playlistsOutcome.status === "fulfilled") playlists = playlistsOutcome.value;
     }
+    if (searchDeezerItems.length > 0) appendResults(deezerResults, searchDeezerItems, 0);
+    paintCardSection(albumsSection, albumsResults, albums);
+    paintCardSection(artistsSection, artistsResults, artists);
+    paintCardSection(playlistsSearchSection, playlistsSearchResults, playlists);
     paintSearchEmpty();
     updateSearchMore();
     searchMessage.textContent = messages.join(" ");
@@ -1237,6 +1514,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   searchForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (searchTimer !== null) window.clearTimeout(searchTimer);
+    rememberSearch(searchQuery.value);
     void runSearch(searchQuery.value);
     searchQuery.blur();
   });
@@ -1248,15 +1526,26 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     searchQuery.focus();
   });
 
-  /* -------------------------------------------------------------- playlists */
+  /* ------------------------------------------------------- playlists et collections */
   const PLAYLIST_PAGE_SIZE = 100;
   const PLAYLIST_BULK_LIMIT = 5000;
 
+  interface ActiveCollection {
+    kind: "playlist" | "album" | "artist";
+    id: string;
+    title: string;
+    subtitle: string;
+    coverUrl: string | null;
+    trackCount: number;
+    account: boolean;
+    origin: "playlists" | "search";
+  }
+
   let playlistsLoaded = false;
   let playlists: DeezerPlaylist[] = [];
-  let activePlaylist: DeezerPlaylist | null = null;
-  let activePlaylistTracks: DeezerPlaylistTrack[] = [];
-  let activePlaylistTotal = 0;
+  let activeCollection: ActiveCollection | null = null;
+  let activeCollectionTracks: DeezerPlaylistTrack[] = [];
+  let activeCollectionTotal = 0;
 
   function switchAddView(view: "search" | "playlists"): void {
     const searchActive = view === "search";
@@ -1264,11 +1553,30 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     addTabPlaylists.setAttribute("aria-selected", String(!searchActive));
     searchView.hidden = !searchActive;
     playlistsView.hidden = searchActive;
-    if (!searchActive && !playlistsLoaded) void loadPlaylists();
+    if (searchActive) {
+      playlistDetail.hidden = true;
+      playlistListSection.hidden = false;
+      return;
+    }
+    if (activeCollection?.origin === "search") {
+      playlistDetail.hidden = false;
+      playlistListSection.hidden = true;
+      return;
+    }
+    if (!playlistsLoaded) void loadPlaylists();
   }
 
   addTabSearch.addEventListener("click", () => switchAddView("search"));
-  addTabPlaylists.addEventListener("click", () => switchAddView("playlists"));
+  addTabPlaylists.addEventListener("click", () => {
+    if (activeCollection?.origin === "search") {
+      activeCollection = null;
+      activeCollectionTracks = [];
+      activeCollectionTotal = 0;
+      playlistDetail.hidden = true;
+      playlistListSection.hidden = false;
+    }
+    switchAddView("playlists");
+  });
 
   function playlistTrackResult(track: DeezerPlaylistTrack): ResultItem {
     return {
@@ -1342,100 +1650,168 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   }
 
   function showPlaylistList(): void {
-    activePlaylist = null;
-    activePlaylistTracks = [];
-    activePlaylistTotal = 0;
+    activeCollection = null;
+    activeCollectionTracks = [];
+    activeCollectionTotal = 0;
     playlistDetail.hidden = true;
     playlistListSection.hidden = false;
   }
 
-  function paintPlaylistMeta(): void {
-    if (activePlaylist === null) return;
-    const owner = activePlaylist.owner === "" ? "Deezer" : activePlaylist.owner;
-    const loaded = activePlaylistTracks.length;
-    const total = Math.max(activePlaylistTotal, activePlaylist.trackCount, loaded);
-    const parts = [owner, `${total} morceau${total > 1 ? "x" : ""}`];
+  function paintCollectionMeta(): void {
+    if (activeCollection === null) return;
+    const loaded = activeCollectionTracks.length;
+    const total = Math.max(activeCollectionTotal, activeCollection.trackCount, loaded);
+    const parts = [activeCollection.subtitle];
+    if (total > 0) parts.push(`${total} morceau${total > 1 ? "x" : ""}`);
     if (loaded < total) parts.push(`${loaded} affichés`);
-    playlistMeta.textContent = parts.join(" · ");
+    playlistMeta.textContent = parts.filter((part) => part !== "").join(" · ");
     playlistMore.hidden = loaded >= total || loaded >= PLAYLIST_BULK_LIMIT;
     playlistMore.disabled = false;
-    playlistMore.textContent = `Charger plus (${Math.min(PLAYLIST_PAGE_SIZE, total - loaded)})`;
+    const remaining = Math.max(0, total - loaded);
+    playlistMore.textContent = `Charger plus (${Math.min(PLAYLIST_PAGE_SIZE, remaining)})`;
   }
 
-  function appendPlaylistTracks(tracks: DeezerPlaylistTrack[]): void {
-    const startIndex = activePlaylistTracks.length;
+  function appendCollectionTracks(tracks: DeezerPlaylistTrack[]): void {
+    const startIndex = activeCollectionTracks.length;
     tracks.forEach((track, offset) => {
       playlistTracksEl.append(buildResultRow(playlistTrackResult(track), startIndex + offset));
     });
   }
 
-  async function openPlaylist(playlist: DeezerPlaylist): Promise<void> {
-    activePlaylist = playlist;
-    activePlaylistTracks = [];
-    activePlaylistTotal = playlist.trackCount;
+  function isCollectionTrack(raw: unknown): raw is DeezerPlaylistTrack {
+    if (typeof raw !== "object" || raw === null) return false;
+    const item = raw as Record<string, unknown>;
+    return typeof item.deezerId === "string" && typeof item.title === "string";
+  }
+
+  async function fetchCollectionTracks(
+    collection: ActiveCollection,
+    limit: number,
+    offset: number,
+  ): Promise<{ items: DeezerPlaylistTrack[]; total: number }> {
+    if (collection.account) {
+      const page = await fetchPlaylistTracks(collection.id, limit, offset, token);
+      return { items: page.items, total: page.total };
+    }
+    const params = new URLSearchParams({
+      kind: collection.kind,
+      id: collection.id,
+      limit: String(limit),
+      offset: String(offset),
+    });
+    const response = await fetch(`/api/player/deezer/tracks?${params.toString()}`, {
+      cache: "no-store",
+      headers: authHeaders(token),
+    });
+    if (!response.ok) throw new Error(`Chargement impossible (${response.status}).`);
+    const payload = (await response.json()) as { items?: unknown; total?: unknown };
+    const items = Array.isArray(payload.items) ? payload.items.filter(isCollectionTrack) : [];
+    const total =
+      typeof payload.total === "number" && payload.total >= offset + items.length
+        ? payload.total
+        : offset + items.length;
+    return { items, total };
+  }
+
+  async function openCollection(collection: ActiveCollection): Promise<void> {
+    activeCollection = collection;
+    activeCollectionTracks = [];
+    activeCollectionTotal = collection.trackCount;
     playlistListSection.hidden = true;
     playlistDetail.hidden = false;
-    playlistTitle.textContent = playlist.title;
-    playlistMeta.textContent =
-      playlist.owner === "" ? `${playlist.trackCount} morceaux` : `${playlist.owner} · ${playlist.trackCount} morceaux`;
+    searchView.hidden = true;
+    playlistsView.hidden = false;
+    addTabSearch.setAttribute("aria-selected", "false");
+    addTabPlaylists.setAttribute("aria-selected", "true");
+    collectionArt.hidden = false;
+    paintArt(collectionArt, collection.title, collection.subtitle, collection.coverUrl);
+    playlistTitle.textContent = collection.title;
+    playlistMeta.textContent = collection.subtitle;
     playlistMessage.textContent = "Chargement des morceaux…";
     playlistTracksEl.replaceChildren();
     playlistAddAll.disabled = true;
     playlistShuffle.disabled = true;
     playlistMore.hidden = true;
     try {
-      const page = await fetchPlaylistTracks(playlist.id, PLAYLIST_PAGE_SIZE, 0, token);
-      if (activePlaylist?.id !== playlist.id) return;
-      activePlaylistTracks = page.items;
-      activePlaylistTotal = Math.max(page.total, page.items.length);
-      playlistMessage.textContent =
-        page.items.length === 0 ? "Cette playlist est vide." : "";
+      const page = await fetchCollectionTracks(collection, PLAYLIST_PAGE_SIZE, 0);
+      if (activeCollection !== collection) return;
+      activeCollectionTracks = page.items;
+      activeCollectionTotal = Math.max(page.total, page.items.length);
+      playlistMessage.textContent = page.items.length === 0 ? "Aucun morceau ici." : "";
       playlistAddAll.disabled = page.items.length === 0;
       playlistShuffle.disabled = page.items.length === 0;
-      appendPlaylistTracks(page.items);
-      paintPlaylistMeta();
+      appendCollectionTracks(page.items);
+      paintCollectionMeta();
     } catch (error) {
-      if (activePlaylist?.id !== playlist.id) return;
+      if (activeCollection !== collection) return;
       playlistMessage.textContent = errorMessage(error);
     }
   }
 
-  async function loadMorePlaylist(): Promise<void> {
-    const playlist = activePlaylist;
-    if (playlist === null) return;
-    if (activePlaylistTracks.length >= activePlaylistTotal) return;
+  function openCollectionCard(card: CollectionCard, origin: "search" | "playlists"): void {
+    void openCollection({
+      kind: card.kind,
+      id: card.id,
+      title: cardTitle(card),
+      subtitle: cardSubtitle(card),
+      coverUrl: card.coverUrl,
+      trackCount: card.kind === "artist" ? 0 : card.trackCount,
+      account: false,
+      origin,
+    });
+  }
+
+  function openPlaylist(playlist: DeezerPlaylist): void {
+    void openCollection({
+      kind: "playlist",
+      id: playlist.id,
+      title: playlist.title,
+      subtitle: playlist.owner === "" ? "Deezer" : playlist.owner,
+      coverUrl: playlist.coverUrl,
+      trackCount: playlist.trackCount,
+      account: true,
+      origin: "playlists",
+    });
+  }
+
+  async function loadMoreCollection(): Promise<void> {
+    const collection = activeCollection;
+    if (collection === null) return;
+    if (activeCollectionTracks.length >= activeCollectionTotal) return;
     playlistMore.disabled = true;
     playlistMessage.textContent = "Chargement de la suite…";
     try {
-      const page = await fetchPlaylistTracks(
-        playlist.id,
+      const page = await fetchCollectionTracks(
+        collection,
         PLAYLIST_PAGE_SIZE,
-        activePlaylistTracks.length,
-        token,
+        activeCollectionTracks.length,
       );
-      if (activePlaylist?.id !== playlist.id) return;
-      const known = new Set(activePlaylistTracks.map((track) => track.deezerId));
+      if (activeCollection !== collection) return;
+      const known = new Set(activeCollectionTracks.map((track) => track.deezerId));
       const fresh = page.items.filter((track) => !known.has(track.deezerId));
-      activePlaylistTracks = [...activePlaylistTracks, ...fresh];
-      activePlaylistTotal = Math.max(page.total, activePlaylistTracks.length);
-      playlistMessage.textContent = fresh.length === 0 && page.items.length === 0 ? "Fin de la playlist." : "";
-      appendPlaylistTracks(fresh);
-      paintPlaylistMeta();
+      activeCollectionTracks = [...activeCollectionTracks, ...fresh];
+      activeCollectionTotal = Math.max(page.total, activeCollectionTracks.length);
+      playlistMessage.textContent =
+        fresh.length === 0 && page.items.length === 0 ? "Fin de la liste." : "";
+      appendCollectionTracks(fresh);
+      paintCollectionMeta();
     } catch (error) {
-      if (activePlaylist?.id !== playlist.id) return;
+      if (activeCollection !== collection) return;
       playlistMessage.textContent = errorMessage(error);
       playlistMore.disabled = false;
     }
   }
 
-  async function fetchAllPlaylistTracks(playlist: DeezerPlaylist): Promise<DeezerPlaylistTrack[]> {
+  async function fetchAllCollectionTracks(
+    collection: ActiveCollection,
+  ): Promise<DeezerPlaylistTrack[]> {
     const collected: DeezerPlaylistTrack[] = [];
     const seen = new Set<string>();
     let offset = 0;
-    let total = playlist.trackCount;
+    let total = collection.trackCount;
     while (collected.length < PLAYLIST_BULK_LIMIT) {
-      const page = await fetchPlaylistTracks(playlist.id, 500, offset, token);
-      if (activePlaylist?.id !== playlist.id) return collected;
+      const page = await fetchCollectionTracks(collection, 500, offset);
+      if (activeCollection !== collection) return collected;
       total = Math.max(page.total, total);
       for (const track of page.items) {
         if (seen.has(track.deezerId)) continue;
@@ -1449,18 +1825,18 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     return collected;
   }
 
-  async function runPlaylistBulk(shuffle: boolean): Promise<void> {
-    const playlist = activePlaylist;
-    if (playlist === null) return;
+  async function runCollectionBulk(shuffle: boolean): Promise<void> {
+    const collection = activeCollection;
+    if (collection === null) return;
     playlistAddAll.disabled = true;
     playlistShuffle.disabled = true;
     playlistMore.disabled = true;
-    playlistMessage.textContent = "Préparation de la playlist…";
+    playlistMessage.textContent = "Préparation de la liste…";
     try {
-      const tracks = await fetchAllPlaylistTracks(playlist);
-      if (activePlaylist?.id !== playlist.id) return;
+      const tracks = await fetchAllCollectionTracks(collection);
+      if (activeCollection !== collection) return;
       if (tracks.length === 0) {
-        playlistMessage.textContent = "Cette playlist est vide.";
+        playlistMessage.textContent = "Aucun morceau à ajouter.";
         return;
       }
       const beforeTotal =
@@ -1495,8 +1871,8 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     } catch (error) {
       playlistMessage.textContent = errorMessage(error);
     } finally {
-      playlistAddAll.disabled = activePlaylistTracks.length === 0;
-      playlistShuffle.disabled = activePlaylistTracks.length === 0;
+      playlistAddAll.disabled = activeCollectionTracks.length === 0;
+      playlistShuffle.disabled = activeCollectionTracks.length === 0;
       playlistMore.disabled = false;
     }
   }
@@ -1506,10 +1882,21 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     playlistsLoaded = false;
     void loadPlaylists(true);
   });
-  playlistBack.addEventListener("click", showPlaylistList);
-  playlistAddAll.addEventListener("click", () => void runPlaylistBulk(false));
-  playlistShuffle.addEventListener("click", () => void runPlaylistBulk(true));
-  playlistMore.addEventListener("click", () => void loadMorePlaylist());
+  playlistBack.addEventListener("click", () => {
+    const origin = activeCollection?.origin ?? "playlists";
+    activeCollection = null;
+    activeCollectionTracks = [];
+    activeCollectionTotal = 0;
+    playlistDetail.hidden = true;
+    if (origin === "search") {
+      switchAddView("search");
+    } else {
+      playlistListSection.hidden = false;
+    }
+  });
+  playlistAddAll.addEventListener("click", () => void runCollectionBulk(false));
+  playlistShuffle.addEventListener("click", () => void runCollectionBulk(true));
+  playlistMore.addEventListener("click", () => void loadMoreCollection());
 
   /* -------------------------------------------------------------- état global */
   function applyState(next: QueueState): void {
@@ -1537,6 +1924,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       // Le WebSocket prendra le relais dès qu'une connexion aboutit.
     });
 
-  // Liste initiale de la bibliothèque, pour ne pas ouvrir un écran vide.
+  // Liste initiale de la bibliothèque et suggestions, pour ne pas ouvrir un écran vide.
+  renderRecentSearches();
   void runSearch("");
 }
