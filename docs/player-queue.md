@@ -166,10 +166,14 @@ L'entrée créée a `preparation = "pending"`, `preparationError = ""`,
 `addedAt = time.time()`, un identifiant neuf `q_` + 12 hexadécimaux.
 Réponse : `QueueState` après ajout (ou inchangé si doublon).
 
-Route `GET /api/player/search/deezer?q=<texte>` : recherche publique Deezer
-(8 résultats au plus, liste vide si le texte fait moins de 2 caractères ou si
+Route `GET /api/player/search/deezer?q=<texte>&limit=20&offset=0` : recherche
+publique Deezer paginée (`limit` entre 1 et 100, `offset` transmis comme
+`index` à Deezer ; liste vide si le texte fait moins de 2 caractères ou si
 Deezer est injoignable). Réponse `{"items": [{"deezerId", "title", "artist",
-"album", "durationSec"}]}`. Même authentification que les autres routes.
+"album", "durationSec", "coverUrl"}], "total", "offset", "limit"}`. Même
+authentification que les autres routes. La bibliothèque accepte aussi
+`GET /api/library?q=<texte>&limit=20&offset=0` et renvoie `count` (total des
+correspondances) en plus de `items`.
 
 Route `GET /api/player/playlists` : playlists Deezer de l'utilisateur (cookie
 `DEEZER_ARL`, API web interne), les siennes d'abord. Réponse `{"items":
@@ -407,11 +411,13 @@ Structure imposée :
    - recherche instantanée unique avec debounce de 200 ms, spinner et croix
      d'effacement ; requêtes parallèles sur `GET /api/library?q=...` et
      `GET /api/player/search/deezer?q=...` (à partir de 2 caractères pour
-     Deezer) ;
+     Deezer), par pages de 20 ;
    - résultats séparés en sections Bibliothèque et Deezer, chacun avec
      vignette, titre, artiste, album et durée ; glissement à droite pour
      ajouter, glissement à gauche pour lire maintenant, boutons équivalents ;
    - une recherche vide affiche la bibliothèque par défaut ;
+   - le défilement près du bas (ou le bouton « Charger plus ») charge la page
+     suivante des deux sources tant qu'il reste des résultats ;
    - un sélecteur `Recherche` / `Mes playlists` ouvre la liste des playlists
      Deezer de l'utilisateur (pochette, propriétaire, nombre de morceaux) ;
      ouvrir une playlist affiche ses 100 premiers morceaux avec les mêmes
