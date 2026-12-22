@@ -1,0 +1,652 @@
+"""File d'attente serveur du lecteur : mutations, persistance, API et préparation."""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from server.analysis_cache import AnalysisCache
+from server.config import load_settings
+from server.library import analysis_key_for
+from server.player.api import attach_player_api
+from server.player.manager import PlayerQueueManager
+from server.player.models import new_entry_id
+
+TOKEN = "jeton-file-de-test"
+
+
+def build_manager(
+    tmp_path: Path,
+    *,
+    deezer_arl: str = "",
+    music_dir: str = "",
+) -> tuple[PlayerQueueManager, Any, Any]:
+    settings = replace(
+        load_settings(),
+        data_dir=str(tmp_path / "data"),
+        cache_dir=str(tmp_path / "cache"),
+        session_dir=str(tmp_path / "night-light-sessions"),
+        music_dir=music_dir,
+        deezer_arl=deezer_arl,
+        groq_api_key="",
+        remote_token="",
+    )
+    analysis_cache = AnalysisCache(
+        Path(settings.cache_dir) / "analysis",
+        version="test-player-queue",
+    )
+    state = SimpleNamespace(analysis_cache=analysis_cache, resolve_pending=False, active_analyses=0)
+    return PlayerQueueManager(settings, state), settings, state
+
+
+def make_app(manager: PlayerQueueManager, token: str | None = TOKEN) -> FastAPI:
+    app = FastAPI()
+    attach_player_api(app, manager, token)
+    return app
+
+
+def bearer(token: str = TOKEN) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def add_library(client: TestClient, path: str = "a.mp3", title: str = "A") -> dict[str, Any]:
+    response = client.post(
+        "/api/player/queue/entries",
+        json={
+            "source": "library",
+            "path": path,
+            "title": title,
+            "artist": "Artiste",
+            "album": "Album",
+            "durationSec": 120,
+        },
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def wait_for_preparation(manager: PlayerQueueManager, entry_id: str) -> dict[str, Any]:
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        state = manager.snapshot()
+        entries = list(state["queue"])
+        if state["current"] is not None:
+            entries.append(state["current"])
+        for entry in entries:
+            if entry["id"] == entry_id and entry["preparation"] in {"ready", "error"}:
+                return entry
+        time.sleep(0.05)
+    raise AssertionError("La préparation n'a pas abouti dans le délai.")
+
+
+def test_identifiant_neuf_et_identite() -> None:
+    entry_id = new_entry_id()
+    assert entry_id.startswith("q_")
+    assert len(entry_id) == 14
+    assert all(character in "0123456789abcdef" for character in entry_id[2:])
+
+
+def test_ajout_et_doublon(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    first = manager.add_entry(
+        source="library",
+        path="Daft Punk/Discovery/01.mp3",
+        title="One More Time",
+        artist="Daft Punk",
+        album="Discovery",
+        duration_sec=320,
+    )
+    assert len(first["queue"]) == 1
+    entry = first["queue"][0]
+    assert entry["id"].startswith("q_") and len(entry["id"]) == 14
+    assert entry["preparation"] == "pending"
+    assert entry["preparationError"] == ""
+    assert entry["addedAt"] > 0
+    assert first["revision"] == 1
+
+    duplicate = manager.add_entry(
+        source="library",
+        path="Daft Punk/Discovery/01.mp3",
+        title="Autre titre",
+    )
+    assert duplicate["revision"] == first["revision"]
+    assert len(duplicate["queue"]) == 1
+
+    deezer = manager.add_entry(source="deezer", title="Titre", artist="Art", deezer_id="42")
+    assert len(deezer["queue"]) == 2
+    again = manager.add_entry(source="deezer", title="Titre", artist="Art", deezer_id="42")
+    assert len(again["queue"]) == 2
+    assert again["revision"] == deezer["revision"]
+
+    text_first = manager.add_entry(source="deezer", title="Même Titre", artist="Même Artiste")
+    assert len(text_first["queue"]) == 3
+    text_same = manager.add_entry(source="deezer", title="même titre", artist="MÊME artiste")
+    assert len(text_same["queue"]) == 3
+    assert text_same["revision"] == text_first["revision"]
+
+
+def test_doublon_avec_le_courant(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    state = manager.add_entry(source="library", path="a.mp3", title="A")
+    entry_id = state["queue"][0]["id"]
+    state = manager.play_entry(entry_id)
+    assert state["current"]["id"] == entry_id
+    duplicate = manager.add_entry(source="library", path="a.mp3", title="A")
+    assert duplicate["revision"] == state["revision"]
+    assert duplicate["queue"] == []
+
+
+def test_deplacement_borne(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    ids = []
+    for index in range(3):
+        state = manager.add_entry(source="library", path=f"{index}.mp3", title=f"T{index}")
+        ids.append(state["queue"][-1]["id"])
+    state = manager.move_entry(ids[0], 99)
+    assert [entry["id"] for entry in state["queue"]] == [ids[1], ids[2], ids[0]]
+    state = manager.move_entry(ids[0], -5)
+    assert [entry["id"] for entry in state["queue"]] == [ids[0], ids[1], ids[2]]
+    with pytest.raises(KeyError):
+        manager.move_entry("q_inconnu", 0)
+
+
+def test_retrait_entree_en_attente_et_courante(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    state = manager.add_entry(source="library", path="a.mp3", title="A")
+    state = manager.add_entry(source="library", path="b.mp3", title="B")
+    first, second = state["queue"][0]["id"], state["queue"][1]["id"]
+    state = manager.play_entry(first)
+    assert state["current"]["id"] == first
+    state = manager.remove_entry(second)
+    assert state["queue"] == []
+    state = manager.remove_entry(first)
+    assert state["current"] is None
+    assert state["playback"]["status"] == "idle"
+    assert state["playback"]["positionSec"] == 0.0
+    with pytest.raises(KeyError):
+        manager.remove_entry(first)
+
+
+def test_play_abandonne_le_precedent_et_next(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    state = manager.add_entry(source="library", path="a.mp3", title="A")
+    state = manager.add_entry(source="library", path="b.mp3", title="B")
+    state = manager.add_entry(source="library", path="c.mp3", title="C")
+    ids = [entry["id"] for entry in state["queue"]]
+    state = manager.play_entry(ids[0])
+    assert state["current"]["id"] == ids[0]
+    assert state["playback"]["status"] == "playing"
+    assert state["playback"]["positionSec"] == 0.0
+    # Le courant remplacé n'est jamais remis dans la file.
+    state = manager.play_entry(ids[2])
+    assert state["current"]["id"] == ids[2]
+    assert [entry["id"] for entry in state["queue"]] == [ids[1]]
+    # Rejouer l'entrée déjà courante la remet simplement en lecture.
+    state = manager.report_playback(ids[2], 12.0, "paused")
+    assert state["playback"]["status"] == "paused"
+    state = manager.play_entry(ids[2])
+    assert state["current"]["id"] == ids[2]
+    assert state["playback"]["status"] == "playing"
+    assert state["playback"]["positionSec"] == 0.0
+    # Suivant : le courant est abandonné, la file avance.
+    state = manager.next_entry()
+    assert state["current"]["id"] == ids[1]
+    assert state["playback"]["status"] == "playing"
+    state = manager.next_entry()
+    assert state["current"] is None
+    assert state["playback"]["status"] == "idle"
+    # Suivant accepté quand current est null démarre la file.
+    state = manager.clear()
+    state = manager.add_entry(source="library", path="d.mp3", title="D")
+    started = manager.next_entry()
+    assert started["current"]["id"] == state["queue"][0]["id"]
+    assert started["queue"] == []
+
+
+def test_pause_reprise_et_changements_sans_effet(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    state = manager.add_entry(source="library", path="a.mp3", title="A")
+    entry_id = state["queue"][0]["id"]
+    unchanged = manager.set_paused(True)
+    assert unchanged["revision"] == state["revision"]
+    assert unchanged["playback"]["status"] == "idle"
+    unchanged = manager.set_paused(False)
+    assert unchanged["revision"] == state["revision"]
+
+    state = manager.play_entry(entry_id)
+    state = manager.report_playback(entry_id, 42.5, "playing")
+    paused = manager.set_paused(True)
+    assert paused["revision"] > state["revision"]
+    assert paused["playback"]["status"] == "paused"
+    assert paused["playback"]["positionSec"] == 42.5
+    same = manager.set_paused(True)
+    assert same["revision"] == paused["revision"]
+    resumed = manager.set_paused(False)
+    assert resumed["playback"]["status"] == "playing"
+    assert resumed["playback"]["positionSec"] == 42.5
+    assert resumed["revision"] > paused["revision"]
+
+
+def test_clear_ne_touche_pas_au_courant(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    state = manager.add_entry(source="library", path="a.mp3", title="A")
+    state = manager.add_entry(source="library", path="b.mp3", title="B")
+    first = state["queue"][0]["id"]
+    state = manager.play_entry(first)
+    state = manager.report_playback(first, 30.0, "playing")
+    cleared = manager.clear()
+    assert cleared["queue"] == []
+    assert cleared["current"]["id"] == first
+    assert cleared["playback"]["status"] == "playing"
+    assert cleared["playback"]["positionSec"] == 30.0
+    assert cleared["revision"] > state["revision"]
+
+
+def test_rapport_playback_playing_paused_ended_et_perime(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    state = manager.add_entry(source="library", path="a.mp3", title="A")
+    state = manager.add_entry(source="library", path="b.mp3", title="B")
+    first, second = state["queue"][0]["id"], state["queue"][1]["id"]
+    state = manager.play_entry(first)
+
+    stale = manager.report_playback("q_perime", 9.0, "playing")
+    assert stale["revision"] == state["revision"]
+    assert stale["playback"]["positionSec"] == 0.0
+
+    state = manager.report_playback(first, -4.0, "playing")
+    assert state["playback"]["positionSec"] == 0.0
+    state = manager.report_playback(first, float("nan"), "playing")
+    assert state["playback"]["positionSec"] == 0.0
+    state = manager.report_playback(first, 12.3, "paused")
+    assert state["playback"]["status"] == "paused"
+    assert state["playback"]["positionSec"] == 12.3
+    assert state["playback"]["updatedAt"] > 0
+
+    ended = manager.report_playback(first, 200.0, "ended")
+    assert ended["current"]["id"] == second
+    assert ended["playback"]["status"] == "playing"
+    assert ended["playback"]["positionSec"] == 0.0
+    ended = manager.report_playback(second, 200.0, "ended")
+    assert ended["current"] is None
+    assert ended["playback"]["status"] == "idle"
+    with pytest.raises(ValueError):
+        manager.report_playback(second, 0.0, "inconnu")
+
+
+def test_persistance_et_rechargement(tmp_path: Path) -> None:
+    manager, settings, state = build_manager(tmp_path)
+    snapshot = manager.add_entry(
+        source="library",
+        path="a.mp3",
+        title="A",
+        artist="Art",
+        album="Alb",
+        duration_sec=60,
+    )
+    snapshot = manager.add_entry(source="deezer", title="D", artist="Art2", deezer_id="77")
+    first = snapshot["queue"][0]["id"]
+    snapshot = manager.play_entry(first)
+    snapshot = manager.report_playback(first, 12.3, "playing")
+    revision = snapshot["revision"]
+
+    queue_file = Path(settings.data_dir) / "player-queue.json"
+    assert queue_file.is_file()
+    stored = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert stored["version"] == 1
+    assert stored["revision"] == revision
+
+    reloaded = PlayerQueueManager(settings, state)
+    restored = reloaded.snapshot()
+    assert restored["revision"] == revision
+    assert restored["current"]["id"] == first
+    assert restored["current"]["title"] == "A"
+    assert restored["playback"]["status"] == "paused"
+    assert restored["playback"]["positionSec"] == 12.3
+    assert [entry["title"] for entry in restored["queue"]] == ["D"]
+
+
+def test_fichier_absent_ou_illisible_ignore(tmp_path: Path) -> None:
+    manager, settings, state = build_manager(tmp_path)
+    assert manager.snapshot()["queue"] == []
+    queue_file = Path(settings.data_dir) / "player-queue.json"
+    queue_file.parent.mkdir(parents=True, exist_ok=True)
+    queue_file.write_text("{ pas du json", encoding="utf-8")
+    manager = PlayerQueueManager(settings, state)
+    assert manager.snapshot()["queue"] == []
+    assert manager.snapshot()["current"] is None
+    queue_file.write_text(json.dumps({"version": 99}), encoding="utf-8")
+    manager = PlayerQueueManager(settings, state)
+    assert manager.snapshot()["revision"] == 0
+
+
+def test_api_boucle_locale_sans_jeton_et_mutations(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        initial = client.get("/api/player/state")
+        assert initial.status_code == 200
+        assert initial.json()["version"] == 1
+        assert initial.json()["revision"] == 0
+
+        state = add_library(client, "a.mp3", "A")
+        entry_id = state["queue"][0]["id"]
+        assert state["queue"][0]["source"] == "library"
+        assert state["queue"][0]["album"] == "Album"
+        assert state["queue"][0]["durationSec"] == 120
+
+        deezer = client.post(
+            "/api/player/queue/entries",
+            json={"source": "deezer", "title": "Titre", "deezerId": "3135556"},
+        )
+        assert deezer.status_code == 200
+        body = deezer.json()
+        assert body["queue"][1]["artist"] == ""
+        assert body["queue"][1]["durationSec"] == 0.0
+        assert body["queue"][1]["deezerId"] == "3135556"
+        assert body["queue"][1]["isrc"] is None
+        second_id = body["queue"][1]["id"]
+
+        moved = client.post(f"/api/player/queue/entries/{second_id}/move", json={"index": 0})
+        assert moved.status_code == 200
+        assert [entry["title"] for entry in moved.json()["queue"]] == ["Titre", "A"]
+
+        played = client.post(f"/api/player/queue/entries/{entry_id}/play")
+        assert played.status_code == 200
+        assert played.json()["current"]["id"] == entry_id
+        assert played.json()["playback"]["status"] == "playing"
+
+        paused = client.post("/api/player/queue/pause", json={"paused": True})
+        assert paused.status_code == 200
+        assert paused.json()["playback"]["status"] == "paused"
+
+        reported = client.post(
+            "/api/player/playback",
+            json={"entryId": entry_id, "positionSec": 7.5, "status": "paused"},
+        )
+        assert reported.status_code == 200
+        assert reported.json()["playback"]["positionSec"] == 7.5
+
+        ended = client.post(
+            "/api/player/playback",
+            json={"entryId": entry_id, "positionSec": 120, "status": "ended"},
+        )
+        assert ended.status_code == 200
+        assert ended.json()["current"]["id"] == second_id
+
+        cleared = client.post("/api/player/queue/clear")
+        assert cleared.status_code == 200
+        assert cleared.json()["queue"] == []
+
+        deleted = client.delete(f"/api/player/queue/entries/{second_id}")
+        assert deleted.status_code == 200
+        assert deleted.json()["current"] is None
+
+
+def test_api_erreurs_400_et_404(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert (
+            client.post("/api/player/queue/entries", json={"source": "library"}).status_code == 400
+        )
+        assert (
+            client.post(
+                "/api/player/queue/entries",
+                json={"source": "library", "path": "a.mp3", "title": " "},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/player/queue/entries",
+                json={"source": "library", "path": "", "title": "A"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/player/queue/entries", json={"source": "deezer", "title": ""}
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/player/queue/entries", json={"source": "inconnue", "title": "A"}
+            ).status_code
+            == 400
+        )
+        assert client.post("/api/player/queue/entries", content=b"{").status_code == 400
+        assert client.post("/api/player/queue/pause", json={"paused": "oui"}).status_code == 400
+        assert (
+            client.post(
+                "/api/player/playback",
+                json={"entryId": "q_x", "positionSec": 0, "status": "inconnu"},
+            ).status_code
+            == 400
+        )
+        assert client.delete("/api/player/queue/entries/q_inconnu").status_code == 404
+        assert client.post("/api/player/queue/entries/q_inconnu/play").status_code == 404
+        assert (
+            client.post("/api/player/queue/entries/q_inconnu/move", json={"index": 0}).status_code
+            == 404
+        )
+        assert client.post("/api/player/queue/entries/q_inconnu/move", json={}).status_code == 400
+
+
+def test_authentification_rest(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    with TestClient(app, client=("192.168.1.20", 50000)) as client:
+        assert client.get("/api/player/state").status_code == 403
+        assert client.get("/api/player/state", headers=bearer("mauvais")).status_code == 403
+        response = client.get("/api/player/state", headers=bearer())
+        assert response.status_code == 200
+        assert TOKEN not in response.text
+    with TestClient(app, client=("8.8.8.8", 50000)) as client:
+        assert client.get("/api/player/state").status_code == 403
+        assert client.get("/api/player/state", headers=bearer()).status_code == 403
+        # Une adresse publique reste refusée même derrière un en-tête forgé.
+        forged = {**bearer(), "X-Forwarded-For": "127.0.0.1"}
+        assert client.get("/api/player/state", headers=forged).status_code == 403
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        forwarded = {"X-Forwarded-For": "192.168.1.30"}
+        assert client.get("/api/player/state", headers=forwarded).status_code == 403
+        assert client.get("/api/player/state", headers={**forwarded, **bearer()}).status_code == 200
+
+
+def test_websocket_boucle_locale_et_diffusion(tmp_path: Path, monkeypatch) -> None:
+    import server.player.api as player_api
+
+    monkeypatch.setattr(player_api, "PING_INTERVAL_SEC", 0.05)
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    with (
+        TestClient(app, client=("127.0.0.1", 50000)) as client,
+        client.websocket_connect("/api/player/ws") as socket,
+    ):
+        initial = socket.receive_json()
+        assert initial["type"] == "state"
+        assert initial["state"]["revision"] == 0
+        add_library(client, "a.mp3", "A")
+        update = socket.receive_json()
+        assert update["type"] == "state"
+        assert update["state"]["revision"] == 1
+        assert update["state"]["queue"][0]["title"] == "A"
+        # Une trame cliente est ignorée : le canal est en lecture seule, puis
+        # le serveur émet un ping après dix secondes sans changement.
+        socket.send_text("bonjour")
+        ping = socket.receive_json()
+        assert ping["type"] == "ping"
+        assert ping["at"] > 0
+
+
+def test_websocket_authentification_reseau_et_public(tmp_path: Path, monkeypatch) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    with TestClient(app, client=("192.168.1.20", 50000)) as client:
+        with client.websocket_connect("/api/player/ws") as socket:
+            socket.send_text(json.dumps({"type": "auth", "token": TOKEN}))
+            message = socket.receive_json()
+            assert message["type"] == "state"
+
+        with (
+            pytest.raises(WebSocketDisconnect) as wrong,
+            client.websocket_connect("/api/player/ws") as socket,
+        ):
+            socket.send_text(json.dumps({"type": "auth", "token": "mauvais"}))
+            socket.receive_json()
+        assert wrong.value.code == 1008
+
+        import server.player.api as player_api
+
+        monkeypatch.setattr(player_api, "AUTH_TIMEOUT_SEC", 0.05)
+        with (
+            pytest.raises(WebSocketDisconnect) as timeout,
+            client.websocket_connect("/api/player/ws") as socket,
+        ):
+            socket.send_text("pas une trame auth")
+            socket.receive_json()
+        assert timeout.value.code == 1008
+
+    with TestClient(app, client=("8.8.8.8", 50000)) as client:
+        with (
+            pytest.raises(WebSocketDisconnect) as refused,
+            client.websocket_connect("/api/player/ws"),
+        ):
+            pass
+        assert refused.value.code == 1008
+
+
+def test_preparation_bibliotheque_deja_en_cache(tmp_path: Path) -> None:
+    music_dir = tmp_path / "music"
+    music_dir.mkdir()
+    track = music_dir / "morceau.mp3"
+    track.write_bytes(b"")
+
+    manager, _, state = build_manager(tmp_path, music_dir=str(music_dir))
+    stat = track.stat()
+    key = analysis_key_for(music_dir, "morceau.mp3", mtime_ns=stat.st_mtime_ns, size=stat.st_size)
+    state.analysis_cache.put(key, {"duration": 42.0})
+    snapshot = manager.add_entry(source="library", path="morceau.mp3", title="Morceau")
+    entry_id = snapshot["queue"][0]["id"]
+    manager.start()
+    try:
+        entry = wait_for_preparation(manager, entry_id)
+    finally:
+        manager.stop()
+    assert entry["preparation"] == "ready"
+    assert entry["preparationError"] == ""
+
+
+def test_preparation_bibliotheque_fichier_introuvable(tmp_path: Path) -> None:
+    music_dir = tmp_path / "music"
+    music_dir.mkdir()
+    manager, _, _ = build_manager(tmp_path, music_dir=str(music_dir))
+    snapshot = manager.add_entry(source="library", path="absent.mp3", title="Absent")
+    entry_id = snapshot["queue"][0]["id"]
+    manager.start()
+    try:
+        entry = wait_for_preparation(manager, entry_id)
+    finally:
+        manager.stop()
+    assert entry["preparation"] == "error"
+    assert entry["preparationError"] == "fichier_introuvable"
+
+
+def test_preparation_deezer_sans_arl(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path, deezer_arl="")
+    snapshot = manager.add_entry(
+        source="deezer",
+        title="Titre",
+        artist="Artiste",
+        deezer_id="3135556",
+        duration_sec=200,
+    )
+    entry_id = snapshot["queue"][0]["id"]
+    manager.start()
+    try:
+        entry = wait_for_preparation(manager, entry_id)
+    finally:
+        manager.stop()
+    assert entry["preparation"] == "error"
+    assert entry["preparationError"] == "deezer_non_configure"
+
+
+def test_preparation_priorite_au_courant_et_pas_de_retentative(tmp_path: Path) -> None:
+    music_dir = tmp_path / "music"
+    music_dir.mkdir()
+    (music_dir / "ok.mp3").write_bytes(b"")
+    manager, _, state = build_manager(tmp_path, music_dir=str(music_dir))
+    first = manager.add_entry(source="library", path="absent.mp3", title="Absent")
+    first_id = first["queue"][0]["id"]
+    second = manager.add_entry(source="library", path="absent2.mp3", title="Absent2")
+    second_id = second["queue"][1]["id"]
+    state_id = second_id
+    assert state_id != first_id
+    manager.start()
+    try:
+        assert wait_for_preparation(manager, first_id)["preparation"] == "error"
+        assert wait_for_preparation(manager, second_id)["preparation"] == "error"
+        revisions = manager.revision
+        time.sleep(0.2)
+        assert manager.revision == revisions
+    finally:
+        manager.stop()
+
+
+def test_recherche_deezer_route_et_parsing(tmp_path: Path, monkeypatch) -> None:
+    from server.player import search
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    payload = {
+        "data": [
+            {
+                "id": 3135556,
+                "title": "One More Time",
+                "artist": {"name": "Daft Punk"},
+                "album": {"title": "Discovery"},
+                "duration": 320,
+            },
+            {"id": 0, "title": ""},
+        ]
+    }
+    monkeypatch.setattr(search, "_get_json", lambda url, timeout=6.0: payload)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        empty = client.get("/api/player/search/deezer", params={"q": "a"})
+        assert empty.status_code == 200
+        assert empty.json() == {"items": []}
+        response = client.get("/api/player/search/deezer", params={"q": "one more time"})
+        assert response.status_code == 200
+        assert response.json() == {
+            "items": [
+                {
+                    "deezerId": "3135556",
+                    "title": "One More Time",
+                    "artist": "Daft Punk",
+                    "album": "Discovery",
+                    "durationSec": 320.0,
+                }
+            ]
+        }
+    with TestClient(app, client=("192.168.1.20", 50000)) as remote:
+        assert remote.get("/api/player/search/deezer", params={"q": "one"}).status_code == 403
+
+
+def test_recherche_deezer_indisponible_renvoie_vide(tmp_path: Path, monkeypatch) -> None:
+    from server.player import search
+
+    def boom(url: str, timeout: float = 6.0) -> dict[str, Any]:
+        raise OSError("hors ligne")
+
+    monkeypatch.setattr(search, "_get_json", boom)
+    assert search.search_deezer_tracks("one more time") == []

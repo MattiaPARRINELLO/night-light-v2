@@ -1,0 +1,192 @@
+"""Modèle de la file d'attente serveur : entrées, lecture et état.
+
+Toutes les sérialisations JSON sont en camelCase. Les dates sont des secondes
+epoch (`float`). Les identifiants d'entrée valent `q_` suivi de 12 caractères
+hexadécimaux.
+"""
+
+from __future__ import annotations
+
+import math
+import secrets
+from dataclasses import dataclass, field
+from typing import Any
+
+SOURCES = ("library", "deezer")
+PREPARATIONS = ("pending", "preparing", "ready", "error")
+PLAYBACK_STATUSES = ("idle", "playing", "paused")
+REPORT_STATUSES = ("playing", "paused", "ended")
+QUEUE_VERSION = 1
+
+
+def new_entry_id() -> str:
+    """Identifiant neuf : `q_` suivi de 12 caractères hexadécimaux."""
+    return "q_" + secrets.token_hex(6)
+
+
+def _finite_number(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    number = float(value)
+    return number if math.isfinite(number) else default
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _optional_text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+@dataclass
+class QueueEntry:
+    id: str
+    source: str
+    title: str
+    artist: str = ""
+    album: str = ""
+    duration_sec: float = 0.0
+    path: str | None = None
+    deezer_id: str | None = None
+    isrc: str | None = None
+    preparation: str = "pending"
+    preparation_error: str = ""
+    added_at: float = 0.0
+
+    @property
+    def identity(self) -> str:
+        """Clé de dédoublonnage : bibliothèque, Deezer puis texte normalisé."""
+        if self.source == "library":
+            return f"library:{self.path or ''}"
+        if self.deezer_id:
+            return f"deezer:{self.deezer_id}"
+        return f"text:{self.title.strip().lower()}|{self.artist.strip().lower()}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "source": self.source,
+            "title": self.title,
+            "artist": self.artist,
+            "album": self.album,
+            "durationSec": float(self.duration_sec),
+            "path": self.path,
+            "deezerId": self.deezer_id,
+            "isrc": self.isrc,
+            "preparation": self.preparation,
+            "preparationError": self.preparation_error,
+            "addedAt": float(self.added_at),
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Any) -> QueueEntry | None:
+        if not isinstance(payload, dict):
+            return None
+        entry_id = payload.get("id")
+        source = payload.get("source")
+        title = payload.get("title")
+        if not isinstance(entry_id, str) or not entry_id:
+            return None
+        if source not in SOURCES:
+            return None
+        if not isinstance(title, str) or not title:
+            return None
+        preparation = payload.get("preparation")
+        if preparation not in PREPARATIONS:
+            return None
+        return cls(
+            id=entry_id,
+            source=source,
+            title=title,
+            artist=_text(payload.get("artist")),
+            album=_text(payload.get("album")),
+            duration_sec=max(0.0, _finite_number(payload.get("durationSec"))),
+            path=_optional_text(payload.get("path")),
+            deezer_id=_optional_text(payload.get("deezerId")),
+            isrc=_optional_text(payload.get("isrc")),
+            preparation=preparation,
+            preparation_error=_text(payload.get("preparationError")),
+            added_at=_finite_number(payload.get("addedAt")),
+        )
+
+
+@dataclass
+class QueuePlayback:
+    status: str = "idle"
+    position_sec: float = 0.0
+    updated_at: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "positionSec": float(self.position_sec),
+            "updatedAt": float(self.updated_at),
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Any) -> QueuePlayback | None:
+        if not isinstance(payload, dict):
+            return None
+        status = payload.get("status")
+        if status not in PLAYBACK_STATUSES:
+            return None
+        return cls(
+            status=status,
+            position_sec=max(0.0, _finite_number(payload.get("positionSec"))),
+            updated_at=_finite_number(payload.get("updatedAt")),
+        )
+
+
+@dataclass
+class QueueState:
+    version: int = QUEUE_VERSION
+    revision: int = 0
+    queue: list[QueueEntry] = field(default_factory=list)
+    current: QueueEntry | None = None
+    playback: QueuePlayback = field(default_factory=QueuePlayback)
+    updated_at: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": self.version,
+            "revision": self.revision,
+            "queue": [entry.to_dict() for entry in self.queue],
+            "current": self.current.to_dict() if self.current is not None else None,
+            "playback": self.playback.to_dict(),
+            "updatedAt": float(self.updated_at),
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Any) -> QueueState | None:
+        if not isinstance(payload, dict) or payload.get("version") != QUEUE_VERSION:
+            return None
+        revision = payload.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            return None
+        raw_queue = payload.get("queue")
+        if not isinstance(raw_queue, list):
+            return None
+        queue: list[QueueEntry] = []
+        for item in raw_queue:
+            entry = QueueEntry.from_dict(item)
+            if entry is None:
+                return None
+            queue.append(entry)
+        raw_current = payload.get("current")
+        current = None if raw_current is None else QueueEntry.from_dict(raw_current)
+        if raw_current is not None and current is None:
+            return None
+        playback = QueuePlayback.from_dict(payload.get("playback"))
+        if playback is None:
+            return None
+        return cls(
+            revision=revision,
+            queue=queue,
+            current=current,
+            playback=playback,
+            updated_at=_finite_number(payload.get("updatedAt")),
+        )

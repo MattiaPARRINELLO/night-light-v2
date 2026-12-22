@@ -80,6 +80,8 @@ from .lyrics import (
     apply_chorus_sections,
     suspect_word_timings,
 )
+from .player.api import attach_player_api
+from .player.manager import PlayerQueueManager
 from .queue.deezer import lookup_for_queue_track, track_query
 from .queue.manager import QueueManager
 from .queue.models import QueueTrack
@@ -220,6 +222,7 @@ class AppState:
         self.media = get_media_provider(settings)
         self.capture = get_capture_provider(settings)
         self.queue = QueueManager(settings, self)
+        self.player = PlayerQueueManager(settings, self)
         self.media.add_listener(self._on_now_playing)
 
     @staticmethod
@@ -804,6 +807,7 @@ class AppState:
     async def shutdown(self) -> None:
         self.media.remove_listener(self._on_now_playing)
         self.queue.stop()
+        self.player.stop()
         stop_analysis_worker()
         with self._resolve_cond:
             self._resolve_stop = True
@@ -888,6 +892,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     start_analysis_worker()
     state.executor.submit(warmup)
     state.queue.start()
+    state.player.start()
     state.purge_task = asyncio.create_task(purge_loop())
     state.media.start()
     atexit.register(state.store.purge_all)
@@ -916,6 +921,7 @@ app = FastAPI(
 # sans lui.
 _remote_token = generate_remote_token(state.settings.remote_token)
 attach_control_relay(app, _remote_token)
+attach_player_api(app, state.player, _remote_token)
 attach_remote_access(app, _remote_token, state.settings.port)
 # Transport DMX : optionnel, sans matériel ni pyserial le routeur répond une
 # erreur de configuration et le reste du serveur vit normalement.

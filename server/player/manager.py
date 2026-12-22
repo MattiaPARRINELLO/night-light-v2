@@ -1,0 +1,341 @@
+"""État persistant de la file d'attente du lecteur, source de vérité serveur.
+
+Le manager porte toutes les mutations du §4 de `docs/player-queue.md`. Chaque
+mutation incrémente `revision`, met `updatedAt` à l'heure courante, persiste
+l'état de façon atomique et réveille le worker de préparation. Aucun callback
+inter-thread n'est utilisé pour la diffusion WebSocket : l'API compare
+`revision` périodiquement.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+import threading
+import time
+from contextlib import suppress
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from .models import (
+    REPORT_STATUSES,
+    QueueEntry,
+    QueuePlayback,
+    QueueState,
+    new_entry_id,
+)
+from .preload import PreparationWorker
+
+_LOGGER = logging.getLogger("night-light.player")
+QUEUE_FILE_NAME = "player-queue.json"
+
+
+def _safe_position(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")):
+        return 0.0
+    return max(0.0, number)
+
+
+def _clean_optional(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+class PlayerQueueManager:
+    def __init__(self, settings: Any, state: Any) -> None:
+        self.settings = settings
+        self.state = state
+        self.path = Path(settings.data_dir) / QUEUE_FILE_NAME
+        self._lock = threading.RLock()
+        self._state = self._load()
+        self.preload = PreparationWorker(settings, state, self)
+
+    def start(self) -> None:
+        self.preload.start()
+
+    def stop(self) -> None:
+        self.preload.stop()
+
+    def wake(self) -> None:
+        self.preload.wake()
+
+    @property
+    def revision(self) -> int:
+        with self._lock:
+            return self._state.revision
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return self._state.to_dict()
+
+    def _load(self) -> QueueState:
+        now = time.time()
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return self._empty_state(now)
+        loaded = QueueState.from_dict(payload)
+        if loaded is None:
+            return self._empty_state(now)
+        # Au redémarrage, un morceau courant revient en pause à sa dernière
+        # position : la lecture est une intention de l'écran, pas du serveur.
+        if loaded.current is not None:
+            loaded.playback.status = "paused"
+        else:
+            loaded.playback.status = "idle"
+            loaded.playback.position_sec = 0.0
+        return loaded
+
+    @staticmethod
+    def _empty_state(now: float) -> QueueState:
+        return QueueState(playback=QueuePlayback(updated_at=now), updated_at=now)
+
+    def _persist_locked(self) -> None:
+        payload = self._state.to_dict()
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(
+                dir=str(self.path.parent), prefix=".player-queue-", suffix=".json"
+            )
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    json.dump(payload, handle, ensure_ascii=False, indent=2)
+                    handle.write("\n")
+                os.replace(temporary, self.path)
+            except BaseException:
+                with suppress(OSError):
+                    os.unlink(temporary)
+                raise
+        except OSError as error:
+            _LOGGER.warning("File d'attente non persistée · %s", error)
+
+    def _commit_locked(self) -> None:
+        self._state.revision += 1
+        self._state.updated_at = time.time()
+        self._persist_locked()
+        self.preload.wake()
+
+    def _all_entries_locked(self) -> list[QueueEntry]:
+        entries: list[QueueEntry] = []
+        if self._state.current is not None:
+            entries.append(self._state.current)
+        entries.extend(self._state.queue)
+        return entries
+
+    def _find_entry_locked(self, entry_id: str) -> QueueEntry | None:
+        current = self._state.current
+        if current is not None and current.id == entry_id:
+            return current
+        for entry in self._state.queue:
+            if entry.id == entry_id:
+                return entry
+        return None
+
+    def _new_id_locked(self) -> str:
+        used = {entry.id for entry in self._all_entries_locked()}
+        while True:
+            candidate = new_entry_id()
+            if candidate not in used:
+                return candidate
+
+    def add_entry(
+        self,
+        *,
+        source: str,
+        title: str,
+        artist: str = "",
+        album: str = "",
+        duration_sec: float = 0.0,
+        path: str | None = None,
+        deezer_id: str | None = None,
+        isrc: str | None = None,
+    ) -> dict[str, Any]:
+        clean_title = (title or "").strip()
+        if not clean_title:
+            raise ValueError("Le titre est obligatoire.")
+        if source == "library":
+            clean_path = (path or "").strip()
+            if not clean_path:
+                raise ValueError("Le chemin est obligatoire pour un morceau de bibliothèque.")
+            entry_path: str | None = clean_path
+            entry_deezer_id: str | None = None
+            entry_isrc: str | None = None
+        elif source == "deezer":
+            entry_path = None
+            entry_deezer_id = _clean_optional(deezer_id)
+            entry_isrc = _clean_optional(isrc)
+        else:
+            raise ValueError("Source inconnue.")
+        with self._lock:
+            candidate = QueueEntry(
+                id="",
+                source=source,
+                title=clean_title,
+                artist=(artist or "").strip(),
+                album=(album or "").strip(),
+                duration_sec=max(0.0, float(duration_sec or 0.0)),
+                path=entry_path,
+                deezer_id=entry_deezer_id,
+                isrc=entry_isrc,
+                preparation="pending",
+                preparation_error="",
+                added_at=time.time(),
+            )
+            identity = candidate.identity
+            if any(entry.identity == identity for entry in self._all_entries_locked()):
+                return self._state.to_dict()
+            candidate.id = self._new_id_locked()
+            self._state.queue.append(candidate)
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def remove_entry(self, entry_id: str) -> dict[str, Any]:
+        with self._lock:
+            for index, entry in enumerate(self._state.queue):
+                if entry.id == entry_id:
+                    del self._state.queue[index]
+                    self._commit_locked()
+                    return self._state.to_dict()
+            current = self._state.current
+            if current is not None and current.id == entry_id:
+                self._state.current = None
+                self._state.playback = QueuePlayback(
+                    status="idle", position_sec=0.0, updated_at=time.time()
+                )
+                self._commit_locked()
+                return self._state.to_dict()
+            raise KeyError(entry_id)
+
+    def move_entry(self, entry_id: str, index: int) -> dict[str, Any]:
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise ValueError("L'index doit être un entier.")
+        with self._lock:
+            position = next(
+                (
+                    position
+                    for position, entry in enumerate(self._state.queue)
+                    if entry.id == entry_id
+                ),
+                None,
+            )
+            if position is None:
+                raise KeyError(entry_id)
+            entry = self._state.queue.pop(position)
+            target = max(0, min(index, len(self._state.queue)))
+            self._state.queue.insert(target, entry)
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def play_entry(self, entry_id: str) -> dict[str, Any]:
+        with self._lock:
+            now = time.time()
+            current = self._state.current
+            if current is not None and current.id == entry_id:
+                self._state.playback = QueuePlayback(
+                    status="playing", position_sec=0.0, updated_at=now
+                )
+                self._commit_locked()
+                return self._state.to_dict()
+            for index, entry in enumerate(self._state.queue):
+                if entry.id == entry_id:
+                    del self._state.queue[index]
+                    self._state.current = entry
+                    self._state.playback = QueuePlayback(
+                        status="playing", position_sec=0.0, updated_at=now
+                    )
+                    self._commit_locked()
+                    return self._state.to_dict()
+            raise KeyError(entry_id)
+
+    def next_entry(self) -> dict[str, Any]:
+        with self._lock:
+            self._advance_locked()
+            return self._state.to_dict()
+
+    def _advance_locked(self) -> None:
+        now = time.time()
+        if self._state.queue:
+            self._state.current = self._state.queue.pop(0)
+            self._state.playback = QueuePlayback(status="playing", position_sec=0.0, updated_at=now)
+        else:
+            self._state.current = None
+            self._state.playback = QueuePlayback(status="idle", position_sec=0.0, updated_at=now)
+        self._commit_locked()
+
+    def set_paused(self, paused: bool) -> dict[str, Any]:
+        with self._lock:
+            status = self._state.playback.status
+            changed = False
+            if paused and self._state.current is not None and status == "playing":
+                self._state.playback.status = "paused"
+                changed = True
+            elif not paused and self._state.current is not None and status == "paused":
+                self._state.playback.status = "playing"
+                changed = True
+            if changed:
+                self._state.playback.updated_at = time.time()
+                self._commit_locked()
+            return self._state.to_dict()
+
+    def clear(self) -> dict[str, Any]:
+        with self._lock:
+            self._state.queue = []
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def report_playback(self, entry_id: str, position_sec: Any, status: str) -> dict[str, Any]:
+        if status not in REPORT_STATUSES:
+            raise ValueError("Statut de lecture inconnu.")
+        with self._lock:
+            current = self._state.current
+            if current is None or entry_id != current.id:
+                return self._state.to_dict()
+            if status == "ended":
+                self._advance_locked()
+                return self._state.to_dict()
+            self._state.playback.status = status
+            self._state.playback.position_sec = _safe_position(position_sec)
+            self._state.playback.updated_at = time.time()
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def next_pending_entry(self) -> QueueEntry | None:
+        """Prochaine entrée à préparer : le courant d'abord, puis la file."""
+        with self._lock:
+            current = self._state.current
+            if current is not None and current.preparation == "pending":
+                return replace(current)
+            for entry in self._state.queue:
+                if entry.preparation == "pending":
+                    return replace(entry)
+            return None
+
+    def mark_preparing(self, entry_id: str) -> bool:
+        with self._lock:
+            entry = self._find_entry_locked(entry_id)
+            if entry is None or entry.preparation != "pending":
+                return False
+            entry.preparation = "preparing"
+            entry.preparation_error = ""
+            self._commit_locked()
+            return True
+
+    def finish_preparation(self, entry_id: str, outcome: str, error: str = "") -> bool:
+        if outcome not in ("ready", "error"):
+            raise ValueError("Issue de préparation inconnue.")
+        with self._lock:
+            entry = self._find_entry_locked(entry_id)
+            if entry is None or entry.preparation != "preparing":
+                return False
+            entry.preparation = outcome
+            entry.preparation_error = error[:200] if outcome == "error" else ""
+            self._commit_locked()
+            return True
