@@ -5,13 +5,13 @@ import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { screenCorners } from "../../src/core/dmx/screen";
 
 describe("points de visée automatiques", () => {
-  test("génère les points de la zone, de l'écran, du public, des murs et du plafond", () => {
+  test("génère les points de la zone, de l'écran, des murs et du plafond", () => {
     const patch = createEmptyPatch();
     const points = autoAimPoints(patch);
     const kinds = new Set(points.map((point) => point.kind));
 
-    expect(kinds).toEqual(new Set(["zone", "ecran", "public", "mur", "plafond"]));
-    expect(points.length).toBeGreaterThanOrEqual(20);
+    expect(kinds).toEqual(new Set(["zone", "ecran", "mur", "plafond"]));
+    expect(points).toHaveLength(19);
     expect(points.every((point) => point.id.startsWith("auto-"))).toBe(true);
     expect(new Set(points.map((point) => point.id)).size).toBe(points.length);
   });
@@ -84,6 +84,6 @@ describe("points de visée sans écran", () => {
     expect(points.some((point) => point.id.startsWith("auto-ecran"))).toBe(false);
     expect(points.some((point) => point.kind === "zone")).toBe(true);
     expect(points.some((point) => point.kind === "plafond")).toBe(true);
-    expect(points.some((point) => point.kind === "public")).toBe(true);
+    expect(points.some((point) => point.id.includes("public"))).toBe(false);
   });
 });

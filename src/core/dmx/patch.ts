@@ -48,7 +48,6 @@ const MAX_POINT_NAME = 40;
 const POINT_KINDS: readonly AimPointKind[] = [
   "zone",
   "ecran",
-  "public",
   "mur",
   "plafond",
   "custom",

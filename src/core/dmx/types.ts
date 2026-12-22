@@ -177,7 +177,7 @@ export interface Room {
 }
 
 /** Nature d'un point de visée. Sert de vocabulaire aux chorégraphies. */
-export type AimPointKind = "zone" | "ecran" | "public" | "mur" | "plafond" | "custom";
+export type AimPointKind = "zone" | "ecran" | "mur" | "plafond" | "custom";
 
 /** Point de visée 3D du spectacle, indépendant des appareils. */
 export interface AimPoint {

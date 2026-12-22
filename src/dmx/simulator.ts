@@ -391,7 +391,6 @@ function drawAimPointMarkers(
   const colors: Record<string, string> = {
     zone: "#f6c453",
     ecran: "#6fc3ff",
-    public: "#7ee0a0",
     mur: "#d9a3ff",
     plafond: "#ff9f6b",
     custom: "#ffffff",
