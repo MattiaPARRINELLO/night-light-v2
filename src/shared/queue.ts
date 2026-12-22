@@ -391,7 +391,10 @@ export interface DeezerPlaylistTrack {
   isrc: string | null;
 }
 
-async function requestItems<T>(path: string, token: string | undefined): Promise<T[]> {
+async function requestPage<T>(
+  path: string,
+  token: string | undefined,
+): Promise<{ items: T[]; total: number }> {
   const headers: Record<string, string> = {};
   const bearer = normalizedToken(token);
   if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
@@ -401,23 +404,46 @@ async function requestItems<T>(path: string, token: string | undefined): Promise
   if (!isRecord(payload) || !Array.isArray(payload.items)) {
     throw new Error("Réponse du serveur invalide.");
   }
-  return payload.items as T[];
+  const total = isFiniteNumber(payload.total) ? payload.total : payload.items.length;
+  return { items: payload.items as T[], total };
 }
 
 /** Playlists Deezer de l'utilisateur connecté (cookie ARL côté serveur). */
-export function fetchPlaylists(token?: string): Promise<DeezerPlaylist[]> {
-  return requestItems<DeezerPlaylist>("/api/player/playlists", token);
+export async function fetchPlaylists(token?: string): Promise<DeezerPlaylist[]> {
+  const page = await requestPage<DeezerPlaylist>("/api/player/playlists", token);
+  return page.items;
 }
 
-/** Morceaux d'une playlist Deezer, prêts à être ajoutés à la file. */
-export function fetchPlaylistTracks(
+export interface PlaylistTracksPage {
+  items: DeezerPlaylistTrack[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+/** Page de morceaux d'une playlist Deezer, avec le total pour la pagination. */
+export async function fetchPlaylistTracks(
   playlistId: string,
   limit = 100,
+  offset = 0,
   token?: string,
-): Promise<DeezerPlaylistTrack[]> {
-  const query = new URLSearchParams({ limit: String(limit) });
-  return requestItems<DeezerPlaylistTrack>(
+): Promise<PlaylistTracksPage> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  const page = await requestPage<DeezerPlaylistTrack>(
     `/api/player/playlists/${encodeURIComponent(playlistId)}/tracks?${query.toString()}`,
     token,
   );
+  return { items: page.items, total: page.total, offset, limit };
+}
+
+export interface BulkQueueInput {
+  entries: QueueEntryInput[];
+  shuffle?: boolean;
+  play?: boolean;
+  replace?: boolean;
+}
+
+/** Ajout groupé : playlist entière, éventuellement mélangée et lancée. */
+export function addQueueEntriesBulk(input: BulkQueueInput, token?: string): Promise<QueueState> {
+  return requestQueue("/api/player/queue/entries/bulk", "POST", input, token);
 }

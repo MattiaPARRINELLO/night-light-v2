@@ -166,19 +166,53 @@ L'entrée créée a `preparation = "pending"`, `preparationError = ""`,
 `addedAt = time.time()`, un identifiant neuf `q_` + 12 hexadécimaux.
 Réponse : `QueueState` après ajout (ou inchangé si doublon).
 
-Route `GET /api/player/search/deezer?q=<texte>` : recherche publique Deezer
-(8 résultats au plus, liste vide si le texte fait moins de 2 caractères ou si
-Deezer est injoignable). Réponse `{"items": [{"deezerId", "title", "artist",
-"album", "durationSec"}]}`. Même authentification que les autres routes.
+Route `GET /api/player/search/deezer?q=<texte>&limit=20&offset=0&kind=track` :
+recherche publique Deezer paginée (`limit` entre 1 et 100, `offset` transmis
+comme `index` à Deezer ; liste vide si le texte fait moins de 2 caractères ou
+si Deezer est injoignable). `kind` vaut `track` (défaut), `album`, `artist` ou
+`playlist`. Pour les titres, réponse `{"items": [{"deezerId", "title",
+"artist", "album", "durationSec", "coverUrl"}], "total", "offset", "limit"}` ;
+pour les albums, artistes et playlists, chaque élément porte `kind`, `id`, son
+`coverUrl` proxifié, et selon le type `title`/`name`, `artist`/`owner`,
+`trackCount`. Même authentification que les autres routes. La bibliothèque
+accepte aussi `GET /api/library?q=<texte>&limit=20&offset=0` et renvoie
+`count` (total des correspondances) en plus de `items`.
+
+Route `GET /api/player/deezer/tracks?kind=album|artist|playlist&id=<id>&limit=100&offset=0` :
+morceaux d'un album, top d'un artiste ou playlist publique Deezer, normalisés
+comme les morceaux de playlist (`deezerId`, `title`, `artist`, `album`,
+`durationSec`, `coverUrl`, `isrc`), avec `total`, `offset`, `limit`.
+
+Route `GET /api/player/discover` : suggestions du moment issues des charts
+Deezer (`tracks`, `albums`, `artists`, `playlists`), mises en cache dix
+minutes, listes vides si Deezer est injoignable.
+
+### Radio automatique
+
+Quand la file d'attente devient vide alors qu'un morceau joue ou vient de se
+terminer, le serveur lance en tâche de fond une radio Deezer : morceaux de
+l'artiste et d'artistes proches (`server/player/radio.py`), ajoutés mélangés
+à la file, et lancés si aucun morceau courant n'existe plus. La file ne reste
+donc jamais vide en usage normal. `NIGHTLIGHT_RADIO=0` désactive cette radio
+(utilisé par les tests navigateur).
 
 Route `GET /api/player/playlists` : playlists Deezer de l'utilisateur (cookie
 `DEEZER_ARL`, API web interne), les siennes d'abord. Réponse `{"items":
 [{"id", "title", "trackCount", "coverUrl", "owner", "owned"}]}`. Sans ARL :
 `400` avec un message explicite ; Deezer injoignable : `502`.
 
-Route `GET /api/player/playlists/{id}/tracks?limit=100` : morceaux d'une
-playlist (`deezerId`, `title`, `artist`, `album`, `durationSec`, `coverUrl`,
-`isrc`). Même authentification que les autres routes.
+Route `GET /api/player/playlists/{id}/tracks?limit=100&offset=0` : page de
+morceaux d'une playlist (`deezerId`, `title`, `artist`, `album`, `durationSec`,
+`coverUrl`, `isrc`), `limit` entre 1 et 500. Réponse `{"items": [...],
+"total": <entier>, "offset": <entier>, "limit": <entier>}`. Même
+authentification que les autres routes.
+
+Route `POST /api/player/queue/entries/bulk` : ajout groupé d'une playlist.
+Corps `{"entries": [<entrée>, ...], "shuffle": false, "play": false,
+"replace": false}` (5000 entrées au plus). Les doublons sont ignorés,
+`shuffle` mélange les nouvelles entrées, `replace` vide d'abord la file
+d'attente, `play` retire la première nouvelle entrée et en fait le morceau
+courant en lecture. Renvoie le `QueueState`.
 
 Route `GET /api/library/cover?path=<relatif>` : vraie pochette Deezer de
 l'album, cherchée par titre, artiste et album avec les métadonnées du morceau
@@ -398,15 +432,28 @@ Structure imposée :
    - recherche instantanée unique avec debounce de 200 ms, spinner et croix
      d'effacement ; requêtes parallèles sur `GET /api/library?q=...` et
      `GET /api/player/search/deezer?q=...` (à partir de 2 caractères pour
-     Deezer) ;
+     Deezer), par pages de 20 ;
    - résultats séparés en sections Bibliothèque et Deezer, chacun avec
      vignette, titre, artiste, album et durée ; glissement à droite pour
      ajouter, glissement à gauche pour lire maintenant, boutons équivalents ;
    - une recherche vide affiche la bibliothèque par défaut ;
+   - le défilement près du bas (ou le bouton « Charger plus ») charge la page
+     suivante des deux sources tant qu'il reste des résultats ;
+   - une recherche vide affiche les recherches récentes (huit dernières, stockées
+     dans le navigateur) puis la bibliothèque et les suggestions Deezer
+     (titres, albums, artistes, playlists) ;
+   - en tapant, les sections Albums, Artistes et Playlists Deezer complètent
+     les titres ; un album, un artiste ou une playlist s'ouvre dans la vue
+     collection avec pagination, « Tout ajouter » et « Aléatoire » ;
+   - la file est complétée automatiquement par la radio Deezer quand elle se
+     vide ;
    - un sélecteur `Recherche` / `Mes playlists` ouvre la liste des playlists
      Deezer de l'utilisateur (pochette, propriétaire, nombre de morceaux) ;
      ouvrir une playlist affiche ses 100 premiers morceaux avec les mêmes
-     gestes et boutons, plus un bouton « Tout ajouter » ;
+     gestes et boutons, un bouton « Charger plus » par page de 100, un bouton
+     « Tout ajouter » qui ajoute toute la playlist dans l'ordre, et un bouton
+     « Aléatoire » qui remplace la file par toute la playlist mélangée et
+     lance la lecture immédiatement (5000 morceaux au plus) ;
    - un ajout en doublon affiche « Déjà dans la file. », un ajout réussi
      « Ajouté à la file. » et une lecture immédiate « Lecture : titre » ;
    - confirmation discrète par toast, jamais par alerte bloquante.

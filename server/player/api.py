@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager, suppress
@@ -21,7 +22,14 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, 
 
 from ..remote_access import effective_client_host, is_local_network_address, is_loopback_address
 from .deezer_account import DeezerAccountError, list_playlists, playlist_tracks
-from .search import search_deezer_tracks
+from .radio import radio_tracks
+from .search import (
+    SEARCH_LIMIT,
+    deezer_collection_tracks,
+    discover_items,
+    search_deezer_collection,
+    search_deezer_tracks,
+)
 
 REMOTE_CLOSE_CODE = 1008
 AUTH_TIMEOUT_SEC = 5.0
@@ -111,6 +119,38 @@ async def _read_body(request: Request) -> dict[str, Any]:
     return payload
 
 
+def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    source = payload.get("source")
+    if source not in ("library", "deezer"):
+        raise HTTPException(status_code=400, detail="Source inconnue.")
+    title = _required_text(payload.get("title"), "Le titre est obligatoire.")
+    artist = _optional_text_field(payload.get("artist"), "artist")
+    album = _optional_text_field(payload.get("album"), "album")
+    duration = _duration_field(payload.get("durationSec"))
+    cover_url = _optional_identifier(payload.get("coverUrl"), "coverUrl")
+    if source == "library":
+        path = _required_text(payload.get("path"), "Le chemin est obligatoire.")
+        return {
+            "source": "library",
+            "path": path,
+            "title": title,
+            "artist": artist,
+            "album": album,
+            "duration_sec": duration,
+            "cover_url": cover_url,
+        }
+    return {
+        "source": "deezer",
+        "title": title,
+        "artist": artist,
+        "album": album,
+        "duration_sec": duration,
+        "deezer_id": _optional_identifier(payload.get("deezerId"), "deezerId"),
+        "isrc": _optional_identifier(payload.get("isrc"), "isrc"),
+        "cover_url": cover_url,
+    }
+
+
 def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> None:
     secret = (token or "").strip()
     clients: set[WebSocket] = set()
@@ -196,6 +236,36 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
 
     app.router.lifespan_context = player_lifespan
 
+    radio_state: dict[str, Any] = {"pending": False, "task": None}
+
+    async def fill_radio(entry: Any, play: bool) -> None:
+        try:
+            tracks = await asyncio.to_thread(
+                radio_tracks, entry.title, entry.artist, entry.deezer_id
+            )
+            if tracks:
+                manager.add_entries(tracks, shuffle=True, play=play, replace=False)
+        except Exception:  # noqa: BLE001 - la radio ne doit jamais casser une route
+            pass
+        finally:
+            radio_state["pending"] = False
+
+    def schedule_radio() -> None:
+        if os.environ.get("NIGHTLIGHT_RADIO") == "0":
+            return
+        if radio_state["pending"]:
+            return
+        target = manager.radio_target()
+        if target is None:
+            return
+        entry, play = target
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        radio_state["pending"] = True
+        radio_state["task"] = loop.create_task(fill_radio(entry, play))
+
     async def authenticate_socket(websocket: WebSocket, expected: str) -> bool:
         try:
             text = await asyncio.wait_for(websocket.receive_text(), timeout=AUTH_TIMEOUT_SEC)
@@ -212,44 +282,67 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
     @app.post("/api/player/queue/entries")
     async def add_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
         payload = await _read_body(request)
-        source = payload.get("source")
-        if source not in ("library", "deezer"):
-            raise HTTPException(status_code=400, detail="Source inconnue.")
-        title = _required_text(payload.get("title"), "Le titre est obligatoire.")
-        artist = _optional_text_field(payload.get("artist"), "artist")
-        album = _optional_text_field(payload.get("album"), "album")
-        duration = _duration_field(payload.get("durationSec"))
-        cover_url = _optional_identifier(payload.get("coverUrl"), "coverUrl")
-        if source == "library":
-            path = _required_text(payload.get("path"), "Le chemin est obligatoire.")
-            return manager.add_entry(
-                source="library",
-                path=path,
-                title=title,
-                artist=artist,
-                album=album,
-                duration_sec=duration,
-                cover_url=cover_url,
-            )
-        deezer_id = _optional_identifier(payload.get("deezerId"), "deezerId")
-        isrc = _optional_identifier(payload.get("isrc"), "isrc")
-        return manager.add_entry(
-            source="deezer",
-            title=title,
-            artist=artist,
-            album=album,
-            duration_sec=duration,
-            deezer_id=deezer_id,
-            isrc=isrc,
-            cover_url=cover_url,
+        state = manager.add_entry(**_entry_fields(payload))
+        schedule_radio()
+        return state
+
+    @app.post("/api/player/queue/entries/bulk")
+    async def add_entries_bulk(
+        request: Request, _: None = Depends(require_access)
+    ) -> dict[str, Any]:
+        payload = await _read_body(request)
+        raw_entries = payload.get("entries")
+        if not isinstance(raw_entries, list) or len(raw_entries) == 0:
+            raise HTTPException(status_code=400, detail="La liste entries est obligatoire.")
+        if len(raw_entries) > 5000:
+            raise HTTPException(status_code=400, detail="Trop de morceaux dans un seul ajout.")
+        fields = []
+        for item in raw_entries:
+            if not isinstance(item, dict):
+                raise HTTPException(status_code=400, detail="Chaque entrée doit être un objet.")
+            fields.append(_entry_fields(item))
+        state = manager.add_entries(
+            fields,
+            shuffle=payload.get("shuffle") is True,
+            play=payload.get("play") is True,
+            replace=payload.get("replace") is True,
         )
+        schedule_radio()
+        return state
 
     @app.get("/api/player/search/deezer")
-    async def search_deezer(q: str = "", _: None = Depends(require_access)) -> dict[str, Any]:
+    async def search_deezer(
+        q: str = "",
+        limit: int = Query(SEARCH_LIMIT, ge=1, le=100),
+        offset: int = Query(0, ge=0),
+        kind: str = "track",
+        _: None = Depends(require_access),
+    ) -> dict[str, Any]:
+        if kind not in ("track", "album", "artist", "playlist"):
+            raise HTTPException(status_code=400, detail="Type de recherche inconnu.")
         if len(q.strip()) < 2:
-            return {"items": []}
-        items = await asyncio.to_thread(search_deezer_tracks, q)
-        return {"items": items}
+            return {"items": [], "total": 0, "offset": offset, "limit": limit}
+        if kind == "track":
+            page = await asyncio.to_thread(search_deezer_tracks, q, limit, offset)
+        else:
+            page = await asyncio.to_thread(search_deezer_collection, kind, q, limit, offset)
+        return {**page, "offset": offset, "limit": limit}
+
+    @app.get("/api/player/discover")
+    async def player_discover(_: None = Depends(require_access)) -> dict[str, Any]:
+        return await asyncio.to_thread(discover_items)
+
+    @app.get("/api/player/deezer/tracks")
+    async def player_deezer_tracks(
+        kind: str = Query("album"),
+        id: str = Query(""),
+        limit: int = Query(100, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        _: None = Depends(require_access),
+    ) -> dict[str, Any]:
+        if kind not in ("album", "artist", "playlist"):
+            raise HTTPException(status_code=400, detail="Type de collection inconnu.")
+        return await asyncio.to_thread(deezer_collection_tracks, kind, id, limit, offset)
 
     def deezer_failure(error: DeezerAccountError) -> HTTPException:
         code = str(error)
@@ -275,21 +368,23 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
     async def player_playlist_tracks(
         playlist_id: str,
         limit: int = Query(100, ge=1, le=500),
+        offset: int = Query(0, ge=0),
         _: None = Depends(require_access),
     ) -> dict[str, Any]:
         arl = getattr(manager.settings, "deezer_arl", "")
         try:
-            items = await asyncio.to_thread(playlist_tracks, arl, playlist_id, limit)
+            return await asyncio.to_thread(playlist_tracks, arl, playlist_id, limit, offset)
         except DeezerAccountError as error:
             raise deezer_failure(error) from None
-        return {"items": items}
 
     @app.delete("/api/player/queue/entries/{entry_id}")
     async def delete_entry(entry_id: str, _: None = Depends(require_access)) -> dict[str, Any]:
         try:
-            return manager.remove_entry(entry_id)
+            state = manager.remove_entry(entry_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Entrée inconnue.") from None
+        schedule_radio()
+        return state
 
     @app.post("/api/player/queue/entries/{entry_id}/move")
     async def move_entry(
@@ -309,13 +404,17 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
     @app.post("/api/player/queue/entries/{entry_id}/play")
     async def play_entry(entry_id: str, _: None = Depends(require_access)) -> dict[str, Any]:
         try:
-            return manager.play_entry(entry_id)
+            state = manager.play_entry(entry_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Entrée inconnue.") from None
+        schedule_radio()
+        return state
 
     @app.post("/api/player/queue/next")
     async def next_entry(_: None = Depends(require_access)) -> dict[str, Any]:
-        return manager.next_entry()
+        state = manager.next_entry()
+        schedule_radio()
+        return state
 
     @app.post("/api/player/queue/pause")
     async def pause_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
@@ -341,9 +440,12 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
         if status not in ("playing", "paused", "ended"):
             raise HTTPException(status_code=400, detail="Statut de lecture inconnu.")
         try:
-            return manager.report_playback(entry_id, payload.get("positionSec"), status)
+            state = manager.report_playback(entry_id, payload.get("positionSec"), status)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
+        if status == "ended":
+            schedule_radio()
+        return state
 
     @app.websocket("/api/player/ws")
     async def player_socket(websocket: WebSocket) -> None:

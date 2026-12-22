@@ -48,6 +48,7 @@ if (!existsSync(SCREENSHOT_DIR)) mkdirSync(SCREENSHOT_DIR, { recursive: true });
 const api = spawnApi(root, API_PORT, {
   SESSION_DIR: join(workspace, "night-light-sessions"),
   MUSIC_DIR: musicDir,
+  NIGHTLIGHT_RADIO: "0",
 });
 
 async function waitForApi(url, timeout = 60000) {
@@ -290,21 +291,46 @@ try {
   await page.route("**/api/player/playlists**", async (route) => {
     const url = route.request().url();
     if (url.includes("/tracks")) {
+      const offset = Number(new URL(url).searchParams.get("offset") ?? "0");
+      const first = [
+        {
+          deezerId: "999",
+          title: "Titre playlist",
+          artist: "Artiste playlist",
+          album: "Album playlist",
+          durationSec: 180,
+          coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
+          isrc: null,
+        },
+        {
+          deezerId: "1000",
+          title: "Deuxième titre",
+          artist: "Artiste playlist",
+          album: "Album playlist",
+          durationSec: 170,
+          coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
+          isrc: null,
+        },
+      ];
+      const second = [
+        {
+          deezerId: "1001",
+          title: "Troisième titre",
+          artist: "Artiste playlist",
+          album: "Album playlist",
+          durationSec: 160,
+          coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
+          isrc: null,
+        },
+      ];
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          items: [
-            {
-              deezerId: "999",
-              title: "Titre playlist",
-              artist: "Artiste playlist",
-              album: "Album playlist",
-              durationSec: 180,
-              coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
-              isrc: null,
-            },
-          ],
+          items: offset >= 2 ? second : first,
+          total: 3,
+          offset,
+          limit: 100,
         }),
       });
       return;
@@ -344,9 +370,35 @@ try {
     (value) => value.queue.some((entry) => entry.title === "Titre playlist"),
     "ajout depuis une playlist",
   );
+  // Pagination : 2 morceaux sur 3 au départ, « Charger plus » ajoute le reste.
+  await page.waitForFunction(
+    () => document.getElementById("rm-playlist-more")?.hidden === false,
+    { timeout: 5000 },
+  );
+  await page.click("#rm-playlist-more");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#rm-playlist-tracks .rm-row").length === 3,
+    { timeout: 8000 },
+  );
+  // Lecture aléatoire : toute la playlist remplace la file et démarre.
+  await page.click("#rm-playlist-shuffle");
+  current = await waitForState(
+    (value) =>
+      value.current !== null &&
+      ["Titre playlist", "Deuxième titre", "Troisième titre"].includes(value.current.title) &&
+      value.queue.length === 2 &&
+      value.playback.status === "playing",
+    "lecture aléatoire de la playlist",
+  );
+  const shuffledTitles = new Set([
+    current.current?.title,
+    ...current.queue.map((entry) => entry.title),
+  ]);
+  if (shuffledTitles.size !== 3) failures.push("la playlist mélangée ne contient pas 3 titres");
   await page.unroute("**/api/player/playlists**");
 
   // Deux ajouts lancés en même temps : aucune réponse ne doit écraser l'autre.
+  await page.click("#rm-tab-add");
   await page.click("#rm-add-tab-search");
   await page.fill("#rm-search-query", "Daft");
   await page.waitForFunction(
@@ -376,6 +428,228 @@ try {
       value.queue.some((entry) => entry.title === "Around The World"),
     "ajouts rapides simultanés",
   );
+
+  // Recherche paginée : le scroll charge les pages suivantes.
+  await page.route("**/api/player/search/deezer**", async (route) => {
+    const url = new URL(route.request().url());
+    const offset = Number(url.searchParams.get("offset") ?? "0");
+    const limit = Number(url.searchParams.get("limit") ?? "20");
+    const total = 45;
+    const items = [];
+    for (let index = offset; index < Math.min(total, offset + limit); index += 1) {
+      items.push({
+        deezerId: `d${index}`,
+        title: `Damso ${index + 1}`,
+        artist: "Damso",
+        album: "Album",
+        durationSec: 180,
+        coverUrl: null,
+        isrc: null,
+      });
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items, total, offset, limit }),
+    });
+  });
+  await page.fill("#rm-search-query", "damso");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#rm-deezer-results .rm-row").length === 20,
+    { timeout: 8000 },
+  );
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(400);
+  }
+  await page.waitForFunction(
+    () => document.querySelectorAll("#rm-deezer-results .rm-row").length === 45,
+    { timeout: 8000 },
+  );
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-08-recherche.png") });
+  await page.unroute("**/api/player/search/deezer**");
+
+  // File : les rapports de lecture ne doivent pas reconstruire les lignes,
+  // et le glissement de la poignée doit réordonner côté serveur.
+  await page.click("#rm-tab-queue");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#rm-queue-list .rm-swipe").length === 4,
+    { timeout: 8000 },
+  );
+  const beforeReorder = await state();
+  const beforeIds = beforeReorder.queue.map((entry) => entry.id);
+  await page.evaluate(() => {
+    const first = document.querySelector("#rm-queue-list .rm-swipe");
+    if (first instanceof HTMLElement) first.dataset.testMarker = "keep";
+  });
+  const playing = await state();
+  for (let tick = 1; tick <= 3; tick += 1) {
+    await fetch(`${API}/api/player/playback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entryId: playing.current.id,
+        positionSec: tick * 0.4,
+        status: "playing",
+      }),
+    });
+    await page.waitForTimeout(250);
+  }
+  const markerKept = await page.evaluate(
+    () => document.querySelector("#rm-queue-list .rm-swipe")?.dataset.testMarker === "keep",
+  );
+  if (!markerKept) failures.push("les lignes de la file sont reconstruites à chaque rapport de lecture");
+
+  const handle = page.locator("#rm-queue-list .rm-handle").first();
+  const handleBox = await handle.boundingBox();
+  const firstRowBox = await page.locator("#rm-queue-list .rm-row").first().boundingBox();
+  if (handleBox !== null && firstRowBox !== null) {
+    const x = handleBox.x + handleBox.width / 2;
+    const y = handleBox.y + handleBox.height / 2;
+    const deltaY = (firstRowBox.height + 8) * 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 8; step += 1) {
+      await page.mouse.move(x, y + (deltaY * step) / 8);
+    }
+    await page.mouse.up();
+    current = await waitForState(
+      (value) => value.queue[2]?.id === beforeIds[0] && value.queue[0]?.id === beforeIds[1],
+      "réordonnancement par la poignée",
+    );
+    const afterIds = current.queue.map((entry) => entry.id);
+    if (afterIds.join(",") === beforeIds.join(",")) {
+      failures.push("la file n'a pas changé d'ordre après le glissement");
+    }
+  } else {
+    failures.push("poignée de réordonnancement introuvable");
+  }
+
+  // Recherche vide : suggestions Deezer, albums cliquables et recherches récentes.
+  await page.route("**/api/player/discover", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        tracks: [
+          {
+            deezerId: "t1",
+            title: "Suggestion du moment",
+            artist: "Artiste tendance",
+            album: "Album tendance",
+            durationSec: 190,
+            coverUrl: null,
+            isrc: null,
+          },
+        ],
+        albums: [
+          {
+            kind: "album",
+            id: "77",
+            title: "Album suggestion",
+            artist: "Artiste album",
+            coverUrl: null,
+            trackCount: 2,
+          },
+        ],
+        artists: [
+          { kind: "artist", id: "88", name: "Artiste suggestion", coverUrl: null },
+        ],
+        playlists: [
+          {
+            kind: "playlist",
+            id: "99",
+            title: "Playlist suggestion",
+            owner: "Deezer",
+            coverUrl: null,
+            trackCount: 3,
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/api/player/deezer/tracks**", async (route) => {
+    const url = new URL(route.request().url());
+    const kind = url.searchParams.get("kind");
+    const items =
+      kind === "artist"
+        ? [
+            {
+              deezerId: "a1",
+              title: "Top artiste",
+              artist: "Artiste suggestion",
+              album: "Album",
+              durationSec: 180,
+              coverUrl: null,
+              isrc: null,
+            },
+          ]
+        : [
+            {
+              deezerId: "b1",
+              title: "Piste album 1",
+              artist: "Artiste album",
+              album: "Album suggestion",
+              durationSec: 180,
+              coverUrl: null,
+              isrc: null,
+            },
+            {
+              deezerId: "b2",
+              title: "Piste album 2",
+              artist: "Artiste album",
+              album: "Album suggestion",
+              durationSec: 170,
+              coverUrl: null,
+              isrc: null,
+            },
+          ];
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items, total: items.length, offset: 0, limit: 100 }),
+    });
+  });
+  await page.click("#rm-tab-add");
+  await page.click("#rm-add-tab-search");
+  await page.fill("#rm-search-query", "");
+  await page.waitForFunction(
+    () => document.querySelector("#rm-albums-results .rm-row-title")?.textContent === "Album suggestion",
+    { timeout: 8000 },
+  );
+  const recentChips = await page.evaluate(
+    () => Array.from(document.querySelectorAll("#rm-recent-chips .rm-chip")).map((node) => node.textContent),
+  );
+  if (!recentChips.includes("Daft")) failures.push(`recherches récentes absentes : ${recentChips.join(", ")}`);
+  const suggestionsVisible = await page.evaluate(() => ({
+    tracks: document.querySelectorAll("#rm-deezer-results .rm-row").length,
+    artists: document.querySelectorAll("#rm-artists-results .rm-row").length,
+    playlists: document.querySelectorAll("#rm-playlists-search-results .rm-row").length,
+  }));
+  if (
+    suggestionsVisible.tracks !== 1 ||
+    suggestionsVisible.artists !== 1 ||
+    suggestionsVisible.playlists !== 1
+  ) {
+    failures.push(`suggestions incomplètes : ${JSON.stringify(suggestionsVisible)}`);
+  }
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-09-suggestions.png") });
+  await page.click("#rm-albums-results .rm-row-button");
+  await page.waitForFunction(
+    () =>
+      document.getElementById("rm-playlist-title")?.textContent === "Album suggestion" &&
+      document.querySelectorAll("#rm-playlist-tracks .rm-row").length === 2,
+    { timeout: 8000 },
+  );
+  await page.click("#rm-playlist-back");
+  await page.waitForFunction(
+    () => document.getElementById("rm-search-view")?.hidden === false,
+    { timeout: 5000 },
+  );
+  await page.unroute("**/api/player/discover");
+  await page.unroute("**/api/player/deezer/tracks**");
 
   await page.click("#rm-tab-light");
   await page.waitForSelector("#rm-panel-light.is-active", { timeout: 5000 });

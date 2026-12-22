@@ -330,6 +330,7 @@ def scan_folder(
     *,
     query: str = "",
     limit: int = DEFAULT_SCAN_LIMIT,
+    offset: int = 0,
     refresh: bool = False,
     overrides: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
@@ -385,12 +386,15 @@ def scan_folder(
             or needle in track.album.lower()
         ]
 
-    clipped = tracks[: max(1, min(limit, MAX_SCAN_LIMIT))]
+    bounded_limit = max(1, min(limit, MAX_SCAN_LIMIT))
+    start = max(0, offset)
+    clipped = tracks[start : start + bounded_limit]
     return {
         "root": str(root),
         "count": len(tracks),
         "total": len(files),
-        "truncated": truncated or len(tracks) > len(clipped),
+        "offset": start,
+        "truncated": truncated or len(tracks) > start + len(clipped),
         "formats": sorted(AUDIO_EXTENSIONS),
         "items": [track.to_dict() for track in clipped],
     }

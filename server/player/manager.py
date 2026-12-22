@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import tempfile
 import threading
 import time
@@ -56,6 +57,7 @@ class PlayerQueueManager:
         self.path = Path(settings.data_dir) / QUEUE_FILE_NAME
         self._lock = threading.RLock()
         self._state = self._load()
+        self._last_played: QueueEntry | None = None
         self.preload = PreparationWorker(settings, state, self)
 
     def start(self) -> None:
@@ -123,6 +125,10 @@ class PlayerQueueManager:
         self._persist_locked()
         self.preload.wake()
 
+    def _remember_current_locked(self) -> None:
+        if self._state.current is not None:
+            self._last_played = replace(self._state.current)
+
     def _all_entries_locked(self) -> list[QueueEntry]:
         entries: list[QueueEntry] = []
         if self._state.current is not None:
@@ -146,7 +152,7 @@ class PlayerQueueManager:
             if candidate not in used:
                 return candidate
 
-    def add_entry(
+    def _candidate_entry(
         self,
         *,
         source: str,
@@ -158,7 +164,7 @@ class PlayerQueueManager:
         deezer_id: str | None = None,
         isrc: str | None = None,
         cover_url: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> QueueEntry:
         clean_title = (title or "").strip()
         if not clean_title:
             raise ValueError("Le titre est obligatoire.")
@@ -175,27 +181,79 @@ class PlayerQueueManager:
             entry_isrc = _clean_optional(isrc)
         else:
             raise ValueError("Source inconnue.")
+        return QueueEntry(
+            id="",
+            source=source,
+            title=clean_title,
+            artist=(artist or "").strip(),
+            album=(album or "").strip(),
+            duration_sec=max(0.0, float(duration_sec or 0.0)),
+            path=entry_path,
+            deezer_id=entry_deezer_id,
+            isrc=entry_isrc,
+            cover_url=_clean_optional(cover_url),
+            preparation="pending",
+            preparation_error="",
+            added_at=time.time(),
+        )
+
+    def add_entry(self, **fields: Any) -> dict[str, Any]:
+        candidate = self._candidate_entry(**fields)
         with self._lock:
-            candidate = QueueEntry(
-                id="",
-                source=source,
-                title=clean_title,
-                artist=(artist or "").strip(),
-                album=(album or "").strip(),
-                duration_sec=max(0.0, float(duration_sec or 0.0)),
-                path=entry_path,
-                deezer_id=entry_deezer_id,
-                isrc=entry_isrc,
-                cover_url=_clean_optional(cover_url),
-                preparation="pending",
-                preparation_error="",
-                added_at=time.time(),
-            )
-            identity = candidate.identity
-            if any(entry.identity == identity for entry in self._all_entries_locked()):
+            if any(entry.identity == candidate.identity for entry in self._all_entries_locked()):
                 return self._state.to_dict()
             candidate.id = self._new_id_locked()
             self._state.queue.append(candidate)
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def add_entries(
+        self,
+        payloads: list[dict[str, Any]],
+        *,
+        shuffle: bool = False,
+        play: bool = False,
+        replace: bool = False,
+    ) -> dict[str, Any]:
+        """Ajout groupé : playlist entière, éventuellement mélangée et lancée."""
+        candidates = [self._candidate_entry(**payload) for payload in payloads]
+        with self._lock:
+            if replace:
+                self._state.queue = []
+                if play:
+                    self._remember_current_locked()
+                    self._state.current = None
+            seen = {entry.identity for entry in self._all_entries_locked()}
+            used_ids = {entry.id for entry in self._all_entries_locked()}
+            fresh: list[QueueEntry] = []
+            for candidate in candidates:
+                if candidate.identity in seen:
+                    continue
+                seen.add(candidate.identity)
+                while True:
+                    identifier = new_entry_id()
+                    if identifier not in used_ids:
+                        break
+                used_ids.add(identifier)
+                candidate.id = identifier
+                fresh.append(candidate)
+            if shuffle:
+                random.shuffle(fresh)
+            self._state.queue.extend(fresh)
+            if play:
+                now = time.time()
+                if fresh:
+                    played = fresh[0]
+                    self._state.queue.remove(played)
+                    self._state.current = played
+                    self._state.playback = QueuePlayback(
+                        status="playing", position_sec=0.0, updated_at=now
+                    )
+                elif replace:
+                    self._state.current = None
+                    self._state.playback = QueuePlayback(
+                        status="idle", position_sec=0.0, updated_at=now
+                    )
             self._commit_locked()
             return self._state.to_dict()
 
@@ -208,6 +266,7 @@ class PlayerQueueManager:
                     return self._state.to_dict()
             current = self._state.current
             if current is not None and current.id == entry_id:
+                self._remember_current_locked()
                 self._state.current = None
                 self._state.playback = QueuePlayback(
                     status="idle", position_sec=0.0, updated_at=time.time()
@@ -248,6 +307,7 @@ class PlayerQueueManager:
                 return self._state.to_dict()
             for index, entry in enumerate(self._state.queue):
                 if entry.id == entry_id:
+                    self._remember_current_locked()
                     del self._state.queue[index]
                     self._state.current = entry
                     self._state.playback = QueuePlayback(
@@ -264,6 +324,7 @@ class PlayerQueueManager:
 
     def _advance_locked(self) -> None:
         now = time.time()
+        self._remember_current_locked()
         if self._state.queue:
             self._state.current = self._state.queue.pop(0)
             self._state.playback = QueuePlayback(status="playing", position_sec=0.0, updated_at=now)
@@ -271,6 +332,17 @@ class PlayerQueueManager:
             self._state.current = None
             self._state.playback = QueuePlayback(status="idle", position_sec=0.0, updated_at=now)
         self._commit_locked()
+
+    def radio_target(self) -> tuple[QueueEntry, bool] | None:
+        """Morceau de départ de la radio et s'il faut le lancer tout de suite."""
+        with self._lock:
+            if self._state.queue:
+                return None
+            if self._state.current is not None:
+                return replace(self._state.current), False
+            if self._last_played is not None:
+                return replace(self._last_played), True
+            return None
 
     def set_paused(self, paused: bool) -> dict[str, Any]:
         with self._lock:
