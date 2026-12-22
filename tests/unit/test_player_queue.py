@@ -1042,22 +1042,27 @@ def test_radio_remplit_la_file_quand_elle_se_vide(tmp_path: Path, monkeypatch) -
         state = None
         while time.time() < deadline:
             state = client.get("/api/player/state").json()
-            if state["queue"]:
+            if state["autoQueue"]:
                 break
             time.sleep(0.05)
         assert state is not None
-        assert state["queue"][0]["title"] == "Suggestion"
-        # La fin du dernier morceau relance la radio toute seule.
-        last_id = state["queue"][0]["id"]
+        # La radio ne pollue jamais la file manuelle.
+        assert state["queue"] == []
+        assert state["autoQueue"][0]["title"] == "Suggestion"
+        assert state["currentAuto"] is False
+        last_id = state["autoQueue"][0]["id"]
         client.post(f"/api/player/queue/entries/{last_id}/play")
+        played = client.get("/api/player/state").json()
+        assert played["currentAuto"] is True
         deadline = time.time() + 3.0
         while time.time() < deadline:
             state = client.get("/api/player/state").json()
-            if state["queue"]:
+            if state["autoQueue"]:
                 break
             time.sleep(0.05)
         assert state is not None
-        assert state["queue"][0]["title"] == "Encore"
+        assert state["queue"] == []
+        assert state["autoQueue"][0]["title"] == "Encore"
 
 
 def test_radio_tracks_melange_artiste_et_voisins(monkeypatch) -> None:
@@ -1123,3 +1128,54 @@ def test_route_decouverte_suggestions(tmp_path: Path, monkeypatch) -> None:
         assert response.json()["tracks"][0]["title"] == "Tendance"
     with TestClient(app, client=("192.168.1.20", 50000)) as remote:
         assert remote.get("/api/player/discover").status_code == 403
+
+
+def test_deux_files_manuelle_prioritaire_sur_auto(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+
+    def manual(title: str) -> dict[str, Any]:
+        return {"source": "library", "path": f"{title}.mp3", "title": title}
+
+    def auto(title: str) -> dict[str, Any]:
+        return {
+            "source": "deezer",
+            "title": title,
+            "artist": "Auto",
+            "deezer_id": title,
+        }
+
+    manager.add_entry(**manual("A"))
+    manager.add_entry(**manual("B"))
+    state = manager.add_auto_entries([auto("C"), auto("D")])
+    assert [e["title"] for e in state["queue"]] == ["A", "B"]
+    assert sorted(e["title"] for e in state["autoQueue"]) == ["C", "D"]
+    a_id = state["queue"][0]["id"]
+    state = manager.play_entry(a_id)
+    assert state["current"]["title"] == "A"
+    assert state["currentAuto"] is False
+    state = manager.next_entry()
+    assert state["current"]["title"] == "B"
+    assert state["currentAuto"] is False
+    state = manager.next_entry()
+    assert state["current"]["title"] in ("C", "D")
+    assert state["currentAuto"] is True
+    # Ajouter un morceau manuel pendant la radio : il passe avant la suite auto.
+    state = manager.add_entry(**manual("E"))
+    assert [e["title"] for e in state["queue"]] == ["E"]
+    state = manager.next_entry()
+    assert state["current"]["title"] == "E"
+    assert state["currentAuto"] is False
+    state = manager.next_entry()
+    assert state["currentAuto"] is True
+    assert state["queue"] == []
+    # Désactiver la radio vide la file auto et empêche son remplissage.
+    state = manager.set_auto_enabled(False)
+    assert state["autoQueue"] == []
+    assert state["autoPlay"] is False
+    assert manager.radio_target() is None
+    # Vider la file ne touche pas la file auto.
+    state = manager.add_auto_entries([auto("F")])
+    state = manager.add_entry(**manual("G"))
+    state = manager.clear()
+    assert state["queue"] == []
+    assert [e["title"] for e in state["autoQueue"]] == ["F"]

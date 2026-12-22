@@ -244,7 +244,7 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
                 radio_tracks, entry.title, entry.artist, entry.deezer_id
             )
             if tracks:
-                manager.add_entries(tracks, shuffle=True, play=play, replace=False)
+                manager.add_auto_entries(tracks, play=play)
         except Exception:  # noqa: BLE001 - la radio ne doit jamais casser une route
             pass
         finally:
@@ -427,6 +427,23 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
     @app.post("/api/player/queue/clear")
     async def clear_queue(_: None = Depends(require_access)) -> dict[str, Any]:
         return manager.clear()
+
+    @app.post("/api/player/queue/auto/clear")
+    async def clear_auto_queue(_: None = Depends(require_access)) -> dict[str, Any]:
+        return manager.clear_auto()
+
+    @app.post("/api/player/queue/auto")
+    async def set_auto_queue(
+        request: Request, _: None = Depends(require_access)
+    ) -> dict[str, Any]:
+        payload = await _read_body(request)
+        enabled = payload.get("enabled")
+        if not isinstance(enabled, bool):
+            raise HTTPException(status_code=400, detail="enabled doit être un booléen.")
+        state = manager.set_auto_enabled(enabled)
+        if enabled:
+            schedule_radio()
+        return state
 
     @app.post("/api/player/playback")
     async def report_playback(

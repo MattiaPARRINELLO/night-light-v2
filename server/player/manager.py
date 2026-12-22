@@ -134,6 +134,7 @@ class PlayerQueueManager:
         if self._state.current is not None:
             entries.append(self._state.current)
         entries.extend(self._state.queue)
+        entries.extend(self._state.auto_queue)
         return entries
 
     def _find_entry_locked(self, entry_id: str) -> QueueEntry | None:
@@ -141,6 +142,9 @@ class PlayerQueueManager:
         if current is not None and current.id == entry_id:
             return current
         for entry in self._state.queue:
+            if entry.id == entry_id:
+                return entry
+        for entry in self._state.auto_queue:
             if entry.id == entry_id:
                 return entry
         return None
@@ -246,14 +250,49 @@ class PlayerQueueManager:
                     played = fresh[0]
                     self._state.queue.remove(played)
                     self._state.current = played
+                    self._state.current_auto = False
                     self._state.playback = QueuePlayback(
                         status="playing", position_sec=0.0, updated_at=now
                     )
                 elif replace:
                     self._state.current = None
+                    self._state.current_auto = False
                     self._state.playback = QueuePlayback(
                         status="idle", position_sec=0.0, updated_at=now
                     )
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def add_auto_entries(
+        self, payloads: list[dict[str, Any]], *, play: bool = False
+    ) -> dict[str, Any]:
+        """Ajoute des suggestions à la file automatique, sans toucher à la manuelle."""
+        candidates = [self._candidate_entry(**payload) for payload in payloads]
+        with self._lock:
+            seen = {entry.identity for entry in self._all_entries_locked()}
+            used_ids = {entry.id for entry in self._all_entries_locked()}
+            fresh: list[QueueEntry] = []
+            for candidate in candidates:
+                if candidate.identity in seen:
+                    continue
+                seen.add(candidate.identity)
+                while True:
+                    identifier = new_entry_id()
+                    if identifier not in used_ids:
+                        break
+                used_ids.add(identifier)
+                candidate.id = identifier
+                fresh.append(candidate)
+            random.shuffle(fresh)
+            self._state.auto_queue.extend(fresh)
+            if play and self._state.current is None and self._state.auto_queue:
+                now = time.time()
+                played = self._state.auto_queue.pop(0)
+                self._state.current = played
+                self._state.current_auto = True
+                self._state.playback = QueuePlayback(
+                    status="playing", position_sec=0.0, updated_at=now
+                )
             self._commit_locked()
             return self._state.to_dict()
 
@@ -264,10 +303,16 @@ class PlayerQueueManager:
                     del self._state.queue[index]
                     self._commit_locked()
                     return self._state.to_dict()
+            for index, entry in enumerate(self._state.auto_queue):
+                if entry.id == entry_id:
+                    del self._state.auto_queue[index]
+                    self._commit_locked()
+                    return self._state.to_dict()
             current = self._state.current
             if current is not None and current.id == entry_id:
                 self._remember_current_locked()
                 self._state.current = None
+                self._state.current_auto = False
                 self._state.playback = QueuePlayback(
                     status="idle", position_sec=0.0, updated_at=time.time()
                 )
@@ -310,6 +355,18 @@ class PlayerQueueManager:
                     self._remember_current_locked()
                     del self._state.queue[index]
                     self._state.current = entry
+                    self._state.current_auto = False
+                    self._state.playback = QueuePlayback(
+                        status="playing", position_sec=0.0, updated_at=now
+                    )
+                    self._commit_locked()
+                    return self._state.to_dict()
+            for index, entry in enumerate(self._state.auto_queue):
+                if entry.id == entry_id:
+                    self._remember_current_locked()
+                    del self._state.auto_queue[index]
+                    self._state.current = entry
+                    self._state.current_auto = True
                     self._state.playback = QueuePlayback(
                         status="playing", position_sec=0.0, updated_at=now
                     )
@@ -327,16 +384,26 @@ class PlayerQueueManager:
         self._remember_current_locked()
         if self._state.queue:
             self._state.current = self._state.queue.pop(0)
+            self._state.current_auto = False
+            self._state.playback = QueuePlayback(status="playing", position_sec=0.0, updated_at=now)
+        elif self._state.auto_play and self._state.auto_queue:
+            self._state.current = self._state.auto_queue.pop(0)
+            self._state.current_auto = True
             self._state.playback = QueuePlayback(status="playing", position_sec=0.0, updated_at=now)
         else:
             self._state.current = None
+            self._state.current_auto = False
             self._state.playback = QueuePlayback(status="idle", position_sec=0.0, updated_at=now)
         self._commit_locked()
 
     def radio_target(self) -> tuple[QueueEntry, bool] | None:
         """Morceau de départ de la radio et s'il faut le lancer tout de suite."""
         with self._lock:
-            if self._state.queue:
+            if not self._state.auto_play:
+                return None
+            # La file manuelle a toujours la priorité : pas de radio tant qu'elle
+            # n'est pas vide, ni quand la file automatique a déjà de quoi jouer.
+            if self._state.queue or self._state.auto_queue:
                 return None
             if self._state.current is not None:
                 return replace(self._state.current), False
@@ -362,6 +429,20 @@ class PlayerQueueManager:
     def clear(self) -> dict[str, Any]:
         with self._lock:
             self._state.queue = []
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def clear_auto(self) -> dict[str, Any]:
+        with self._lock:
+            self._state.auto_queue = []
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def set_auto_enabled(self, enabled: bool) -> dict[str, Any]:
+        with self._lock:
+            self._state.auto_play = enabled
+            if not enabled:
+                self._state.auto_queue = []
             self._commit_locked()
             return self._state.to_dict()
 
@@ -401,6 +482,9 @@ class PlayerQueueManager:
             if current is not None and current.preparation == "pending":
                 return replace(current)
             for entry in self._state.queue:
+                if entry.preparation == "pending":
+                    return replace(entry)
+            for entry in self._state.auto_queue:
                 if entry.preparation == "pending":
                     return replace(entry)
             return None
