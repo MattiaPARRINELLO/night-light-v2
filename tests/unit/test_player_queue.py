@@ -690,17 +690,22 @@ def test_routes_playlists_et_erreurs(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(
         player_api,
         "playlist_tracks",
-        lambda arl, playlist_id, limit: [
-            {
-                "deezerId": "9",
-                "title": "Titre",
-                "artist": "Artiste",
-                "album": "Album",
-                "durationSec": 120.0,
-                "coverUrl": "https://example.test/c.jpg",
-                "isrc": None,
-            }
-        ],
+        lambda arl, playlist_id, limit, offset=0: {
+            "items": [
+                {
+                    "deezerId": "9",
+                    "title": "Titre",
+                    "artist": "Artiste",
+                    "album": "Album",
+                    "durationSec": 120.0,
+                    "coverUrl": "https://example.test/c.jpg",
+                    "isrc": None,
+                }
+            ],
+            "total": 1,
+            "offset": offset,
+            "limit": limit,
+        },
     )
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         playlists = client.get("/api/player/playlists")
@@ -796,3 +801,50 @@ def test_recherche_deezer_renvoie_une_pochette_proxy(tmp_path: Path, monkeypatch
         cover = response.json()["items"][0]["coverUrl"]
         assert cover.startswith("/api/player/cover?url=")
         assert "dzcdn.net" in cover
+
+
+def test_ajout_groupe_playlist_melangee_et_lancee(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    payloads = [
+        {"source": "library", "path": f"t{i}.mp3", "title": f"Titre {i}"} for i in range(5)
+    ]
+    snapshot = manager.add_entries(payloads, shuffle=True, play=True, replace=True)
+    assert snapshot["current"] is not None
+    assert snapshot["playback"]["status"] == "playing"
+    assert len(snapshot["queue"]) == 4
+    titles = {snapshot["current"]["title"], *(entry["title"] for entry in snapshot["queue"])}
+    assert titles == {f"Titre {i}" for i in range(5)}
+    # Un doublon dans le lot ou déjà en file est ignoré.
+    again = manager.add_entries(
+        [{"source": "library", "path": "t0.mp3", "title": "Titre 0"}, payloads[1]]
+    )
+    assert again["revision"] == snapshot["revision"] + 1
+    assert len(again["queue"]) == 4
+    assert again["current"] is not None
+
+
+def test_route_ajout_groupe_et_remplacement(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    entries = [
+        {"source": "library", "path": f"t{i}.mp3", "title": f"Titre {i}"} for i in range(3)
+    ]
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        first = client.post(
+            "/api/player/queue/entries/bulk",
+            json={"entries": entries, "shuffle": True, "play": True, "replace": True},
+        )
+        assert first.status_code == 200
+        state = first.json()
+        assert state["current"]["title"].startswith("Titre ")
+        assert len(state["queue"]) == 2
+        replaced = client.post(
+            "/api/player/queue/entries/bulk",
+            json={"entries": [entries[0]], "play": True, "replace": True},
+        )
+        assert replaced.status_code == 200
+        state = replaced.json()
+        assert state["current"]["title"] == "Titre 0"
+        assert state["queue"] == []
+        empty = client.post("/api/player/queue/entries/bulk", json={"entries": []})
+        assert empty.status_code == 400

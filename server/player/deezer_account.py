@@ -107,13 +107,21 @@ class _Session:
         data = playlists.get("data") if isinstance(playlists, dict) else None
         return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
-    def playlist_songs(self, playlist_id: str, limit: int) -> list[dict[str, Any]]:
+    def playlist_songs(
+        self, playlist_id: str, limit: int, offset: int
+    ) -> tuple[list[dict[str, Any]], int]:
         results = self.gw(
             "playlist.getSongs",
-            {"playlist_id": playlist_id, "start": 0, "nb": limit},
+            {"playlist_id": playlist_id, "start": offset, "nb": limit},
         )
         data = results.get("data")
-        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        items = [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        raw_total = results.get("total", results.get("count"))
+        try:
+            total = int(raw_total)
+        except (TypeError, ValueError):
+            total = offset + len(items)
+        return items, max(total, offset + len(items))
 
 
 def _require_arl(arl: str | None) -> str:
@@ -152,16 +160,20 @@ def list_playlists(arl: str | None) -> list[dict[str, Any]]:
     return items
 
 
-def playlist_tracks(arl: str | None, playlist_id: str, limit: int = 100) -> list[dict[str, Any]]:
-    """Morceaux d'une playlist, prêts à devenir des entrées de file."""
+def playlist_tracks(
+    arl: str | None, playlist_id: str, limit: int = 100, offset: int = 0
+) -> dict[str, Any]:
+    """Page de morceaux d'une playlist, avec le total pour la pagination."""
     cleaned_id = playlist_id.strip()
     if cleaned_id == "" or not cleaned_id.isdigit():
         raise DeezerAccountError("playlist_inconnue")
     session = _Session(_require_arl(arl))
     session.open()
     bounded = max(1, min(limit, 500))
+    start = max(0, offset)
+    raw_items, total = session.playlist_songs(cleaned_id, bounded, start)
     tracks: list[dict[str, Any]] = []
-    for raw in session.playlist_songs(cleaned_id, bounded):
+    for raw in raw_items:
         track_id = raw.get("SNG_ID")
         title = str(raw.get("SNG_TITLE") or raw.get("TITLE") or "").strip()
         if not track_id or title == "":
@@ -181,4 +193,4 @@ def playlist_tracks(arl: str | None, playlist_id: str, limit: int = 100) -> list
                 "isrc": str(raw.get("ISRC") or "").strip() or None,
             }
         )
-    return tracks
+    return {"items": tracks, "total": total, "offset": start, "limit": bounded}
