@@ -105,12 +105,24 @@ function initials(title: string): string {
   return letters.join("").toUpperCase();
 }
 
-/** Vignette typographique déterministe : même titre, même couleur. */
+/** Gammes de gélatines de scène : deux tons proches, jamais de néon. */
+const ART_PALETTES: ReadonlyArray<readonly [string, string]> = [
+  ["#c8553d", "#7a2e24"],
+  ["#b9822e", "#6f4a16"],
+  ["#8a9a4a", "#4c5626"],
+  ["#3f7f6a", "#1f4438"],
+  ["#4a6f95", "#263c54"],
+  ["#7a5a8a", "#422f4d"],
+  ["#a86a3d", "#5f3a20"],
+  ["#8c8578", "#4a463f"],
+];
+
+/** Vignette typographique déterministe : même titre, même gélatine. */
 function paintArt(node: HTMLElement, title: string, artist: string): void {
   const seed = `${title}|${artist}`;
-  const hue = hashHue(seed);
+  const [light, dark] = ART_PALETTES[hashHue(seed) % ART_PALETTES.length] ?? ["#5b4a35", "#3a2f22"];
   node.textContent = initials(title);
-  node.style.background = `linear-gradient(135deg, hsl(${hue} 62% 42%), hsl(${(hue + 58) % 360} 68% 26%))`;
+  node.style.background = `linear-gradient(140deg, ${light}, ${dark})`;
 }
 
 function authHeaders(token: string | undefined): HeadersInit {
