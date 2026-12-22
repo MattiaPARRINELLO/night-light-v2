@@ -92,8 +92,11 @@ export interface QueuePlayback {
 export interface QueueState {
   version: 1;
   revision: number;        // entier strictement croissant à chaque mutation
-  queue: QueueEntry[];     // morceaux en attente, dans l'ordre ; exclut current
+  queue: QueueEntry[];     // file manuelle, prioritaire ; exclut current
+  autoQueue: QueueEntry[]; // file automatique (radio), jouée si queue est vide
   current: QueueEntry | null;
+  currentAuto: boolean;    // vrai si current vient de autoQueue
+  autoPlay: boolean;       // faux si l'utilisateur a coupé la radio
   playback: QueuePlayback;
   updatedAt: number;
 }
@@ -101,7 +104,15 @@ export interface QueueState {
 
 Règles :
 
-- Un morceau en cours n'est jamais dans `queue` : il est dans `current`.
+- Un morceau en cours n'est jamais dans `queue` ni dans `autoQueue` : il est
+  dans `current`.
+- Deux files distinctes : `queue` ne contient que les ajouts manuels (recherche,
+  bibliothèque, playlists) ; `autoQueue` ne contient que les suggestions de la
+  radio. À l'avancement, `queue` passe toujours avant `autoQueue` ; quand
+  `queue` est vide, `autoQueue` est jouée, et seulement ensuite la radio
+  remplit `autoQueue`. Les champs `autoQueue`, `currentAuto` et `autoPlay` sont
+  optionnels à la lecture d'un ancien fichier (valeurs par défaut `[]`, `false`,
+  `true`).
 - Identité d'un morceau (dédoublonnage) : `library:{path}` pour la
   bibliothèque, `deezer:{deezerId}` si `deezerId` est présent, sinon
   `text:{title minuscule}|{artist minuscule}`. Ajouter un morceau déjà présent
@@ -189,12 +200,13 @@ minutes, listes vides si Deezer est injoignable.
 
 ### Radio automatique
 
-Quand la file d'attente devient vide alors qu'un morceau joue ou vient de se
-terminer, le serveur lance en tâche de fond une radio Deezer : morceaux de
-l'artiste et d'artistes proches (`server/player/radio.py`), ajoutés mélangés
-à la file, et lancés si aucun morceau courant n'existe plus. La file ne reste
-donc jamais vide en usage normal. `NIGHTLIGHT_RADIO=0` désactive cette radio
-(utilisé par les tests navigateur).
+Quand la file manuelle et la file automatique sont vides alors qu'un morceau
+joue ou vient de se terminer, le serveur lance en tâche de fond une radio
+Deezer : morceaux de l'artiste et d'artistes proches
+(`server/player/radio.py`), ajoutés mélangés dans `autoQueue` uniquement, et
+lancés si aucun morceau courant n'existe plus (`currentAuto = true`). La file
+manuelle n'est jamais remplie par la radio et reste toujours prioritaire.
+`NIGHTLIGHT_RADIO=0` désactive cette radio (utilisé par les tests navigateur).
 
 Route `GET /api/player/playlists` : playlists Deezer de l'utilisateur (cookie
 `DEEZER_ARL`, API web interne), les siennes d'abord. Réponse `{"items":
@@ -269,7 +281,19 @@ Corps `{ "paused": true }` ou `{ "paused": false }`.
 
 ### `POST /api/player/queue/clear`
 
-Vide `queue`. `current` et `playback` ne sont pas touchés.
+Vide la file manuelle `queue`. `autoQueue`, `current` et `playback` ne sont
+pas touchés.
+
+### `POST /api/player/queue/auto/clear`
+
+Vide la file automatique `autoQueue`, sans toucher à `queue` ni à `current`.
+
+### `POST /api/player/queue/auto`
+
+Corps `{ "enabled": true | false }`. Coupe ou réactive la radio automatique :
+désactivée, elle vide `autoQueue` et ne se remplit plus ; le morceau courant
+déjà lancé finit sa course. Réactivée, la radio peut repartir dès que la file
+manuelle et la file auto sont vides.
 
 ### `POST /api/player/playback`
 
@@ -445,8 +469,10 @@ Structure imposée :
    - en tapant, les sections Albums, Artistes et Playlists Deezer complètent
      les titres ; un album, un artiste ou une playlist s'ouvre dans la vue
      collection avec pagination, « Tout ajouter » et « Aléatoire » ;
-   - la file est complétée automatiquement par la radio Deezer quand elle se
-     vide ;
+   - l'onglet File montre deux listes : la file manuelle (gestes, poignée,
+     Vider ma file) et la section Radio auto (Activée / Désactivée, Vider),
+     avec la mention « radio auto » sur le mini-lecteur quand un morceau
+     automatique joue ; « À suivre » montre la file manuelle, sinon la radio ;
    - un sélecteur `Recherche` / `Mes playlists` ouvre la liste des playlists
      Deezer de l'utilisateur (pochette, propriétaire, nombre de morceaux) ;
      ouvrir une playlist affiche ses 100 premiers morceaux avec les mêmes
