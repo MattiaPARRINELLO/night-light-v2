@@ -886,3 +886,240 @@ def test_recherche_deezer_pagination(tmp_path: Path, monkeypatch) -> None:
         assert payload["items"][0]["title"] == "Titre"
         assert "index=40" in seen[0]
         assert "limit=20" in seen[0]
+
+
+@pytest.fixture(autouse=True)
+def _radio_silencieuse(monkeypatch):
+    from server.player import api as player_api
+
+    monkeypatch.setattr(player_api, "radio_tracks", lambda *args, **kwargs: [])
+
+
+def test_recherche_deezer_albums_artistes_playlists(tmp_path: Path, monkeypatch) -> None:
+    from server.player import search
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    cover = "https://cdn-images.dzcdn.net/images/cover/abc/250x250-000000-80-0-0.jpg"
+    payloads = {
+        "album": {
+            "total": 2,
+            "data": [
+                {
+                    "id": 10,
+                    "title": "Ipséité",
+                    "artist": {"name": "Damso"},
+                    "nb_tracks": 14,
+                    "cover_medium": cover,
+                }
+            ],
+        },
+        "artist": {
+            "total": 1,
+            "data": [
+                {
+                    "id": 20,
+                    "name": "Damso",
+                    "picture_medium": "https://cdn-images.dzcdn.net/images/artist/x/250x250.jpg",
+                }
+            ],
+        },
+        "playlist": {
+            "total": 1,
+            "data": [
+                {
+                    "id": 30,
+                    "title": "DAMSO",
+                    "nb_tracks": 58,
+                    "picture_medium": cover,
+                    "user": {"name": "Emmy"},
+                }
+            ],
+        },
+    }
+    monkeypatch.setattr(
+        search,
+        "_get_json",
+        lambda url, timeout=6.0: payloads["album"]
+        if "/search/album" in url
+        else payloads["artist"]
+        if "/search/artist" in url
+        else payloads["playlist"],
+    )
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        album = client.get(
+            "/api/player/search/deezer", params={"q": "damso", "kind": "album"}
+        ).json()
+        assert album["items"][0]["title"] == "Ipséité"
+        assert album["items"][0]["trackCount"] == 14
+        assert album["items"][0]["coverUrl"].startswith("/api/player/cover?url=")
+        assert album["total"] == 2
+        artist = client.get(
+            "/api/player/search/deezer", params={"q": "damso", "kind": "artist"}
+        ).json()
+        assert artist["items"][0]["name"] == "Damso"
+        playlist = client.get(
+            "/api/player/search/deezer", params={"q": "damso", "kind": "playlist"}
+        ).json()
+        assert playlist["items"][0]["owner"] == "Emmy"
+        bad = client.get("/api/player/search/deezer", params={"q": "damso", "kind": "x"})
+        assert bad.status_code == 400
+
+
+def test_morceaux_collection_deezer(tmp_path: Path, monkeypatch) -> None:
+    from server.player import search
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    seen: list[str] = []
+
+    def fake_get(url: str, timeout: float = 6.0) -> dict[str, Any]:
+        seen.append(url)
+        return {
+            "total": 14,
+            "data": [
+                {
+                    "id": 99,
+                    "title": "Θ. Macarena",
+                    "artist": {"name": "Damso"},
+                    "album": {
+                        "title": "Ipséité",
+                        "cover_medium": "https://cdn-images.dzcdn.net/images/cover/x/250.jpg",
+                    },
+                    "duration": 200,
+                    "isrc": "FR123",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(search, "_get_json", fake_get)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        response = client.get(
+            "/api/player/deezer/tracks",
+            params={"kind": "album", "id": "10", "limit": 5, "offset": 5},
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["total"] == 14
+        assert payload["offset"] == 5
+        assert payload["items"][0]["deezerId"] == "99"
+        assert payload["items"][0]["coverUrl"].startswith("/api/player/cover?url=")
+        assert "/album/10/tracks" in seen[0]
+        assert "index=5" in seen[0]
+        bad = client.get("/api/player/deezer/tracks", params={"kind": "x", "id": "10"})
+        assert bad.status_code == 400
+
+
+def test_radio_remplit_la_file_quand_elle_se_vide(tmp_path: Path, monkeypatch) -> None:
+    from server.player import api as player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    def fake_radio(title: str, *args, **kwargs) -> list[dict[str, Any]]:
+        second = title != "Titre"
+        return [
+            {
+                "source": "deezer",
+                "title": "Encore" if second else "Suggestion",
+                "artist": "Voisin",
+                "album": "Album",
+                "duration_sec": 180.0,
+                "deezer_id": "666" if second else "555",
+                "isrc": None,
+                "cover_url": None,
+            }
+        ]
+
+    monkeypatch.setattr(player_api, "radio_tracks", fake_radio)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        created = client.post(
+            "/api/player/queue/entries",
+            json={"source": "deezer", "title": "Titre", "artist": "Artiste", "deezerId": "444"},
+        ).json()
+        entry_id = created["queue"][0]["id"]
+        client.post(f"/api/player/queue/entries/{entry_id}/play")
+        deadline = time.time() + 3.0
+        state = None
+        while time.time() < deadline:
+            state = client.get("/api/player/state").json()
+            if state["queue"]:
+                break
+            time.sleep(0.05)
+        assert state is not None
+        assert state["queue"][0]["title"] == "Suggestion"
+        # La fin du dernier morceau relance la radio toute seule.
+        last_id = state["queue"][0]["id"]
+        client.post(f"/api/player/queue/entries/{last_id}/play")
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            state = client.get("/api/player/state").json()
+            if state["queue"]:
+                break
+            time.sleep(0.05)
+        assert state is not None
+        assert state["queue"][0]["title"] == "Encore"
+
+
+def test_radio_tracks_melange_artiste_et_voisins(monkeypatch) -> None:
+    from server.player import radio
+
+    def fake_get(url: str, timeout: float = 6.0) -> dict[str, Any]:
+        if "/track/" in url:
+            return {"artist": {"id": 1}}
+        if "/artist/1/top" in url:
+            return {
+                "data": [
+                    {
+                        "id": 10,
+                        "title": "Titre artiste",
+                        "artist": {"name": "Artiste"},
+                        "album": {"title": "Album", "cover_medium": "https://cdn-images.dzcdn.net/images/cover/a/250.jpg"},
+                        "duration": 180,
+                    }
+                ]
+            }
+        if "/artist/1/related" in url:
+            return {"data": [{"id": 2}, {"id": 3}]}
+        if "/artist/2/top" in url:
+            return {
+                "data": [
+                    {
+                        "id": 20,
+                        "title": "Titre voisin",
+                        "artist": {"name": "Voisin"},
+                        "album": {"title": "Album 2"},
+                        "duration": 200,
+                    }
+                ]
+            }
+        return {"data": []}
+
+    monkeypatch.setattr(radio, "_get_json", fake_get)
+    tracks = radio.radio_tracks("Titre artiste", "Artiste", "10")
+    titles = [track["title"] for track in tracks]
+    assert "Titre voisin" in titles
+    assert "Titre artiste" not in titles
+    assert tracks[0]["source"] == "deezer"
+
+
+def test_route_decouverte_suggestions(tmp_path: Path, monkeypatch) -> None:
+    from server.player import api as player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    monkeypatch.setattr(
+        player_api,
+        "discover_items",
+        lambda: {
+            "tracks": [{"deezerId": "1", "title": "Tendance", "artist": "A"}],
+            "albums": [],
+            "artists": [],
+            "playlists": [],
+        },
+    )
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        response = client.get("/api/player/discover")
+        assert response.status_code == 200
+        assert response.json()["tracks"][0]["title"] == "Tendance"
+    with TestClient(app, client=("192.168.1.20", 50000)) as remote:
+        assert remote.get("/api/player/discover").status_code == 403

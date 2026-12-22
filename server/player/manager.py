@@ -57,6 +57,7 @@ class PlayerQueueManager:
         self.path = Path(settings.data_dir) / QUEUE_FILE_NAME
         self._lock = threading.RLock()
         self._state = self._load()
+        self._last_played: QueueEntry | None = None
         self.preload = PreparationWorker(settings, state, self)
 
     def start(self) -> None:
@@ -123,6 +124,10 @@ class PlayerQueueManager:
         self._state.updated_at = time.time()
         self._persist_locked()
         self.preload.wake()
+
+    def _remember_current_locked(self) -> None:
+        if self._state.current is not None:
+            self._last_played = replace(self._state.current)
 
     def _all_entries_locked(self) -> list[QueueEntry]:
         entries: list[QueueEntry] = []
@@ -216,6 +221,7 @@ class PlayerQueueManager:
             if replace:
                 self._state.queue = []
                 if play:
+                    self._remember_current_locked()
                     self._state.current = None
             seen = {entry.identity for entry in self._all_entries_locked()}
             used_ids = {entry.id for entry in self._all_entries_locked()}
@@ -260,6 +266,7 @@ class PlayerQueueManager:
                     return self._state.to_dict()
             current = self._state.current
             if current is not None and current.id == entry_id:
+                self._remember_current_locked()
                 self._state.current = None
                 self._state.playback = QueuePlayback(
                     status="idle", position_sec=0.0, updated_at=time.time()
@@ -300,6 +307,7 @@ class PlayerQueueManager:
                 return self._state.to_dict()
             for index, entry in enumerate(self._state.queue):
                 if entry.id == entry_id:
+                    self._remember_current_locked()
                     del self._state.queue[index]
                     self._state.current = entry
                     self._state.playback = QueuePlayback(
@@ -316,6 +324,7 @@ class PlayerQueueManager:
 
     def _advance_locked(self) -> None:
         now = time.time()
+        self._remember_current_locked()
         if self._state.queue:
             self._state.current = self._state.queue.pop(0)
             self._state.playback = QueuePlayback(status="playing", position_sec=0.0, updated_at=now)
@@ -323,6 +332,17 @@ class PlayerQueueManager:
             self._state.current = None
             self._state.playback = QueuePlayback(status="idle", position_sec=0.0, updated_at=now)
         self._commit_locked()
+
+    def radio_target(self) -> tuple[QueueEntry, bool] | None:
+        """Morceau de départ de la radio et s'il faut le lancer tout de suite."""
+        with self._lock:
+            if self._state.queue:
+                return None
+            if self._state.current is not None:
+                return replace(self._state.current), False
+            if self._last_played is not None:
+                return replace(self._last_played), True
+            return None
 
     def set_paused(self, paused: bool) -> dict[str, Any]:
         with self._lock:
