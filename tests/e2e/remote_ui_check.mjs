@@ -274,6 +274,11 @@ try {
     failures.push(`file après suivant : ${current.queue.length} entrée(s)`);
   }
 
+  await page.click("#rm-tab-light");
+  await page.waitForSelector("#rm-panel-light.is-active", { timeout: 5000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-06-lumiere.png") });
+
   for (const error of pageErrors) failures.push(error);
   console.log(
     `télécommande mobile : 390x844, ${current.queue.length} en attente, ` +
