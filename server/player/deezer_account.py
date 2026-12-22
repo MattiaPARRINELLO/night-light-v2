@@ -1,0 +1,174 @@
+"""Compte Deezer : playlists de l'utilisateur via le cookie ARL.
+
+Deezer expose les playlists personnelles sur son API web interne
+(`gw-light.php`), pas sur l'API publique. On réutilise le cookie `arl` déjà
+nécessaire au téléchargement, sans jamais l'exposer ni le journaliser.
+"""
+
+from __future__ import annotations
+
+import http.cookiejar
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+from ..tls import ssl_context
+
+DEEZER_WEB = "https://www.deezer.com"
+DEEZER_GW = "https://www.deezer.com/ajax/gw-light.php"
+DEEZER_IMAGE_BASE = "https://e-cdns-images.dzcdn.net/images"
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+TIMEOUT_SEC = 10.0
+
+
+class DeezerAccountError(RuntimeError):
+    """Échec de lecture du compte Deezer (configuration, réseau ou réponse)."""
+
+
+def image_url(kind: str, picture: str, size: int = 264) -> str | None:
+    cleaned = picture.strip()
+    if cleaned == "":
+        return None
+    return f"{DEEZER_IMAGE_BASE}/{kind}/{cleaned}/{size}x{size}-000000-80-0-0.jpg"
+
+
+def cover_url(picture: Any) -> str | None:
+    if not isinstance(picture, str):
+        return None
+    return image_url("cover", picture)
+
+
+class _Session:
+    def __init__(self, arl: str) -> None:
+        self.arl = arl.strip()
+        jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar),
+            urllib.request.HTTPSHandler(context=ssl_context()),
+        )
+        self.opener.addheaders = [("User-Agent", USER_AGENT)]
+        self.user_id = ""
+        self.token = ""
+
+    def open(self) -> None:
+        request = urllib.request.Request(
+            f"{DEEZER_WEB}/fr/",
+            headers={"Cookie": f"arl={self.arl}", "User-Agent": USER_AGENT},
+        )
+        try:
+            with self.opener.open(request, timeout=TIMEOUT_SEC) as response:
+                response.read(1024)
+        except (OSError, urllib.error.URLError) as error:
+            raise DeezerAccountError("Deezer injoignable.") from error
+        user_data = self.gw("deezer.getUserData", {})
+        user = user_data.get("USER")
+        if not isinstance(user, dict) or not user.get("USER_ID"):
+            raise DeezerAccountError("Session Deezer invalide.")
+        self.user_id = str(user["USER_ID"])
+        token = user_data.get("checkForm")
+        self.token = token if isinstance(token, str) else ""
+
+    def gw(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
+        url = (
+            f"{DEEZER_GW}?api_version=1.0&input=3&method={urllib.parse.quote(method)}"
+            f"&api_token={urllib.parse.quote(self.token)}"
+        )
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+        )
+        try:
+            with self.opener.open(request, timeout=TIMEOUT_SEC) as response:
+                decoded = json.loads(response.read().decode("utf-8", "ignore"))
+        except (OSError, urllib.error.URLError, ValueError) as error:
+            raise DeezerAccountError("Deezer injoignable.") from error
+        if not isinstance(decoded, dict):
+            raise DeezerAccountError("Réponse Deezer illisible.")
+        results = decoded.get("results")
+        return results if isinstance(results, dict) else {}
+
+    def page_profile_playlists(self) -> list[dict[str, Any]]:
+        results = self.gw("deezer.pageProfile", {"user_id": self.user_id, "tab": "playlists"})
+        tab = results.get("TAB")
+        playlists = tab.get("playlists") if isinstance(tab, dict) else None
+        data = playlists.get("data") if isinstance(playlists, dict) else None
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    def playlist_songs(self, playlist_id: str, limit: int) -> list[dict[str, Any]]:
+        results = self.gw(
+            "playlist.getSongs",
+            {"playlist_id": playlist_id, "start": 0, "nb": limit},
+        )
+        data = results.get("data")
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+
+def _require_arl(arl: str | None) -> str:
+    cleaned = (arl or "").strip()
+    if cleaned == "":
+        raise DeezerAccountError("deezer_non_configure")
+    return cleaned
+
+
+def list_playlists(arl: str | None) -> list[dict[str, Any]]:
+    """Playlists suivies ou créées par l'utilisateur, les siennes d'abord."""
+    session = _Session(_require_arl(arl))
+    session.open()
+    items: list[dict[str, Any]] = []
+    for raw in session.page_profile_playlists():
+        playlist_id = raw.get("PLAYLIST_ID")
+        title = str(raw.get("TITLE") or "").strip()
+        if not playlist_id or title == "":
+            continue
+        owner = str(raw.get("PARENT_USERNAME") or "").strip()
+        try:
+            count = int(raw.get("NB_SONG") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        items.append(
+            {
+                "id": str(playlist_id),
+                "title": title,
+                "trackCount": max(0, count),
+                "coverUrl": cover_url(raw.get("PLAYLIST_PICTURE")),
+                "owner": owner,
+                "owned": str(raw.get("PARENT_USER_ID") or "") == session.user_id,
+            }
+        )
+    items.sort(key=lambda item: (not item["owned"], item["title"].lower()))
+    return items
+
+
+def playlist_tracks(arl: str | None, playlist_id: str, limit: int = 100) -> list[dict[str, Any]]:
+    """Morceaux d'une playlist, prêts à devenir des entrées de file."""
+    cleaned_id = playlist_id.strip()
+    if cleaned_id == "" or not cleaned_id.isdigit():
+        raise DeezerAccountError("playlist_inconnue")
+    session = _Session(_require_arl(arl))
+    session.open()
+    bounded = max(1, min(limit, 500))
+    tracks: list[dict[str, Any]] = []
+    for raw in session.playlist_songs(cleaned_id, bounded):
+        track_id = raw.get("SNG_ID")
+        title = str(raw.get("SNG_TITLE") or raw.get("TITLE") or "").strip()
+        if not track_id or title == "":
+            continue
+        try:
+            duration = max(0.0, float(raw.get("DURATION") or 0.0))
+        except (TypeError, ValueError):
+            duration = 0.0
+        tracks.append(
+            {
+                "deezerId": str(track_id),
+                "title": title,
+                "artist": str(raw.get("ART_NAME") or "").strip(),
+                "album": str(raw.get("ALB_TITLE") or "").strip(),
+                "durationSec": duration,
+                "coverUrl": cover_url(raw.get("ALB_PICTURE")),
+                "isrc": str(raw.get("ISRC") or "").strip() or None,
+            }
+        )
+    return tracks

@@ -14,6 +14,7 @@ import urllib.request
 from typing import Any
 
 from ..tls import ssl_context
+from .deezer_account import cover_url
 
 DEEZER_API = "https://api.deezer.com"
 SEARCH_LIMIT = 8
@@ -34,8 +35,12 @@ def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
     artist = str((payload.get("artist") or {}).get("name") or "").strip()
     album_payload = payload.get("album")
     album = ""
+    cover = None
     if isinstance(album_payload, dict):
         album = str(album_payload.get("title") or "").strip()
+        raw_cover = album_payload.get("cover_medium") or album_payload.get("cover_big")
+        if isinstance(raw_cover, str) and raw_cover.strip() != "":
+            cover = raw_cover.strip()
     duration = payload.get("duration")
     try:
         duration_sec = max(0.0, float(duration)) if duration is not None else 0.0
@@ -47,6 +52,7 @@ def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
         "artist": artist,
         "album": album,
         "durationSec": duration_sec,
+        "coverUrl": cover,
     }
 
 
@@ -74,3 +80,21 @@ def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT) -> list[dict[str
         if item is not None:
             items.append(item)
     return items[:bounded]
+
+
+def fetch_deezer_cover(deezer_id: str) -> str | None:
+    """Pochette d'un morceau Deezer connu par son identifiant."""
+    cleaned = deezer_id.strip()
+    if cleaned == "" or not cleaned.isdigit():
+        return None
+    try:
+        payload = _get_json(f"{DEEZER_API}/track/{cleaned}")
+    except (OSError, urllib.error.URLError, ValueError):
+        return None
+    album = payload.get("album")
+    if not isinstance(album, dict):
+        return None
+    raw = album.get("cover_medium") or album.get("cover_big")
+    if isinstance(raw, str) and raw.strip() != "":
+        return raw.strip()
+    return cover_url(album.get("cover"))

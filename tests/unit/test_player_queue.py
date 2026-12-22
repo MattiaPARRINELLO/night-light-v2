@@ -635,6 +635,7 @@ def test_recherche_deezer_route_et_parsing(tmp_path: Path, monkeypatch) -> None:
                     "artist": "Daft Punk",
                     "album": "Discovery",
                     "durationSec": 320.0,
+                    "coverUrl": None,
                 }
             ]
         }
@@ -650,3 +651,86 @@ def test_recherche_deezer_indisponible_renvoie_vide(tmp_path: Path, monkeypatch)
 
     monkeypatch.setattr(search, "_get_json", boom)
     assert search.search_deezer_tracks("one more time") == []
+
+
+def test_cover_url_entree_persistee(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    snapshot = manager.add_entry(
+        source="deezer",
+        title="Titre",
+        artist="Artiste",
+        deezer_id="42",
+        cover_url="https://example.test/cover.jpg",
+    )
+    assert snapshot["queue"][0]["coverUrl"] == "https://example.test/cover.jpg"
+    reloaded = PlayerQueueManager(manager.settings, manager.state)
+    assert reloaded.snapshot()["queue"][0]["coverUrl"] == "https://example.test/cover.jpg"
+
+
+def test_routes_playlists_et_erreurs(tmp_path: Path, monkeypatch) -> None:
+    from server.player import api as player_api
+    from server.player.deezer_account import DeezerAccountError
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    monkeypatch.setattr(
+        player_api,
+        "list_playlists",
+        lambda arl: [
+            {
+                "id": "1",
+                "title": "Soirée",
+                "trackCount": 12,
+                "coverUrl": "https://example.test/p.jpg",
+                "owner": "Mattia",
+                "owned": True,
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        player_api,
+        "playlist_tracks",
+        lambda arl, playlist_id, limit: [
+            {
+                "deezerId": "9",
+                "title": "Titre",
+                "artist": "Artiste",
+                "album": "Album",
+                "durationSec": 120.0,
+                "coverUrl": "https://example.test/c.jpg",
+                "isrc": None,
+            }
+        ],
+    )
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        playlists = client.get("/api/player/playlists")
+        assert playlists.status_code == 200
+        assert playlists.json()["items"][0]["title"] == "Soirée"
+        tracks = client.get("/api/player/playlists/1/tracks")
+        assert tracks.status_code == 200
+        assert tracks.json()["items"][0]["deezerId"] == "9"
+
+        def missing_arl(arl: Any) -> Any:
+            raise DeezerAccountError("deezer_non_configure")
+
+        monkeypatch.setattr(player_api, "list_playlists", missing_arl)
+        refused = client.get("/api/player/playlists")
+        assert refused.status_code == 400
+        assert "DEEZER_ARL" in refused.json()["detail"]
+    with TestClient(app, client=("192.168.1.20", 50000)) as remote:
+        assert remote.get("/api/player/playlists").status_code == 403
+
+
+def test_pochette_bibliotheque_image_voisine(tmp_path: Path) -> None:
+    from server.player.covers import cover_for_library
+
+    music_dir = tmp_path / "music"
+    music_dir.mkdir()
+    (music_dir / "titre.wav").write_bytes(b"")
+    (music_dir / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    cover = cover_for_library(str(music_dir), "titre.wav")
+    assert cover is not None
+    data, media_type = cover
+    assert data.startswith(b"\x89PNG")
+    assert media_type == "image/png"
+    assert cover_for_library(str(music_dir), "absent.wav") is None

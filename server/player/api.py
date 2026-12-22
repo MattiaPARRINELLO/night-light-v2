@@ -17,9 +17,10 @@ import time
 from contextlib import asynccontextmanager, suppress
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 
 from ..remote_access import effective_client_host, is_local_network_address, is_loopback_address
+from .deezer_account import DeezerAccountError, list_playlists, playlist_tracks
 from .search import search_deezer_tracks
 
 REMOTE_CLOSE_CODE = 1008
@@ -218,6 +219,7 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
         artist = _optional_text_field(payload.get("artist"), "artist")
         album = _optional_text_field(payload.get("album"), "album")
         duration = _duration_field(payload.get("durationSec"))
+        cover_url = _optional_identifier(payload.get("coverUrl"), "coverUrl")
         if source == "library":
             path = _required_text(payload.get("path"), "Le chemin est obligatoire.")
             return manager.add_entry(
@@ -227,6 +229,7 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
                 artist=artist,
                 album=album,
                 duration_sec=duration,
+                cover_url=cover_url,
             )
         deezer_id = _optional_identifier(payload.get("deezerId"), "deezerId")
         isrc = _optional_identifier(payload.get("isrc"), "isrc")
@@ -238,6 +241,7 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
             duration_sec=duration,
             deezer_id=deezer_id,
             isrc=isrc,
+            cover_url=cover_url,
         )
 
     @app.get("/api/player/search/deezer")
@@ -245,6 +249,39 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
         if len(q.strip()) < 2:
             return {"items": []}
         items = await asyncio.to_thread(search_deezer_tracks, q)
+        return {"items": items}
+
+    def deezer_failure(error: DeezerAccountError) -> HTTPException:
+        code = str(error)
+        if code == "deezer_non_configure":
+            return HTTPException(
+                status_code=400,
+                detail="Compte Deezer non configuré (DEEZER_ARL manquant).",
+            )
+        if code == "playlist_inconnue":
+            return HTTPException(status_code=400, detail="Playlist inconnue.")
+        return HTTPException(status_code=502, detail="Deezer injoignable.")
+
+    @app.get("/api/player/playlists")
+    async def player_playlists(_: None = Depends(require_access)) -> dict[str, Any]:
+        arl = getattr(manager.settings, "deezer_arl", "")
+        try:
+            items = await asyncio.to_thread(list_playlists, arl)
+        except DeezerAccountError as error:
+            raise deezer_failure(error) from None
+        return {"items": items}
+
+    @app.get("/api/player/playlists/{playlist_id}/tracks")
+    async def player_playlist_tracks(
+        playlist_id: str,
+        limit: int = Query(100, ge=1, le=500),
+        _: None = Depends(require_access),
+    ) -> dict[str, Any]:
+        arl = getattr(manager.settings, "deezer_arl", "")
+        try:
+            items = await asyncio.to_thread(playlist_tracks, arl, playlist_id, limit)
+        except DeezerAccountError as error:
+            raise deezer_failure(error) from None
         return {"items": items}
 
     @app.delete("/api/player/queue/entries/{entry_id}")

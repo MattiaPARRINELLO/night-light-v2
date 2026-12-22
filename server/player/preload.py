@@ -22,6 +22,7 @@ from ..retrieve.cache import AudioCache
 from ..retrieve.deezer import DeezerProvider
 from ..retrieve.models import audio_cache_key
 from ..retrieve.resolver import resolve_track
+from .search import fetch_deezer_cover
 
 _LOGGER = logging.getLogger("night-light.player")
 
@@ -118,6 +119,13 @@ class PreparationWorker:
             duration_ms=int(entry.duration_sec * 1000) if entry.duration_sec > 0 else None,
         )
         lookup = lookup_for_queue_track(track)
+        if not entry.cover_url:
+            cover_id = entry.deezer_id or (
+                lookup.candidate.source_id if lookup.candidate is not None else ""
+            )
+            cover = fetch_deezer_cover(cover_id)
+            if cover:
+                self.manager.set_cover(entry.id, cover)
         query = track_query(track, lookup.candidate)
         audio_key = audio_cache_key(query)
         analysis_key = audio_key

@@ -28,7 +28,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -81,6 +87,7 @@ from .lyrics import (
     suspect_word_timings,
 )
 from .player.api import attach_player_api
+from .player.covers import cover_for_library
 from .player.manager import PlayerQueueManager
 from .queue.deezer import lookup_for_queue_track, track_query
 from .queue.manager import QueueManager
@@ -1273,6 +1280,20 @@ async def library(
             detail="Choisis un dossier de musique valide dans les réglages.",
         )
     return result
+
+
+@app.get("/api/library/cover")
+async def library_cover(path: str = Query("")) -> Response:
+    """Pochette d'un morceau de la bibliothèque : image voisine ou embarquée."""
+    cover = await asyncio.to_thread(cover_for_library, state.settings.music_dir, path)
+    if cover is None:
+        raise HTTPException(status_code=404, detail="Pochette introuvable.")
+    data, media_type = cover
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.post("/api/library/play")
