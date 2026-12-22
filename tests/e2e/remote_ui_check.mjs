@@ -651,6 +651,27 @@ try {
   await page.unroute("**/api/player/discover");
   await page.unroute("**/api/player/deezer/tracks**");
 
+  // Deux files : la radio auto se coupe et se réactive sans toucher à la manuelle.
+  await page.click("#rm-tab-queue");
+  await page.waitForFunction(
+    () => document.getElementById("rm-auto-toggle")?.textContent === "Activée",
+    { timeout: 5000 },
+  );
+  await page.click("#rm-auto-toggle");
+  await page.waitForFunction(
+    () => document.getElementById("rm-auto-toggle")?.textContent === "Désactivée",
+    { timeout: 5000 },
+  );
+  const disabledState = await state();
+  if (disabledState.autoPlay !== false) failures.push("la radio auto n'est pas désactivée côté serveur");
+  await page.click("#rm-auto-toggle");
+  await page.waitForFunction(
+    () => document.getElementById("rm-auto-toggle")?.textContent === "Activée",
+    { timeout: 5000 },
+  );
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-10-files.png") });
+
   await page.click("#rm-tab-light");
   await page.waitForSelector("#rm-panel-light.is-active", { timeout: 5000 });
   await page.waitForTimeout(500);

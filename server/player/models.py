@@ -149,7 +149,10 @@ class QueueState:
     version: int = QUEUE_VERSION
     revision: int = 0
     queue: list[QueueEntry] = field(default_factory=list)
+    auto_queue: list[QueueEntry] = field(default_factory=list)
     current: QueueEntry | None = None
+    current_auto: bool = False
+    auto_play: bool = True
     playback: QueuePlayback = field(default_factory=QueuePlayback)
     updated_at: float = 0.0
 
@@ -158,7 +161,10 @@ class QueueState:
             "version": self.version,
             "revision": self.revision,
             "queue": [entry.to_dict() for entry in self.queue],
+            "autoQueue": [entry.to_dict() for entry in self.auto_queue],
             "current": self.current.to_dict() if self.current is not None else None,
+            "currentAuto": self.current_auto,
+            "autoPlay": self.auto_play,
             "playback": self.playback.to_dict(),
             "updatedAt": float(self.updated_at),
         }
@@ -179,6 +185,15 @@ class QueueState:
             if entry is None:
                 return None
             queue.append(entry)
+        raw_auto = payload.get("autoQueue", [])
+        if not isinstance(raw_auto, list):
+            return None
+        auto_queue: list[QueueEntry] = []
+        for item in raw_auto:
+            entry = QueueEntry.from_dict(item)
+            if entry is None:
+                return None
+            auto_queue.append(entry)
         raw_current = payload.get("current")
         current = None if raw_current is None else QueueEntry.from_dict(raw_current)
         if raw_current is not None and current is None:
@@ -186,10 +201,19 @@ class QueueState:
         playback = QueuePlayback.from_dict(payload.get("playback"))
         if playback is None:
             return None
+        current_auto = payload.get("currentAuto", False)
+        if not isinstance(current_auto, bool):
+            return None
+        auto_play = payload.get("autoPlay", True)
+        if not isinstance(auto_play, bool):
+            return None
         return cls(
             revision=revision,
             queue=queue,
+            auto_queue=auto_queue,
             current=current,
+            current_auto=current_auto,
+            auto_play=auto_play,
             playback=playback,
             updated_at=_finite_number(payload.get("updatedAt")),
         )

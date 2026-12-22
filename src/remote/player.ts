@@ -12,6 +12,7 @@ import {
   QueueLink,
   addQueueEntry,
   addQueueEntriesBulk,
+  clearAutoQueue,
   clearQueue,
   fetchPlaylistTracks,
   fetchPlaylists,
@@ -20,6 +21,7 @@ import {
   nextQueue,
   playQueueEntry,
   removeQueueEntry,
+  setAutoPlay,
   setQueuePaused,
   type DeezerPlaylist,
   type DeezerPlaylistTrack,
@@ -323,6 +325,11 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   const queueList = el<HTMLUListElement>("rm-queue-list");
   const queueEmpty = el<HTMLElement>("rm-queue-empty");
   const clearButton = el<HTMLButtonElement>("rm-clear");
+  const autoList = el<HTMLUListElement>("rm-auto-list");
+  const autoEmpty = el<HTMLElement>("rm-auto-empty");
+  const autoToggle = el<HTMLButtonElement>("rm-auto-toggle");
+  const autoClear = el<HTMLButtonElement>("rm-auto-clear");
+  const upnextLabel = el<HTMLElement>("rm-upnext-label");
 
   const searchForm = el<HTMLFormElement>("rm-search-form");
   const searchQuery = el<HTMLInputElement>("rm-search-query");
@@ -541,12 +548,12 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     }
 
     const coverUrl = entryCoverUrl(entry);
-    const signature = `${entry.id}|${entry.title}|${entry.artist}|${coverUrl ?? ""}`;
+    const signature = `${entry.id}|${entry.title}|${entry.artist}|${coverUrl ?? ""}|${current.currentAuto}`;
     if (signature !== lastNowSignature) {
       lastNowSignature = signature;
       const artist = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
       miniTitle.textContent = entry.title;
-      miniArtist.textContent = artist;
+      miniArtist.textContent = current.currentAuto ? `${artist} · radio auto` : artist;
       nowTitle.textContent = entry.title;
       nowArtist.textContent = artist;
       paintArt(miniArt, entry.title, entry.artist, coverUrl);
@@ -569,12 +576,14 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   }
 
   function paintUpnext(current: QueueState): void {
-    const entries = current.queue.slice(0, 3);
-    const signature = entries
+    const manual = current.queue.length > 0;
+    const entries = (manual ? current.queue : current.autoQueue).slice(0, 3);
+    const signature = `${manual ? "m" : "a"}|${entries
       .map((entry) => `${entry.id}|${entry.title}|${entry.artist}|${entryCoverUrl(entry) ?? ""}`)
-      .join("~");
+      .join("~")}`;
     if (signature === lastUpnextSignature) return;
     lastUpnextSignature = signature;
+    upnextLabel.textContent = manual ? "À suivre" : "Radio auto";
     upnextList.replaceChildren();
     upnextEmpty.hidden = entries.length > 0;
     entries.forEach((entry, index) => {
@@ -886,11 +895,50 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     handle.addEventListener("lostpointercapture", () => finish());
   }
 
+  function autoRow(entry: QueueEntry, index: number): HTMLLIElement {
+    const item = document.createElement("li");
+    item.className = "rm-playlist-row";
+    item.style.setProperty("--i", String(index));
+    const row = document.createElement("div");
+    row.className = "rm-row";
+    const art = document.createElement("span");
+    art.className = "rm-art";
+    art.setAttribute("aria-hidden", "true");
+    paintArt(art, entry.title, entry.artist, entryCoverUrl(entry));
+    const info = document.createElement("div");
+    info.className = "rm-row-info";
+    const title = document.createElement("span");
+    title.className = "rm-row-title";
+    title.textContent = entry.title;
+    const artist = document.createElement("span");
+    artist.className = "rm-row-artist";
+    artist.textContent = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
+    info.append(title, artist);
+    const actions = document.createElement("div");
+    actions.className = "rm-row-actions";
+    const playButton = makeIconButton("Lire", `Lire ${entry.title} maintenant`, "play", "is-accent");
+    playButton.addEventListener("click", () => {
+      vibrate(8);
+      void mutate(() => playQueueEntry(entry.id, token));
+    });
+    const removeButton = makeIconButton("Retirer", `Retirer ${entry.title} de la radio`, "remove", "is-danger");
+    removeButton.addEventListener("click", () => {
+      void mutate(() => removeQueueEntry(entry.id, token));
+    });
+    actions.append(playButton, removeButton);
+    row.append(art, info, actions);
+    item.append(row);
+    return item;
+  }
+
   function paintQueue(current: QueueState): void {
     const entries = current.queue;
-    const signature = entries
+    const auto = current.autoQueue;
+    const signature = `${entries
       .map((entry) => `${entry.id}|${entry.preparation}|${entry.preparationError}`)
-      .join("|");
+      .join("|")}#${auto
+      .map((entry) => `${entry.id}|${entry.preparation}|${entry.title}|${entry.artist}`)
+      .join("|")}#${current.autoPlay ? "1" : "0"}`;
     if (signature === lastQueueSignature) return;
     if (queueDragging) {
       queueRefreshPending = true;
@@ -905,12 +953,36 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     entries.forEach((entry, index) => {
       queueList.append(queueRow(entry, index, entries.length));
     });
+    autoList.replaceChildren();
+    autoEmpty.hidden = auto.length > 0;
+    auto.forEach((entry, index) => {
+      autoList.append(autoRow(entry, index));
+    });
+    autoToggle.textContent = current.autoPlay ? "Activée" : "Désactivée";
+    autoToggle.setAttribute("aria-pressed", String(current.autoPlay));
+    autoClear.disabled = auto.length === 0;
   }
 
   clearButton.addEventListener("click", () => {
     void (async () => {
       const next = await mutate(() => clearQueue(token));
-      if (next !== null) showToast("File vidée.");
+      if (next !== null) showToast("Ma file est vidée.");
+    })();
+  });
+
+  autoToggle.addEventListener("click", () => {
+    const enabled = !(state?.autoPlay ?? true);
+    vibrate(8);
+    void (async () => {
+      const next = await mutate(() => setAutoPlay(enabled, token));
+      if (next !== null) showToast(enabled ? "Radio auto activée." : "Radio auto désactivée.");
+    })();
+  });
+
+  autoClear.addEventListener("click", () => {
+    void (async () => {
+      const next = await mutate(() => clearAutoQueue(token));
+      if (next !== null) showToast("Radio auto vidée.");
     })();
   });
 

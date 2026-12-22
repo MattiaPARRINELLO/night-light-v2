@@ -5,6 +5,7 @@ import {
   QUEUE_WS_PATH,
   addQueueEntriesBulk,
   addQueueEntry,
+  clearAutoQueue,
   clearQueue,
   fetchPlaylistTracks,
   fetchPlaylists,
@@ -16,6 +17,7 @@ import {
   queueSocketUrl,
   removeQueueEntry,
   reportPlayback,
+  setAutoPlay,
   setQueuePaused,
   takeQueueToken,
   type QueueEntry,
@@ -46,7 +48,10 @@ function state(overrides: Partial<QueueState> = {}): QueueState {
     version: 1,
     revision: 3,
     queue: [entry()],
+    autoQueue: [],
     current: null,
+    currentAuto: false,
+    autoPlay: true,
     playback: { status: "paused", positionSec: 12.3, updatedAt: 2000 },
     updatedAt: 2000,
     ...overrides,
@@ -367,5 +372,33 @@ describe("ajout groupé", () => {
       play: true,
       replace: true,
     });
+  });
+});
+
+
+describe("file automatique", () => {
+  it("tolère un état serveur sans champs auto et applique les valeurs par défaut", () => {
+    const legacy = state();
+    const { autoQueue: _aq, currentAuto: _ca, autoPlay: _ap, ...withoutAuto } = legacy;
+    const parsed = parseQueueState(withoutAuto);
+    expect(parsed?.autoQueue).toEqual([]);
+    expect(parsed?.currentAuto).toBe(false);
+    expect(parsed?.autoPlay).toBe(true);
+  });
+
+  it("appelle les routes de la radio automatique", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify(state()), { status: 200 });
+    }) as unknown as typeof fetch;
+    await clearAutoQueue("jeton");
+    await setAutoPlay(false, "jeton");
+    expect(calls[0]?.url).toBe("/api/player/queue/auto/clear");
+    expect(calls[1]?.url).toBe("/api/player/queue/auto");
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ enabled: false });
+    expect((calls[0]?.init.headers as Record<string, string> | undefined)?.Authorization).toBe(
+      "Bearer jeton",
+    );
   });
 });
