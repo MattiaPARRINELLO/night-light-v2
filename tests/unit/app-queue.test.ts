@@ -26,6 +26,7 @@ function entry(id: string, overrides: Partial<QueueEntry> = {}): QueueEntry {
     path: `artiste/${id}.mp3`,
     deezerId: null,
     isrc: null,
+    coverUrl: null,
     preparation: "ready",
     preparationError: "",
     addedAt: 1,

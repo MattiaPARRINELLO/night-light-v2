@@ -28,7 +28,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -81,6 +87,7 @@ from .lyrics import (
     suspect_word_timings,
 )
 from .player.api import attach_player_api
+from .player.covers import allowed_cover_url, cover_for_library, fetch_remote_cover
 from .player.manager import PlayerQueueManager
 from .queue.deezer import lookup_for_queue_track, track_query
 from .queue.manager import QueueManager
@@ -1273,6 +1280,62 @@ async def library(
             detail="Choisis un dossier de musique valide dans les réglages.",
         )
     return result
+
+
+def _library_cover_data(path: str) -> tuple[bytes, str] | None:
+    root = resolve_music_dir(state.settings.music_dir)
+    if root is None:
+        return None
+    target = resolve_library_path(root, path)
+    if target is None or not target.is_file():
+        return None
+    try:
+        relative = target.relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+    title, artist, album, duration = probe_file(target)
+    override = state.overrides.get(root, relative)
+    title, artist, album, duration = apply_override_values(
+        (title, artist, album, duration), override
+    )
+    return cover_for_library(
+        state.settings.music_dir,
+        path,
+        title=title,
+        artist=artist,
+        album=album,
+        cache_dir=state.settings.cache_dir,
+    )
+
+
+@app.get("/api/library/cover")
+async def library_cover(path: str = Query("")) -> Response:
+    """Pochette Deezer du morceau, sinon image locale ou embarquée."""
+    cover = await asyncio.to_thread(_library_cover_data, path)
+    if cover is None:
+        raise HTTPException(status_code=404, detail="Pochette introuvable.")
+    data, media_type = cover
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/api/player/cover")
+async def player_cover(url: str = Query("")) -> Response:
+    """Proxy des pochettes du CDN Deezer : le téléphone ne joint que le PC."""
+    if not allowed_cover_url(url):
+        raise HTTPException(status_code=400, detail="URL de pochette non autorisée.")
+    cover = await asyncio.to_thread(fetch_remote_cover, url, state.settings.cache_dir)
+    if cover is None:
+        raise HTTPException(status_code=404, detail="Pochette introuvable.")
+    data, media_type = cover
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.post("/api/library/play")

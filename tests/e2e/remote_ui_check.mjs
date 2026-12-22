@@ -38,6 +38,11 @@ copyFileSync(
   join(root, "tests/fixtures/corpus/g_court.wav"),
   join(musicDir, "Justice - D.A.N.C.E.wav"),
 );
+copyFileSync(
+  join(root, "tests/fixtures/corpus/g_court.wav"),
+  join(musicDir, "Daft Punk - Around The World.wav"),
+);
+copyFileSync(join(root, "tests/fixtures/covers/cover-test.png"), join(musicDir, "cover.png"));
 if (!existsSync(SCREENSHOT_DIR)) mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
 const api = spawnApi(root, API_PORT, {
@@ -142,7 +147,7 @@ try {
   // Onglet Ajouter : la bibliothèque par défaut se charge, la recherche filtre.
   await page.click("#rm-tab-add");
   await page.waitForFunction(
-    () => (document.querySelectorAll("#rm-lib-results .rm-swipe").length ?? 0) === 2,
+    () => (document.querySelectorAll("#rm-lib-results .rm-swipe").length ?? 0) === 3,
     { timeout: 15000 },
   );
   await page.waitForTimeout(600);
@@ -164,6 +169,13 @@ try {
     () => document.getElementById("rm-search-spinner")?.hidden === true,
   );
   if (!spinnerHidden) failures.push("le spinner de recherche reste affiché après les résultats");
+  await page.waitForFunction(
+    () => {
+      const image = document.querySelector("#rm-lib-results .rm-art-img");
+      return image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0;
+    },
+    { timeout: 8000 },
+  );
 
   // Glissement à droite sur le résultat : ajout à la file.
   const resultRow = page.locator("#rm-lib-results .rm-row").first();
@@ -222,7 +234,7 @@ try {
 
   // Lecture immédiate : glissement à gauche sur un résultat de recherche.
   await page.click("#rm-tab-add");
-  await page.fill("#rm-search-query", "Daft");
+  await page.fill("#rm-search-query", "One More");
   await page.waitForFunction(
     () => {
       const items = document.querySelectorAll("#rm-lib-results .rm-row-title");
@@ -273,6 +285,97 @@ try {
   if (current.queue.length !== 0) {
     failures.push(`file après suivant : ${current.queue.length} entrée(s)`);
   }
+
+  // Playlists Deezer : routes simulées pour vérifier le parcours complet.
+  await page.route("**/api/player/playlists**", async (route) => {
+    const url = route.request().url();
+    if (url.includes("/tracks")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            {
+              deezerId: "999",
+              title: "Titre playlist",
+              artist: "Artiste playlist",
+              album: "Album playlist",
+              durationSec: 180,
+              coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
+              isrc: null,
+            },
+          ],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        items: [
+          {
+            id: "123",
+            title: "Soirée test",
+            trackCount: 12,
+            coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
+            owner: "Mattia",
+            owned: true,
+          },
+        ],
+      }),
+    });
+  });
+  await page.click("#rm-tab-add");
+  await page.click("#rm-add-tab-playlists");
+  await page.waitForFunction(
+    () => document.querySelector("#rm-playlist-list .rm-row-title")?.textContent === "Soirée test",
+    { timeout: 8000 },
+  );
+  await page.click("#rm-playlist-list .rm-row-button");
+  await page.waitForFunction(
+    () => document.querySelector("#rm-playlist-tracks .rm-row-title")?.textContent === "Titre playlist",
+    { timeout: 8000 },
+  );
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-07-playlist.png") });
+  await swipe(page, page.locator("#rm-playlist-tracks .rm-row").first(), 120);
+  current = await waitForState(
+    (value) => value.queue.some((entry) => entry.title === "Titre playlist"),
+    "ajout depuis une playlist",
+  );
+  await page.unroute("**/api/player/playlists**");
+
+  // Deux ajouts lancés en même temps : aucune réponse ne doit écraser l'autre.
+  await page.click("#rm-add-tab-search");
+  await page.fill("#rm-search-query", "Daft");
+  await page.waitForFunction(
+    () => {
+      const titles = Array.from(document.querySelectorAll("#rm-lib-results .rm-row-title")).map(
+        (node) => node.textContent,
+      );
+      return (
+        titles.length === 2 &&
+        titles.includes("One More Time") &&
+        titles.includes("Around The World")
+      );
+    },
+    { timeout: 8000 },
+  );
+  await page.evaluate(() => {
+    const buttons = Array.from(
+      document.querySelectorAll("#rm-lib-results .rm-row-actions button[aria-label^='Ajouter']"),
+    );
+    for (const button of buttons) {
+      if (button instanceof HTMLButtonElement) button.click();
+    }
+  });
+  current = await waitForState(
+    (value) =>
+      value.queue.some((entry) => entry.title === "One More Time") &&
+      value.queue.some((entry) => entry.title === "Around The World"),
+    "ajouts rapides simultanés",
+  );
 
   await page.click("#rm-tab-light");
   await page.waitForSelector("#rm-panel-light.is-active", { timeout: 5000 });

@@ -53,6 +53,7 @@ class QueueEntry:
     path: str | None = None
     deezer_id: str | None = None
     isrc: str | None = None
+    cover_url: str | None = None
     preparation: str = "pending"
     preparation_error: str = ""
     added_at: float = 0.0
@@ -77,6 +78,7 @@ class QueueEntry:
             "path": self.path,
             "deezerId": self.deezer_id,
             "isrc": self.isrc,
+            "coverUrl": self.cover_url,
             "preparation": self.preparation,
             "preparationError": self.preparation_error,
             "addedAt": float(self.added_at),
@@ -108,6 +110,7 @@ class QueueEntry:
             path=_optional_text(payload.get("path")),
             deezer_id=_optional_text(payload.get("deezerId")),
             isrc=_optional_text(payload.get("isrc")),
+            cover_url=_optional_text(payload.get("coverUrl")),
             preparation=preparation,
             preparation_error=_text(payload.get("preparationError")),
             added_at=_finite_number(payload.get("addedAt")),

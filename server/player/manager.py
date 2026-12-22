@@ -157,6 +157,7 @@ class PlayerQueueManager:
         path: str | None = None,
         deezer_id: str | None = None,
         isrc: str | None = None,
+        cover_url: str | None = None,
     ) -> dict[str, Any]:
         clean_title = (title or "").strip()
         if not clean_title:
@@ -185,6 +186,7 @@ class PlayerQueueManager:
                 path=entry_path,
                 deezer_id=entry_deezer_id,
                 isrc=entry_isrc,
+                cover_url=_clean_optional(cover_url),
                 preparation="pending",
                 preparation_error="",
                 added_at=time.time(),
@@ -306,6 +308,19 @@ class PlayerQueueManager:
             self._state.playback.updated_at = time.time()
             self._commit_locked()
             return self._state.to_dict()
+
+    def set_cover(self, entry_id: str, cover_url: str) -> bool:
+        """Renseigne la pochette d'une entrée qui n'en avait pas encore."""
+        cleaned = _clean_optional(cover_url)
+        if cleaned is None:
+            return False
+        with self._lock:
+            entry = self._find_entry_locked(entry_id)
+            if entry is None or entry.cover_url == cleaned:
+                return False
+            entry.cover_url = cleaned
+            self._commit_locked()
+            return True
 
     def next_pending_entry(self) -> QueueEntry | None:
         """Prochaine entrée à préparer : le courant d'abord, puis la file."""

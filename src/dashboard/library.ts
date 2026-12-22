@@ -277,6 +277,7 @@ export function installLibrary(context: LibraryContext): void {
         artist: track.artist,
         album: track.album,
         durationSec: track.durationSec,
+        coverUrl: `/api/library/cover?path=${encodeURIComponent(track.path)}`,
       });
       applyQueueState(after);
       const duplicate = before !== null && after.revision === before.revision;
@@ -296,6 +297,7 @@ export function installLibrary(context: LibraryContext): void {
         artist: track.artist,
         album: track.album,
         durationSec: track.durationSec,
+        coverUrl: `/api/library/cover?path=${encodeURIComponent(track.path)}`,
       });
       applyQueueState(after);
       const entry = findLibraryEntry(after, track.path);
