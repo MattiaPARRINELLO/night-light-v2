@@ -1,9 +1,9 @@
 /**
  * Bibliothèque locale du tableau de bord.
  *
- * Recherche, file d'attente, historique et cache. La file reste dans le
- * navigateur (elle ne sert qu'à cette session de contrôle) ; l'historique et le
- * cache viennent du serveur.
+ * Recherche, file d'attente, historique et cache. La file d'attente est possédée
+ * par le serveur : elle est lue au démarrage puis suivie en temps réel par
+ * `QueueLink`. L'historique et le cache viennent aussi du serveur.
  */
 
 import {
@@ -19,21 +19,38 @@ import {
   type HistoryEntry,
   type LibraryTrack,
 } from "../core/api";
+import {
+  QueueLink,
+  addQueueEntry,
+  clearQueue,
+  fetchQueueState,
+  moveQueueEntry,
+  playQueueEntry,
+  removeQueueEntry,
+  type PreparationState,
+  type QueueEntry,
+  type QueueState,
+} from "../shared/queue";
 import { fmtTime } from "./format";
 
 export interface LibraryContext {
-  /** Analyse et envoie le morceau au show. Rejette en cas d'échec. */
+  /** Analyse et envoie un morceau au show (historique). Rejette en cas d'échec. */
   play(track: { path: string; title: string; artist: string }): Promise<void>;
 }
 
-interface QueueItem {
-  path: string;
-  title: string;
-  artist: string;
-  durationSec: number;
-}
+const PREPARATION_LABELS: Record<PreparationState, string> = {
+  pending: "En attente",
+  preparing: "Préparation",
+  ready: "Prêt",
+  error: "Erreur",
+};
 
-const QUEUE_KEY = "night-light-library-queue";
+const PREPARATION_TONES: Record<PreparationState, string> = {
+  pending: "",
+  preparing: "is-warn",
+  ready: "is-good",
+  error: "is-bad",
+};
 
 function element(id: string): HTMLElement | null {
   return document.getElementById(id);
@@ -82,7 +99,8 @@ export function installLibrary(context: LibraryContext): void {
   const editPath = element("library-edit-path");
   const editError = element("library-edit-error");
 
-  let queue = readQueue();
+  let queueState: QueueState | null = null;
+  let queueUnavailable = false;
   let tracks: LibraryTrack[] = [];
   let searchGeneration = 0;
   let progressTimer: number | null = null;
@@ -146,101 +164,149 @@ export function installLibrary(context: LibraryContext): void {
     }
   };
 
-  const saveQueue = (): void => {
-    try {
-      localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-    } catch {
-      // Un stockage plein ou désactivé ne doit pas casser la file en mémoire.
-    }
-  };
-
   const renderQueue = (): void => {
     if (queueList === null) return;
+    const entries = queueState?.queue ?? [];
     queueList.replaceChildren();
-    if (queueCount !== null) queueCount.textContent = String(queue.length);
-    if (queue.length === 0) {
-      queueList.append(emptyRow("La file est vide. Ajoute un morceau depuis la bibliothèque."));
+    if (queueCount !== null) queueCount.textContent = String(entries.length);
+    if (entries.length === 0) {
+      queueList.append(
+        emptyRow(
+          queueUnavailable
+            ? "File indisponible : le serveur ne répond pas."
+            : "La file est vide. Ajoute un morceau depuis la bibliothèque.",
+        ),
+      );
       return;
     }
-    queue.forEach((item, index) => {
+    entries.forEach((entry, index) => {
       const row = document.createElement("li");
       row.className = "library-row";
       const label = document.createElement("span");
       label.className = "library-row-label";
-      label.textContent = `${index + 1}. ${item.artist || "Artiste inconnu"} · ${item.title}`;
+      label.textContent = `${index + 1}. ${entry.artist || "Artiste inconnu"} · ${entry.title}`;
+      const badge = document.createElement("span");
+      badge.className = "tag library-badge";
+      const tone = PREPARATION_TONES[entry.preparation];
+      if (tone !== "") badge.classList.add(tone);
+      badge.textContent = PREPARATION_LABELS[entry.preparation];
+      if (entry.preparationError !== "") badge.title = entry.preparationError;
       const actions = document.createElement("span");
       actions.className = "library-row-actions";
+      const up = button("↑", "Monter", () => void moveEntry(entry.id, index - 1));
+      if (index === 0) up.disabled = true;
+      const down = button("↓", "Descendre", () => void moveEntry(entry.id, index + 1));
+      if (index === entries.length - 1) down.disabled = true;
       actions.append(
-        button("Lire", "Lire ce morceau", () => void playQueue(index)),
-        button("↑", "Monter", () => move(index, -1)),
-        button("↓", "Descendre", () => move(index, 1)),
-        button("×", "Retirer de la file", () => {
-          queue.splice(index, 1);
-          saveQueue();
-          renderQueue();
-        }),
+        button("Lire", "Lire ce morceau", () => void playEntry(entry.id)),
+        up,
+        down,
+        button("×", "Retirer de la file", () => void removeEntry(entry.id)),
       );
-      row.append(label, actions);
+      row.append(label, badge, actions);
       queueList.append(row);
     });
   };
 
-  const move = (index: number, delta: number): void => {
-    const target = index + delta;
-    if (target < 0 || target >= queue.length) return;
-    const [item] = queue.splice(index, 1);
-    if (item === undefined) return;
-    queue.splice(target, 0, item);
-    saveQueue();
+  const applyQueueState = (state: QueueState): void => {
+    if (queueState !== null && state.revision < queueState.revision) return;
+    queueState = state;
+    queueUnavailable = false;
     renderQueue();
   };
 
-  const playQueue = async (index: number): Promise<void> => {
-    const item = queue[index];
-    if (item === undefined) return;
-    say(`Lecture de ${item.title}…`);
+  const loadQueueState = async (): Promise<void> => {
     try {
-      await context.play(item);
-      // La file a pu être réordonnée ou vidée pendant l'analyse : on retire
-      // l'élément par identité, pas par son ancien index.
-      const currentIndex = queue.indexOf(item);
-      if (currentIndex !== -1) {
-        queue.splice(currentIndex, 1);
-        saveQueue();
-        renderQueue();
-      }
-      say(`En cours : ${item.artist || "Artiste inconnu"} · ${item.title}`, "good");
-      void loadHistory();
+      applyQueueState(await fetchQueueState());
+    } catch {
+      queueUnavailable = true;
+      renderQueue();
+    }
+  };
+
+  const findLibraryEntry = (state: QueueState, path: string): QueueEntry | undefined => {
+    const pending = state.queue.find(
+      (entry) => entry.source === "library" && entry.path === path,
+    );
+    if (pending !== undefined) return pending;
+    const current = state.current;
+    return current !== null && current.source === "library" && current.path === path
+      ? current
+      : undefined;
+  };
+
+  const playEntry = async (id: string): Promise<void> => {
+    try {
+      applyQueueState(await playQueueEntry(id));
     } catch (error) {
-      if (isAborted(error)) return;
       say(errorText(error), "bad");
     }
   };
 
-  const addToQueue = (track: LibraryTrack): void => {
-    if (queue.some((item) => item.path === track.path)) {
-      say("Ce morceau est déjà dans la file.");
-      return;
+  const moveEntry = async (id: string, target: number): Promise<void> => {
+    try {
+      applyQueueState(await moveQueueEntry(id, target));
+    } catch (error) {
+      say(errorText(error), "bad");
     }
-    queue.push({
-      path: track.path,
-      title: track.title,
-      artist: track.artist,
-      durationSec: track.durationSec,
-    });
-    saveQueue();
-    renderQueue();
-    say("Ajouté à la file.");
+  };
+
+  const removeEntry = async (id: string): Promise<void> => {
+    try {
+      applyQueueState(await removeQueueEntry(id));
+    } catch (error) {
+      say(errorText(error), "bad");
+    }
+  };
+
+  const clearLocalQueue = async (): Promise<void> => {
+    try {
+      applyQueueState(await clearQueue());
+    } catch (error) {
+      say(errorText(error), "bad");
+    }
+  };
+
+  const addToQueue = async (track: LibraryTrack): Promise<void> => {
+    const before = queueState;
+    try {
+      const after = await addQueueEntry({
+        source: "library",
+        path: track.path,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        durationSec: track.durationSec,
+      });
+      applyQueueState(after);
+      const duplicate = before !== null && after.revision === before.revision;
+      say(duplicate ? "Ce morceau est déjà dans la file." : "Ajouté à la file.", duplicate ? "neutral" : "good");
+    } catch (error) {
+      say(errorText(error), "bad");
+    }
   };
 
   const playTrack = async (track: LibraryTrack): Promise<void> => {
-    say(`Analyse de ${track.title}…`);
+    say(`Ajout de ${track.title}…`);
     try {
-      await context.play(track);
+      const after = await addQueueEntry({
+        source: "library",
+        path: track.path,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        durationSec: track.durationSec,
+      });
+      applyQueueState(after);
+      const entry = findLibraryEntry(after, track.path);
+      if (entry === undefined) {
+        say("Ce morceau est introuvable dans la file.", "bad");
+        return;
+      }
+      applyQueueState(await playQueueEntry(entry.id));
       say(`En cours : ${track.artist || "Artiste inconnu"} · ${track.title}`, "good");
       void loadHistory();
     } catch (error) {
-      if (isAborted(error)) return;
       say(errorText(error), "bad");
     }
   };
@@ -267,7 +333,7 @@ export function installLibrary(context: LibraryContext): void {
       actions.append(
         duration,
         button("Corriger", "Corriger les métadonnées", () => openEditor(track)),
-        button("Ajouter", "Ajouter à la file", () => addToQueue(track)),
+        button("Ajouter", "Ajouter à la file", () => void addToQueue(track)),
         button("Lire", "Lire ce morceau", () => void playTrack(track)),
       );
       row.append(label, actions);
@@ -448,11 +514,7 @@ export function installLibrary(context: LibraryContext): void {
     editing = null;
   });
   refresh?.addEventListener("click", () => void loadLibrary());
-  element("queue-local-clear")?.addEventListener("click", () => {
-    queue = [];
-    saveQueue();
-    renderQueue();
-  });
+  element("queue-local-clear")?.addEventListener("click", () => void clearLocalQueue());
   element("history-clear")?.addEventListener("click", () => {
     if (!window.confirm("Effacer tout l'historique des morceaux joués ?")) return;
     void clearHistory()
@@ -468,27 +530,12 @@ export function installLibrary(context: LibraryContext): void {
   });
 
   renderQueue();
+  const queueLink = new QueueLink();
+  queueLink.onState(applyQueueState);
+  void loadQueueState();
   if (historyList !== null) historyList.append(emptyRow("Chargement de l'historique…"));
   if (cacheList !== null) cacheList.append(emptyRow("Chargement du cache…"));
   void loadLibrary();
   void loadHistory();
   void loadCache();
-}
-
-function readQueue(): QueueItem[] {
-  try {
-    const raw = localStorage.getItem(QUEUE_KEY);
-    if (raw === null) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is QueueItem =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as QueueItem).path === "string" &&
-        typeof (item as QueueItem).title === "string",
-    );
-  } catch {
-    return [];
-  }
 }
