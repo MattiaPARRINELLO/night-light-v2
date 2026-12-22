@@ -290,21 +290,46 @@ try {
   await page.route("**/api/player/playlists**", async (route) => {
     const url = route.request().url();
     if (url.includes("/tracks")) {
+      const offset = Number(new URL(url).searchParams.get("offset") ?? "0");
+      const first = [
+        {
+          deezerId: "999",
+          title: "Titre playlist",
+          artist: "Artiste playlist",
+          album: "Album playlist",
+          durationSec: 180,
+          coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
+          isrc: null,
+        },
+        {
+          deezerId: "1000",
+          title: "Deuxième titre",
+          artist: "Artiste playlist",
+          album: "Album playlist",
+          durationSec: 170,
+          coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
+          isrc: null,
+        },
+      ];
+      const second = [
+        {
+          deezerId: "1001",
+          title: "Troisième titre",
+          artist: "Artiste playlist",
+          album: "Album playlist",
+          durationSec: 160,
+          coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
+          isrc: null,
+        },
+      ];
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          items: [
-            {
-              deezerId: "999",
-              title: "Titre playlist",
-              artist: "Artiste playlist",
-              album: "Album playlist",
-              durationSec: 180,
-              coverUrl: `${API}/api/library/cover?path=${encodeURIComponent("Daft Punk - One More Time.wav")}`,
-              isrc: null,
-            },
-          ],
+          items: offset >= 2 ? second : first,
+          total: 3,
+          offset,
+          limit: 100,
         }),
       });
       return;
@@ -344,9 +369,35 @@ try {
     (value) => value.queue.some((entry) => entry.title === "Titre playlist"),
     "ajout depuis une playlist",
   );
+  // Pagination : 2 morceaux sur 3 au départ, « Charger plus » ajoute le reste.
+  await page.waitForFunction(
+    () => document.getElementById("rm-playlist-more")?.hidden === false,
+    { timeout: 5000 },
+  );
+  await page.click("#rm-playlist-more");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#rm-playlist-tracks .rm-row").length === 3,
+    { timeout: 8000 },
+  );
+  // Lecture aléatoire : toute la playlist remplace la file et démarre.
+  await page.click("#rm-playlist-shuffle");
+  current = await waitForState(
+    (value) =>
+      value.current !== null &&
+      ["Titre playlist", "Deuxième titre", "Troisième titre"].includes(value.current.title) &&
+      value.queue.length === 2 &&
+      value.playback.status === "playing",
+    "lecture aléatoire de la playlist",
+  );
+  const shuffledTitles = new Set([
+    current.current?.title,
+    ...current.queue.map((entry) => entry.title),
+  ]);
+  if (shuffledTitles.size !== 3) failures.push("la playlist mélangée ne contient pas 3 titres");
   await page.unroute("**/api/player/playlists**");
 
   // Deux ajouts lancés en même temps : aucune réponse ne doit écraser l'autre.
+  await page.click("#rm-tab-add");
   await page.click("#rm-add-tab-search");
   await page.fill("#rm-search-query", "Daft");
   await page.waitForFunction(
