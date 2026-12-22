@@ -329,6 +329,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   const toastAction = el<HTMLButtonElement>("rm-toast-action");
 
   let state: QueueState | null = null;
+  const pendingAdds = new Set<string>();
   let lastCurrentId: string | null = null;
   let toastTimer: number | null = null;
   let toastHandler: (() => void) | null = null;
@@ -895,29 +896,45 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   }
 
   async function addResult(item: ResultItem, playNow: boolean, shell: HTMLElement): Promise<void> {
+    const identity = resultIdentity(item);
+    if (pendingAdds.has(identity)) return;
+    const existing = state === null ? undefined : findEntryInState(state, identity);
+    if (existing !== undefined && !playNow) {
+      showToast("Déjà dans la file.");
+      return;
+    }
+    pendingAdds.add(identity);
     try {
-      const before = state?.revision ?? 0;
-      const next = await addQueueEntry(inputForResult(item), token);
-      applyState(next);
-      const identity = resultIdentity(item);
-      const entry = findEntryInState(next, identity);
-      const added = next.revision !== before;
-      if (playNow && entry !== undefined) {
+      if (playNow && existing !== undefined) {
         // Même déjà présente dans la file, « Lire maintenant » la lance.
         vibrate(10);
-        const played = await playQueueEntry(entry.id, token);
+        const played = await playQueueEntry(existing.id, token);
         applyState(played);
         showToast(`Lecture : ${item.track.title}`);
-      } else if (!added) {
-        showToast("Déjà dans la file.");
       } else {
-        vibrate(8);
-        showToast("Ajouté à la file.");
+        const before = state?.revision ?? 0;
+        const next = await addQueueEntry(inputForResult(item), token);
+        applyState(next);
+        const entry = findEntryInState(next, identity);
+        const added = next.revision !== before;
+        if (playNow && entry !== undefined) {
+          vibrate(10);
+          const played = await playQueueEntry(entry.id, token);
+          applyState(played);
+          showToast(`Lecture : ${item.track.title}`);
+        } else if (!added) {
+          showToast("Déjà dans la file.");
+        } else {
+          vibrate(8);
+          showToast("Ajouté à la file.");
+        }
       }
       shell.classList.add("is-confirming");
       window.setTimeout(() => shell.classList.remove("is-confirming"), 500);
     } catch (error) {
       showToast(errorMessage(error));
+    } finally {
+      pendingAdds.delete(identity);
     }
   }
 
@@ -1213,6 +1230,9 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
 
   /* -------------------------------------------------------------- état global */
   function applyState(next: QueueState): void {
+    // Une réponse REST plus ancienne ne doit jamais écraser un état plus récent
+    // arrivé par le WebSocket ou par une autre action lancée en parallèle.
+    if (state !== null && next.revision < state.revision) return;
     state = next;
     progressBase = Math.max(0, next.playback.positionSec);
     progressAt = performance.now();
