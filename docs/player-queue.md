@@ -176,9 +176,18 @@ Route `GET /api/player/playlists` : playlists Deezer de l'utilisateur (cookie
 [{"id", "title", "trackCount", "coverUrl", "owner", "owned"}]}`. Sans ARL :
 `400` avec un message explicite ; Deezer injoignable : `502`.
 
-Route `GET /api/player/playlists/{id}/tracks?limit=100` : morceaux d'une
-playlist (`deezerId`, `title`, `artist`, `album`, `durationSec`, `coverUrl`,
-`isrc`). Même authentification que les autres routes.
+Route `GET /api/player/playlists/{id}/tracks?limit=100&offset=0` : page de
+morceaux d'une playlist (`deezerId`, `title`, `artist`, `album`, `durationSec`,
+`coverUrl`, `isrc`), `limit` entre 1 et 500. Réponse `{"items": [...],
+"total": <entier>, "offset": <entier>, "limit": <entier>}`. Même
+authentification que les autres routes.
+
+Route `POST /api/player/queue/entries/bulk` : ajout groupé d'une playlist.
+Corps `{"entries": [<entrée>, ...], "shuffle": false, "play": false,
+"replace": false}` (5000 entrées au plus). Les doublons sont ignorés,
+`shuffle` mélange les nouvelles entrées, `replace` vide d'abord la file
+d'attente, `play` retire la première nouvelle entrée et en fait le morceau
+courant en lecture. Renvoie le `QueueState`.
 
 Route `GET /api/library/cover?path=<relatif>` : vraie pochette Deezer de
 l'album, cherchée par titre, artiste et album avec les métadonnées du morceau
@@ -406,7 +415,10 @@ Structure imposée :
    - un sélecteur `Recherche` / `Mes playlists` ouvre la liste des playlists
      Deezer de l'utilisateur (pochette, propriétaire, nombre de morceaux) ;
      ouvrir une playlist affiche ses 100 premiers morceaux avec les mêmes
-     gestes et boutons, plus un bouton « Tout ajouter » ;
+     gestes et boutons, un bouton « Charger plus » par page de 100, un bouton
+     « Tout ajouter » qui ajoute toute la playlist dans l'ordre, et un bouton
+     « Aléatoire » qui remplace la file par toute la playlist mélangée et
+     lance la lecture immédiatement (5000 morceaux au plus) ;
    - un ajout en doublon affiche « Déjà dans la file. », un ajout réussi
      « Ajouté à la file. » et une lecture immédiate « Lecture : titre » ;
    - confirmation discrète par toast, jamais par alerte bloquante.
