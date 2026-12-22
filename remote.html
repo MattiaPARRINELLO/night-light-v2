@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#05060a" />
     <meta
       name="description"
-      content="Télécommande Night Light : intensité, flashs, boost de strobe et blackout depuis un téléphone."
+      content="Télécommande Night Light : lecture, file d'attente, intensité, flashs, boost de strobe et blackout depuis un téléphone."
     />
     <title>Night Light, télécommande</title>
     <link
@@ -31,91 +31,221 @@
       </header>
 
       <main class="rm-main">
-        <section class="rm-track" aria-labelledby="rm-track-label">
-          <p class="rm-kicker" id="rm-track-label">En cours</p>
-          <h1 id="rm-title">Aucun morceau</h1>
-          <p id="rm-meta" class="rm-meta">En attente de l'écran de show.</p>
+        <section class="rm-now" aria-labelledby="rm-now-label">
+          <p class="rm-kicker" id="rm-now-label">En cours</p>
+          <h1 id="rm-now-title">Rien en cours</h1>
+          <p id="rm-now-artist" class="rm-meta">Aucun morceau dans le lecteur.</p>
+          <div
+            id="rm-progress"
+            class="rm-progress"
+            role="progressbar"
+            aria-label="Progression du morceau"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <span id="rm-progress-fill" class="rm-progress-fill"></span>
+          </div>
+          <div class="rm-times">
+            <span id="rm-position">0:00</span>
+            <span id="rm-duration">0:00</span>
+          </div>
+          <div class="rm-now-actions">
+            <button id="rm-pause" class="rm-btn rm-btn-primary" type="button" disabled>
+              Pause
+            </button>
+            <button id="rm-next" class="rm-btn" type="button" disabled>Suivant</button>
+          </div>
+          <p id="rm-now-msg" class="rm-msg" role="status" aria-live="polite"></p>
         </section>
 
-        <section class="rm-card" aria-labelledby="rm-light-label">
-          <h2 class="rm-card-title" id="rm-light-label">Lumière</h2>
+        <div class="rm-tabs" role="tablist" aria-label="Sections de la télécommande">
+          <button
+            id="rm-tab-light"
+            class="rm-tab"
+            role="tab"
+            type="button"
+            aria-controls="rm-panel-light"
+            aria-selected="true"
+          >
+            Lumière
+          </button>
+          <button
+            id="rm-tab-queue"
+            class="rm-tab"
+            role="tab"
+            type="button"
+            aria-controls="rm-panel-queue"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            File
+          </button>
+          <button
+            id="rm-tab-add"
+            class="rm-tab"
+            role="tab"
+            type="button"
+            aria-controls="rm-panel-add"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            Ajouter
+          </button>
+        </div>
 
-          <div class="rm-field">
-            <label class="rm-label" for="rm-intensity">
-              <span>Intensité</span>
-              <output id="rm-intensity-value" for="rm-intensity">100 %</output>
-            </label>
-            <input
-              id="rm-intensity"
-              type="range"
-              min="0"
-              max="200"
-              step="1"
-              value="100"
-              autocomplete="off"
-            />
-          </div>
-
-          <div class="rm-field">
-            <label class="rm-label" for="rm-flashes">
-              <span>Flashs</span>
-              <output id="rm-flashes-value" for="rm-flashes">90 %</output>
-            </label>
-            <input
-              id="rm-flashes"
-              type="range"
-              min="0"
-              max="200"
-              step="1"
-              value="90"
-              autocomplete="off"
-            />
-          </div>
-        </section>
-
-        <button
-          id="rm-boost"
-          class="rm-boost"
-          type="button"
-          aria-describedby="rm-boost-hint"
-          aria-pressed="false"
+        <section
+          id="rm-panel-light"
+          class="rm-panel"
+          role="tabpanel"
+          aria-labelledby="rm-tab-light"
+          tabindex="0"
         >
-          <span class="rm-boost-title">Strobe</span>
-          <span class="rm-boost-sub">Maintenir pour booster</span>
-        </button>
-        <p id="rm-boost-hint" class="rm-hint">
-          Le boost s'arrête seul au relâchement et après quelques secondes, même si le téléphone
-          se déconnecte.
-        </p>
+          <section class="rm-card" aria-labelledby="rm-light-label">
+            <h2 class="rm-card-title" id="rm-light-label">Lumière</h2>
 
-        <section class="rm-card rm-safety" aria-labelledby="rm-safety-label">
-          <h2 class="rm-card-title" id="rm-safety-label">Confort</h2>
+            <div class="rm-field">
+              <label class="rm-label" for="rm-intensity">
+                <span>Intensité</span>
+                <output id="rm-intensity-value" for="rm-intensity">100 %</output>
+              </label>
+              <input
+                id="rm-intensity"
+                type="range"
+                min="0"
+                max="200"
+                step="1"
+                value="100"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="rm-field">
+              <label class="rm-label" for="rm-flashes">
+                <span>Flashs</span>
+                <output id="rm-flashes-value" for="rm-flashes">90 %</output>
+              </label>
+              <input
+                id="rm-flashes"
+                type="range"
+                min="0"
+                max="200"
+                step="1"
+                value="90"
+                autocomplete="off"
+              />
+            </div>
+          </section>
+
           <button
-            id="rm-reduced"
-            class="rm-toggle"
+            id="rm-boost"
+            class="rm-boost"
             type="button"
+            aria-describedby="rm-boost-hint"
             aria-pressed="false"
-            aria-describedby="rm-reduced-help"
           >
-            <span>Mode réduit</span>
-            <small id="rm-reduced-help">Moins de mouvement, jamais de flash.</small>
+            <span class="rm-boost-title">Strobe</span>
+            <span class="rm-boost-sub">Maintenir pour booster</span>
           </button>
-          <button
-            id="rm-noflash"
-            class="rm-toggle"
-            type="button"
-            aria-pressed="false"
-            aria-describedby="rm-noflash-help"
-          >
-            <span>Sans flashs</span>
-            <small id="rm-noflash-help">Coupe tous les flashs et le boost.</small>
+          <p id="rm-boost-hint" class="rm-hint">
+            Le boost s'arrête seul au relâchement et après quelques secondes, même si le téléphone
+            se déconnecte.
+          </p>
+
+          <section class="rm-card rm-safety" aria-labelledby="rm-safety-label">
+            <h2 class="rm-card-title" id="rm-safety-label">Confort</h2>
+            <button
+              id="rm-reduced"
+              class="rm-toggle"
+              type="button"
+              aria-pressed="false"
+              aria-describedby="rm-reduced-help"
+            >
+              <span>Mode réduit</span>
+              <small id="rm-reduced-help">Moins de mouvement, jamais de flash.</small>
+            </button>
+            <button
+              id="rm-noflash"
+              class="rm-toggle"
+              type="button"
+              aria-pressed="false"
+              aria-describedby="rm-noflash-help"
+            >
+              <span>Sans flashs</span>
+              <small id="rm-noflash-help">Coupe tous les flashs et le boost.</small>
+            </button>
+          </section>
+
+          <button id="rm-blackout" class="rm-blackout" type="button" aria-pressed="false">
+            <span id="rm-blackout-label">Blackout</span>
+            <small>Écran noir, la musique continue.</small>
           </button>
         </section>
 
-        <button id="rm-blackout" class="rm-blackout" type="button" aria-pressed="false">
-          <span id="rm-blackout-label">Blackout</span>
-          <small>Écran noir, la musique continue.</small>
-        </button>
+        <section
+          id="rm-panel-queue"
+          class="rm-panel"
+          role="tabpanel"
+          aria-labelledby="rm-tab-queue"
+          tabindex="0"
+          hidden
+        >
+          <div class="rm-panel-head">
+            <p class="rm-kicker" id="rm-queue-count">0 morceau en attente</p>
+            <button id="rm-clear" class="rm-btn rm-btn-subtle" type="button">
+              Vider la file
+            </button>
+          </div>
+          <p id="rm-queue-msg" class="rm-msg" role="status" aria-live="polite"></p>
+          <ul id="rm-queue-list" class="rm-queue-list"></ul>
+          <p id="rm-queue-empty" class="rm-empty">La file est vide.</p>
+        </section>
+
+        <section
+          id="rm-panel-add"
+          class="rm-panel"
+          role="tabpanel"
+          aria-labelledby="rm-tab-add"
+          tabindex="0"
+          hidden
+        >
+          <section class="rm-card" aria-labelledby="rm-lib-label">
+            <h2 class="rm-card-title" id="rm-lib-label">Bibliothèque</h2>
+            <form id="rm-lib-form" class="rm-search-form">
+              <label class="visually-hidden" for="rm-lib-query">
+                Rechercher dans la bibliothèque
+              </label>
+              <input
+                id="rm-lib-query"
+                class="rm-input"
+                type="search"
+                placeholder="Titre, artiste ou album"
+                autocomplete="off"
+                enterkeyhint="search"
+              />
+              <button class="rm-btn" type="submit">Rechercher</button>
+            </form>
+            <p id="rm-lib-msg" class="rm-msg" role="status" aria-live="polite"></p>
+            <ul id="rm-lib-results" class="rm-results"></ul>
+          </section>
+
+          <section class="rm-card" aria-labelledby="rm-deezer-label">
+            <h2 class="rm-card-title" id="rm-deezer-label">Ajouter un titre Deezer</h2>
+            <form id="rm-deezer-form" class="rm-stack-form">
+              <label class="rm-field-label" for="rm-deezer-title">Titre</label>
+              <input
+                id="rm-deezer-title"
+                class="rm-input"
+                type="text"
+                autocomplete="off"
+              />
+              <label class="rm-field-label" for="rm-deezer-artist">Artiste</label>
+              <input id="rm-deezer-artist" class="rm-input" type="text" autocomplete="off" />
+              <button class="rm-btn rm-btn-primary" type="submit">Ajouter à la file</button>
+            </form>
+            <p id="rm-deezer-msg" class="rm-msg" role="status" aria-live="polite"></p>
+          </section>
+        </section>
       </main>
 
       <footer class="rm-foot">

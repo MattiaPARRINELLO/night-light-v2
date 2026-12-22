@@ -1,47 +1,20 @@
 /**
- * Télécommande mobile : intensité, flashs, boost de strobe et blackout.
+ * Télécommande mobile : lecture et file d'attente, plus les réglages lumière.
  *
- * Elle ne touche jamais au moteur : elle envoie les commandes existantes via
- * `ControlLink`, et le show reste seul maître de la lumière. Le boost est une
- * impulsion courte renouvelée tant que le bouton est tenu, pour que la salle
- * ne reste jamais en strobe si le téléphone se déconnecte.
+ * Elle ne touche jamais au moteur : les réglages passent par `ControlLink`, la
+ * file par l'API REST et le WebSocket du serveur. Le boost est une impulsion
+ * courte renouvelée tant que le bouton est tenu, pour que la salle ne reste
+ * jamais en strobe si le téléphone se déconnecte.
  */
 
-import {
-  ControlLink,
-  MODE_LABELS,
-  type ControlStatus,
-  type ShowState,
-} from "../shared/control";
+import { ControlLink, type ShowState } from "../shared/control";
+import { takeQueueToken, type QueueLinkStatus } from "../shared/queue";
+import { initPlayer } from "./player";
 
 /** Durée de chaque impulsion de boost, en secondes. */
 const BOOST_PULSE_SEC = 3;
 /** Renouvellement de l'impulsion tant que le bouton est maintenu. */
 const BOOST_PULSE_MS = 1200;
-/** Au-delà, l'écran de show est considéré comme absent. */
-const SHOW_STALE_MS = 3500;
-/** Jeton conservé le temps de l'onglet, après retrait du fragment d'URL. */
-const TOKEN_STORAGE = "night-light-remote-token";
-
-/**
- * Récupère le jeton du lien scanné, puis l'efface de la barre d'adresse.
- *
- * Le QR encode `...#t=<jeton>` : le fragment n'est jamais envoyé au serveur et
- * ne figure donc pas dans les journaux d'accès. On le retire quand même de
- * l'écran pour qu'un voisin ne le lise pas par-dessus l'épaule.
- */
-function takeToken(): string | undefined {
-  const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
-  const params = new URLSearchParams(hash);
-  const fromHash = params.get("t")?.trim() || undefined;
-  const stored = sessionStorage.getItem(TOKEN_STORAGE)?.trim() || undefined;
-  const token = fromHash ?? stored;
-  if (token !== undefined) sessionStorage.setItem(TOKEN_STORAGE, token);
-  if (fromHash !== undefined) {
-    history.replaceState(null, "", `${location.pathname}${location.search}`);
-  }
-  return token;
-}
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -49,8 +22,6 @@ function el<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
-const title = el<HTMLElement>("rm-title");
-const meta = el<HTMLElement>("rm-meta");
 const status = el<HTMLElement>("rm-status");
 const intensity = el<HTMLInputElement>("rm-intensity");
 const intensityValue = el<HTMLOutputElement>("rm-intensity-value");
@@ -62,10 +33,9 @@ const noflash = el<HTMLButtonElement>("rm-noflash");
 const blackout = el<HTMLButtonElement>("rm-blackout");
 const blackoutLabel = el<HTMLElement>("rm-blackout-label");
 
-const link = new ControlLink({ token: takeToken() });
+const token = takeQueueToken();
+const link = new ControlLink({ token });
 
-let lastState: ShowState | null = null;
-let lastStateAt = 0;
 let holding = false;
 let pulseTimer: number | null = null;
 
@@ -73,10 +43,10 @@ function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
 }
 
-function setStatus(kind: ControlStatus, online: boolean): void {
-  status.classList.toggle("is-online", online);
-  status.classList.toggle("is-offline", kind === "offline" && !online);
-  if (online) {
+function setStatus(kind: QueueLinkStatus): void {
+  status.classList.toggle("is-online", kind === "open");
+  status.classList.toggle("is-offline", kind === "offline");
+  if (kind === "open") {
     setText(status, "connecté");
     return;
   }
@@ -195,21 +165,6 @@ blackout.addEventListener("click", () => {
 /* ------------------------------------------------------------------- rendu */
 
 function paintState(state: ShowState): void {
-  const label =
-    state.analysis?.title !== undefined && state.analysis.title !== ""
-      ? state.analysis.title
-      : state.sync.expectedTitle || state.sync.playerTitle;
-  setText(title, label === "" ? "Rien en cours" : label);
-
-  const parts = [MODE_LABELS[state.mode]];
-  if (state.analysis !== null) {
-    parts.push(`${Math.round(state.analysis.durationSec)} s`, `${state.analysis.tempo.toFixed(1)} BPM`);
-  }
-  if (state.settings.noflash) parts.push("sans flashs");
-  else if (state.settings.reduced) parts.push("mode réduit");
-  if (state.settings.blackout) parts.push("blackout");
-  setText(meta, parts.join(" · "));
-
   // Ne pas voler le curseur pendant que l'utilisateur le déplace.
   if (document.activeElement !== intensity) {
     intensity.value = String(Math.round(state.settings.intensity * 100));
@@ -245,16 +200,11 @@ function paintState(state: ShowState): void {
 /* ---------------------------------------------------------------- liaison */
 
 link.onStatus((kind) => {
-  const online = lastState !== null && Date.now() - lastStateAt <= SHOW_STALE_MS;
-  setStatus(kind, online);
   if (kind === "open") link.send({ type: "hello" });
 });
 
 link.onMessage((message) => {
   if (message.state === undefined) return;
-  lastState = message.state;
-  lastStateAt = Date.now();
-  setStatus("open", true);
   paintState(message.state);
 });
 
@@ -263,10 +213,4 @@ link.onMessage((message) => {
 link.send({ type: "hello" });
 window.setInterval(() => link.send({ type: "hello" }), 2000);
 
-// Sans état récent, l'écran de show est absent : on le dit sans effacer le
-// dernier morceau affiché.
-window.setInterval(() => {
-  if (lastStateAt !== 0 && Date.now() - lastStateAt > SHOW_STALE_MS) {
-    setStatus("offline", false);
-  }
-}, 1000);
+initPlayer({ token, onStatus: setStatus });
