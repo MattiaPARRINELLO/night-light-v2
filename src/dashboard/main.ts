@@ -1960,6 +1960,19 @@ class Dashboard {
         onUploadProgress: (ratio) => this.setProgress("Envoi", ratio * 0.25, `${Math.round(ratio * 100)} % envoyé`),
         onPhase: ({ progress, phase, detail }) =>
           this.setProgress(phase, 0.25 + progress * 0.75, detail),
+        onPartial: (partial, timings, partialJobId) => {
+          if (partialJobId === undefined) return;
+          this.setProgress("Analyse rapide", 0.75, "Le show démarre sur l'analyse rapide");
+          this.send({
+            type: "analysis-ready",
+            jobId: partialJobId,
+            title,
+            artist: "",
+            analysis: partial,
+            timings,
+            partial: true,
+          });
+        },
       });
       this.analysis = analysis;
       this.analysisTitle = title;
@@ -1990,6 +2003,20 @@ class Dashboard {
       const { jobId, analysis, timings } = await playLibraryTrack(track.path, {
         signal: controller.signal,
         onPhase: ({ progress, phase, detail }) => this.setProgress(phase, progress, detail),
+        onPartial: (partial, partialTimings, partialJobId) => {
+          if (partialJobId === undefined) return;
+          this.setProgress("Analyse rapide", 0.75, "Le show démarre sur l'analyse rapide");
+          this.send({
+            type: "analysis-ready",
+            jobId: partialJobId,
+            title: track.title,
+            artist: track.artist,
+            analysis: partial,
+            timings: partialTimings,
+            local: true,
+            partial: true,
+          });
+        },
       });
       this.analysis = analysis;
       this.analysisTitle = track.title;
@@ -2027,6 +2054,19 @@ class Dashboard {
       const { jobId, analysis, timings } = await resolveAndAnalyze(title, artist, undefined, {
         signal: controller.signal,
         onPhase: ({ progress, phase, detail }) => this.setProgress(phase, progress, detail),
+        onPartial: (partial, partialTimings, partialJobId) => {
+          if (partialJobId === undefined) return;
+          this.setProgress("Analyse rapide", 0.75, "Le show démarre sur l'analyse rapide");
+          this.send({
+            type: "analysis-ready",
+            jobId: partialJobId,
+            title,
+            artist,
+            analysis: partial,
+            timings: partialTimings,
+            partial: true,
+          });
+        },
       });
       this.analysis = analysis;
       this.analysisTitle = title;

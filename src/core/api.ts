@@ -256,7 +256,7 @@ export function playLibraryTrack(
   path: string,
   handlers: {
     onPhase?: (state: { progress: number; phase: string; detail: string }) => void;
-    onPartial?: (analysis: Analysis, timings?: JobTimings) => void;
+    onPartial?: (analysis: Analysis, timings?: JobTimings, jobId?: string) => void;
     signal?: AbortSignal;
   } = {},
 ): Promise<{ jobId: string; analysis: Analysis; timings?: JobTimings }> {
@@ -407,7 +407,7 @@ export function uploadAndAnalyze(
   handlers: {
     onUploadProgress?: (ratio: number) => void;
     onPhase?: (state: { progress: number; phase: string; detail: string }) => void;
-    onPartial?: (analysis: Analysis, timings?: JobTimings) => void;
+    onPartial?: (analysis: Analysis, timings?: JobTimings, jobId?: string) => void;
     signal?: AbortSignal;
   } = {},
 ): Promise<{ jobId: string; analysis: Analysis; timings?: JobTimings }> {
@@ -430,7 +430,7 @@ async function pollJob(
   jobId: string,
   onPhase: ((state: { progress: number; phase: string; detail: string }) => void) | undefined,
   signal?: AbortSignal,
-  onPartial?: (analysis: Analysis, timings?: JobTimings) => void,
+  onPartial?: (analysis: Analysis, timings?: JobTimings, jobId?: string) => void,
 ): Promise<{ analysis: Analysis; timings?: JobTimings }> {
   const started = Date.now();
   const timeoutMs = 12 * 60 * 1000;
@@ -478,7 +478,7 @@ async function pollJob(
         const signature = `${partial.coverage?.join(",") ?? ""}|${partial.tempo}`;
         if (signature !== lastPartial) {
           lastPartial = signature;
-          onPartial?.(partial, job.timings);
+          onPartial?.(partial, job.timings, jobId);
         }
       }
       if (job.status === "error") {
@@ -661,7 +661,7 @@ export function resolveAndAnalyze(
   durationSec: number | undefined,
   handlers: {
     onPhase?: (state: { progress: number; phase: string; detail: string }) => void;
-    onPartial?: (analysis: Analysis, timings?: JobTimings) => void;
+    onPartial?: (analysis: Analysis, timings?: JobTimings, jobId?: string) => void;
     signal?: AbortSignal;
   } = {},
   trackKey?: string,

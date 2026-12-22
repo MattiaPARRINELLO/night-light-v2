@@ -5,6 +5,8 @@
  */
 
 import type { App } from "./app";
+import type { Analysis } from "../types";
+import { TrackView } from "../core/view";
 import { dbgLog, debugLog } from "../core/debug";
 import { loadActivePreset, loadPresets, saveActivePreset } from "../core/dmx/presets";
 import { estimatePlayerPositionMs } from "../core/playback";
@@ -26,6 +28,7 @@ declare module "./app" {
     bindControl(): void;
     handleCommand(command: DashboardCommand): void;
     receiveAnalysis(command: Extract<DashboardCommand, { type: "analysis-ready" }>): void;
+    updateLocalAnalysis(analysis: Analysis): boolean;
     setLatency(ms: number): void;
     applySettings(patch: Partial<ShowState["settings"]>): void;
     applyDmxPreset(id: string): void;
@@ -131,6 +134,7 @@ export function installControl(Target: { prototype: App }): void {
     this: App,
     command: Extract<DashboardCommand, { type: "analysis-ready" }>,
   ): void {
+    const previousJobId = this.jobId;
     this.jobId = command.jobId;
     this.pendingTitle = command.title;
     this.pendingAnalysisKey = trackColorKey(command.title, command.artist);
@@ -147,12 +151,30 @@ export function installControl(Target: { prototype: App }): void {
     });
     if (command.local === true) {
       // Fichier de la bibliothèque : le navigateur porte l'audio, aucun lecteur
-      // externe à chercher. On démarre le show local au début, sans reprendre la
-      // position d'un lecteur qui joue un autre morceau.
+      // externe à chercher. Une analyse rapide démarre le show tout de suite ;
+      // l'analyse complète remplace ensuite le plan sans relancer l'audio.
+      if (command.partial === true) {
+        if (this.view === null || previousJobId !== command.jobId) {
+          void this.startShow(command.analysis, true);
+        }
+        return;
+      }
+      if (!this.syncedMode && this.view !== null && previousJobId === command.jobId) {
+        this.updateLocalAnalysis(command.analysis);
+        return;
+      }
       void this.startShow(command.analysis, true);
       return;
     }
-    void this.tryAutoSynced(command.title, command.artist, command.analysis.duration, command.analysis);
+    if (command.partial === true) {
+      void this.tryAutoSynced(command.title, command.artist, command.analysis.duration, command.analysis);
+      return;
+    }
+    if (this.syncedMode && this.syncedTitle === command.title) {
+      this.updateSyncedAnalysis(command.analysis);
+    } else {
+      void this.tryAutoSynced(command.title, command.artist, command.analysis.duration, command.analysis);
+    }
   };
 
   Target.prototype.setLatency = function (this: App, ms: number): void {
@@ -424,4 +446,18 @@ export function installControl(Target: { prototype: App }): void {
     for (const line of debugLog.lines(14, 6)) lines.push(line);
     overlay.textContent = lines.join("\n");
   };
+
+  /** Remplace le plan d'un show local par l'analyse complète, sans toucher à l'audio. */
+  Target.prototype.updateLocalAnalysis = function (this: App, analysis: Analysis): boolean {
+    if (this.view === null || this.syncedMode) return false;
+    this.pendingAnalysis = analysis;
+    this.view = new TrackView(analysis);
+    this.plan = this.buildPlan(analysis, undefined, this.pendingAnalysisKey);
+    this.debug("show", "analyse complète reçue · plan local remplacé", {
+      duree: `${analysis.duration.toFixed(1)} s`,
+      tempo: Number(analysis.tempo.toFixed(1)),
+    });
+    return true;
+  };
+
 }
