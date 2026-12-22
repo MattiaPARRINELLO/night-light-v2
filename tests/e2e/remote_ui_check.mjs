@@ -11,7 +11,7 @@
  * Les captures sont écrites dans le dossier temporaire du test.
  */
 
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,10 @@ copyFileSync(
 copyFileSync(
   join(root, "tests/fixtures/corpus/g_court.wav"),
   join(musicDir, "Justice - D.A.N.C.E.wav"),
+);
+copyFileSync(
+  join(root, "tests/fixtures/corpus/g_court.wav"),
+  join(musicDir, "Daft Punk - Around The World.wav"),
 );
 copyFileSync(join(root, "tests/fixtures/covers/cover-test.png"), join(musicDir, "cover.png"));
 if (!existsSync(SCREENSHOT_DIR)) mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -143,7 +147,7 @@ try {
   // Onglet Ajouter : la bibliothèque par défaut se charge, la recherche filtre.
   await page.click("#rm-tab-add");
   await page.waitForFunction(
-    () => (document.querySelectorAll("#rm-lib-results .rm-swipe").length ?? 0) === 2,
+    () => (document.querySelectorAll("#rm-lib-results .rm-swipe").length ?? 0) === 3,
     { timeout: 15000 },
   );
   await page.waitForTimeout(600);
@@ -230,7 +234,7 @@ try {
 
   // Lecture immédiate : glissement à gauche sur un résultat de recherche.
   await page.click("#rm-tab-add");
-  await page.fill("#rm-search-query", "Daft");
+  await page.fill("#rm-search-query", "One More");
   await page.waitForFunction(
     () => {
       const items = document.querySelectorAll("#rm-lib-results .rm-row-title");
@@ -341,6 +345,37 @@ try {
     "ajout depuis une playlist",
   );
   await page.unroute("**/api/player/playlists**");
+
+  // Deux ajouts lancés en même temps : aucune réponse ne doit écraser l'autre.
+  await page.click("#rm-add-tab-search");
+  await page.fill("#rm-search-query", "Daft");
+  await page.waitForFunction(
+    () => {
+      const titles = Array.from(document.querySelectorAll("#rm-lib-results .rm-row-title")).map(
+        (node) => node.textContent,
+      );
+      return (
+        titles.length === 2 &&
+        titles.includes("One More Time") &&
+        titles.includes("Around The World")
+      );
+    },
+    { timeout: 8000 },
+  );
+  await page.evaluate(() => {
+    const buttons = Array.from(
+      document.querySelectorAll("#rm-lib-results .rm-row-actions button[aria-label^='Ajouter']"),
+    );
+    for (const button of buttons) {
+      if (button instanceof HTMLButtonElement) button.click();
+    }
+  });
+  current = await waitForState(
+    (value) =>
+      value.queue.some((entry) => entry.title === "One More Time") &&
+      value.queue.some((entry) => entry.title === "Around The World"),
+    "ajouts rapides simultanés",
+  );
 
   await page.click("#rm-tab-light");
   await page.waitForSelector("#rm-panel-light.is-active", { timeout: 5000 });
