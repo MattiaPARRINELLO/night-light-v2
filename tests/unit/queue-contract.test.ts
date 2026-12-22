@@ -340,6 +340,8 @@ describe("pochettes et playlists Deezer", () => {
     expect(tracks[0]?.deezerId).toBe("9");
     expect(calls[0]?.url).toBe("/api/player/playlists");
     expect(calls[1]?.url).toBe("/api/player/playlists/1/tracks?limit=25");
-    expect((calls[0]?.init.headers as Record<string, string>).Authorization).toBe("Bearer jeton");
+    expect((calls[0]?.init.headers as Record<string, string> | undefined)?.Authorization).toBe(
+      "Bearer jeton",
+    );
   });
 });
