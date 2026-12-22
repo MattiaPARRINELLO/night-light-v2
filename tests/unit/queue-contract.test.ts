@@ -5,6 +5,8 @@ import {
   QUEUE_WS_PATH,
   addQueueEntry,
   clearQueue,
+  fetchPlaylistTracks,
+  fetchPlaylists,
   fetchQueueState,
   moveQueueEntry,
   nextQueue,
@@ -30,6 +32,7 @@ function entry(overrides: Partial<QueueEntry> = {}): QueueEntry {
     path: "Daft Punk/Discovery/01 One More Time.mp3",
     deezerId: null,
     isrc: null,
+    coverUrl: null,
     preparation: "ready",
     preparationError: "",
     addedAt: 1000,
@@ -301,5 +304,42 @@ describe("appels REST de la file", () => {
   it("lève une Error si la réponse de succès n'est pas un état valide", async () => {
     mockFetch({ version: 2 });
     await expect(fetchQueueState()).rejects.toThrow("État de file invalide reçu du serveur.");
+  });
+});
+
+
+describe("pochettes et playlists Deezer", () => {
+  it("parse une entrée avec coverUrl et tolère l'ancien format sans coverUrl", () => {
+    const withCover = { ...entry(), coverUrl: "https://example.test/c.jpg" };
+    expect(parseQueueState(state({ queue: [withCover] }))?.queue[0]?.coverUrl).toBe(
+      "https://example.test/c.jpg",
+    );
+    const { coverUrl: _removed, ...legacy } = entry();
+    expect(parseQueueState(state({ queue: [legacy as QueueEntry] }))?.queue[0]?.coverUrl).toBeNull();
+  });
+
+  it("récupère les playlists et leurs morceaux avec le jeton", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (url.includes("/tracks")) {
+        return new Response(JSON.stringify({ items: [{ deezerId: "9", title: "T" }] }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          items: [{ id: "1", title: "Soirée", trackCount: 3, coverUrl: null, owner: "M", owned: true }],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const playlists = await fetchPlaylists("jeton");
+    expect(playlists[0]?.title).toBe("Soirée");
+    const tracks = await fetchPlaylistTracks("1", 25, "jeton");
+    expect(tracks[0]?.deezerId).toBe("9");
+    expect(calls[0]?.url).toBe("/api/player/playlists");
+    expect(calls[1]?.url).toBe("/api/player/playlists/1/tracks?limit=25");
+    expect((calls[0]?.init.headers as Record<string, string>).Authorization).toBe("Bearer jeton");
   });
 });

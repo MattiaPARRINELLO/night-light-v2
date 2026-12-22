@@ -24,6 +24,7 @@ export interface QueueEntry {
   path: string | null;
   deezerId: string | null;
   isrc: string | null;
+  coverUrl: string | null;
   preparation: PreparationState;
   preparationError: string;
   addedAt: number;
@@ -52,6 +53,7 @@ export type QueueEntryInput =
       artist: string;
       album?: string;
       durationSec?: number;
+      coverUrl?: string | null;
     }
   | {
       source: "deezer";
@@ -61,6 +63,7 @@ export type QueueEntryInput =
       deezerId?: string | null;
       isrc?: string | null;
       durationSec?: number;
+      coverUrl?: string | null;
     };
 
 export interface PlaybackReport {
@@ -125,6 +128,7 @@ function parseQueueEntry(raw: unknown): QueueEntry | null {
   if (!isNullableString(raw.path)) return null;
   if (!isNullableString(raw.deezerId)) return null;
   if (!isNullableString(raw.isrc)) return null;
+  if (raw.coverUrl !== undefined && !isNullableString(raw.coverUrl)) return null;
   if (typeof raw.preparationError !== "string") return null;
   if (!isFiniteNumber(raw.addedAt)) return null;
   return {
@@ -137,6 +141,7 @@ function parseQueueEntry(raw: unknown): QueueEntry | null {
     path: raw.path,
     deezerId: raw.deezerId,
     isrc: raw.isrc,
+    coverUrl: typeof raw.coverUrl === "string" ? raw.coverUrl : null,
     preparation: raw.preparation,
     preparationError: raw.preparationError,
     addedAt: raw.addedAt,
@@ -364,4 +369,55 @@ export class QueueLink {
     if (state === null) return;
     this.stateHandler?.(state);
   }
+}
+
+
+export interface DeezerPlaylist {
+  id: string;
+  title: string;
+  trackCount: number;
+  coverUrl: string | null;
+  owner: string;
+  owned: boolean;
+}
+
+export interface DeezerPlaylistTrack {
+  deezerId: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSec: number;
+  coverUrl: string | null;
+  isrc: string | null;
+}
+
+async function requestItems<T>(path: string, token: string | undefined): Promise<T[]> {
+  const headers: Record<string, string> = {};
+  const bearer = normalizedToken(token);
+  if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
+  const response = await fetch(path, { headers, cache: "no-store" });
+  const payload = await readJson(response);
+  if (!response.ok) throw new Error(errorMessage(payload, response.status));
+  if (!isRecord(payload) || !Array.isArray(payload.items)) {
+    throw new Error("Réponse du serveur invalide.");
+  }
+  return payload.items as T[];
+}
+
+/** Playlists Deezer de l'utilisateur connecté (cookie ARL côté serveur). */
+export function fetchPlaylists(token?: string): Promise<DeezerPlaylist[]> {
+  return requestItems<DeezerPlaylist>("/api/player/playlists", token);
+}
+
+/** Morceaux d'une playlist Deezer, prêts à être ajoutés à la file. */
+export function fetchPlaylistTracks(
+  playlistId: string,
+  limit = 100,
+  token?: string,
+): Promise<DeezerPlaylistTrack[]> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  return requestItems<DeezerPlaylistTrack>(
+    `/api/player/playlists/${encodeURIComponent(playlistId)}/tracks?${query.toString()}`,
+    token,
+  );
 }
