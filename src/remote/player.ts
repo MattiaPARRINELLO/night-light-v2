@@ -335,6 +335,11 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   let state: QueueState | null = null;
   const pendingAdds = new Set<string>();
   let lastCurrentId: string | null = null;
+  let lastNowSignature = "";
+  let lastUpnextSignature = "";
+  let lastQueueSignature = "";
+  let queueDragging = false;
+  let queueRefreshPending = false;
   let toastTimer: number | null = null;
   let toastHandler: (() => void) | null = null;
   let progressBase = 0;
@@ -476,12 +481,15 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   function paintNow(current: QueueState): void {
     const entry = current.current;
     if (entry === null) {
-      miniTitle.textContent = "Rien en cours";
-      miniArtist.textContent = "Aucun morceau";
-      nowTitle.textContent = "Rien en cours";
-      nowArtist.textContent = "Aucun morceau dans le lecteur.";
-      paintArt(miniArt, "Night Light", "");
-      paintArt(nowArt, "Night Light", "");
+      if (lastNowSignature !== "") {
+        lastNowSignature = "";
+        miniTitle.textContent = "Rien en cours";
+        miniArtist.textContent = "Aucun morceau";
+        nowTitle.textContent = "Rien en cours";
+        nowArtist.textContent = "Aucun morceau dans le lecteur.";
+        paintArt(miniArt, "Night Light", "");
+        paintArt(nowArt, "Night Light", "");
+      }
       pauseButton.textContent = "Pause";
       pauseButton.disabled = true;
       miniPause.disabled = true;
@@ -494,13 +502,18 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       return;
     }
 
-    const artist = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
-    miniTitle.textContent = entry.title;
-    miniArtist.textContent = artist;
-    nowTitle.textContent = entry.title;
-    nowArtist.textContent = artist;
-    paintArt(miniArt, entry.title, entry.artist, entryCoverUrl(entry));
-    paintArt(nowArt, entry.title, entry.artist, entryCoverUrl(entry));
+    const coverUrl = entryCoverUrl(entry);
+    const signature = `${entry.id}|${entry.title}|${entry.artist}|${coverUrl ?? ""}`;
+    if (signature !== lastNowSignature) {
+      lastNowSignature = signature;
+      const artist = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
+      miniTitle.textContent = entry.title;
+      miniArtist.textContent = artist;
+      nowTitle.textContent = entry.title;
+      nowArtist.textContent = artist;
+      paintArt(miniArt, entry.title, entry.artist, coverUrl);
+      paintArt(nowArt, entry.title, entry.artist, coverUrl);
+    }
 
     const paused = current.playback.status === "paused";
     pauseButton.textContent = paused ? "Reprendre" : "Pause";
@@ -519,6 +532,11 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
 
   function paintUpnext(current: QueueState): void {
     const entries = current.queue.slice(0, 3);
+    const signature = entries
+      .map((entry) => `${entry.id}|${entry.title}|${entry.artist}|${entryCoverUrl(entry) ?? ""}`)
+      .join("~");
+    if (signature === lastUpnextSignature) return;
+    lastUpnextSignature = signature;
     upnextList.replaceChildren();
     upnextEmpty.hidden = entries.length > 0;
     entries.forEach((entry, index) => {
@@ -768,6 +786,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     const finish = (): void => {
       if (!active) return;
       active = false;
+      queueDragging = false;
       row.classList.remove("is-dragging");
       row.style.transform = "";
       const rowHeight = Math.max(1, row.getBoundingClientRect().height + 8);
@@ -777,6 +796,11 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       if (target !== index) {
         vibrate(8);
         void mutate(() => moveQueueEntry(entry.id, target, token));
+      }
+      if (queueRefreshPending) {
+        queueRefreshPending = false;
+        lastQueueSignature = "";
+        if (state !== null) paintQueue(state);
       }
     };
 
@@ -788,6 +812,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       startY = event.clientY;
       dy = 0;
       active = true;
+      queueDragging = true;
       try {
         handle.setPointerCapture(event.pointerId);
       } catch {
@@ -809,9 +834,15 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     handle.addEventListener("pointercancel", (event) => {
       if (event.pointerId === pointerId) {
         active = false;
+        queueDragging = false;
         row.classList.remove("is-dragging");
         row.style.transform = "";
         pointerId = -1;
+        if (queueRefreshPending) {
+          queueRefreshPending = false;
+          lastQueueSignature = "";
+          if (state !== null) paintQueue(state);
+        }
       }
     });
     handle.addEventListener("lostpointercapture", () => finish());
@@ -819,6 +850,15 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
 
   function paintQueue(current: QueueState): void {
     const entries = current.queue;
+    const signature = entries
+      .map((entry) => `${entry.id}|${entry.preparation}|${entry.preparationError}`)
+      .join("|");
+    if (signature === lastQueueSignature) return;
+    if (queueDragging) {
+      queueRefreshPending = true;
+      return;
+    }
+    lastQueueSignature = signature;
     queueCount.textContent =
       entries.length === 1 ? "1 morceau en attente" : `${entries.length} morceaux en attente`;
     clearButton.disabled = entries.length === 0;
