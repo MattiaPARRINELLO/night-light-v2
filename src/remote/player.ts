@@ -105,24 +105,24 @@ function initials(title: string): string {
   return letters.join("").toUpperCase();
 }
 
-/** Gammes de gélatines de scène : deux tons proches, jamais de néon. */
+/** Gammes de pochettes : dégradés francs, esprit Deezer. */
 const ART_PALETTES: ReadonlyArray<readonly [string, string]> = [
-  ["#c8553d", "#7a2e24"],
-  ["#b9822e", "#6f4a16"],
-  ["#8a9a4a", "#4c5626"],
-  ["#3f7f6a", "#1f4438"],
-  ["#4a6f95", "#263c54"],
-  ["#7a5a8a", "#422f4d"],
-  ["#a86a3d", "#5f3a20"],
-  ["#8c8578", "#4a463f"],
+  ["#7c3aed", "#ec4899"],
+  ["#2563eb", "#06b6d4"],
+  ["#f97316", "#ec4899"],
+  ["#10b981", "#0ea5e9"],
+  ["#f59e0b", "#ef4444"],
+  ["#8b5cf6", "#3b82f6"],
+  ["#db2777", "#f97316"],
+  ["#14b8a6", "#8b5cf6"],
 ];
 
-/** Vignette typographique déterministe : même titre, même gélatine. */
+/** Vignette typographique déterministe : même titre, même pochette. */
 function paintArt(node: HTMLElement, title: string, artist: string): void {
   const seed = `${title}|${artist}`;
-  const [light, dark] = ART_PALETTES[hashHue(seed) % ART_PALETTES.length] ?? ["#5b4a35", "#3a2f22"];
+  const [light, dark] = ART_PALETTES[hashHue(seed) % ART_PALETTES.length] ?? ["#7c3aed", "#ec4899"];
   node.textContent = initials(title);
-  node.style.background = `linear-gradient(140deg, ${light}, ${dark})`;
+  node.style.background = `linear-gradient(135deg, ${light}, ${dark})`;
 }
 
 function authHeaders(token: string | undefined): HeadersInit {
