@@ -499,15 +499,24 @@ function drawMiniMap(
     const y = mapY(fixture.placement.position.z);
     const azimuth = fixtureAzimuth(fixture, universe);
     if (azimuth !== null) {
-      const length = 15;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      const dirX = Math.sin(azimuth);
+      const dirZ = Math.cos(azimuth);
+      const fx = fixture.placement.position.x;
+      const fz = fixture.placement.position.z;
+      const bounds: number[] = [];
+      if (dirX > 1e-6) bounds.push((halfW - fx) / dirX);
+      if (dirX < -1e-6) bounds.push((-halfW - fx) / dirX);
+      if (dirZ > 1e-6) bounds.push((halfD - fz) / dirZ);
+      if (dirZ < -1e-6) bounds.push((-halfD - fz) / dirZ);
+      const toWall = Math.min(...bounds.map((value) => Math.max(0, value)));
+      const meters = Math.min(1.2, Math.max(0, toWall));
+      const lengthPx = meters * scale;
+      ctx.strokeStyle =
+        toWall < 1.2 ? "rgba(255, 150, 110, 0.95)" : "rgba(255, 255, 255, 0.75)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(
-        x + Math.sin(azimuth) * length,
-        y + Math.cos(azimuth) * length,
-      );
+      ctx.lineTo(x + dirX * lengthPx, y + dirZ * lengthPx);
       ctx.stroke();
     }
     ctx.fillStyle = "#e8eef7";

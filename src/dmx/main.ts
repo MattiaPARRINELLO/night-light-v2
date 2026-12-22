@@ -87,6 +87,7 @@ import type {
   CalibrationSample,
   ChannelFunction,
   Fixture,
+  FixtureCalibrationPoint,
   FixtureCategory,
   FixtureMount,
   FixtureRole,
@@ -187,6 +188,7 @@ const calibrationPointSend = byId<HTMLButtonElement>("calibration-point-send");
 const calibrationPointRecord = byId<HTMLButtonElement>("calibration-point-record");
 const calibrationSamples = byId<HTMLDivElement>("calibration-samples");
 const calibrationGamepad = byId<HTMLParagraphElement>("calibration-gamepad");
+const calibrationTargetHint = byId<HTMLParagraphElement>("calibration-target-hint");
 const fixtureChannels = byId<HTMLTableSectionElement>("fixture-channels");
 const fixtureChannelAdd = byId<HTMLButtonElement>("fixture-channel-add");
 const fixtureAddressAuto = byId<HTMLButtonElement>("fixture-address-auto");
@@ -350,6 +352,7 @@ function renderCalibration(fixture: Fixture | null): void {
   calibrationPanFineField.hidden = !hasFineAxis(fixture, "pan");
   calibrationTiltFineField.hidden = !hasFineAxis(fixture, "tilt");
   renderCalibrationPointOptions();
+  updateCalibrationHint(fixture);
   renderCalibrationSamples(fixture);
   startGamepadLoop();
 }
@@ -483,7 +486,10 @@ function enterCalibration(fixture: Fixture): void {
       : `${point.name} · position enregistrée · pan ${dmx.pan} · tilt ${dmx.tilt}`;
   }
   renderCalibration(fixture);
-  if (point !== undefined) calibrationPoint.value = point.id;
+  if (point !== undefined) {
+    calibrationPoint.value = point.id;
+    updateCalibrationHint(fixture);
+  }
   startGamepadLoop();
   paintSimulator();
 }
@@ -1184,6 +1190,7 @@ function onCalibrationSlider(): void {
   calibrationPanFineReadout.textContent = String(panFine);
   calibrationTiltFineReadout.textContent = String(tiltFine);
   writeCalibrationFrame(fixture, pan, tilt, panFine, tiltFine);
+  updateCalibrationHint(fixture);
 }
 
 calibrationPan.addEventListener("input", onCalibrationSlider);
@@ -1195,6 +1202,40 @@ function currentCalibrationPoint(): AimPoint | null {
   return allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value) ?? null;
 }
 
+function signed(value: number): string {
+  return value > 0 ? `+${value}` : String(value);
+}
+
+/** Valeurs DMX attendues du point sélectionné : relevé mémorisé ou géométrie. */
+function calibrationExpectedFor(fixture: Fixture, point: AimPoint): FixtureCalibrationPoint {
+  const saved = recordedSampleForPoint(fixture, point.id);
+  return saved === null
+    ? calibrationDmxForTarget(fixture, point.position)
+    : calibrationDmxForSample(saved);
+}
+
+/** Affiche l'écart entre les curseurs courants et la cible du point choisi. */
+function updateCalibrationHint(fixture: Fixture): void {
+  const point = currentCalibrationPoint();
+  if (point === null) {
+    calibrationTargetHint.textContent = "";
+    return;
+  }
+  const expected = calibrationExpectedFor(fixture, point);
+  const pan = Number(calibrationPan.value);
+  const tilt = Number(calibrationTilt.value);
+  const panFine = Number(calibrationPanFine.value);
+  const tiltFine = Number(calibrationTiltFine.value);
+  const fine = [];
+  if (hasFineAxis(fixture, "pan")) fine.push(`fin pan ${panFine}`);
+  if (hasFineAxis(fixture, "tilt")) fine.push(`fin tilt ${tiltFine}`);
+  calibrationTargetHint.textContent =
+    `${point.name} · attendu pan ${expected.pan} / tilt ${expected.tilt} · ` +
+    `actuel pan ${pan} / tilt ${tilt} · écart pan ${signed(expected.pan - pan)} / ` +
+    `tilt ${signed(expected.tilt - tilt)}` +
+    (fine.length > 0 ? ` · ${fine.join(" · ")}` : "");
+}
+
 /** Envoie la tête sur le point sélectionné, ou sur la position relevée s'il existe. */
 function sendCalibrationToPoint(): void {
   const fixture = selectedFixture();
@@ -1202,11 +1243,10 @@ function sendCalibrationToPoint(): void {
   const point = currentCalibrationPoint();
   if (point === null) return;
   const saved = recordedSampleForPoint(fixture, point.id);
-  const dmx = saved === null
-    ? calibrationDmxForTarget(fixture, point.position)
-    : calibrationDmxForSample(saved);
+  const dmx = calibrationExpectedFor(fixture, point);
   setCalibrationSliders(dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
   writeCalibrationFrame(fixture, dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
+  updateCalibrationHint(fixture);
   calibrationStatus.textContent = saved === null
     ? `${point.name} · pan ${dmx.pan} · tilt ${dmx.tilt}`
     : `${point.name} · position enregistrée · pan ${dmx.pan} · tilt ${dmx.tilt}`;
@@ -1238,9 +1278,12 @@ function recordCalibrationPoint(): void {
   const samples = [...existing, sample].slice(-12);
   const solution = solveMultiCalibration(fixture, samples);
   if (!isCalibrationCoherent(solution)) {
+    const expected = calibrationDmxForTarget(fixture, point.position);
     calibrationStatus.textContent =
-      `Relevé refusé : écart moyen ${solution.rmsDeg.toFixed(1)}° (maximum ${CALIBRATION_MAX_RMS_DEG}°). ` +
-      "Vérifie la position, les courses et les inversions, ou efface les anciens relevés.";
+      `Relevé refusé pour ${point.name} : écart pan ${signed(expected.pan - pan)} / ` +
+      `tilt ${signed(expected.tilt - tilt)} par rapport au faisceau attendu ` +
+      `(pan ${expected.pan}, tilt ${expected.tilt}). Écart moyen ${solution.rmsDeg.toFixed(1)}° ` +
+      `(maximum ${CALIBRATION_MAX_RMS_DEG}°).`;
     return;
   }
   commit(() => {
@@ -1265,6 +1308,11 @@ function selectCalibrationPoint(delta: number): void {
   calibrationPoint.value = point.id;
   sendCalibrationToPoint();
 }
+
+calibrationPoint.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture !== null && calibrating) updateCalibrationHint(fixture);
+});
 
 calibrationPointSend.addEventListener("click", sendCalibrationToPoint);
 calibrationPointRecord.addEventListener("click", recordCalibrationPoint);
@@ -1368,6 +1416,7 @@ function gamepadLoop(now: number): void {
   ) {
     setCalibrationSliders(next.pan, next.tilt, next.panFine, next.tiltFine);
     writeCalibrationFrame(fixture, next.pan, next.tilt, next.panFine, next.tiltFine);
+    updateCalibrationHint(fixture);
   }
 }
 

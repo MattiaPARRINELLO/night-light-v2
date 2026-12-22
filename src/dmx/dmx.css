@@ -843,3 +843,9 @@ body {
 .calibration-warning {
   color: #ff8a80;
 }
+
+.calibration-target-hint {
+  margin: 4px 0 8px;
+  font-variant-numeric: tabular-nums;
+  color: #b9d9ff;
+}

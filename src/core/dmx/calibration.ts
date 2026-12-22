@@ -135,9 +135,9 @@ export function calibrationDmxForSample(sample: CalibrationSample): FixtureCalib
 }
 
 /** Écart quadratique moyen toléré entre relevés, en degrés. */
-export const CALIBRATION_MAX_RMS_DEG = 8;
+export const CALIBRATION_MAX_RMS_DEG = 12;
 /** Écart maximal toléré d'un relevé isolé, en degrés. */
-export const CALIBRATION_MAX_RESIDUAL_DEG = 18;
+export const CALIBRATION_MAX_RESIDUAL_DEG = 25;
 
 /** Résidu angulaire d'un relevé après calibrage multi-points. */
 export interface CalibrationResidual {
