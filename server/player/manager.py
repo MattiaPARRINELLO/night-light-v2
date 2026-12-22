@@ -215,6 +215,8 @@ class PlayerQueueManager:
         with self._lock:
             if replace:
                 self._state.queue = []
+                if play:
+                    self._state.current = None
             seen = {entry.identity for entry in self._all_entries_locked()}
             used_ids = {entry.id for entry in self._all_entries_locked()}
             fresh: list[QueueEntry] = []

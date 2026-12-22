@@ -1232,7 +1232,7 @@ async def write_dmx_state(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _library_view(
-    music_dir: str, path: str, q: str, limit: int, refresh: bool
+    music_dir: str, path: str, q: str, limit: int, offset: int, refresh: bool
 ) -> dict[str, Any] | None:
     """Résout puis scanne dans le même thread : aucun accès disque sur la boucle."""
     root = resolve_music_dir(path or music_dir)
@@ -1242,6 +1242,7 @@ def _library_view(
         root,
         query=q,
         limit=limit,
+        offset=offset,
         refresh=refresh,
         overrides=state.overrides.for_root(root),
     )
@@ -1267,12 +1268,13 @@ async def library_scan_progress() -> dict[str, Any]:
 async def library(
     q: str = Query(""),
     limit: int = Query(500, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
     path: str = Query(""),
     refresh: bool = Query(False),
 ) -> dict[str, Any]:
     """Morceaux du dossier de musique, avec recherche par titre, artiste ou album."""
     result = await asyncio.to_thread(
-        _library_view, state.settings.music_dir, path, q, limit, refresh
+        _library_view, state.settings.music_dir, path, q, limit, offset, refresh
     )
     if result is None:
         raise HTTPException(

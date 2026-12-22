@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, 
 
 from ..remote_access import effective_client_host, is_local_network_address, is_loopback_address
 from .deezer_account import DeezerAccountError, list_playlists, playlist_tracks
-from .search import search_deezer_tracks
+from .search import SEARCH_LIMIT, search_deezer_tracks
 
 REMOTE_CLOSE_CODE = 1008
 AUTH_TIMEOUT_SEC = 5.0
@@ -269,11 +269,16 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
         )
 
     @app.get("/api/player/search/deezer")
-    async def search_deezer(q: str = "", _: None = Depends(require_access)) -> dict[str, Any]:
+    async def search_deezer(
+        q: str = "",
+        limit: int = Query(SEARCH_LIMIT, ge=1, le=100),
+        offset: int = Query(0, ge=0),
+        _: None = Depends(require_access),
+    ) -> dict[str, Any]:
         if len(q.strip()) < 2:
-            return {"items": []}
-        items = await asyncio.to_thread(search_deezer_tracks, q)
-        return {"items": items}
+            return {"items": [], "total": 0, "offset": offset, "limit": limit}
+        page = await asyncio.to_thread(search_deezer_tracks, q, limit, offset)
+        return {**page, "offset": offset, "limit": limit}
 
     def deezer_failure(error: DeezerAccountError) -> HTTPException:
         code = str(error)

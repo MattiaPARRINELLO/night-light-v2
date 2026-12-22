@@ -56,22 +56,28 @@ def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT) -> list[dict[str, Any]]:
-    """Cherche des titres et renvoie une liste vide si Deezer est injoignable."""
+def search_deezer_tracks(
+    query: str, limit: int = SEARCH_LIMIT, offset: int = 0
+) -> dict[str, Any]:
+    """Page de titres Deezer : liste vide et total nul si Deezer est injoignable."""
     cleaned = query.strip()
+    start = max(0, offset)
     if cleaned == "":
-        return []
-    bounded = max(1, min(limit, 25))
-    url = f"{DEEZER_API}/search/track?q={urllib.parse.quote(cleaned)}&limit={bounded}"
+        return {"items": [], "total": 0}
+    bounded = max(1, min(limit, 100))
+    url = (
+        f"{DEEZER_API}/search/track?q={urllib.parse.quote(cleaned)}"
+        f"&limit={bounded}&index={start}"
+    )
     try:
         payload = _get_json(url)
     except (OSError, urllib.error.URLError, ValueError):
-        return []
+        return {"items": [], "total": start}
     if payload.get("error"):
-        return []
+        return {"items": [], "total": start}
     data = payload.get("data")
     if not isinstance(data, list):
-        return []
+        return {"items": [], "total": start}
     items: list[dict[str, Any]] = []
     for raw in data:
         if not isinstance(raw, dict):
@@ -79,7 +85,11 @@ def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT) -> list[dict[str
         item = _item_from_payload(raw)
         if item is not None:
             items.append(item)
-    return items[:bounded]
+    try:
+        total = int(payload.get("total"))
+    except (TypeError, ValueError):
+        total = start + len(items)
+    return {"items": items[:bounded], "total": max(total, start + len(items[:bounded]))}
 
 
 def fetch_deezer_cover(deezer_id: str) -> str | None:

@@ -624,21 +624,22 @@ def test_recherche_deezer_route_et_parsing(tmp_path: Path, monkeypatch) -> None:
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         empty = client.get("/api/player/search/deezer", params={"q": "a"})
         assert empty.status_code == 200
-        assert empty.json() == {"items": []}
+        assert empty.json()["items"] == []
         response = client.get("/api/player/search/deezer", params={"q": "one more time"})
         assert response.status_code == 200
-        assert response.json() == {
-            "items": [
-                {
-                    "deezerId": "3135556",
-                    "title": "One More Time",
-                    "artist": "Daft Punk",
-                    "album": "Discovery",
-                    "durationSec": 320.0,
-                    "coverUrl": None,
-                }
-            ]
-        }
+        payload = response.json()
+        assert payload["items"] == [
+            {
+                "deezerId": "3135556",
+                "title": "One More Time",
+                "artist": "Daft Punk",
+                "album": "Discovery",
+                "durationSec": 320.0,
+                "coverUrl": None,
+            }
+        ]
+        assert payload["offset"] == 0
+        assert payload["limit"] == 8
     with TestClient(app, client=("192.168.1.20", 50000)) as remote:
         assert remote.get("/api/player/search/deezer", params={"q": "one"}).status_code == 403
 
@@ -650,7 +651,7 @@ def test_recherche_deezer_indisponible_renvoie_vide(tmp_path: Path, monkeypatch)
         raise OSError("hors ligne")
 
     monkeypatch.setattr(search, "_get_json", boom)
-    assert search.search_deezer_tracks("one more time") == []
+    assert search.search_deezer_tracks("one more time")["items"] == []
 
 
 def test_cover_url_entree_persistee(tmp_path: Path) -> None:
@@ -848,3 +849,40 @@ def test_route_ajout_groupe_et_remplacement(tmp_path: Path) -> None:
         assert state["queue"] == []
         empty = client.post("/api/player/queue/entries/bulk", json={"entries": []})
         assert empty.status_code == 400
+
+
+def test_recherche_deezer_pagination(tmp_path: Path, monkeypatch) -> None:
+    from server.player import search
+
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    seen: list[str] = []
+
+    def fake_get(url: str, timeout: float = 6.0) -> dict[str, Any]:
+        seen.append(url)
+        return {
+            "total": 120,
+            "data": [
+                {
+                    "id": 1,
+                    "title": "Titre",
+                    "artist": {"name": "Artiste"},
+                    "album": {"title": "Album"},
+                    "duration": 100,
+                }
+            ],
+        }
+
+    monkeypatch.setattr(search, "_get_json", fake_get)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        response = client.get(
+            "/api/player/search/deezer", params={"q": "damso", "limit": 20, "offset": 40}
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["total"] == 120
+        assert payload["offset"] == 40
+        assert payload["limit"] == 20
+        assert payload["items"][0]["title"] == "Titre"
+        assert "index=40" in seen[0]
+        assert "limit=20" in seen[0]
