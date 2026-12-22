@@ -79,8 +79,12 @@ function stubContext(): {
     lineWidth: 1,
     globalAlpha: 1,
     globalCompositeOperation: "source-over",
+    font: "",
+    textAlign: "start",
+    textBaseline: "alphabetic",
     save() {},
     restore() {},
+    fillText() {},
     fillRect() {
       rects += 1;
     },
@@ -346,10 +350,10 @@ describe("dessin", () => {
       ),
     ).not.toThrow();
 
-    // Sans appareil, aucun faisceau : la salle, l'écran neutre et la zone utile
-    // au sol restent tracés.
+    // Sans appareil, aucun faisceau : la salle, l'écran neutre, la zone utile
+    // et le mini-plan (cadre + salle) restent tracés.
     expect(stub.fills).toHaveLength(3);
-    expect(stub.strokes).toBe(14);
+    expect(stub.strokes).toBe(16);
   });
 
   test("dessine la zone morte quand elle existe", () => {
@@ -367,7 +371,7 @@ describe("dessin", () => {
     );
 
     // Un cercle et un marqueur de plus que sans zone morte.
-    expect(withDead.strokes).toBe(15);
+    expect(withDead.strokes).toBe(17);
     expect(withDead.fills).toHaveLength(5);
   });
 
@@ -450,8 +454,8 @@ describe("dessin", () => {
       SIMULATOR_HEIGHT,
     );
 
-    // Seul le fond est rempli : ni corps, ni faisceau pour cet appareil.
-    expect(stub.rects).toBe(1);
+    // Seul le fond et le panneau du mini-plan sont remplis : ni corps, ni faisceau.
+    expect(stub.rects).toBe(2);
     expect(stub.fills.filter((fill) => fill.composite === "lighter")).toHaveLength(0);
   });
 

@@ -376,7 +376,7 @@ function renderCalibrationSamples(fixture: Fixture): void {
   if (samples.length === 0) {
     const note = document.createElement("p");
     note.className = "note";
-    note.textContent = "Aucun relevé multi-points. Relever au moins deux points étalés pour fiabiliser le zéro.";
+    note.textContent = "Aucun relevé. Un seul point suffit pour caler le zéro ; deux ou trois points étalés confirment la géométrie (repères approximatifs acceptés).";
     calibrationSamples.append(note);
     return;
   }
