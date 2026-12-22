@@ -837,13 +837,14 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       const identity = resultIdentity(item);
       const entry = findEntryInState(next, identity);
       const added = next.revision !== before;
-      if (!added) {
-        showToast("Déjà dans la file.");
-      } else if (playNow && entry !== undefined) {
+      if (playNow && entry !== undefined) {
+        // Même déjà présente dans la file, « Lire maintenant » la lance.
         vibrate(10);
         const played = await playQueueEntry(entry.id, token);
         applyState(played);
         showToast(`Lecture : ${item.track.title}`);
+      } else if (!added) {
+        showToast("Déjà dans la file.");
       } else {
         vibrate(8);
         showToast("Ajouté à la file.");
