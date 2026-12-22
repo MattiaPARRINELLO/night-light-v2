@@ -1,0 +1,330 @@
+"""API REST et WebSocket de la file d'attente du lecteur.
+
+La boucle locale est autorisée sans jeton ; un client du réseau local doit
+présenter `Authorization: Bearer <jeton>` en REST et une première trame
+`{"type": "auth", "token": "<jeton>"}` en WebSocket ; une adresse publique est
+toujours refusée. La diffusion WebSocket compare `manager.revision` toutes les
+0,2 seconde, sans callback inter-thread dans le manager.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import secrets
+import time
+from contextlib import asynccontextmanager, suppress
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+
+from ..remote_access import effective_client_host, is_local_network_address, is_loopback_address
+
+REMOTE_CLOSE_CODE = 1008
+AUTH_TIMEOUT_SEC = 5.0
+BROADCAST_INTERVAL_SEC = 0.2
+PING_INTERVAL_SEC = 10.0
+
+
+def _bearer_token(header: str | None) -> str | None:
+    if header is None:
+        return None
+    scheme, separator, value = header.partition(" ")
+    if separator == "" or scheme.lower() != "bearer":
+        return None
+    token = value.strip()
+    return token or None
+
+
+def _frame_token(text: str) -> str | None:
+    try:
+        payload = json.loads(text)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict) or payload.get("type") != "auth":
+        return None
+    token = payload.get("token")
+    return token if isinstance(token, str) else None
+
+
+def _frame_authorized(text: str, expected: str) -> bool:
+    provided = _frame_token(text)
+    if provided is None:
+        return False
+    return secrets.compare_digest(provided, expected)
+
+
+def _request_host(request: Request) -> str | None:
+    direct = request.client.host if request.client is not None else None
+    return effective_client_host(direct, request.headers.get("x-forwarded-for"))
+
+
+def _websocket_host(websocket: WebSocket) -> str | None:
+    direct = websocket.client.host if websocket.client is not None else None
+    return effective_client_host(direct, websocket.headers.get("x-forwarded-for"))
+
+
+def _required_text(value: Any, message: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(status_code=400, detail=message)
+    return value.strip()
+
+
+def _optional_text_field(value: Any, label: str) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise HTTPException(status_code=400, detail=f"Le champ {label} doit être un texte.")
+    return value.strip()
+
+
+def _optional_identifier(value: Any, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise HTTPException(status_code=400, detail=f"Le champ {label} doit être un texte.")
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _duration_field(value: Any) -> float:
+    if value is None:
+        return 0.0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise HTTPException(status_code=400, detail="durationSec invalide.")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise HTTPException(status_code=400, detail="durationSec invalide.")
+    return number
+
+
+async def _read_body(request: Request) -> dict[str, Any]:
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001 - tout JSON illisible est un corps invalide
+        raise HTTPException(status_code=400, detail="Corps JSON invalide.") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Objet JSON attendu.")
+    return payload
+
+
+def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> None:
+    secret = (token or "").strip()
+    clients: set[WebSocket] = set()
+    clients_lock = asyncio.Lock()
+    broadcast_task: dict[str, asyncio.Task[None] | None] = {"task": None}
+
+    def authorized(request: Request) -> bool:
+        host = _request_host(request)
+        if is_loopback_address(host):
+            return True
+        if not is_local_network_address(host) or not secret:
+            return False
+        provided = _bearer_token(request.headers.get("authorization"))
+        if provided is None:
+            return False
+        return secrets.compare_digest(provided, secret)
+
+    def require_access(request: Request) -> None:
+        if not authorized(request):
+            raise HTTPException(status_code=403, detail="Accès refusé.")
+
+    async def broadcast(text: str) -> None:
+        async with clients_lock:
+            targets = list(clients)
+        dead: list[WebSocket] = []
+        for client in targets:
+            try:
+                await client.send_text(text)
+            except Exception:  # noqa: BLE001 - un socket mort ne casse pas la boucle
+                dead.append(client)
+        if dead:
+            async with clients_lock:
+                for client in dead:
+                    clients.discard(client)
+
+    async def broadcast_loop() -> None:
+        last_revision = manager.revision
+        last_emit = time.monotonic()
+        while True:
+            await asyncio.sleep(BROADCAST_INTERVAL_SEC)
+            now = time.monotonic()
+            revision = manager.revision
+            if revision != last_revision:
+                last_revision = revision
+                message = json.dumps(
+                    {"type": "state", "state": manager.snapshot()}, ensure_ascii=False
+                )
+                await broadcast(message)
+                last_emit = now
+            elif now - last_emit >= PING_INTERVAL_SEC:
+                last_emit = now
+                message = json.dumps({"type": "ping", "at": time.time()}, ensure_ascii=False)
+                await broadcast(message)
+
+    def ensure_broadcast_task() -> None:
+        task = broadcast_task["task"]
+        if task is not None and not task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        broadcast_task["task"] = loop.create_task(broadcast_loop())
+
+    async def stop_broadcast_task() -> None:
+        task = broadcast_task["task"]
+        broadcast_task["task"] = None
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    original_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def player_lifespan(scope_app: Any) -> Any:
+        ensure_broadcast_task()
+        try:
+            async with original_lifespan(scope_app) as maybe_state:
+                yield maybe_state
+        finally:
+            await stop_broadcast_task()
+
+    app.router.lifespan_context = player_lifespan
+
+    async def authenticate_socket(websocket: WebSocket, expected: str) -> bool:
+        try:
+            text = await asyncio.wait_for(websocket.receive_text(), timeout=AUTH_TIMEOUT_SEC)
+        except (TimeoutError, WebSocketDisconnect):
+            return False
+        except Exception:  # noqa: BLE001 - socket cassé avant authentification
+            return False
+        return _frame_authorized(text, expected)
+
+    @app.get("/api/player/state")
+    async def player_state(_: None = Depends(require_access)) -> dict[str, Any]:
+        return manager.snapshot()
+
+    @app.post("/api/player/queue/entries")
+    async def add_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
+        payload = await _read_body(request)
+        source = payload.get("source")
+        if source not in ("library", "deezer"):
+            raise HTTPException(status_code=400, detail="Source inconnue.")
+        title = _required_text(payload.get("title"), "Le titre est obligatoire.")
+        artist = _optional_text_field(payload.get("artist"), "artist")
+        album = _optional_text_field(payload.get("album"), "album")
+        duration = _duration_field(payload.get("durationSec"))
+        if source == "library":
+            path = _required_text(payload.get("path"), "Le chemin est obligatoire.")
+            return manager.add_entry(
+                source="library",
+                path=path,
+                title=title,
+                artist=artist,
+                album=album,
+                duration_sec=duration,
+            )
+        deezer_id = _optional_identifier(payload.get("deezerId"), "deezerId")
+        isrc = _optional_identifier(payload.get("isrc"), "isrc")
+        return manager.add_entry(
+            source="deezer",
+            title=title,
+            artist=artist,
+            album=album,
+            duration_sec=duration,
+            deezer_id=deezer_id,
+            isrc=isrc,
+        )
+
+    @app.delete("/api/player/queue/entries/{entry_id}")
+    async def delete_entry(entry_id: str, _: None = Depends(require_access)) -> dict[str, Any]:
+        try:
+            return manager.remove_entry(entry_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Entrée inconnue.") from None
+
+    @app.post("/api/player/queue/entries/{entry_id}/move")
+    async def move_entry(
+        entry_id: str, request: Request, _: None = Depends(require_access)
+    ) -> dict[str, Any]:
+        payload = await _read_body(request)
+        index = payload.get("index")
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise HTTPException(status_code=400, detail="index invalide.")
+        try:
+            return manager.move_entry(entry_id, index)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Entrée inconnue.") from None
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+
+    @app.post("/api/player/queue/entries/{entry_id}/play")
+    async def play_entry(entry_id: str, _: None = Depends(require_access)) -> dict[str, Any]:
+        try:
+            return manager.play_entry(entry_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Entrée inconnue.") from None
+
+    @app.post("/api/player/queue/next")
+    async def next_entry(_: None = Depends(require_access)) -> dict[str, Any]:
+        return manager.next_entry()
+
+    @app.post("/api/player/queue/pause")
+    async def pause_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
+        payload = await _read_body(request)
+        paused = payload.get("paused")
+        if not isinstance(paused, bool):
+            raise HTTPException(status_code=400, detail="paused doit être un booléen.")
+        return manager.set_paused(paused)
+
+    @app.post("/api/player/queue/clear")
+    async def clear_queue(_: None = Depends(require_access)) -> dict[str, Any]:
+        return manager.clear()
+
+    @app.post("/api/player/playback")
+    async def report_playback(
+        request: Request, _: None = Depends(require_access)
+    ) -> dict[str, Any]:
+        payload = await _read_body(request)
+        entry_id = payload.get("entryId")
+        if not isinstance(entry_id, str) or not entry_id:
+            raise HTTPException(status_code=400, detail="entryId est obligatoire.")
+        status = payload.get("status")
+        if status not in ("playing", "paused", "ended"):
+            raise HTTPException(status_code=400, detail="Statut de lecture inconnu.")
+        try:
+            return manager.report_playback(entry_id, payload.get("positionSec"), status)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+
+    @app.websocket("/api/player/ws")
+    async def player_socket(websocket: WebSocket) -> None:
+        host = _websocket_host(websocket)
+        if is_loopback_address(host):
+            await websocket.accept()
+        else:
+            if not secret or not is_local_network_address(host):
+                await websocket.close(code=REMOTE_CLOSE_CODE)
+                return
+            await websocket.accept()
+            if not await authenticate_socket(websocket, secret):
+                await websocket.close(code=REMOTE_CLOSE_CODE)
+                return
+        ensure_broadcast_task()
+        async with clients_lock:
+            clients.add(websocket)
+        try:
+            initial = json.dumps({"type": "state", "state": manager.snapshot()}, ensure_ascii=False)
+            await websocket.send_text(initial)
+            while True:
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            pass
+        except Exception:  # noqa: BLE001 - client parti ou trame invalide, on ignore
+            pass
+        finally:
+            async with clients_lock:
+                clients.discard(websocket)
