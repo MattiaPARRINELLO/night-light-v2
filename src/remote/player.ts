@@ -12,12 +12,16 @@ import {
   QueueLink,
   addQueueEntry,
   clearQueue,
+  fetchPlaylistTracks,
+  fetchPlaylists,
   fetchQueueState,
   moveQueueEntry,
   nextQueue,
   playQueueEntry,
   removeQueueEntry,
   setQueuePaused,
+  type DeezerPlaylist,
+  type DeezerPlaylistTrack,
   type PreparationState,
   type QueueEntry,
   type QueueEntryInput,
@@ -36,6 +40,7 @@ interface LibraryTrack {
   artist: string;
   album: string;
   durationSec: number;
+  coverUrl: string;
 }
 
 interface DeezerTrack {
@@ -44,6 +49,7 @@ interface DeezerTrack {
   artist: string;
   album: string;
   durationSec: number;
+  coverUrl: string | null;
 }
 
 type ResultItem =
@@ -117,12 +123,37 @@ const ART_PALETTES: ReadonlyArray<readonly [string, string]> = [
   ["#14b8a6", "#8b5cf6"],
 ];
 
-/** Vignette typographique déterministe : même titre, même pochette. */
-function paintArt(node: HTMLElement, title: string, artist: string): void {
+function libraryCoverUrl(path: string): string {
+  return `/api/library/cover?path=${encodeURIComponent(path)}`;
+}
+
+/**
+ * Peint une vignette : la vraie pochette si elle existe, sinon repli
+ * typographique déterministe. Une image en erreur est retirée sans bruit.
+ */
+function paintArt(node: HTMLElement, title: string, artist: string, coverUrl?: string | null): void {
   const seed = `${title}|${artist}`;
   const [light, dark] = ART_PALETTES[hashHue(seed) % ART_PALETTES.length] ?? ["#7c3aed", "#ec4899"];
   node.textContent = initials(title);
   node.style.background = `linear-gradient(135deg, ${light}, ${dark})`;
+  node.querySelectorAll("img").forEach((image) => image.remove());
+  if (coverUrl === null || coverUrl === undefined || coverUrl === "") return;
+  const image = document.createElement("img");
+  image.className = "rm-art-img";
+  image.alt = "";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.src = coverUrl;
+  image.addEventListener("error", () => image.remove());
+  node.append(image);
+}
+
+function entryCoverUrl(entry: QueueEntry): string | null {
+  if (entry.coverUrl !== null && entry.coverUrl !== "") return entry.coverUrl;
+  if (entry.source === "library" && entry.path !== null && entry.path !== "") {
+    return libraryCoverUrl(entry.path);
+  }
+  return null;
 }
 
 function authHeaders(token: string | undefined): HeadersInit {
@@ -152,6 +183,7 @@ function entryIdentity(entry: QueueEntry): string {
 }
 
 function inputForEntry(entry: QueueEntry): QueueEntryInput {
+  const coverUrl = entryCoverUrl(entry);
   if (entry.source === "library") {
     return {
       source: "library",
@@ -160,6 +192,7 @@ function inputForEntry(entry: QueueEntry): QueueEntryInput {
       artist: entry.artist,
       album: entry.album,
       durationSec: entry.durationSec,
+      coverUrl,
     };
   }
   return {
@@ -170,6 +203,7 @@ function inputForEntry(entry: QueueEntry): QueueEntryInput {
     deezerId: entry.deezerId,
     isrc: entry.isrc,
     durationSec: entry.durationSec,
+    coverUrl,
   };
 }
 
@@ -182,6 +216,7 @@ function inputForResult(item: ResultItem): QueueEntryInput {
       artist: item.track.artist,
       album: item.track.album,
       durationSec: item.track.durationSec,
+      coverUrl: item.track.coverUrl,
     };
   }
   return {
@@ -191,6 +226,7 @@ function inputForResult(item: ResultItem): QueueEntryInput {
     album: item.track.album,
     deezerId: item.track.deezerId,
     durationSec: item.track.durationSec,
+    coverUrl: item.track.coverUrl,
   };
 }
 
@@ -269,6 +305,23 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   const libraryEmpty = el<HTMLElement>("rm-lib-empty");
   const deezerSection = el<HTMLElement>("rm-deezer-section");
   const deezerResults = el<HTMLUListElement>("rm-deezer-results");
+
+  const addTabSearch = el<HTMLButtonElement>("rm-add-tab-search");
+  const addTabPlaylists = el<HTMLButtonElement>("rm-add-tab-playlists");
+  const searchView = el<HTMLElement>("rm-search-view");
+  const playlistsView = el<HTMLElement>("rm-playlists-view");
+  const playlistListSection = el<HTMLElement>("rm-playlist-list-section");
+  const playlistDetail = el<HTMLElement>("rm-playlist-detail");
+  const playlistList = el<HTMLUListElement>("rm-playlist-list");
+  const playlistsMessage = el<HTMLElement>("rm-playlists-msg");
+  const playlistsEmpty = el<HTMLElement>("rm-playlists-empty");
+  const playlistsRefresh = el<HTMLButtonElement>("rm-playlists-refresh");
+  const playlistBack = el<HTMLButtonElement>("rm-playlist-back");
+  const playlistAddAll = el<HTMLButtonElement>("rm-playlist-add-all");
+  const playlistTitle = el<HTMLElement>("rm-playlist-title");
+  const playlistMeta = el<HTMLElement>("rm-playlist-meta");
+  const playlistMessage = el<HTMLElement>("rm-playlist-msg");
+  const playlistTracksEl = el<HTMLUListElement>("rm-playlist-tracks");
 
   const navIndicator = el<HTMLElement>("rm-nav-indicator");
   const toast = el<HTMLElement>("rm-toast");
@@ -441,8 +494,8 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     miniArtist.textContent = artist;
     nowTitle.textContent = entry.title;
     nowArtist.textContent = artist;
-    paintArt(miniArt, entry.title, entry.artist);
-    paintArt(nowArt, entry.title, entry.artist);
+    paintArt(miniArt, entry.title, entry.artist, entryCoverUrl(entry));
+    paintArt(nowArt, entry.title, entry.artist, entryCoverUrl(entry));
 
     const paused = current.playback.status === "paused";
     pauseButton.textContent = paused ? "Reprendre" : "Pause";
@@ -470,7 +523,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       const art = document.createElement("span");
       art.className = "rm-art rm-art-mini";
       art.setAttribute("aria-hidden", "true");
-      paintArt(art, entry.title, entry.artist);
+      paintArt(art, entry.title, entry.artist, entryCoverUrl(entry));
       const info = document.createElement("span");
       info.className = "rm-upnext-info";
       const title = document.createElement("span");
@@ -593,7 +646,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     const art = document.createElement("span");
     art.className = "rm-art";
     art.setAttribute("aria-hidden", "true");
-    paintArt(art, entry.title, entry.artist);
+    paintArt(art, entry.title, entry.artist, entryCoverUrl(entry));
 
     const info = document.createElement("div");
     info.className = "rm-row-info";
@@ -790,7 +843,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     const art = document.createElement("span");
     art.className = "rm-art";
     art.setAttribute("aria-hidden", "true");
-    paintArt(art, item.track.title, item.track.artist);
+    paintArt(art, item.track.title, item.track.artist, item.track.coverUrl);
 
     const info = document.createElement("div");
     info.className = "rm-row-info";
@@ -901,6 +954,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
         artist: track.artist,
         album: typeof track.album === "string" ? track.album : "",
         durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
+        coverUrl: libraryCoverUrl(track.path),
       },
     }));
   }
@@ -924,6 +978,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
         artist: typeof track.artist === "string" ? track.artist : "",
         album: typeof track.album === "string" ? track.album : "",
         durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
+        coverUrl: typeof track.coverUrl === "string" ? track.coverUrl : null,
       },
     }));
   }
@@ -995,6 +1050,166 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     void runSearch("");
     searchQuery.focus();
   });
+
+
+  /* -------------------------------------------------------------- playlists */
+  let playlistsLoaded = false;
+  let playlists: DeezerPlaylist[] = [];
+  let activePlaylist: DeezerPlaylist | null = null;
+  let activePlaylistTracks: DeezerPlaylistTrack[] = [];
+
+  function switchAddView(view: "search" | "playlists"): void {
+    const searchActive = view === "search";
+    addTabSearch.setAttribute("aria-selected", String(searchActive));
+    addTabPlaylists.setAttribute("aria-selected", String(!searchActive));
+    searchView.hidden = !searchActive;
+    playlistsView.hidden = searchActive;
+    if (!searchActive && !playlistsLoaded) void loadPlaylists();
+  }
+
+  addTabSearch.addEventListener("click", () => switchAddView("search"));
+  addTabPlaylists.addEventListener("click", () => switchAddView("playlists"));
+
+  function playlistTrackResult(track: DeezerPlaylistTrack): ResultItem {
+    return {
+      kind: "deezer",
+      key: `deezer:${track.deezerId}`,
+      track: {
+        deezerId: track.deezerId,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        durationSec: track.durationSec,
+        coverUrl: track.coverUrl,
+      },
+    };
+  }
+
+  function renderPlaylists(): void {
+    playlistList.replaceChildren();
+    playlistsEmpty.hidden = playlists.length > 0;
+    playlists.forEach((playlist, index) => {
+      const row = document.createElement("li");
+      row.className = "rm-playlist-row";
+      row.style.setProperty("--i", String(index));
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "rm-row rm-row-button";
+      const art = document.createElement("span");
+      art.className = "rm-art";
+      art.setAttribute("aria-hidden", "true");
+      paintArt(art, playlist.title, playlist.owner, playlist.coverUrl);
+      const info = document.createElement("span");
+      info.className = "rm-row-info";
+      const title = document.createElement("span");
+      title.className = "rm-row-title";
+      title.textContent = playlist.title;
+      const meta = document.createElement("span");
+      meta.className = "rm-row-meta";
+      const parts = [playlist.owner === "" ? "Deezer" : playlist.owner];
+      parts.push(`${playlist.trackCount} morceau${playlist.trackCount > 1 ? "x" : ""}`);
+      if (playlist.owned) parts.push("à toi");
+      meta.textContent = parts.join(" · ");
+      info.append(title, meta);
+      const chevron = document.createElement("span");
+      chevron.className = "rm-row-chevron";
+      chevron.setAttribute("aria-hidden", "true");
+      chevron.textContent = "›";
+      button.append(art, info, chevron);
+      button.addEventListener("click", () => void openPlaylist(playlist));
+      row.append(button);
+      playlistList.append(row);
+    });
+  }
+
+  async function loadPlaylists(force = false): Promise<void> {
+    if (playlistsLoaded && !force) return;
+    playlistsMessage.textContent = "Chargement des playlists…";
+    playlistsEmpty.hidden = true;
+    playlistsRefresh.disabled = true;
+    try {
+      playlists = await fetchPlaylists(token);
+      playlistsLoaded = true;
+      playlistsMessage.textContent = "";
+      renderPlaylists();
+    } catch (error) {
+      playlists = [];
+      playlistList.replaceChildren();
+      playlistsMessage.textContent = errorMessage(error);
+    } finally {
+      playlistsRefresh.disabled = false;
+    }
+  }
+
+  function showPlaylistList(): void {
+    activePlaylist = null;
+    playlistDetail.hidden = true;
+    playlistListSection.hidden = false;
+  }
+
+  async function openPlaylist(playlist: DeezerPlaylist): Promise<void> {
+    activePlaylist = playlist;
+    activePlaylistTracks = [];
+    playlistListSection.hidden = true;
+    playlistDetail.hidden = false;
+    playlistTitle.textContent = playlist.title;
+    playlistMeta.textContent =
+      playlist.owner === "" ? `${playlist.trackCount} morceaux` : `${playlist.owner} · ${playlist.trackCount} morceaux`;
+    playlistMessage.textContent = "Chargement des morceaux…";
+    playlistTracksEl.replaceChildren();
+    playlistAddAll.disabled = true;
+    try {
+      const tracks = await fetchPlaylistTracks(playlist.id, 100, token);
+      if (activePlaylist?.id !== playlist.id) return;
+      activePlaylistTracks = tracks;
+      playlistMessage.textContent = tracks.length === 0 ? "Cette playlist est vide." : "";
+      playlistAddAll.disabled = tracks.length === 0;
+      if (tracks.length > 0) {
+        playlistMeta.textContent = `${playlistMeta.textContent ?? ""} · ${tracks.length} affichés`;
+      }
+      tracks.forEach((track, index) => {
+        playlistTracksEl.append(buildResultRow(playlistTrackResult(track), index));
+      });
+    } catch (error) {
+      if (activePlaylist?.id !== playlist.id) return;
+      playlistMessage.textContent = errorMessage(error);
+    }
+  }
+
+  async function addAllPlaylist(): Promise<void> {
+    if (activePlaylistTracks.length === 0 || activePlaylist === null) return;
+    playlistAddAll.disabled = true;
+    let added = 0;
+    const total = activePlaylistTracks.length;
+    for (let index = 0; index < total; index += 1) {
+      const track = activePlaylistTracks[index];
+      if (track === undefined) continue;
+      playlistMessage.textContent = `Ajout ${index + 1} / ${total}…`;
+      try {
+        const before = state?.revision ?? 0;
+        const next = await addQueueEntry(inputForResult(playlistTrackResult(track)), token);
+        applyState(next);
+        if (next.revision !== before) added += 1;
+      } catch (error) {
+        playlistMessage.textContent = errorMessage(error);
+        playlistAddAll.disabled = false;
+        return;
+      }
+    }
+    playlistMessage.textContent = "";
+    playlistAddAll.disabled = false;
+    vibrate(10);
+    if (added === 0) showToast("Déjà dans la file.");
+    else showToast(`${added} morceau${added > 1 ? "x" : ""} ajouté${added > 1 ? "s" : ""}.`);
+  }
+
+  playlistsRefresh.addEventListener("click", () => {
+    showPlaylistList();
+    playlistsLoaded = false;
+    void loadPlaylists(true);
+  });
+  playlistBack.addEventListener("click", showPlaylistList);
+  playlistAddAll.addEventListener("click", () => void addAllPlaylist());
 
   /* -------------------------------------------------------------- état global */
   function applyState(next: QueueState): void {

@@ -224,6 +224,8 @@ body.remote *::after {
 /* -------------------------------------------------------------- vignettes */
 
 .rm-art {
+  position: relative;
+  overflow: hidden;
   flex: none;
   display: inline-grid;
   place-items: center;
@@ -237,6 +239,14 @@ body.remote *::after {
   font-size: 0.82rem;
   letter-spacing: -0.01em;
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+}
+
+.rm-art-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .rm-art-mini {
@@ -917,6 +927,64 @@ body.remote input[type="range"]::-moz-range-thumb {
 }
 
 /* --------------------------------------------------------------- ajout */
+
+.rm-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--rm-surface);
+  border: 1px solid var(--rm-line);
+}
+
+.rm-switch-btn {
+  min-height: 42px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--rm-muted);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.rm-switch-btn[aria-selected="true"] {
+  background: var(--rm-grad);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(162, 56, 255, 0.3);
+}
+
+.rm-add-view {
+  display: grid;
+  gap: 14px;
+}
+
+.rm-add-view[hidden] {
+  display: none;
+}
+
+.rm-playlist-title {
+  font-family: var(--rm-display);
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.rm-row-button {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rm-playlist-row {
+  display: block;
+}
 
 .rm-search-form {
   position: sticky;

@@ -120,43 +120,83 @@
           aria-labelledby="rm-tab-add"
           hidden
         >
-          <form id="rm-search-form" class="rm-search-form" role="search">
-            <label class="visually-hidden" for="rm-search-query">
-              Rechercher un titre ou un artiste
-            </label>
-            <div class="rm-search-field">
-              <svg class="rm-search-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M10.5 4a6.5 6.5 0 014.9 10.75l4.4 4.4-1.4 1.4-4.4-4.4A6.5 6.5 0 1110.5 4zm0 2a4.5 4.5 0 100 9 4.5 4.5 0 000-9z" />
-              </svg>
-              <input
-                id="rm-search-query"
-                class="rm-input rm-search-input"
-                type="search"
-                placeholder="Titre, artiste, album"
-                autocomplete="off"
-                enterkeyhint="search"
-                autocapitalize="off"
-                spellcheck="false"
-              />
-              <span id="rm-search-spinner" class="rm-spinner" hidden aria-hidden="true"></span>
-              <button id="rm-search-clear" class="rm-search-clear" type="button" aria-label="Effacer la recherche" hidden>
-                ×
-              </button>
-            </div>
-          </form>
-          <p id="rm-search-msg" class="rm-msg" role="status" aria-live="polite"></p>
-          <p class="rm-swipe-hint">Glisse un résultat à droite pour l'ajouter, à gauche pour le lire tout de suite.</p>
+          <div class="rm-switch" role="tablist" aria-label="Ajouter un morceau">
+            <button id="rm-add-tab-search" class="rm-switch-btn" type="button" role="tab" aria-selected="true">
+              Recherche
+            </button>
+            <button id="rm-add-tab-playlists" class="rm-switch-btn" type="button" role="tab" aria-selected="false">
+              Mes playlists
+            </button>
+          </div>
 
-          <section id="rm-lib-section" class="rm-result-section" aria-labelledby="rm-lib-label">
-            <h2 class="rm-card-title" id="rm-lib-label">Bibliothèque</h2>
-            <ul id="rm-lib-results" class="rm-results"></ul>
-            <p id="rm-lib-empty" class="rm-empty" hidden>Aucun morceau dans la bibliothèque.</p>
-          </section>
+          <div id="rm-search-view" class="rm-add-view">
+            <form id="rm-search-form" class="rm-search-form" role="search">
+              <label class="visually-hidden" for="rm-search-query">
+                Rechercher un titre ou un artiste
+              </label>
+              <div class="rm-search-field">
+                <svg class="rm-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M10.5 4a6.5 6.5 0 014.9 10.75l4.4 4.4-1.4 1.4-4.4-4.4A6.5 6.5 0 1110.5 4zm0 2a4.5 4.5 0 100 9 4.5 4.5 0 000-9z" />
+                </svg>
+                <input
+                  id="rm-search-query"
+                  class="rm-input rm-search-input"
+                  type="search"
+                  placeholder="Titre, artiste, album"
+                  autocomplete="off"
+                  enterkeyhint="search"
+                  autocapitalize="off"
+                  spellcheck="false"
+                />
+                <span id="rm-search-spinner" class="rm-spinner" hidden aria-hidden="true"></span>
+                <button id="rm-search-clear" class="rm-search-clear" type="button" aria-label="Effacer la recherche" hidden>
+                  ×
+                </button>
+              </div>
+            </form>
+            <p id="rm-search-msg" class="rm-msg" role="status" aria-live="polite"></p>
+            <p class="rm-swipe-hint">Glisse un résultat à droite pour l'ajouter, à gauche pour le lire tout de suite.</p>
 
-          <section id="rm-deezer-section" class="rm-result-section" aria-labelledby="rm-deezer-label" hidden>
-            <h2 class="rm-card-title" id="rm-deezer-label">Deezer</h2>
-            <ul id="rm-deezer-results" class="rm-results"></ul>
-          </section>
+            <section id="rm-lib-section" class="rm-result-section" aria-labelledby="rm-lib-label">
+              <h2 class="rm-card-title" id="rm-lib-label">Bibliothèque</h2>
+              <ul id="rm-lib-results" class="rm-results"></ul>
+              <p id="rm-lib-empty" class="rm-empty" hidden>Aucun morceau dans la bibliothèque.</p>
+            </section>
+
+            <section id="rm-deezer-section" class="rm-result-section" aria-labelledby="rm-deezer-label" hidden>
+              <h2 class="rm-card-title" id="rm-deezer-label">Deezer</h2>
+              <ul id="rm-deezer-results" class="rm-results"></ul>
+            </section>
+          </div>
+
+          <div id="rm-playlists-view" class="rm-add-view" hidden>
+            <section id="rm-playlist-list-section" class="rm-result-section" aria-labelledby="rm-playlists-label">
+              <div class="rm-panel-head">
+                <h2 class="rm-card-title" id="rm-playlists-label">Mes playlists Deezer</h2>
+                <button id="rm-playlists-refresh" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+                  Actualiser
+                </button>
+              </div>
+              <p id="rm-playlists-msg" class="rm-msg" role="status" aria-live="polite"></p>
+              <ul id="rm-playlist-list" class="rm-results"></ul>
+              <p id="rm-playlists-empty" class="rm-empty" hidden>Aucune playlist.</p>
+            </section>
+
+            <section id="rm-playlist-detail" class="rm-result-section" hidden>
+              <div class="rm-panel-head">
+                <button id="rm-playlist-back" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+                  ← Playlists
+                </button>
+                <button id="rm-playlist-add-all" class="rm-btn rm-btn-primary rm-btn-small" type="button">
+                  Tout ajouter
+                </button>
+              </div>
+              <h2 id="rm-playlist-title" class="rm-playlist-title">Playlist</h2>
+              <p id="rm-playlist-meta" class="rm-meta"></p>
+              <p id="rm-playlist-msg" class="rm-msg" role="status" aria-live="polite"></p>
+              <ul id="rm-playlist-tracks" class="rm-results"></ul>
+            </section>
+          </div>
         </section>
 
         <section
