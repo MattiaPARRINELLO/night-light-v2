@@ -187,14 +187,22 @@
                 <button id="rm-playlist-back" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
                   ← Playlists
                 </button>
-                <button id="rm-playlist-add-all" class="rm-btn rm-btn-primary rm-btn-small" type="button">
-                  Tout ajouter
-                </button>
+                <div class="rm-playlist-actions">
+                  <button id="rm-playlist-shuffle" class="rm-btn rm-btn-primary rm-btn-small" type="button">
+                    Aléatoire
+                  </button>
+                  <button id="rm-playlist-add-all" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+                    Tout ajouter
+                  </button>
+                </div>
               </div>
               <h2 id="rm-playlist-title" class="rm-playlist-title">Playlist</h2>
               <p id="rm-playlist-meta" class="rm-meta"></p>
               <p id="rm-playlist-msg" class="rm-msg" role="status" aria-live="polite"></p>
               <ul id="rm-playlist-tracks" class="rm-results"></ul>
+              <button id="rm-playlist-more" class="rm-btn rm-btn-subtle rm-playlist-more" type="button" hidden>
+                Charger plus
+              </button>
             </section>
           </div>
         </section>

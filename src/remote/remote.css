@@ -966,6 +966,23 @@ body.remote input[type="range"]::-moz-range-thumb {
   display: none;
 }
 
+.rm-playlist-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rm-playlist-more {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--rm-line);
+  border-radius: 999px;
+}
+
+.rm-playlist-more[hidden] {
+  display: none;
+}
+
 .rm-playlist-title {
   font-family: var(--rm-display);
   font-size: 1.4rem;

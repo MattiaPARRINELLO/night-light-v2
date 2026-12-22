@@ -11,6 +11,7 @@
 import {
   QueueLink,
   addQueueEntry,
+  addQueueEntriesBulk,
   clearQueue,
   fetchPlaylistTracks,
   fetchPlaylists,
@@ -318,6 +319,8 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   const playlistsRefresh = el<HTMLButtonElement>("rm-playlists-refresh");
   const playlistBack = el<HTMLButtonElement>("rm-playlist-back");
   const playlistAddAll = el<HTMLButtonElement>("rm-playlist-add-all");
+  const playlistShuffle = el<HTMLButtonElement>("rm-playlist-shuffle");
+  const playlistMore = el<HTMLButtonElement>("rm-playlist-more");
   const playlistTitle = el<HTMLElement>("rm-playlist-title");
   const playlistMeta = el<HTMLElement>("rm-playlist-meta");
   const playlistMessage = el<HTMLElement>("rm-playlist-msg");
@@ -1070,10 +1073,14 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
 
 
   /* -------------------------------------------------------------- playlists */
+  const PLAYLIST_PAGE_SIZE = 100;
+  const PLAYLIST_BULK_LIMIT = 5000;
+
   let playlistsLoaded = false;
   let playlists: DeezerPlaylist[] = [];
   let activePlaylist: DeezerPlaylist | null = null;
   let activePlaylistTracks: DeezerPlaylistTrack[] = [];
+  let activePlaylistTotal = 0;
 
   function switchAddView(view: "search" | "playlists"): void {
     const searchActive = view === "search";
@@ -1160,13 +1167,36 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
 
   function showPlaylistList(): void {
     activePlaylist = null;
+    activePlaylistTracks = [];
+    activePlaylistTotal = 0;
     playlistDetail.hidden = true;
     playlistListSection.hidden = false;
+  }
+
+  function paintPlaylistMeta(): void {
+    if (activePlaylist === null) return;
+    const owner = activePlaylist.owner === "" ? "Deezer" : activePlaylist.owner;
+    const loaded = activePlaylistTracks.length;
+    const total = Math.max(activePlaylistTotal, activePlaylist.trackCount, loaded);
+    const parts = [owner, `${total} morceau${total > 1 ? "x" : ""}`];
+    if (loaded < total) parts.push(`${loaded} affichés`);
+    playlistMeta.textContent = parts.join(" · ");
+    playlistMore.hidden = loaded >= total || loaded >= PLAYLIST_BULK_LIMIT;
+    playlistMore.disabled = false;
+    playlistMore.textContent = `Charger plus (${Math.min(PLAYLIST_PAGE_SIZE, total - loaded)})`;
+  }
+
+  function appendPlaylistTracks(tracks: DeezerPlaylistTrack[]): void {
+    const startIndex = activePlaylistTracks.length;
+    tracks.forEach((track, offset) => {
+      playlistTracksEl.append(buildResultRow(playlistTrackResult(track), startIndex + offset));
+    });
   }
 
   async function openPlaylist(playlist: DeezerPlaylist): Promise<void> {
     activePlaylist = playlist;
     activePlaylistTracks = [];
+    activePlaylistTotal = playlist.trackCount;
     playlistListSection.hidden = true;
     playlistDetail.hidden = false;
     playlistTitle.textContent = playlist.title;
@@ -1175,49 +1205,124 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     playlistMessage.textContent = "Chargement des morceaux…";
     playlistTracksEl.replaceChildren();
     playlistAddAll.disabled = true;
+    playlistShuffle.disabled = true;
+    playlistMore.hidden = true;
     try {
-      const tracks = await fetchPlaylistTracks(playlist.id, 100, token);
+      const page = await fetchPlaylistTracks(playlist.id, PLAYLIST_PAGE_SIZE, 0, token);
       if (activePlaylist?.id !== playlist.id) return;
-      activePlaylistTracks = tracks;
-      playlistMessage.textContent = tracks.length === 0 ? "Cette playlist est vide." : "";
-      playlistAddAll.disabled = tracks.length === 0;
-      if (tracks.length > 0) {
-        playlistMeta.textContent = `${playlistMeta.textContent ?? ""} · ${tracks.length} affichés`;
-      }
-      tracks.forEach((track, index) => {
-        playlistTracksEl.append(buildResultRow(playlistTrackResult(track), index));
-      });
+      activePlaylistTracks = page.items;
+      activePlaylistTotal = Math.max(page.total, page.items.length);
+      playlistMessage.textContent =
+        page.items.length === 0 ? "Cette playlist est vide." : "";
+      playlistAddAll.disabled = page.items.length === 0;
+      playlistShuffle.disabled = page.items.length === 0;
+      appendPlaylistTracks(page.items);
+      paintPlaylistMeta();
     } catch (error) {
       if (activePlaylist?.id !== playlist.id) return;
       playlistMessage.textContent = errorMessage(error);
     }
   }
 
-  async function addAllPlaylist(): Promise<void> {
-    if (activePlaylistTracks.length === 0 || activePlaylist === null) return;
+  async function loadMorePlaylist(): Promise<void> {
+    const playlist = activePlaylist;
+    if (playlist === null) return;
+    if (activePlaylistTracks.length >= activePlaylistTotal) return;
+    playlistMore.disabled = true;
+    playlistMessage.textContent = "Chargement de la suite…";
+    try {
+      const page = await fetchPlaylistTracks(
+        playlist.id,
+        PLAYLIST_PAGE_SIZE,
+        activePlaylistTracks.length,
+        token,
+      );
+      if (activePlaylist?.id !== playlist.id) return;
+      const known = new Set(activePlaylistTracks.map((track) => track.deezerId));
+      const fresh = page.items.filter((track) => !known.has(track.deezerId));
+      activePlaylistTracks = [...activePlaylistTracks, ...fresh];
+      activePlaylistTotal = Math.max(page.total, activePlaylistTracks.length);
+      playlistMessage.textContent = fresh.length === 0 && page.items.length === 0 ? "Fin de la playlist." : "";
+      appendPlaylistTracks(fresh);
+      paintPlaylistMeta();
+    } catch (error) {
+      if (activePlaylist?.id !== playlist.id) return;
+      playlistMessage.textContent = errorMessage(error);
+      playlistMore.disabled = false;
+    }
+  }
+
+  async function fetchAllPlaylistTracks(playlist: DeezerPlaylist): Promise<DeezerPlaylistTrack[]> {
+    const collected: DeezerPlaylistTrack[] = [];
+    const seen = new Set<string>();
+    let offset = 0;
+    let total = playlist.trackCount;
+    while (collected.length < PLAYLIST_BULK_LIMIT) {
+      const page = await fetchPlaylistTracks(playlist.id, 500, offset, token);
+      if (activePlaylist?.id !== playlist.id) return collected;
+      total = Math.max(page.total, total);
+      for (const track of page.items) {
+        if (seen.has(track.deezerId)) continue;
+        seen.add(track.deezerId);
+        collected.push(track);
+        if (collected.length >= PLAYLIST_BULK_LIMIT) break;
+      }
+      offset += page.items.length;
+      if (page.items.length === 0 || offset >= total || collected.length >= total) break;
+    }
+    return collected;
+  }
+
+  async function runPlaylistBulk(shuffle: boolean): Promise<void> {
+    const playlist = activePlaylist;
+    if (playlist === null) return;
     playlistAddAll.disabled = true;
-    let added = 0;
-    const total = activePlaylistTracks.length;
-    for (let index = 0; index < total; index += 1) {
-      const track = activePlaylistTracks[index];
-      if (track === undefined) continue;
-      playlistMessage.textContent = `Ajout ${index + 1} / ${total}…`;
-      try {
-        const before = state?.revision ?? 0;
-        const next = await addQueueEntry(inputForResult(playlistTrackResult(track)), token);
-        applyState(next);
-        if (next.revision !== before) added += 1;
-      } catch (error) {
-        playlistMessage.textContent = errorMessage(error);
-        playlistAddAll.disabled = false;
+    playlistShuffle.disabled = true;
+    playlistMore.disabled = true;
+    playlistMessage.textContent = "Préparation de la playlist…";
+    try {
+      const tracks = await fetchAllPlaylistTracks(playlist);
+      if (activePlaylist?.id !== playlist.id) return;
+      if (tracks.length === 0) {
+        playlistMessage.textContent = "Cette playlist est vide.";
         return;
       }
+      const beforeTotal =
+        (state?.queue.length ?? 0) + (state?.current !== null && state !== null ? 1 : 0);
+      playlistMessage.textContent = shuffle
+        ? `Mélange de ${tracks.length} morceaux…`
+        : `Ajout de ${tracks.length} morceaux…`;
+      const next = await addQueueEntriesBulk(
+        {
+          entries: tracks.map((track) => inputForResult(playlistTrackResult(track))),
+          shuffle,
+          play: shuffle,
+          replace: shuffle,
+        },
+        token,
+      );
+      applyState(next);
+      playlistMessage.textContent = "";
+      vibrate(10);
+      if (shuffle) {
+        showToast(`Lecture aléatoire : ${tracks.length} morceaux.`);
+        activateTab("listen");
+      } else {
+        const afterTotal = next.queue.length + (next.current !== null ? 1 : 0);
+        const added = Math.max(0, afterTotal - beforeTotal);
+        showToast(
+          added === 0
+            ? "Déjà dans la file."
+            : `${added} morceau${added > 1 ? "x" : ""} ajouté${added > 1 ? "s" : ""}.`,
+        );
+      }
+    } catch (error) {
+      playlistMessage.textContent = errorMessage(error);
+    } finally {
+      playlistAddAll.disabled = activePlaylistTracks.length === 0;
+      playlistShuffle.disabled = activePlaylistTracks.length === 0;
+      playlistMore.disabled = false;
     }
-    playlistMessage.textContent = "";
-    playlistAddAll.disabled = false;
-    vibrate(10);
-    if (added === 0) showToast("Déjà dans la file.");
-    else showToast(`${added} morceau${added > 1 ? "x" : ""} ajouté${added > 1 ? "s" : ""}.`);
   }
 
   playlistsRefresh.addEventListener("click", () => {
@@ -1226,7 +1331,9 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     void loadPlaylists(true);
   });
   playlistBack.addEventListener("click", showPlaylistList);
-  playlistAddAll.addEventListener("click", () => void addAllPlaylist());
+  playlistAddAll.addEventListener("click", () => void runPlaylistBulk(false));
+  playlistShuffle.addEventListener("click", () => void runPlaylistBulk(true));
+  playlistMore.addEventListener("click", () => void loadMorePlaylist());
 
   /* -------------------------------------------------------------- état global */
   function applyState(next: QueueState): void {
