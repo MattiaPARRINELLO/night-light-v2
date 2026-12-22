@@ -180,10 +180,18 @@ Route `GET /api/player/playlists/{id}/tracks?limit=100` : morceaux d'une
 playlist (`deezerId`, `title`, `artist`, `album`, `durationSec`, `coverUrl`,
 `isrc`). Même authentification que les autres routes.
 
-Route `GET /api/library/cover?path=<relatif>` : pochette d'un morceau de la
-bibliothèque, image voisine (`cover`, `folder`, `front`, `album`, `<nom>` en
-jpg/png/webp) sinon pochette embarquée extraite par ffmpeg ; `404` si absente.
-Route ouverte comme `/api/library`, mise en cache navigateur un jour.
+Route `GET /api/library/cover?path=<relatif>` : vraie pochette Deezer de
+l'album, cherchée par titre, artiste et album avec les métadonnées du morceau
+(ou ses corrections), mise en cache disque ; si Deezer ne répond pas, repli
+sur l'image voisine (`cover`, `folder`, `front`, `album`, `<nom>` en
+jpg/png/webp) puis sur la pochette embarquée extraite par ffmpeg ; `404` si
+absente. Route ouverte comme `/api/library`, cache navigateur un jour.
+
+Route `GET /api/player/cover?url=<url>` : proxy des pochettes du CDN Deezer
+(`*.dzcdn.net`, HTTPS uniquement, cache disque). Toutes les `coverUrl`
+renvoyées par la recherche, les playlists et le worker pointent vers ce proxy :
+le téléphone ne contacte jamais le CDN directement. Toute autre URL est
+refusée en `400`.
 
 ### `DELETE /api/player/queue/entries/{id}`
 
