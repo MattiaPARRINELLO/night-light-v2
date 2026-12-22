@@ -3,6 +3,7 @@ import {
   QUEUE_STATE_PATH,
   QUEUE_TOKEN_STORAGE,
   QUEUE_WS_PATH,
+  addQueueEntriesBulk,
   addQueueEntry,
   clearQueue,
   fetchPlaylistTracks,
@@ -323,9 +324,10 @@ describe("pochettes et playlists Deezer", () => {
     globalThis.fetch = (async (url: string, init: RequestInit) => {
       calls.push({ url, init });
       if (url.includes("/tracks")) {
-        return new Response(JSON.stringify({ items: [{ deezerId: "9", title: "T" }] }), {
-          status: 200,
-        });
+        return new Response(
+          JSON.stringify({ items: [{ deezerId: "9", title: "T" }], total: 42, offset: 10, limit: 25 }),
+          { status: 200 },
+        );
       }
       return new Response(
         JSON.stringify({
@@ -336,12 +338,34 @@ describe("pochettes et playlists Deezer", () => {
     }) as unknown as typeof fetch;
     const playlists = await fetchPlaylists("jeton");
     expect(playlists[0]?.title).toBe("Soirée");
-    const tracks = await fetchPlaylistTracks("1", 25, "jeton");
-    expect(tracks[0]?.deezerId).toBe("9");
+    const page = await fetchPlaylistTracks("1", 25, 10, "jeton");
+    expect(page.items[0]?.deezerId).toBe("9");
+    expect(page.total).toBe(42);
     expect(calls[0]?.url).toBe("/api/player/playlists");
-    expect(calls[1]?.url).toBe("/api/player/playlists/1/tracks?limit=25");
+    expect(calls[1]?.url).toBe("/api/player/playlists/1/tracks?limit=25&offset=10");
     expect((calls[0]?.init.headers as Record<string, string> | undefined)?.Authorization).toBe(
       "Bearer jeton",
     );
+  });
+});
+
+
+describe("ajout groupé", () => {
+  it("envoie une playlist entière à mélanger et lancer", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify(state()), { status: 200 });
+    }) as unknown as typeof fetch;
+    const entries = [{ source: "library" as const, path: "a.mp3", title: "A", artist: "Artiste" }];
+    await addQueueEntriesBulk({ entries, shuffle: true, play: true, replace: true }, "jeton");
+    expect(calls[0]?.url).toBe("/api/player/queue/entries/bulk");
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      entries,
+      shuffle: true,
+      play: true,
+      replace: true,
+    });
   });
 });
