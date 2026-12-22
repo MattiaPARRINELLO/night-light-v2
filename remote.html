@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#05060a" />
     <meta
       name="description"
-      content="Télécommande Night Light : lecture, file d'attente, intensité, flashs, boost de strobe et blackout depuis un téléphone."
+      content="Télécommande Night Light : lecture, file d'attente, recherche et ajout de morceaux, lumière et ambiance depuis un téléphone."
     />
     <title>Night Light, télécommande</title>
     <link
@@ -30,76 +30,141 @@
         <span id="rm-status" class="rm-status" role="status" aria-live="polite">connexion…</span>
       </header>
 
+      <div id="rm-mini" class="rm-mini" role="group" aria-label="Lecture en cours">
+        <button id="rm-mini-open" class="rm-mini-open" type="button" aria-label="Ouvrir la lecture en cours">
+          <span id="rm-mini-art" class="rm-art rm-art-mini" aria-hidden="true"></span>
+          <span class="rm-mini-info">
+            <span id="rm-mini-title" class="rm-mini-title">Rien en cours</span>
+            <span id="rm-mini-artist" class="rm-mini-artist">Aucun morceau</span>
+          </span>
+        </button>
+        <span class="rm-mini-actions">
+          <button id="rm-mini-pause" class="rm-icon-btn rm-mini-btn" type="button" aria-label="Pause" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" /></svg>
+          </button>
+          <button id="rm-mini-next" class="rm-icon-btn rm-mini-btn" type="button" aria-label="Suivant" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5l10 7-10 7zM17 5h2v14h-2z" /></svg>
+          </button>
+        </span>
+        <span class="rm-mini-track" aria-hidden="true">
+          <span id="rm-mini-progress-fill" class="rm-mini-progress-fill"></span>
+        </span>
+      </div>
+
       <main class="rm-main">
-        <section class="rm-now" aria-labelledby="rm-now-label">
-          <p class="rm-kicker" id="rm-now-label">En cours</p>
-          <h1 id="rm-now-title">Rien en cours</h1>
-          <p id="rm-now-artist" class="rm-meta">Aucun morceau dans le lecteur.</p>
-          <div
-            id="rm-progress"
-            class="rm-progress"
-            role="progressbar"
-            aria-label="Progression du morceau"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow="0"
-          >
-            <span id="rm-progress-fill" class="rm-progress-fill"></span>
-          </div>
-          <div class="rm-times">
-            <span id="rm-position">0:00</span>
-            <span id="rm-duration">0:00</span>
-          </div>
-          <div class="rm-now-actions">
-            <button id="rm-pause" class="rm-btn rm-btn-primary" type="button" disabled>
-              Pause
-            </button>
-            <button id="rm-next" class="rm-btn" type="button" disabled>Suivant</button>
-          </div>
-          <p id="rm-now-msg" class="rm-msg" role="status" aria-live="polite"></p>
+        <section
+          id="rm-panel-listen"
+          class="rm-panel is-active"
+          role="tabpanel"
+          aria-labelledby="rm-tab-listen"
+        >
+          <section class="rm-now" aria-labelledby="rm-now-label">
+            <p class="rm-kicker" id="rm-now-label">En cours</p>
+            <div class="rm-now-art-wrap">
+              <span id="rm-now-art" class="rm-art rm-art-large" aria-hidden="true"></span>
+            </div>
+            <h1 id="rm-now-title">Rien en cours</h1>
+            <p id="rm-now-artist" class="rm-meta">Aucun morceau dans le lecteur.</p>
+            <div
+              id="rm-progress"
+              class="rm-progress"
+              role="progressbar"
+              aria-label="Progression du morceau"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              <span id="rm-progress-fill" class="rm-progress-fill"></span>
+            </div>
+            <div class="rm-times">
+              <span id="rm-position">0:00</span>
+              <span id="rm-duration">0:00</span>
+            </div>
+            <div class="rm-now-actions">
+              <button id="rm-pause" class="rm-btn rm-btn-primary rm-btn-big" type="button" disabled>
+                Pause
+              </button>
+              <button id="rm-next" class="rm-btn rm-btn-big" type="button" disabled>Suivant</button>
+            </div>
+          </section>
+
+          <section class="rm-card" aria-labelledby="rm-upnext-label">
+            <h2 class="rm-card-title" id="rm-upnext-label">À suivre</h2>
+            <ul id="rm-upnext" class="rm-upnext"></ul>
+            <p id="rm-upnext-empty" class="rm-empty">La file est vide.</p>
+          </section>
         </section>
 
-        <div class="rm-tabs" role="tablist" aria-label="Sections de la télécommande">
-          <button
-            id="rm-tab-light"
-            class="rm-tab"
-            role="tab"
-            type="button"
-            aria-controls="rm-panel-light"
-            aria-selected="true"
-          >
-            Lumière
-          </button>
-          <button
-            id="rm-tab-queue"
-            class="rm-tab"
-            role="tab"
-            type="button"
-            aria-controls="rm-panel-queue"
-            aria-selected="false"
-            tabindex="-1"
-          >
-            File
-          </button>
-          <button
-            id="rm-tab-add"
-            class="rm-tab"
-            role="tab"
-            type="button"
-            aria-controls="rm-panel-add"
-            aria-selected="false"
-            tabindex="-1"
-          >
-            Ajouter
-          </button>
-        </div>
+        <section
+          id="rm-panel-queue"
+          class="rm-panel"
+          role="tabpanel"
+          aria-labelledby="rm-tab-queue"
+          hidden
+        >
+          <div class="rm-panel-head">
+            <p class="rm-kicker" id="rm-queue-count">0 morceau en attente</p>
+            <button id="rm-clear" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+              Vider la file
+            </button>
+          </div>
+          <p class="rm-swipe-hint">Glisse à droite pour lire, à gauche pour retirer, ou utilise la poignée pour réordonner.</p>
+          <ul id="rm-queue-list" class="rm-queue-list"></ul>
+          <p id="rm-queue-empty" class="rm-empty">La file est vide.</p>
+        </section>
+
+        <section
+          id="rm-panel-add"
+          class="rm-panel"
+          role="tabpanel"
+          aria-labelledby="rm-tab-add"
+          hidden
+        >
+          <form id="rm-search-form" class="rm-search-form" role="search">
+            <label class="visually-hidden" for="rm-search-query">
+              Rechercher un titre ou un artiste
+            </label>
+            <div class="rm-search-field">
+              <svg class="rm-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10.5 4a6.5 6.5 0 014.9 10.75l4.4 4.4-1.4 1.4-4.4-4.4A6.5 6.5 0 1110.5 4zm0 2a4.5 4.5 0 100 9 4.5 4.5 0 000-9z" />
+              </svg>
+              <input
+                id="rm-search-query"
+                class="rm-input rm-search-input"
+                type="search"
+                placeholder="Titre, artiste, album"
+                autocomplete="off"
+                enterkeyhint="search"
+                autocapitalize="off"
+                spellcheck="false"
+              />
+              <span id="rm-search-spinner" class="rm-spinner" hidden aria-hidden="true"></span>
+              <button id="rm-search-clear" class="rm-search-clear" type="button" aria-label="Effacer la recherche" hidden>
+                ×
+              </button>
+            </div>
+          </form>
+          <p id="rm-search-msg" class="rm-msg" role="status" aria-live="polite"></p>
+          <p class="rm-swipe-hint">Glisse un résultat à droite pour l'ajouter, à gauche pour le lire tout de suite.</p>
+
+          <section id="rm-lib-section" class="rm-result-section" aria-labelledby="rm-lib-label">
+            <h2 class="rm-card-title" id="rm-lib-label">Bibliothèque</h2>
+            <ul id="rm-lib-results" class="rm-results"></ul>
+            <p id="rm-lib-empty" class="rm-empty" hidden>Aucun morceau dans la bibliothèque.</p>
+          </section>
+
+          <section id="rm-deezer-section" class="rm-result-section" aria-labelledby="rm-deezer-label" hidden>
+            <h2 class="rm-card-title" id="rm-deezer-label">Deezer</h2>
+            <ul id="rm-deezer-results" class="rm-results"></ul>
+          </section>
+        </section>
 
         <section
           id="rm-panel-light"
           class="rm-panel"
           role="tabpanel"
           aria-labelledby="rm-tab-light"
-          tabindex="0"
+          hidden
         >
           <section class="rm-card" aria-labelledby="rm-light-label">
             <h2 class="rm-card-title" id="rm-light-label">Lumière</h2>
@@ -181,72 +246,32 @@
             <small>Écran noir, la musique continue.</small>
           </button>
         </section>
-
-        <section
-          id="rm-panel-queue"
-          class="rm-panel"
-          role="tabpanel"
-          aria-labelledby="rm-tab-queue"
-          tabindex="0"
-          hidden
-        >
-          <div class="rm-panel-head">
-            <p class="rm-kicker" id="rm-queue-count">0 morceau en attente</p>
-            <button id="rm-clear" class="rm-btn rm-btn-subtle" type="button">
-              Vider la file
-            </button>
-          </div>
-          <p id="rm-queue-msg" class="rm-msg" role="status" aria-live="polite"></p>
-          <ul id="rm-queue-list" class="rm-queue-list"></ul>
-          <p id="rm-queue-empty" class="rm-empty">La file est vide.</p>
-        </section>
-
-        <section
-          id="rm-panel-add"
-          class="rm-panel"
-          role="tabpanel"
-          aria-labelledby="rm-tab-add"
-          tabindex="0"
-          hidden
-        >
-          <section class="rm-card" aria-labelledby="rm-lib-label">
-            <h2 class="rm-card-title" id="rm-lib-label">Bibliothèque</h2>
-            <form id="rm-lib-form" class="rm-search-form">
-              <label class="visually-hidden" for="rm-lib-query">
-                Rechercher dans la bibliothèque
-              </label>
-              <input
-                id="rm-lib-query"
-                class="rm-input"
-                type="search"
-                placeholder="Titre, artiste ou album"
-                autocomplete="off"
-                enterkeyhint="search"
-              />
-              <button class="rm-btn" type="submit">Rechercher</button>
-            </form>
-            <p id="rm-lib-msg" class="rm-msg" role="status" aria-live="polite"></p>
-            <ul id="rm-lib-results" class="rm-results"></ul>
-          </section>
-
-          <section class="rm-card" aria-labelledby="rm-deezer-label">
-            <h2 class="rm-card-title" id="rm-deezer-label">Ajouter un titre Deezer</h2>
-            <form id="rm-deezer-form" class="rm-stack-form">
-              <label class="rm-field-label" for="rm-deezer-title">Titre</label>
-              <input
-                id="rm-deezer-title"
-                class="rm-input"
-                type="text"
-                autocomplete="off"
-              />
-              <label class="rm-field-label" for="rm-deezer-artist">Artiste</label>
-              <input id="rm-deezer-artist" class="rm-input" type="text" autocomplete="off" />
-              <button class="rm-btn rm-btn-primary" type="submit">Ajouter à la file</button>
-            </form>
-            <p id="rm-deezer-msg" class="rm-msg" role="status" aria-live="polite"></p>
-          </section>
-        </section>
       </main>
+
+      <nav class="rm-nav" aria-label="Navigation de la télécommande">
+        <span id="rm-nav-indicator" class="rm-nav-indicator" aria-hidden="true"></span>
+        <button id="rm-tab-listen" class="rm-nav-btn" role="tab" type="button" aria-selected="true" aria-controls="rm-panel-listen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+          <span>Lecture</span>
+        </button>
+        <button id="rm-tab-queue" class="rm-nav-btn" role="tab" type="button" aria-selected="false" aria-controls="rm-panel-queue" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4zM4 11h16v2H4zM4 16h10v2H4z" /></svg>
+          <span>File</span>
+        </button>
+        <button id="rm-tab-add" class="rm-nav-btn" role="tab" type="button" aria-selected="false" aria-controls="rm-panel-add" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z" /></svg>
+          <span>Ajouter</span>
+        </button>
+        <button id="rm-tab-light" class="rm-nav-btn" role="tab" type="button" aria-selected="false" aria-controls="rm-panel-light" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 00-4 12.7V18h8v-2.3A7 7 0 0012 3zm-3 17h6v1H9z" /></svg>
+          <span>Lumière</span>
+        </button>
+      </nav>
+
+      <div id="rm-toast" class="rm-toast" role="status" aria-live="polite" hidden>
+        <span id="rm-toast-text"></span>
+        <button id="rm-toast-action" class="rm-toast-action" type="button" hidden>Annuler</button>
+      </div>
 
       <footer class="rm-foot">
         <p>Réseau local uniquement. Le lien contient un jeton de session : ne jamais l'exposer au public.</p>

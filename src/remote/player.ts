@@ -1,9 +1,11 @@
 /**
- * Télécommande de lecture : carte « En cours », file d'attente en temps réel,
- * recherche dans la bibliothèque et ajout Deezer.
+ * Télécommande de lecture : mini-lecteur toujours visible, panneau Lecture,
+ * file d'attente gestuelle, recherche instantanée bibliothèque et Deezer.
  *
  * Le serveur est la source de vérité : cet écran affiche le `QueueState` reçu
  * par le WebSocket et n'écrit que par les appels REST du contrat partagé.
+ * Les gestes (glissement, poignée de réordonnancement) ne sont qu'une couche
+ * tactile par-dessus les mêmes actions, toujours doublées de boutons.
  */
 
 import {
@@ -18,12 +20,13 @@ import {
   setQueuePaused,
   type PreparationState,
   type QueueEntry,
+  type QueueEntryInput,
   type QueueLinkStatus,
   type QueueState,
 } from "../shared/queue";
 
 interface PlayerOptions {
-  token?: string;
+  token: string | undefined;
   onStatus: (status: QueueLinkStatus) => void;
 }
 
@@ -35,19 +38,30 @@ interface LibraryTrack {
   durationSec: number;
 }
 
-interface LibraryPayload {
-  items?: unknown;
+interface DeezerTrack {
+  deezerId: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSec: number;
 }
 
+type ResultItem =
+  | { kind: "library"; key: string; track: LibraryTrack }
+  | { kind: "deezer"; key: string; track: DeezerTrack };
+
 const PREPARATION_LABELS: Record<PreparationState, string> = {
-  ready: "Prêt",
-  preparing: "Préparation",
   pending: "En attente",
+  preparing: "Préparation",
+  ready: "Prêt",
   error: "Erreur",
 };
 
+const SEARCH_DEBOUNCE_MS = 200;
 const RESULT_LIMIT = 30;
-const MSG_CLEAR_MS = 4000;
+const SWIPE_THRESHOLD = 72;
+const TOAST_MS = 3600;
+const TOAST_UNDO_MS = 5500;
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -56,7 +70,7 @@ function el<T extends HTMLElement>(id: string): T {
 }
 
 function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const total = Math.floor(seconds);
   const minutes = Math.floor(total / 60);
   const rest = total % 60;
@@ -67,14 +81,40 @@ function errorMessage(error: unknown): string {
   return error instanceof Error && error.message !== "" ? error.message : "Action impossible.";
 }
 
-/** Affiche un message discret qui s'efface seul. */
-function flashMessage(node: HTMLElement, text: string, timeout = MSG_CLEAR_MS): void {
-  node.textContent = text;
-  if (text === "") return;
-  const shown = text;
-  window.setTimeout(() => {
-    if (node.textContent === shown) node.textContent = "";
-  }, timeout);
+function vibrate(pattern: number | number[]): void {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    navigator.vibrate(pattern);
+  }
+}
+
+function hashHue(text: string): number {
+  let hash = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (hash * 31 + text.charCodeAt(index)) >>> 0;
+  }
+  return hash % 360;
+}
+
+function initials(title: string): string {
+  const words = title
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  if (words.length === 0) return "♪";
+  const letters = words.slice(0, 2).map((word) => word[0] ?? "");
+  return letters.join("").toUpperCase();
+}
+
+/** Vignette typographique déterministe : même titre, même couleur. */
+function paintArt(node: HTMLElement, title: string, artist: string): void {
+  const seed = `${title}|${artist}`;
+  const hue = hashHue(seed);
+  node.textContent = initials(title);
+  node.style.background = `linear-gradient(135deg, hsl(${hue} 62% 42%), hsl(${(hue + 58) % 360} 68% 26%))`;
+}
+
+function authHeaders(token: string | undefined): HeadersInit {
+  return token === undefined || token === "" ? {} : { Authorization: `Bearer ${token}` };
 }
 
 function isLibraryTrack(raw: unknown): raw is LibraryTrack {
@@ -87,12 +127,111 @@ function isLibraryTrack(raw: unknown): raw is LibraryTrack {
   );
 }
 
-function authHeaders(token: string | undefined): HeadersInit {
-  return token === undefined || token === "" ? {} : { Authorization: `Bearer ${token}` };
+function isDeezerTrack(raw: unknown): raw is DeezerTrack {
+  if (typeof raw !== "object" || raw === null) return false;
+  const item = raw as Record<string, unknown>;
+  return typeof item.deezerId === "string" && typeof item.title === "string";
+}
+
+function entryIdentity(entry: QueueEntry): string {
+  if (entry.source === "library") return `library:${entry.path ?? ""}`;
+  if (entry.deezerId !== null && entry.deezerId !== "") return `deezer:${entry.deezerId}`;
+  return `text:${entry.title.trim().toLowerCase()}|${entry.artist.trim().toLowerCase()}`;
+}
+
+function inputForEntry(entry: QueueEntry): QueueEntryInput {
+  if (entry.source === "library") {
+    return {
+      source: "library",
+      path: entry.path ?? "",
+      title: entry.title,
+      artist: entry.artist,
+      album: entry.album,
+      durationSec: entry.durationSec,
+    };
+  }
+  return {
+    source: "deezer",
+    title: entry.title,
+    artist: entry.artist,
+    album: entry.album,
+    deezerId: entry.deezerId,
+    isrc: entry.isrc,
+    durationSec: entry.durationSec,
+  };
+}
+
+function inputForResult(item: ResultItem): QueueEntryInput {
+  if (item.kind === "library") {
+    return {
+      source: "library",
+      path: item.track.path,
+      title: item.track.title,
+      artist: item.track.artist,
+      album: item.track.album,
+      durationSec: item.track.durationSec,
+    };
+  }
+  return {
+    source: "deezer",
+    title: item.track.title,
+    artist: item.track.artist,
+    album: item.track.album,
+    deezerId: item.track.deezerId,
+    durationSec: item.track.durationSec,
+  };
+}
+
+function resultIdentity(item: ResultItem): string {
+  if (item.kind === "library") return `library:${item.track.path}`;
+  return `deezer:${item.track.deezerId}`;
+}
+
+function icon(kind: "play" | "pause" | "add" | "remove" | "handle"): string {
+  if (kind === "play") {
+    return '<svg class="rm-play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="rm-pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
+  }
+  if (kind === "pause") {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
+  }
+  if (kind === "add") {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>';
+  }
+  if (kind === "remove") {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5l5.6 5.6L17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z"/></svg>';
+  }
+  return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h2v2H9zM13 5h2v2h-2zM9 11h2v2H9zM13 11h2v2h-2zM9 17h2v2H9zM13 17h2v2h-2z"/></svg>';
+}
+
+function makeIconButton(
+  label: string,
+  ariaLabel: string,
+  kind: "play" | "pause" | "add" | "remove" | "handle",
+  className = "",
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `rm-icon-btn${className === "" ? "" : ` ${className}`}`;
+  button.setAttribute("aria-label", ariaLabel);
+  button.title = ariaLabel;
+  button.innerHTML = icon(kind);
+  button.dataset.label = label;
+  return button;
 }
 
 export function initPlayer({ token, onStatus }: PlayerOptions): void {
   /* -------------------------------------------------------------- éléments */
+  const mini = el<HTMLElement>("rm-mini");
+  const miniOpen = el<HTMLButtonElement>("rm-mini-open");
+  const miniArt = el<HTMLElement>("rm-mini-art");
+  const miniTitle = el<HTMLElement>("rm-mini-title");
+  const miniArtist = el<HTMLElement>("rm-mini-artist");
+  const miniPause = el<HTMLButtonElement>("rm-mini-pause");
+  const miniNext = el<HTMLButtonElement>("rm-mini-next");
+  const miniProgressFill = el<HTMLElement>("rm-mini-progress-fill");
+
+  const nowPanel = el<HTMLElement>("rm-panel-listen");
+  const nowArt = el<HTMLElement>("rm-now-art");
   const nowTitle = el<HTMLElement>("rm-now-title");
   const nowArtist = el<HTMLElement>("rm-now-artist");
   const progress = el<HTMLElement>("rm-progress");
@@ -101,116 +240,511 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   const durationLabel = el<HTMLElement>("rm-duration");
   const pauseButton = el<HTMLButtonElement>("rm-pause");
   const nextButton = el<HTMLButtonElement>("rm-next");
-  const nowMessage = el<HTMLElement>("rm-now-msg");
+  const upnextList = el<HTMLUListElement>("rm-upnext");
+  const upnextEmpty = el<HTMLElement>("rm-upnext-empty");
 
   const queueCount = el<HTMLElement>("rm-queue-count");
   const queueList = el<HTMLUListElement>("rm-queue-list");
   const queueEmpty = el<HTMLElement>("rm-queue-empty");
-  const queueMessage = el<HTMLElement>("rm-queue-msg");
   const clearButton = el<HTMLButtonElement>("rm-clear");
 
-  const libraryForm = el<HTMLFormElement>("rm-lib-form");
-  const libraryQuery = el<HTMLInputElement>("rm-lib-query");
-  const libraryMessage = el<HTMLElement>("rm-lib-msg");
+  const searchForm = el<HTMLFormElement>("rm-search-form");
+  const searchQuery = el<HTMLInputElement>("rm-search-query");
+  const searchSpinner = el<HTMLElement>("rm-search-spinner");
+  const searchClear = el<HTMLButtonElement>("rm-search-clear");
+  const searchMessage = el<HTMLElement>("rm-search-msg");
   const libraryResults = el<HTMLUListElement>("rm-lib-results");
+  const libraryEmpty = el<HTMLElement>("rm-lib-empty");
+  const deezerSection = el<HTMLElement>("rm-deezer-section");
+  const deezerResults = el<HTMLUListElement>("rm-deezer-results");
 
-  const deezerForm = el<HTMLFormElement>("rm-deezer-form");
-  const deezerTitle = el<HTMLInputElement>("rm-deezer-title");
-  const deezerArtist = el<HTMLInputElement>("rm-deezer-artist");
-  const deezerMessage = el<HTMLElement>("rm-deezer-msg");
+  const navIndicator = el<HTMLElement>("rm-nav-indicator");
+  const toast = el<HTMLElement>("rm-toast");
+  const toastText = el<HTMLElement>("rm-toast-text");
+  const toastAction = el<HTMLButtonElement>("rm-toast-action");
 
   let state: QueueState | null = null;
+  let lastCurrentId: string | null = null;
+  let toastTimer: number | null = null;
+  let toastHandler: (() => void) | null = null;
+  let progressBase = 0;
+  let progressAt = performance.now();
+  let progressPlaying = false;
+  let progressDuration = 0;
 
   /* ----------------------------------------------------------------- onglets */
-  const tabs: Array<{ tab: HTMLButtonElement; panel: HTMLElement }> = [
-    { tab: el<HTMLButtonElement>("rm-tab-light"), panel: el<HTMLElement>("rm-panel-light") },
-    { tab: el<HTMLButtonElement>("rm-tab-queue"), panel: el<HTMLElement>("rm-panel-queue") },
-    { tab: el<HTMLButtonElement>("rm-tab-add"), panel: el<HTMLElement>("rm-panel-add") },
-  ];
+  type TabName = "listen" | "queue" | "add" | "light";
+  const tabNames: TabName[] = ["listen", "queue", "add", "light"];
+  const tabs = tabNames.map((name) => ({
+    name,
+    tab: el<HTMLButtonElement>(`rm-tab-${name}`),
+    panel: el<HTMLElement>(`rm-panel-${name}`),
+  }));
 
-  function activateTab(target: HTMLButtonElement): void {
-    for (const { tab, panel } of tabs) {
-      const active = tab === target;
-      tab.setAttribute("aria-selected", String(active));
-      tab.tabIndex = active ? 0 : -1;
-      panel.hidden = !active;
+  function activateTab(name: TabName): void {
+    const index = tabNames.indexOf(name);
+    for (const item of tabs) {
+      const active = item.name === name;
+      item.tab.setAttribute("aria-selected", String(active));
+      item.tab.tabIndex = active ? 0 : -1;
+      item.panel.hidden = !active;
+      item.panel.classList.toggle("is-active", active);
     }
+    navIndicator.style.transform = `translateX(${Math.max(0, index) * 100}%)`;
   }
 
-  tabs.forEach(({ tab }, index) => {
-    tab.addEventListener("click", () => activateTab(tab));
+  tabs.forEach(({ tab, name }, index) => {
+    tab.addEventListener("click", () => {
+      activateTab(name);
+      vibrate(6);
+    });
     tab.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
       event.preventDefault();
       const step = event.key === "ArrowRight" ? 1 : -1;
       const next = tabs[(index + step + tabs.length) % tabs.length];
       if (next === undefined) return;
-      activateTab(next.tab);
+      activateTab(next.name);
       next.tab.focus();
     });
   });
 
-  /* -------------------------------------------------------------- rendu now */
-  function paintNow(current: QueueState): void {
-    const entry = current.current;
-    if (entry === null) {
-      nowTitle.textContent = "Rien en cours";
-      nowArtist.textContent = "Aucun morceau dans le lecteur.";
-      progressFill.style.width = "0%";
-      progress.setAttribute("aria-valuenow", "0");
-      positionLabel.textContent = "0:00";
-      durationLabel.textContent = "0:00";
-      pauseButton.textContent = "Pause";
-      pauseButton.disabled = true;
-      nextButton.disabled = true;
-      return;
+  miniOpen.addEventListener("click", () => activateTab("listen"));
+
+  /* ------------------------------------------------------------------ toast */
+  function showToast(text: string, actionLabel?: string, onAction?: () => void): void {
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    toastText.textContent = text;
+    toastHandler = onAction ?? null;
+    if (actionLabel !== undefined && onAction !== undefined) {
+      toastAction.textContent = actionLabel;
+      toastAction.hidden = false;
+    } else {
+      toastAction.hidden = true;
     }
-
-    nowTitle.textContent = entry.title;
-    nowArtist.textContent = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
-
-    const duration = entry.durationSec > 0 ? entry.durationSec : 0;
-    const position = Math.max(0, current.playback.positionSec);
-    const percent = duration > 0 ? Math.max(0, Math.min(100, (position / duration) * 100)) : 0;
-    progressFill.style.width = `${percent.toFixed(1)}%`;
-    progress.setAttribute("aria-valuenow", String(Math.round(percent)));
-    positionLabel.textContent = formatTime(position);
-    durationLabel.textContent = duration > 0 ? formatTime(duration) : "0:00";
-
-    pauseButton.textContent = current.playback.status === "paused" ? "Reprendre" : "Pause";
-    pauseButton.disabled = false;
-    nextButton.disabled = false;
+    toast.hidden = false;
+    // Relance l'animation d'entrée à chaque message.
+    toast.style.animation = "none";
+    void toast.offsetWidth;
+    toast.style.animation = "";
+    toastTimer = window.setTimeout(
+      () => {
+        toast.hidden = true;
+        toastHandler = null;
+      },
+      actionLabel === undefined ? TOAST_MS : TOAST_UNDO_MS,
+    );
   }
 
-  /* ------------------------------------------------------------ rendu file */
-  function queueActionButton(
-    label: string,
-    ariaLabel: string,
-    disabled: boolean,
-    handler: () => void,
-  ): HTMLButtonElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "rm-icon-btn";
-    button.textContent = label;
-    button.setAttribute("aria-label", ariaLabel);
-    button.disabled = disabled;
-    button.addEventListener("click", handler);
-    return button;
-  }
+  toastAction.addEventListener("click", () => {
+    const handler = toastHandler;
+    toast.hidden = true;
+    toastHandler = null;
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    handler?.();
+  });
 
-  async function mutate(
-    action: () => Promise<QueueState>,
-    messageNode: HTMLElement,
-  ): Promise<QueueState | null> {
+  /* ------------------------------------------------------------- mutations */
+  async function mutate(action: () => Promise<QueueState>): Promise<QueueState | null> {
     try {
       const next = await action();
       applyState(next);
       return next;
     } catch (error) {
-      flashMessage(messageNode, errorMessage(error));
+      showToast(errorMessage(error));
       return null;
     }
+  }
+
+  function togglePause(): void {
+    if (state === null || state.current === null) return;
+    const paused = state.playback.status !== "paused";
+    vibrate(8);
+    void mutate(() => setQueuePaused(paused, token));
+  }
+
+  function skipNext(): void {
+    vibrate(8);
+    void mutate(() => nextQueue(token));
+  }
+
+  pauseButton.addEventListener("click", togglePause);
+  miniPause.addEventListener("click", togglePause);
+  nextButton.addEventListener("click", skipNext);
+  miniNext.addEventListener("click", skipNext);
+
+  /* ------------------------------------------------------------- progression */
+  function paintProgress(): void {
+    const elapsed = progressPlaying ? (performance.now() - progressAt) / 1000 : 0;
+    const position = Math.max(0, progressBase + elapsed);
+    const duration = progressDuration;
+    const clamped = duration > 0 ? Math.min(position, duration) : position;
+    const percent = duration > 0 ? Math.max(0, Math.min(100, (clamped / duration) * 100)) : 0;
+    const width = `${percent.toFixed(1)}%`;
+    progressFill.style.width = width;
+    miniProgressFill.style.width = width;
+    progress.setAttribute("aria-valuenow", String(Math.round(percent)));
+    positionLabel.textContent = formatTime(clamped);
+    durationLabel.textContent = duration > 0 ? formatTime(duration) : "0:00";
+  }
+
+  window.setInterval(paintProgress, 250);
+
+  /* ------------------------------------------------------------------ rendu */
+  function swapAnimation(): void {
+    mini.classList.remove("is-swapping");
+    nowPanel.classList.remove("is-swapping");
+    void mini.offsetWidth;
+    mini.classList.add("is-swapping");
+    nowPanel.classList.add("is-swapping");
+    window.setTimeout(() => {
+      mini.classList.remove("is-swapping");
+      nowPanel.classList.remove("is-swapping");
+    }, 600);
+  }
+
+  function paintNow(current: QueueState): void {
+    const entry = current.current;
+    if (entry === null) {
+      miniTitle.textContent = "Rien en cours";
+      miniArtist.textContent = "Aucun morceau";
+      nowTitle.textContent = "Rien en cours";
+      nowArtist.textContent = "Aucun morceau dans le lecteur.";
+      paintArt(miniArt, "Night Light", "");
+      paintArt(nowArt, "Night Light", "");
+      pauseButton.textContent = "Pause";
+      pauseButton.disabled = true;
+      miniPause.disabled = true;
+      nextButton.disabled = true;
+      miniNext.disabled = true;
+      if (lastCurrentId !== null) {
+        lastCurrentId = null;
+        swapAnimation();
+      }
+      return;
+    }
+
+    const artist = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
+    miniTitle.textContent = entry.title;
+    miniArtist.textContent = artist;
+    nowTitle.textContent = entry.title;
+    nowArtist.textContent = artist;
+    paintArt(miniArt, entry.title, entry.artist);
+    paintArt(nowArt, entry.title, entry.artist);
+
+    const paused = current.playback.status === "paused";
+    pauseButton.textContent = paused ? "Reprendre" : "Pause";
+    pauseButton.disabled = false;
+    miniPause.disabled = false;
+    miniPause.classList.toggle("is-paused", paused);
+    miniPause.setAttribute("aria-label", paused ? "Reprendre" : "Pause");
+    nextButton.disabled = false;
+    miniNext.disabled = false;
+
+    if (lastCurrentId !== entry.id) {
+      lastCurrentId = entry.id;
+      swapAnimation();
+    }
+  }
+
+  function paintUpnext(current: QueueState): void {
+    const entries = current.queue.slice(0, 3);
+    upnextList.replaceChildren();
+    upnextEmpty.hidden = entries.length > 0;
+    entries.forEach((entry, index) => {
+      const item = document.createElement("li");
+      item.className = "rm-upnext-item";
+      item.style.animationDelay = `${index * 45}ms`;
+      const art = document.createElement("span");
+      art.className = "rm-art rm-art-mini";
+      art.setAttribute("aria-hidden", "true");
+      paintArt(art, entry.title, entry.artist);
+      const info = document.createElement("span");
+      info.className = "rm-upnext-info";
+      const title = document.createElement("span");
+      title.className = "rm-upnext-title";
+      title.textContent = entry.title;
+      const artist = document.createElement("span");
+      artist.className = "rm-upnext-artist";
+      artist.textContent = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
+      info.append(title, artist);
+      item.append(art, info);
+      upnextList.append(item);
+    });
+  }
+
+  /* ------------------------------------------------------------------- swipe */
+  interface SwipeCallbacks {
+    rightLabel: string;
+    leftLabel: string;
+    onRight: () => void;
+    onLeft: () => void;
+    playStyle?: boolean;
+  }
+
+  function attachSwipe(shell: HTMLElement, row: HTMLElement, callbacks: SwipeCallbacks): void {
+    const under = document.createElement("div");
+    under.className = `rm-swipe-under${callbacks.playStyle === true ? " is-play" : ""}`;
+    const left = document.createElement("span");
+    left.className = "rm-swipe-right";
+    left.textContent = callbacks.rightLabel;
+    const right = document.createElement("span");
+    right.className = "rm-swipe-left";
+    right.textContent = callbacks.leftLabel;
+    under.append(left, right);
+    shell.insertBefore(under, row);
+
+    let pointerId = -1;
+    let startX = 0;
+    let startY = 0;
+    let dx = 0;
+    let axis: "x" | "y" | null = null;
+    let crossed = false;
+
+    const reset = (): void => {
+      shell.dataset.dir = "";
+      row.style.transform = "";
+      row.style.transition = "";
+      pointerId = -1;
+      axis = null;
+      dx = 0;
+      crossed = false;
+    };
+
+    row.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 && event.pointerType === "mouse") return;
+      const target = event.target as Element | null;
+      if (target !== null && target.closest("button") !== null) return;
+      pointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      dx = 0;
+      axis = null;
+      crossed = false;
+    });
+
+    row.addEventListener("pointermove", (event) => {
+      if (event.pointerId !== pointerId) return;
+      const moveX = event.clientX - startX;
+      const moveY = event.clientY - startY;
+      if (axis === null) {
+        if (Math.abs(moveX) < 8 && Math.abs(moveY) < 8) return;
+        axis = Math.abs(moveX) > Math.abs(moveY) ? "x" : "y";
+        if (axis === "x") {
+          try {
+            row.setPointerCapture(event.pointerId);
+          } catch {
+            // Capture indisponible : les événements restent sur la ligne.
+          }
+          row.style.transition = "none";
+        }
+      }
+      if (axis !== "x") return;
+      event.preventDefault();
+      dx = moveX;
+      const limit = shell.clientWidth * 0.72;
+      const damped = Math.sign(dx) * Math.min(Math.abs(dx), limit);
+      row.style.transform = `translateX(${damped}px)`;
+      shell.dataset.dir = dx > 0 ? "right" : "left";
+      if (!crossed && Math.abs(dx) >= SWIPE_THRESHOLD) {
+        crossed = true;
+        vibrate(10);
+      }
+    });
+
+    const finish = (event: PointerEvent): void => {
+      if (event.pointerId !== pointerId) return;
+      const shouldRight = dx >= SWIPE_THRESHOLD;
+      const shouldLeft = dx <= -SWIPE_THRESHOLD;
+      const wasAxis = axis;
+      reset();
+      if (wasAxis !== "x") return;
+      if (shouldRight) callbacks.onRight();
+      else if (shouldLeft) callbacks.onLeft();
+    };
+
+    row.addEventListener("pointerup", finish);
+    row.addEventListener("pointercancel", (event) => {
+      if (event.pointerId === pointerId) reset();
+    });
+  }
+
+  /* ------------------------------------------------------------- file */
+  function queueRow(entry: QueueEntry, index: number, total: number): HTMLLIElement {
+    const shell = document.createElement("li");
+    shell.className = "rm-swipe";
+    shell.style.setProperty("--i", String(index));
+
+    const row = document.createElement("div");
+    row.className = "rm-row";
+
+    const art = document.createElement("span");
+    art.className = "rm-art";
+    art.setAttribute("aria-hidden", "true");
+    paintArt(art, entry.title, entry.artist);
+
+    const info = document.createElement("div");
+    info.className = "rm-row-info";
+    const title = document.createElement("span");
+    title.className = "rm-row-title";
+    title.textContent = entry.title;
+    const artist = document.createElement("span");
+    artist.className = "rm-row-artist";
+    artist.textContent = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
+    const badge = document.createElement("span");
+    badge.className = `rm-badge rm-badge-${entry.preparation}`;
+    badge.textContent = PREPARATION_LABELS[entry.preparation];
+    if (entry.preparation === "error" && entry.preparationError !== "") {
+      badge.title = entry.preparationError;
+    }
+    info.append(title, artist, badge);
+
+    const actions = document.createElement("div");
+    actions.className = "rm-row-actions";
+
+    const playButton = makeIconButton("Lire", `Lire ${entry.title} maintenant`, "play", "is-accent");
+    playButton.addEventListener("click", () => {
+      vibrate(8);
+      void mutate(() => playQueueEntry(entry.id, token));
+    });
+
+    const removeButton = makeIconButton(
+      "Retirer",
+      `Retirer ${entry.title} de la file`,
+      "remove",
+      "is-danger",
+    );
+    removeButton.addEventListener("click", () => void removeWithUndo(entry, index, shell, row));
+
+    const handle = makeIconButton(
+      "Réordonner",
+      `Réordonner ${entry.title}`,
+      "handle",
+      "rm-handle",
+    );
+
+    actions.append(playButton, removeButton, handle);
+    row.append(art, info, actions);
+    shell.append(row);
+
+    attachSwipe(shell, row, {
+      rightLabel: "Lire maintenant",
+      leftLabel: "Retirer",
+      playStyle: true,
+      onRight: () => {
+        void mutate(() => playQueueEntry(entry.id, token));
+      },
+      onLeft: () => void removeWithUndo(entry, index, shell, row),
+    });
+
+    attachReorder(handle, row, entry, index, total);
+    return shell;
+  }
+
+  async function removeWithUndo(
+    entry: QueueEntry,
+    index: number,
+    shell: HTMLElement,
+    row: HTMLElement,
+  ): Promise<void> {
+    shell.classList.add("is-removing");
+    row.style.transform = "translateX(-110%)";
+    try {
+      const next = await removeQueueEntry(entry.id, token);
+      applyState(next);
+      showToast("Retiré de la file", "Annuler", () => {
+        void (async () => {
+          try {
+            const restored = await addQueueEntry(inputForEntry(entry), token);
+            const identity = entryIdentity(entry);
+            const match = restored.queue.find((candidate) => entryIdentity(candidate) === identity);
+            if (match !== undefined && match.id !== undefined) {
+              const bounded = Math.max(0, Math.min(index, restored.queue.length - 1));
+              const position = restored.queue.findIndex((candidate) => candidate.id === match.id);
+              if (position !== bounded) {
+                const moved = await moveQueueEntry(match.id, bounded, token);
+                applyState(moved);
+              } else {
+                applyState(restored);
+              }
+            } else {
+              applyState(restored);
+            }
+            showToast("Morceau remis dans la file.");
+          } catch (error) {
+            showToast(errorMessage(error));
+          }
+        })();
+      });
+    } catch (error) {
+      shell.classList.remove("is-removing");
+      row.style.transform = "";
+      showToast(errorMessage(error));
+    }
+  }
+
+  function attachReorder(
+    handle: HTMLElement,
+    row: HTMLElement,
+    entry: QueueEntry,
+    index: number,
+    total: number,
+  ): void {
+    let pointerId = -1;
+    let startY = 0;
+    let dy = 0;
+    let active = false;
+
+    const finish = (): void => {
+      if (!active) return;
+      active = false;
+      row.classList.remove("is-dragging");
+      row.style.transform = "";
+      const rowHeight = Math.max(1, row.getBoundingClientRect().height + 8);
+      const step = Math.round(dy / rowHeight);
+      const target = Math.max(0, Math.min(total - 1, index + step));
+      pointerId = -1;
+      if (target !== index) {
+        vibrate(8);
+        void mutate(() => moveQueueEntry(entry.id, target, token));
+      }
+    };
+
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 && event.pointerType === "mouse") return;
+      event.preventDefault();
+      event.stopPropagation();
+      pointerId = event.pointerId;
+      startY = event.clientY;
+      dy = 0;
+      active = true;
+      try {
+        handle.setPointerCapture(event.pointerId);
+      } catch {
+        // Sans capture, le relâchement hors de la poignée est ignoré.
+      }
+      row.classList.add("is-dragging");
+      vibrate(6);
+    });
+
+    handle.addEventListener("pointermove", (event) => {
+      if (!active || event.pointerId !== pointerId) return;
+      dy = event.clientY - startY;
+      row.style.transform = `translateY(${dy}px)`;
+    });
+
+    handle.addEventListener("pointerup", (event) => {
+      if (event.pointerId === pointerId) finish();
+    });
+    handle.addEventListener("pointercancel", (event) => {
+      if (event.pointerId === pointerId) {
+        active = false;
+        row.classList.remove("is-dragging");
+        row.style.transform = "";
+        pointerId = -1;
+      }
+    });
+    handle.addEventListener("lostpointercapture", () => finish());
   }
 
   function paintQueue(current: QueueState): void {
@@ -220,255 +754,248 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     clearButton.disabled = entries.length === 0;
     queueEmpty.hidden = entries.length > 0;
     queueList.replaceChildren();
-
-    entries.forEach((entry: QueueEntry, index: number) => {
-      const item = document.createElement("li");
-      item.className = "rm-queue-item";
-
-      const info = document.createElement("div");
-      info.className = "rm-queue-info";
-
-      const title = document.createElement("span");
-      title.className = "rm-queue-title";
-      title.textContent = entry.title;
-
-      const artist = document.createElement("span");
-      artist.className = "rm-queue-artist";
-      artist.textContent = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
-
-      info.append(title, artist);
-
-      const heading = document.createElement("div");
-      heading.className = "rm-queue-heading";
-
-      const badge = document.createElement("span");
-      badge.className = `rm-badge rm-badge-${entry.preparation}`;
-      badge.textContent = PREPARATION_LABELS[entry.preparation];
-      if (entry.preparation === "error" && entry.preparationError !== "") {
-        badge.title = entry.preparationError;
-      }
-      heading.append(info, badge);
-
-      const actions = document.createElement("div");
-      actions.className = "rm-queue-actions";
-      actions.append(
-        queueActionButton("↑", `Monter ${entry.title}`, index === 0, () => {
-          void mutate(() => moveQueueEntry(entry.id, index - 1, token), queueMessage);
-        }),
-        queueActionButton("↓", `Descendre ${entry.title}`, index === entries.length - 1, () => {
-          void mutate(() => moveQueueEntry(entry.id, index + 1, token), queueMessage);
-        }),
-        queueActionButton("Lire", `Lire ${entry.title} maintenant`, false, () => {
-          void mutate(() => playQueueEntry(entry.id, token), queueMessage);
-        }),
-        queueActionButton("×", `Retirer ${entry.title}`, false, () => {
-          void mutate(() => removeQueueEntry(entry.id, token), queueMessage);
-        }),
-      );
-
-      item.append(heading, actions);
-      queueList.append(item);
+    entries.forEach((entry, index) => {
+      queueList.append(queueRow(entry, index, entries.length));
     });
   }
 
-  function applyState(next: QueueState): void {
-    state = next;
-    paintNow(next);
-    paintQueue(next);
+  clearButton.addEventListener("click", () => {
+    void (async () => {
+      const next = await mutate(() => clearQueue(token));
+      if (next !== null) showToast("File vidée.");
+    })();
+  });
+
+  /* ----------------------------------------------------------- résultats */
+  function buildResultRow(item: ResultItem, index: number): HTMLLIElement {
+    const shell = document.createElement("li");
+    shell.className = "rm-swipe";
+    shell.style.setProperty("--i", String(index));
+
+    const row = document.createElement("div");
+    row.className = "rm-row";
+
+    const art = document.createElement("span");
+    art.className = "rm-art";
+    art.setAttribute("aria-hidden", "true");
+    paintArt(art, item.track.title, item.track.artist);
+
+    const info = document.createElement("div");
+    info.className = "rm-row-info";
+    const title = document.createElement("span");
+    title.className = "rm-row-title";
+    title.textContent = item.track.title;
+    const meta = document.createElement("span");
+    meta.className = "rm-row-meta";
+    const parts = [item.track.artist.trim() === "" ? "Artiste inconnu" : item.track.artist];
+    if (item.track.album.trim() !== "") parts.push(item.track.album);
+    if (item.track.durationSec > 0) parts.push(formatTime(item.track.durationSec));
+    meta.textContent = parts.join(" · ");
+    info.append(title, meta);
+
+    const actions = document.createElement("div");
+    actions.className = "rm-row-actions";
+
+    const addButton = makeIconButton("Ajouter", `Ajouter ${item.track.title} à la file`, "add", "is-accent");
+    addButton.addEventListener("click", () => void addResult(item, false, shell));
+
+    const playButton = makeIconButton(
+      "Lire",
+      `Lire ${item.track.title} maintenant`,
+      "play",
+    );
+    playButton.addEventListener("click", () => void addResult(item, true, shell));
+
+    actions.append(addButton, playButton);
+    row.append(art, info, actions);
+    shell.append(row);
+
+    attachSwipe(shell, row, {
+      rightLabel: "Ajouter",
+      leftLabel: "Lire maintenant",
+      onRight: () => void addResult(item, false, shell),
+      onLeft: () => void addResult(item, true, shell),
+    });
+    return shell;
   }
 
-  /* ---------------------------------------------------------- actions now */
-  pauseButton.addEventListener("click", () => {
-    if (state === null || state.current === null) return;
-    const paused = state.playback.status !== "paused";
-    void mutate(() => setQueuePaused(paused, token), nowMessage);
-  });
+  function findEntryInState(
+    current: QueueState,
+    identity: string,
+  ): QueueEntry | undefined {
+    if (current.current !== null && entryIdentity(current.current) === identity) {
+      return current.current;
+    }
+    return current.queue.find((entry) => entryIdentity(entry) === identity);
+  }
 
-  nextButton.addEventListener("click", () => {
-    void mutate(() => nextQueue(token), nowMessage);
-  });
+  async function addResult(item: ResultItem, playNow: boolean, shell: HTMLElement): Promise<void> {
+    try {
+      const before = state?.revision ?? 0;
+      const next = await addQueueEntry(inputForResult(item), token);
+      applyState(next);
+      const identity = resultIdentity(item);
+      const entry = findEntryInState(next, identity);
+      const added = next.revision !== before;
+      if (!added) {
+        showToast("Déjà dans la file.");
+      } else if (playNow && entry !== undefined) {
+        vibrate(10);
+        const played = await playQueueEntry(entry.id, token);
+        applyState(played);
+        showToast(`Lecture : ${item.track.title}`);
+      } else {
+        vibrate(8);
+        showToast("Ajouté à la file.");
+      }
+      shell.classList.add("is-confirming");
+      window.setTimeout(() => shell.classList.remove("is-confirming"), 500);
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
+  }
 
-  clearButton.addEventListener("click", () => {
-    void mutate(() => clearQueue(token), queueMessage);
-  });
+  function renderResults(container: HTMLUListElement, items: ResultItem[]): void {
+    container.replaceChildren();
+    items.slice(0, RESULT_LIMIT).forEach((item, index) => {
+      container.append(buildResultRow(item, index));
+    });
+  }
 
-  /* ----------------------------------------------------- recherche library */
-  async function searchLibrary(rawQuery: string): Promise<LibraryTrack[]> {
+  /* -------------------------------------------------------------- recherche */
+  let searchTimer: number | null = null;
+  let searchGeneration = 0;
+  let searchController: AbortController | null = null;
+
+  async function fetchLibrary(query: string, signal: AbortSignal): Promise<ResultItem[]> {
     const params = new URLSearchParams();
-    if (rawQuery !== "") params.set("q", rawQuery);
+    if (query !== "") params.set("q", query);
+    params.set("limit", String(RESULT_LIMIT));
     const response = await fetch(`/api/library?${params.toString()}`, {
       cache: "no-store",
       headers: authHeaders(token),
+      signal,
     });
-    if (!response.ok) {
-      let detail = `Recherche impossible (${response.status}).`;
-      try {
-        const payload = (await response.json()) as { detail?: unknown };
-        if (typeof payload.detail === "string" && payload.detail !== "") detail = payload.detail;
-      } catch {
-        // Corps illisible : on garde le message générique.
-      }
-      throw new Error(detail);
-    }
-    const payload = (await response.json()) as LibraryPayload;
+    if (!response.ok) throw new Error(`Recherche bibliothèque impossible (${response.status}).`);
+    const payload = (await response.json()) as { items?: unknown };
     if (!Array.isArray(payload.items)) return [];
-    return payload.items.filter(isLibraryTrack);
-  }
-
-  function libraryTrackFrom(raw: LibraryTrack): LibraryTrack {
-    return {
-      path: raw.path,
-      title: raw.title,
-      artist: raw.artist,
-      album: typeof raw.album === "string" ? raw.album : "",
-      durationSec: typeof raw.durationSec === "number" ? raw.durationSec : 0,
-    };
-  }
-
-  async function addLibraryTrack(track: LibraryTrack): Promise<QueueState> {
-    return addQueueEntry(
-      {
-        source: "library",
+    return payload.items.filter(isLibraryTrack).map((track) => ({
+      kind: "library" as const,
+      key: `library:${track.path}`,
+      track: {
         path: track.path,
         title: track.title,
         artist: track.artist,
-        album: track.album,
-        durationSec: track.durationSec,
+        album: typeof track.album === "string" ? track.album : "",
+        durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
       },
-      token,
-    );
+    }));
   }
 
-  function clearLibrarySearch(): void {
-    libraryQuery.value = "";
-    libraryResults.replaceChildren();
+  async function fetchDeezer(query: string, signal: AbortSignal): Promise<ResultItem[]> {
+    const params = new URLSearchParams({ q: query });
+    const response = await fetch(`/api/player/search/deezer?${params.toString()}`, {
+      cache: "no-store",
+      headers: authHeaders(token),
+      signal,
+    });
+    if (!response.ok) throw new Error(`Recherche Deezer impossible (${response.status}).`);
+    const payload = (await response.json()) as { items?: unknown };
+    if (!Array.isArray(payload.items)) return [];
+    return payload.items.filter(isDeezerTrack).map((track) => ({
+      kind: "deezer" as const,
+      key: `deezer:${track.deezerId}`,
+      track: {
+        deezerId: track.deezerId,
+        title: track.title,
+        artist: typeof track.artist === "string" ? track.artist : "",
+        album: typeof track.album === "string" ? track.album : "",
+        durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
+      },
+    }));
   }
 
-  function findLibraryEntry(current: QueueState, path: string): QueueEntry | undefined {
-    const pending = current.queue.find((entry) => entry.source === "library" && entry.path === path);
-    if (pending !== undefined) return pending;
-    const active = current.current;
-    if (active !== null && active.source === "library" && active.path === path) return active;
-    return undefined;
-  }
+  async function runSearch(rawQuery: string): Promise<void> {
+    const query = rawQuery.trim();
+    const generation = ++searchGeneration;
+    searchController?.abort();
+    const controller = new AbortController();
+    searchController = controller;
+    searchClear.hidden = rawQuery === "";
+    searchSpinner.hidden = false;
+    searchMessage.textContent = "";
 
-  function renderLibraryResults(rawItems: LibraryTrack[]): void {
-    libraryResults.replaceChildren();
-    const items = rawItems.slice(0, RESULT_LIMIT).map(libraryTrackFrom);
-    for (const track of items) {
-      const item = document.createElement("li");
-      item.className = "rm-result";
+    const libraryPromise = fetchLibrary(query, controller.signal);
+    const deezerPromise =
+      query.length >= 2
+        ? fetchDeezer(query, controller.signal)
+        : Promise.resolve<ResultItem[]>([]);
+    const [libraryOutcome, deezerOutcome] = await Promise.allSettled([
+      libraryPromise,
+      deezerPromise,
+    ]);
+    if (generation !== searchGeneration || controller.signal.aborted) return;
+    searchSpinner.hidden = true;
 
-      const info = document.createElement("div");
-      info.className = "rm-queue-info";
-
-      const title = document.createElement("span");
-      title.className = "rm-queue-title";
-      title.textContent = track.title;
-
-      const artist = document.createElement("span");
-      artist.className = "rm-queue-artist";
-      const parts = [track.artist.trim() === "" ? "Artiste inconnu" : track.artist];
-      if (track.album.trim() !== "") parts.push(track.album);
-      if (track.durationSec > 0) parts.push(formatTime(track.durationSec));
-      artist.textContent = parts.join(" · ");
-
-      info.append(title, artist);
-
-      const actions = document.createElement("div");
-      actions.className = "rm-queue-actions";
-
-      const addButton = document.createElement("button");
-      addButton.type = "button";
-      addButton.className = "rm-btn rm-btn-small";
-      addButton.textContent = "Ajouter";
-      addButton.addEventListener("click", () => {
-        void (async () => {
-          try {
-            const next = await addLibraryTrack(track);
-            applyState(next);
-            clearLibrarySearch();
-            flashMessage(libraryMessage, "Ajouté à la file.");
-          } catch (error) {
-            flashMessage(libraryMessage, errorMessage(error));
-          }
-        })();
-      });
-
-      const playButton = document.createElement("button");
-      playButton.type = "button";
-      playButton.className = "rm-btn rm-btn-small rm-btn-primary";
-      playButton.textContent = "Lire maintenant";
-      playButton.addEventListener("click", () => {
-        void (async () => {
-          try {
-            const added = await addLibraryTrack(track);
-            applyState(added);
-            const entry = findLibraryEntry(added, track.path);
-            if (entry === undefined) {
-              flashMessage(libraryMessage, "Entrée introuvable dans la file.");
-              return;
-            }
-            const played = await playQueueEntry(entry.id, token);
-            applyState(played);
-            clearLibrarySearch();
-            flashMessage(libraryMessage, "Lecture lancée.");
-          } catch (error) {
-            flashMessage(libraryMessage, errorMessage(error));
-          }
-        })();
-      });
-
-      actions.append(addButton, playButton);
-      item.append(info, actions);
-      libraryResults.append(item);
+    const messages: string[] = [];
+    if (libraryOutcome.status === "fulfilled") {
+      renderResults(libraryResults, libraryOutcome.value);
+      libraryEmpty.hidden = libraryOutcome.value.length > 0;
+      libraryEmpty.textContent =
+        query === "" ? "Aucun morceau dans la bibliothèque." : "Aucun résultat dans la bibliothèque.";
+    } else {
+      libraryResults.replaceChildren();
+      libraryEmpty.hidden = true;
+      messages.push(errorMessage(libraryOutcome.reason));
     }
+
+    if (deezerOutcome.status === "fulfilled") {
+      renderResults(deezerResults, deezerOutcome.value);
+      deezerSection.hidden = deezerOutcome.value.length === 0;
+    } else {
+      deezerResults.replaceChildren();
+      deezerSection.hidden = true;
+    }
+    searchMessage.textContent = messages.join(" ");
   }
 
-  libraryForm.addEventListener("submit", (event) => {
+  function scheduleSearch(): void {
+    if (searchTimer !== null) window.clearTimeout(searchTimer);
+    searchClear.hidden = searchQuery.value === "";
+    searchTimer = window.setTimeout(() => {
+      searchTimer = null;
+      void runSearch(searchQuery.value);
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  searchQuery.addEventListener("input", scheduleSearch);
+  searchForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    const query = libraryQuery.value.trim();
-    flashMessage(libraryMessage, "Recherche…", 1500);
-    void (async () => {
-      try {
-        const items = await searchLibrary(query);
-        renderLibraryResults(items);
-        if (items.length === 0) {
-          flashMessage(libraryMessage, "Aucun résultat.");
-          return;
-        }
-        const shown = Math.min(items.length, RESULT_LIMIT);
-        flashMessage(
-          libraryMessage,
-          shown === 1 ? "1 résultat." : `${shown} résultats.`,
-          MSG_CLEAR_MS,
-        );
-      } catch (error) {
-        libraryResults.replaceChildren();
-        flashMessage(libraryMessage, errorMessage(error), 6000);
-      }
-    })();
+    if (searchTimer !== null) window.clearTimeout(searchTimer);
+    void runSearch(searchQuery.value);
+    searchQuery.blur();
+  });
+  searchClear.addEventListener("click", () => {
+    searchQuery.value = "";
+    searchClear.hidden = true;
+    if (searchTimer !== null) window.clearTimeout(searchTimer);
+    void runSearch("");
+    searchQuery.focus();
   });
 
-  /* ------------------------------------------------------------- ajout Deezer */
-  deezerForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const title = deezerTitle.value.trim();
-    const artist = deezerArtist.value.trim();
-    void (async () => {
-      try {
-        const next = await addQueueEntry({ source: "deezer", title, artist }, token);
-        applyState(next);
-        deezerTitle.value = "";
-        deezerArtist.value = "";
-        flashMessage(deezerMessage, "Ajouté à la file.");
-      } catch (error) {
-        flashMessage(deezerMessage, errorMessage(error));
-      }
-    })();
-  });
+  /* -------------------------------------------------------------- état global */
+  function applyState(next: QueueState): void {
+    state = next;
+    progressBase = Math.max(0, next.playback.positionSec);
+    progressAt = performance.now();
+    progressPlaying = next.playback.status === "playing" && next.current !== null;
+    progressDuration = next.current?.durationSec ?? 0;
+    paintNow(next);
+    paintUpnext(next);
+    paintQueue(next);
+    paintProgress();
+  }
 
-  /* -------------------------------------------------------------- liaison */
   const link = new QueueLink(token === undefined ? {} : { token });
   link.onStatus(onStatus);
   link.onState(applyState);
@@ -478,4 +1005,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     .catch(() => {
       // Le WebSocket prendra le relais dès qu'une connexion aboutit.
     });
+
+  // Liste initiale de la bibliothèque, pour ne pas ouvrir un écran vide.
+  void runSearch("");
 }
