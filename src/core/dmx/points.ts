@@ -30,7 +30,7 @@ function point(
  * Points remarquables déduits de la salle, de la zone et de l'écran.
  *
  * L'ordre est fixe pour que les tirages par graine restent stables d'une
- * version à l'autre : zone, écran, public, murs, plafond.
+ * version à l'autre : zone, écran, murs, plafond.
  */
 export function autoAimPoints(geometry: PointGeometry): AimPoint[] {
   const { room, zone, screen } = geometry;
@@ -44,7 +44,6 @@ export function autoAimPoints(geometry: PointGeometry): AimPoint[] {
   if (geometry.screenEnabled !== false) {
     for (const entry of screenPoints(screen)) push(entry);
   }
-  for (const entry of publicPoints(room, zone.height)) push(entry);
   for (const entry of wallPoints(room)) push(entry);
   for (const entry of ceilingPoints(room, zone.height)) push(entry);
   return points;
@@ -128,17 +127,6 @@ function screenPoints(screen: ProjectionScreen): AimPoint[] {
     }
   }
   return result;
-}
-
-function publicPoints(room: Room, zoneHeight: number): AimPoint[] {
-  const z = clamp(room.depth / 2 - 0.35, 0, room.depth / 2);
-  const y = clamp(Math.max(zoneHeight, room.height * 0.35), 0.2, room.height);
-  const x = room.width * 0.32;
-  return [
-    point("auto-public-gauche", "Public gauche", { x: -x, y, z }, "public"),
-    point("auto-public-centre", "Public centre", { x: 0, y, z }, "public"),
-    point("auto-public-droite", "Public droite", { x, y, z }, "public"),
-  ];
 }
 
 function wallPoints(room: Room): AimPoint[] {

@@ -3,7 +3,7 @@
  *
  * Contrairement aux figures historiques, confinées dans le disque de la zone à
  * hauteur fixe, cette chorégraphie circule en 3D entre les points dérivés de la
- * salle, de l'écran et du public. Chaque figure est une fonction pure du temps
+ * salle et de l'écran. Chaque figure est une fonction pure du temps
  * musical et de la graine : même frame, même cible, aucun état conservé.
  */
 
@@ -131,7 +131,7 @@ function figureAim(
   forceScreen: boolean,
 ): Point3 {
   if (input.frame.scene.role === "montee" && figure !== "saut" && !forceScreen) {
-    const low = pathTarget(input, pool, figure, beats, phrase, false, ["zone", "public"]);
+    const low = pathTarget(input, pool, figure, beats, phrase, false, ["zone"]);
     const high = pathTarget(input, pool, figure, beats, phrase, false, [
       "plafond",
       "ecran",
@@ -266,17 +266,17 @@ function pathTarget(
 }
 
 function preferredKinds(input: MobileAimInput, figure: MobileFigure, forceScreen: boolean): AimPointKind[] {
-  if (forceScreen) return ["ecran", "public", "zone"];
+  if (forceScreen) return ["ecran", "zone"];
   if (input.figure === "plafond") return ["plafond", "ecran", "mur"];
   const role = input.frame.scene.role;
-  if (figure === "saut") return ["ecran", "zone", "public", "plafond", "mur"];
-  if (role === "refrain") return ["ecran", "public", "zone"];
-  if (role === "drop") return ["public", "zone", "ecran"];
+  if (figure === "saut") return ["ecran", "zone", "plafond", "mur"];
+  if (role === "refrain") return ["ecran", "zone"];
+  if (role === "drop") return ["zone", "ecran"];
   if (role === "montee") return ["plafond", "ecran", "mur", "zone"];
-  if (role === "finale") return ["public", "mur", "plafond", "ecran", "zone"];
-  if (role === "intro") return ["zone", "mur", "public", "ecran"];
-  if (figure === "orbite") return ["zone", "public", "mur", "plafond", "ecran"];
-  return ["zone", "public", "mur", "ecran", "plafond"];
+  if (role === "finale") return ["mur", "plafond", "ecran", "zone"];
+  if (role === "intro") return ["zone", "mur", "ecran"];
+  if (figure === "orbite") return ["zone", "mur", "plafond", "ecran"];
+  return ["zone", "mur", "ecran", "plafond"];
 }
 
 function pickGroup(pool: readonly ReachablePoint[], kinds: readonly AimPointKind[]): ReachablePoint[] {
