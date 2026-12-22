@@ -39,8 +39,15 @@ export interface QueuePlayback {
 export interface QueueState {
   version: 1;
   revision: number;
+  /** File manuelle : prioritaire sur la file automatique. */
   queue: QueueEntry[];
+  /** File automatique (radio), jouée seulement quand la file manuelle est vide. */
+  autoQueue: QueueEntry[];
   current: QueueEntry | null;
+  /** Vrai quand le morceau courant vient de la file automatique. */
+  currentAuto: boolean;
+  /** Faux quand l'utilisateur a coupé la radio automatique. */
+  autoPlay: boolean;
   playback: QueuePlayback;
   updatedAt: number;
 }
@@ -178,6 +185,17 @@ export function parseQueueState(raw: unknown): QueueState | null {
     current = parseQueueEntry(raw.current);
     if (current === null) return null;
   }
+  const autoQueue: QueueEntry[] = [];
+  if (raw.autoQueue !== undefined) {
+    if (!Array.isArray(raw.autoQueue)) return null;
+    for (const item of raw.autoQueue) {
+      const entry = parseQueueEntry(item);
+      if (entry === null) return null;
+      autoQueue.push(entry);
+    }
+  }
+  if (raw.currentAuto !== undefined && typeof raw.currentAuto !== "boolean") return null;
+  if (raw.autoPlay !== undefined && typeof raw.autoPlay !== "boolean") return null;
   const playback = parseQueuePlayback(raw.playback);
   if (playback === null) return null;
   if (!isFiniteNumber(raw.updatedAt)) return null;
@@ -185,7 +203,10 @@ export function parseQueueState(raw: unknown): QueueState | null {
     version: 1,
     revision: raw.revision as number,
     queue,
+    autoQueue,
     current,
+    currentAuto: raw.currentAuto === true,
+    autoPlay: raw.autoPlay !== false,
     playback,
     updatedAt: raw.updatedAt,
   };
@@ -446,4 +467,15 @@ export interface BulkQueueInput {
 /** Ajout groupé : playlist entière, éventuellement mélangée et lancée. */
 export function addQueueEntriesBulk(input: BulkQueueInput, token?: string): Promise<QueueState> {
   return requestQueue("/api/player/queue/entries/bulk", "POST", input, token);
+}
+
+
+/** Vide la file automatique sans toucher à la file manuelle. */
+export function clearAutoQueue(token?: string): Promise<QueueState> {
+  return requestQueue("/api/player/queue/auto/clear", "POST", undefined, token);
+}
+
+/** Active ou coupe la radio automatique. */
+export function setAutoPlay(enabled: boolean, token?: string): Promise<QueueState> {
+  return requestQueue("/api/player/queue/auto", "POST", { enabled }, token);
 }

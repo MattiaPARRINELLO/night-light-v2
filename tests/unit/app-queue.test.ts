@@ -39,7 +39,10 @@ function state(current: QueueEntry | null, status: QueueState["playback"]["statu
     version: 1,
     revision: 1,
     queue: [],
+    autoQueue: [],
     current,
+    currentAuto: false,
+    autoPlay: true,
     playback: { status, positionSec: 0, updatedAt: 1 },
     updatedAt: 1,
   };
