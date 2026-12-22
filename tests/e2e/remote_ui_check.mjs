@@ -48,6 +48,7 @@ if (!existsSync(SCREENSHOT_DIR)) mkdirSync(SCREENSHOT_DIR, { recursive: true });
 const api = spawnApi(root, API_PORT, {
   SESSION_DIR: join(workspace, "night-light-sessions"),
   MUSIC_DIR: musicDir,
+  NIGHTLIGHT_RADIO: "0",
 });
 
 async function waitForApi(url, timeout = 60000) {
@@ -524,6 +525,131 @@ try {
   } else {
     failures.push("poignée de réordonnancement introuvable");
   }
+
+  // Recherche vide : suggestions Deezer, albums cliquables et recherches récentes.
+  await page.route("**/api/player/discover", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        tracks: [
+          {
+            deezerId: "t1",
+            title: "Suggestion du moment",
+            artist: "Artiste tendance",
+            album: "Album tendance",
+            durationSec: 190,
+            coverUrl: null,
+            isrc: null,
+          },
+        ],
+        albums: [
+          {
+            kind: "album",
+            id: "77",
+            title: "Album suggestion",
+            artist: "Artiste album",
+            coverUrl: null,
+            trackCount: 2,
+          },
+        ],
+        artists: [
+          { kind: "artist", id: "88", name: "Artiste suggestion", coverUrl: null },
+        ],
+        playlists: [
+          {
+            kind: "playlist",
+            id: "99",
+            title: "Playlist suggestion",
+            owner: "Deezer",
+            coverUrl: null,
+            trackCount: 3,
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/api/player/deezer/tracks**", async (route) => {
+    const url = new URL(route.request().url());
+    const kind = url.searchParams.get("kind");
+    const items =
+      kind === "artist"
+        ? [
+            {
+              deezerId: "a1",
+              title: "Top artiste",
+              artist: "Artiste suggestion",
+              album: "Album",
+              durationSec: 180,
+              coverUrl: null,
+              isrc: null,
+            },
+          ]
+        : [
+            {
+              deezerId: "b1",
+              title: "Piste album 1",
+              artist: "Artiste album",
+              album: "Album suggestion",
+              durationSec: 180,
+              coverUrl: null,
+              isrc: null,
+            },
+            {
+              deezerId: "b2",
+              title: "Piste album 2",
+              artist: "Artiste album",
+              album: "Album suggestion",
+              durationSec: 170,
+              coverUrl: null,
+              isrc: null,
+            },
+          ];
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items, total: items.length, offset: 0, limit: 100 }),
+    });
+  });
+  await page.click("#rm-tab-add");
+  await page.click("#rm-add-tab-search");
+  await page.fill("#rm-search-query", "");
+  await page.waitForFunction(
+    () => document.querySelector("#rm-albums-results .rm-row-title")?.textContent === "Album suggestion",
+    { timeout: 8000 },
+  );
+  const recentChips = await page.evaluate(
+    () => Array.from(document.querySelectorAll("#rm-recent-chips .rm-chip")).map((node) => node.textContent),
+  );
+  if (!recentChips.includes("Daft")) failures.push(`recherches récentes absentes : ${recentChips.join(", ")}`);
+  const suggestionsVisible = await page.evaluate(() => ({
+    tracks: document.querySelectorAll("#rm-deezer-results .rm-row").length,
+    artists: document.querySelectorAll("#rm-artists-results .rm-row").length,
+    playlists: document.querySelectorAll("#rm-playlists-search-results .rm-row").length,
+  }));
+  if (
+    suggestionsVisible.tracks !== 1 ||
+    suggestionsVisible.artists !== 1 ||
+    suggestionsVisible.playlists !== 1
+  ) {
+    failures.push(`suggestions incomplètes : ${JSON.stringify(suggestionsVisible)}`);
+  }
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-09-suggestions.png") });
+  await page.click("#rm-albums-results .rm-row-button");
+  await page.waitForFunction(
+    () =>
+      document.getElementById("rm-playlist-title")?.textContent === "Album suggestion" &&
+      document.querySelectorAll("#rm-playlist-tracks .rm-row").length === 2,
+    { timeout: 8000 },
+  );
+  await page.click("#rm-playlist-back");
+  await page.waitForFunction(
+    () => document.getElementById("rm-search-view")?.hidden === false,
+    { timeout: 5000 },
+  );
+  await page.unroute("**/api/player/discover");
+  await page.unroute("**/api/player/deezer/tracks**");
 
   await page.click("#rm-tab-light");
   await page.waitForSelector("#rm-panel-light.is-active", { timeout: 5000 });
