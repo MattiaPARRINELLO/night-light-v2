@@ -1,0 +1,366 @@
+/**
+ * Contrat partagé de la file d'attente serveur.
+ *
+ * Téléphone, tableau de bord et écran de show consomment la même API REST et
+ * le même WebSocket : ce module est le seul endroit qui connaît les URL et le
+ * format des messages. Le serveur reste la source de vérité ; les mutations
+ * passent par le REST, le WebSocket ne fait que lire l'état.
+ */
+
+export const QUEUE_STATE_PATH = "/api/player/state";
+export const QUEUE_WS_PATH = "/api/player/ws";
+export const QUEUE_TOKEN_STORAGE = "night-light-remote-token";
+
+export type QueueSource = "library" | "deezer";
+export type PreparationState = "pending" | "preparing" | "ready" | "error";
+
+export interface QueueEntry {
+  id: string;
+  source: QueueSource;
+  title: string;
+  artist: string;
+  album: string;
+  durationSec: number;
+  path: string | null;
+  deezerId: string | null;
+  isrc: string | null;
+  preparation: PreparationState;
+  preparationError: string;
+  addedAt: number;
+}
+
+export interface QueuePlayback {
+  status: "idle" | "playing" | "paused";
+  positionSec: number;
+  updatedAt: number;
+}
+
+export interface QueueState {
+  version: 1;
+  revision: number;
+  queue: QueueEntry[];
+  current: QueueEntry | null;
+  playback: QueuePlayback;
+  updatedAt: number;
+}
+
+export type QueueEntryInput =
+  | {
+      source: "library";
+      path: string;
+      title: string;
+      artist: string;
+      album?: string;
+      durationSec?: number;
+    }
+  | {
+      source: "deezer";
+      title: string;
+      artist: string;
+      deezerId?: string | null;
+      isrc?: string | null;
+      durationSec?: number;
+    };
+
+export interface PlaybackReport {
+  entryId: string;
+  positionSec: number;
+  status: "playing" | "paused" | "ended";
+}
+
+export type QueueLinkStatus = "connecting" | "open" | "offline";
+
+/**
+ * Récupère le jeton de la télécommande dans le fragment `#t=`, sinon dans
+ * `sessionStorage`, le mémorise et retire le fragment de la barre d'adresse.
+ *
+ * Le fragment n'est jamais envoyé au serveur, mais on l'efface quand même de
+ * l'écran pour qu'un voisin ne le lise pas par-dessus l'épaule.
+ */
+export function takeQueueToken(): string | undefined {
+  const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+  const params = new URLSearchParams(hash);
+  const fromHash = params.get("t")?.trim() || undefined;
+  const stored = sessionStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() || undefined;
+  const token = fromHash ?? stored;
+  if (token !== undefined) sessionStorage.setItem(QUEUE_TOKEN_STORAGE, token);
+  if (fromHash !== undefined) {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  }
+  return token;
+}
+
+/** Adresse du WebSocket de la file : même origine que la page. */
+export function queueSocketUrl(): string {
+  const configured = import.meta.env.VITE_QUEUE_WS as string | undefined;
+  if (typeof configured === "string" && configured.trim() !== "") return configured.trim();
+  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${location.host}${QUEUE_WS_PATH}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function parseQueueEntry(raw: unknown): QueueEntry | null {
+  if (!isRecord(raw)) return null;
+  if (raw.source !== "library" && raw.source !== "deezer") return null;
+  if (raw.preparation !== "pending" && raw.preparation !== "preparing" && raw.preparation !== "ready" && raw.preparation !== "error") {
+    return null;
+  }
+  if (typeof raw.id !== "string" || raw.id === "") return null;
+  if (typeof raw.title !== "string") return null;
+  if (typeof raw.artist !== "string") return null;
+  if (typeof raw.album !== "string") return null;
+  if (!isFiniteNumber(raw.durationSec)) return null;
+  if (!isNullableString(raw.path)) return null;
+  if (!isNullableString(raw.deezerId)) return null;
+  if (!isNullableString(raw.isrc)) return null;
+  if (typeof raw.preparationError !== "string") return null;
+  if (!isFiniteNumber(raw.addedAt)) return null;
+  return {
+    id: raw.id,
+    source: raw.source,
+    title: raw.title,
+    artist: raw.artist,
+    album: raw.album,
+    durationSec: raw.durationSec,
+    path: raw.path,
+    deezerId: raw.deezerId,
+    isrc: raw.isrc,
+    preparation: raw.preparation,
+    preparationError: raw.preparationError,
+    addedAt: raw.addedAt,
+  };
+}
+
+function parseQueuePlayback(raw: unknown): QueuePlayback | null {
+  if (!isRecord(raw)) return null;
+  if (raw.status !== "idle" && raw.status !== "playing" && raw.status !== "paused") return null;
+  if (!isFiniteNumber(raw.positionSec)) return null;
+  if (!isFiniteNumber(raw.updatedAt)) return null;
+  return { status: raw.status, positionSec: raw.positionSec, updatedAt: raw.updatedAt };
+}
+
+/**
+ * Valide strictement un état de file reçu du serveur.
+ *
+ * Toute forme inattendue est rejetée (`null`) plutôt que devinée : un client
+ * ne doit jamais afficher ni jouer un état à moitié compris.
+ */
+export function parseQueueState(raw: unknown): QueueState | null {
+  if (!isRecord(raw)) return null;
+  if (raw.version !== 1) return null;
+  if (!Number.isInteger(raw.revision) || (raw.revision as number) < 0) return null;
+  if (!Array.isArray(raw.queue)) return null;
+  const queue: QueueEntry[] = [];
+  for (const item of raw.queue) {
+    const entry = parseQueueEntry(item);
+    if (entry === null) return null;
+    queue.push(entry);
+  }
+  let current: QueueEntry | null = null;
+  if (raw.current !== null) {
+    current = parseQueueEntry(raw.current);
+    if (current === null) return null;
+  }
+  const playback = parseQueuePlayback(raw.playback);
+  if (playback === null) return null;
+  if (!isFiniteNumber(raw.updatedAt)) return null;
+  return {
+    version: 1,
+    revision: raw.revision as number,
+    queue,
+    current,
+    playback,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+function normalizedToken(token: string | undefined): string | undefined {
+  const trimmed = token?.trim();
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed;
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (text === "") return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function errorMessage(payload: unknown, status: number): string {
+  if (isRecord(payload) && typeof payload.detail === "string" && payload.detail !== "") {
+    return payload.detail;
+  }
+  return `Le serveur a refusé la requête (${status}).`;
+}
+
+async function requestQueue(
+  path: string,
+  method: string,
+  body: unknown,
+  token: string | undefined,
+): Promise<QueueState> {
+  const headers: Record<string, string> = {};
+  const bearer = normalizedToken(token);
+  if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const init: RequestInit = { method, headers };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const response = await fetch(path, init);
+  const payload = await readJson(response);
+  if (!response.ok) throw new Error(errorMessage(payload, response.status));
+  const state = parseQueueState(payload);
+  if (state === null) throw new Error("État de file invalide reçu du serveur.");
+  return state;
+}
+
+export function fetchQueueState(token?: string): Promise<QueueState> {
+  return requestQueue(QUEUE_STATE_PATH, "GET", undefined, token);
+}
+
+export function addQueueEntry(input: QueueEntryInput, token?: string): Promise<QueueState> {
+  return requestQueue("/api/player/queue/entries", "POST", input, token);
+}
+
+export function removeQueueEntry(id: string, token?: string): Promise<QueueState> {
+  return requestQueue(`/api/player/queue/entries/${encodeURIComponent(id)}`, "DELETE", undefined, token);
+}
+
+export function moveQueueEntry(id: string, index: number, token?: string): Promise<QueueState> {
+  return requestQueue(`/api/player/queue/entries/${encodeURIComponent(id)}/move`, "POST", { index }, token);
+}
+
+export function playQueueEntry(id: string, token?: string): Promise<QueueState> {
+  return requestQueue(`/api/player/queue/entries/${encodeURIComponent(id)}/play`, "POST", undefined, token);
+}
+
+export function nextQueue(token?: string): Promise<QueueState> {
+  return requestQueue("/api/player/queue/next", "POST", undefined, token);
+}
+
+export function setQueuePaused(paused: boolean, token?: string): Promise<QueueState> {
+  return requestQueue("/api/player/queue/pause", "POST", { paused }, token);
+}
+
+export function clearQueue(token?: string): Promise<QueueState> {
+  return requestQueue("/api/player/queue/clear", "POST", undefined, token);
+}
+
+export function reportPlayback(report: PlaybackReport, token?: string): Promise<QueueState> {
+  return requestQueue("/api/player/playback", "POST", report, token);
+}
+
+export interface QueueLinkOptions {
+  token?: string;
+}
+
+/**
+ * Lien WebSocket en lecture seule vers la file serveur.
+ *
+ * Se reconnecte seul avec un délai exponentiel (400 ms plafonné à 5 s) ; le
+ * jeton, s'il existe, voyage dans la première trame `auth`, jamais dans l'URL.
+ */
+export class QueueLink {
+  private readonly token: string | undefined;
+  private socket: WebSocket | null = null;
+  private stateHandler: ((state: QueueState) => void) | null = null;
+  private statusHandler: ((status: QueueLinkStatus) => void) | null = null;
+  private status: QueueLinkStatus = "connecting";
+  private closed = false;
+  private retry = 0;
+  private retryTimer: number | null = null;
+
+  constructor(options: QueueLinkOptions = {}) {
+    this.token = normalizedToken(options.token);
+    this.connect();
+  }
+
+  onState(handler: (state: QueueState) => void): void {
+    this.stateHandler = handler;
+  }
+
+  onStatus(handler: (status: QueueLinkStatus) => void): void {
+    this.statusHandler = handler;
+    handler(this.status);
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.socket?.close();
+    this.socket = null;
+  }
+
+  private setStatus(status: QueueLinkStatus): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.statusHandler?.(status);
+  }
+
+  private connect(): void {
+    if (this.closed) return;
+    try {
+      const socket = new WebSocket(queueSocketUrl());
+      this.socket = socket;
+      socket.addEventListener("open", () => {
+        if (this.socket !== socket) return;
+        if (this.token !== undefined) {
+          socket.send(JSON.stringify({ type: "auth", token: this.token }));
+        }
+        this.retry = 0;
+        this.setStatus("open");
+      });
+      socket.addEventListener("message", (event: MessageEvent<unknown>) => {
+        if (typeof event.data !== "string") return;
+        this.receive(event.data);
+      });
+      const drop = (): void => {
+        if (this.socket !== socket) return;
+        this.socket = null;
+        this.setStatus("offline");
+        this.scheduleReconnect();
+      };
+      socket.addEventListener("close", drop);
+      socket.addEventListener("error", () => socket.close());
+    } catch {
+      this.scheduleReconnect();
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.closed || this.retryTimer !== null) return;
+    const delay = Math.min(5000, 400 * 2 ** this.retry);
+    this.retry += 1;
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, delay);
+  }
+
+  private receive(data: string): void {
+    let message: unknown;
+    try {
+      message = JSON.parse(data) as unknown;
+    } catch {
+      return;
+    }
+    if (!isRecord(message) || message.type !== "state") return;
+    const state = parseQueueState(message.state);
+    if (state === null) return;
+    this.stateHandler?.(state);
+  }
+}
