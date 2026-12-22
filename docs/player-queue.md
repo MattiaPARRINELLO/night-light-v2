@@ -77,6 +77,7 @@ export interface QueueEntry {
   path: string | null;     // source library : chemin relatif au dossier musique
   deezerId: string | null;
   isrc: string | null;
+  coverUrl: string | null;  // URL de pochette, ou null (repli typographique)
   preparation: PreparationState;
   preparationError: string; // "" si aucune erreur
   addedAt: number;
@@ -158,7 +159,9 @@ Corps pour Deezer :
 ```
 
 `title` non vide obligatoire, sinon `400`. `album`, `artist`, `durationSec`,
-`deezerId`, `isrc` sont optionnels (valeurs par défaut `""`, `0`, `null`).
+`deezerId`, `isrc`, `coverUrl` sont optionnels (valeurs par défaut `""`, `0`,
+`null`). `coverUrl` est accepté pour les deux sources et conservé tel quel ;
+le worker complète la pochette d'une entrée Deezer qui n'en a pas.
 L'entrée créée a `preparation = "pending"`, `preparationError = ""`,
 `addedAt = time.time()`, un identifiant neuf `q_` + 12 hexadécimaux.
 Réponse : `QueueState` après ajout (ou inchangé si doublon).
@@ -167,6 +170,20 @@ Route `GET /api/player/search/deezer?q=<texte>` : recherche publique Deezer
 (8 résultats au plus, liste vide si le texte fait moins de 2 caractères ou si
 Deezer est injoignable). Réponse `{"items": [{"deezerId", "title", "artist",
 "album", "durationSec"}]}`. Même authentification que les autres routes.
+
+Route `GET /api/player/playlists` : playlists Deezer de l'utilisateur (cookie
+`DEEZER_ARL`, API web interne), les siennes d'abord. Réponse `{"items":
+[{"id", "title", "trackCount", "coverUrl", "owner", "owned"}]}`. Sans ARL :
+`400` avec un message explicite ; Deezer injoignable : `502`.
+
+Route `GET /api/player/playlists/{id}/tracks?limit=100` : morceaux d'une
+playlist (`deezerId`, `title`, `artist`, `album`, `durationSec`, `coverUrl`,
+`isrc`). Même authentification que les autres routes.
+
+Route `GET /api/library/cover?path=<relatif>` : pochette d'un morceau de la
+bibliothèque, image voisine (`cover`, `folder`, `front`, `album`, `<nom>` en
+jpg/png/webp) sinon pochette embarquée extraite par ffmpeg ; `404` si absente.
+Route ouverte comme `/api/library`, mise en cache navigateur un jour.
 
 ### `DELETE /api/player/queue/entries/{id}`
 
@@ -378,6 +395,10 @@ Structure imposée :
      vignette, titre, artiste, album et durée ; glissement à droite pour
      ajouter, glissement à gauche pour lire maintenant, boutons équivalents ;
    - une recherche vide affiche la bibliothèque par défaut ;
+   - un sélecteur `Recherche` / `Mes playlists` ouvre la liste des playlists
+     Deezer de l'utilisateur (pochette, propriétaire, nombre de morceaux) ;
+     ouvrir une playlist affiche ses 100 premiers morceaux avec les mêmes
+     gestes et boutons, plus un bouton « Tout ajouter » ;
    - un ajout en doublon affiche « Déjà dans la file. », un ajout réussi
      « Ajouté à la file. » et une lecture immédiate « Lecture : titre » ;
    - confirmation discrète par toast, jamais par alerte bloquante.
