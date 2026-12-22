@@ -105,12 +105,29 @@
           <div class="rm-panel-head">
             <p class="rm-kicker" id="rm-queue-count">0 morceau en attente</p>
             <button id="rm-clear" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
-              Vider la file
+              Vider ma file
             </button>
           </div>
           <p class="rm-swipe-hint">Glisse à droite pour lire, à gauche pour retirer, ou utilise la poignée pour réordonner.</p>
           <ul id="rm-queue-list" class="rm-queue-list"></ul>
-          <p id="rm-queue-empty" class="rm-empty">La file est vide.</p>
+          <p id="rm-queue-empty" class="rm-empty">Ta file est vide.</p>
+
+          <section class="rm-auto" aria-labelledby="rm-auto-label">
+            <div class="rm-panel-head">
+              <h2 class="rm-card-title" id="rm-auto-label">Radio auto</h2>
+              <div class="rm-auto-actions">
+                <button id="rm-auto-toggle" class="rm-btn rm-btn-subtle rm-btn-small" type="button" aria-pressed="true">
+                  Activée
+                </button>
+                <button id="rm-auto-clear" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+                  Vider
+                </button>
+              </div>
+            </div>
+            <p class="rm-swipe-hint">Jouée uniquement quand ta file manuelle est vide.</p>
+            <ul id="rm-auto-list" class="rm-results"></ul>
+            <p id="rm-auto-empty" class="rm-empty">Aucune suggestion en attente.</p>
+          </section>
         </section>
 
         <section
