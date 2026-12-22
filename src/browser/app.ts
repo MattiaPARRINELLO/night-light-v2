@@ -11,6 +11,7 @@
  *   - `app-sync`     show synchronisé sur un lecteur externe
  *   - `app-show`     show analysé local (lecture, commandes, clavier)
  *   - `app-control`  lien tableau de bord, réglages, latence, overlay de debug
+ *   - `app-queue`    écran lecteur de la file d'attente serveur
  *   - `app-effects`  effet forcé depuis le studio, par-dessus tous les modes
  *   - `app-loop`     boucle de rendu, qualité, nappes de fumée, transitions, HUD
  *   - `app-transition` fondus entre le direct et le show (entrée, sortie, réorientation)
@@ -48,6 +49,7 @@ import { installDrop } from "./app-drop";
 import { installEffects } from "./app-effects";
 import { installLive } from "./app-live";
 import { installLoop } from "./app-loop";
+import { installPlayerQueue } from "./app-queue";
 import { installResolve } from "./app-resolve";
 import { installShow } from "./app-show";
 import { installSync } from "./app-sync";
@@ -407,6 +409,7 @@ export class App {
     this.bindDebugToggle();
     this.debugTimer = window.setInterval(() => this.updateDebugOverlay(), 500);
     this.bindControl();
+    this.bindPlayerQueue();
     window.addEventListener("resize", this.resize);
     this.resize();
     // Après l'initialisation du rendu : le DMX lit des frames qui existent.
@@ -467,6 +470,13 @@ export class App {
     this.controlTimer = null;
     this.control?.close();
     this.control = null;
+    this.queueLink?.close();
+    this.queueLink = null;
+    if (this.queueProgressTimer !== null) window.clearInterval(this.queueProgressTimer);
+    this.queueProgressTimer = null;
+    this.queueLoadController?.abort();
+    this.queueLoadController = null;
+    this.queueEntryId = null;
     this.stopNowPlayingPolling();
     this.cancelScheduledAutoResolve();
     this.nowPlayingStream?.close();
@@ -623,6 +633,7 @@ installLive(App);
 installSync(App);
 installShow(App);
 installControl(App);
+installPlayerQueue(App);
 installEffects(App);
 installLoop(App);
 installTransition(App);
