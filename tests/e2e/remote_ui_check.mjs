@@ -428,6 +428,47 @@ try {
     "ajouts rapides simultanés",
   );
 
+  // Recherche paginée : le scroll charge les pages suivantes.
+  await page.route("**/api/player/search/deezer**", async (route) => {
+    const url = new URL(route.request().url());
+    const offset = Number(url.searchParams.get("offset") ?? "0");
+    const limit = Number(url.searchParams.get("limit") ?? "20");
+    const total = 45;
+    const items = [];
+    for (let index = offset; index < Math.min(total, offset + limit); index += 1) {
+      items.push({
+        deezerId: `d${index}`,
+        title: `Damso ${index + 1}`,
+        artist: "Damso",
+        album: "Album",
+        durationSec: 180,
+        coverUrl: null,
+        isrc: null,
+      });
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items, total, offset, limit }),
+    });
+  });
+  await page.fill("#rm-search-query", "damso");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#rm-deezer-results .rm-row").length === 20,
+    { timeout: 8000 },
+  );
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(400);
+  }
+  await page.waitForFunction(
+    () => document.querySelectorAll("#rm-deezer-results .rm-row").length === 45,
+    { timeout: 8000 },
+  );
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-08-recherche.png") });
+  await page.unroute("**/api/player/search/deezer**");
+
   await page.click("#rm-tab-light");
   await page.waitForSelector("#rm-panel-light.is-active", { timeout: 5000 });
   await page.waitForTimeout(500);
