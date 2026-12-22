@@ -163,6 +163,11 @@ L'entrée créée a `preparation = "pending"`, `preparationError = ""`,
 `addedAt = time.time()`, un identifiant neuf `q_` + 12 hexadécimaux.
 Réponse : `QueueState` après ajout (ou inchangé si doublon).
 
+Route `GET /api/player/search/deezer?q=<texte>` : recherche publique Deezer
+(8 résultats au plus, liste vide si le texte fait moins de 2 caractères ou si
+Deezer est injoignable). Réponse `{"items": [{"deezerId", "title", "artist",
+"album", "durationSec"}]}`. Même authentification que les autres routes.
+
 ### `DELETE /api/player/queue/entries/{id}`
 
 - entrée en attente : la retire de `queue` ;
@@ -347,27 +352,35 @@ dépendance externe, aucun framework, DOM natif comme l'existant.
 
 Structure imposée :
 
-1. **En-tête** : pastille de liaison (connecté / hors ligne) + carte « En
-   cours » : titre, artiste, barre de progression `positionSec / durationSec`
-   (largeur en pourcentage, 0 si durée inconnue), boutons « Pause » /
-   « Reprendre » (bascule `setQueuePaused`) et « Suivant » (`nextQueue`). Si
-   `current` est `null`, afficher « Rien en cours » et désactiver les boutons.
-2. **Onglets** (boutons `role="tab"`, panneaux masqués par `hidden`) :
-   `Lumière`, `File`, `Ajouter`. L'onglet `Lumière` contient les contrôles
-   actuels inchangés.
-3. **File** : compteur, liste des entrées en attente avec titre, artiste,
-   badge de préparation (`Prêt`, `Préparation`, `En attente`, `Erreur`),
-   boutons `↑`, `↓`, `Lire` (jouer maintenant), `×` (retirer), et bouton
-   « Vider la file ». La liste se met à jour en temps réel via `QueueLink`.
+1. **En-tête et mini-lecteur** : pastille de liaison (connecté / hors ligne)
+   puis mini-lecteur collant toujours visible : vignette typographique, titre,
+   artiste, boutons Pause / Reprendre et Suivant, fine barre de progression.
+   Un appui sur le mini-lecteur ouvre l'onglet Lecture.
+2. **Navigation basse fixe** (boutons `role="tab"`, panneaux masqués par
+   `hidden`, indicateur glissant) : `Lecture`, `File`, `Ajouter`, `Lumière`.
+   L'onglet Lecture contient la carte « En cours » agrandie (vignette, titre,
+   artiste, progression `positionSec / durationSec` extrapolée localement
+   entre deux rapports, boutons Pause / Reprendre et Suivant) et la liste
+   « À suivre » des trois prochains morceaux. L'onglet Lumière contient les
+   contrôles actuels inchangés.
+3. **File** : compteur, liste des entrées en attente avec vignette, titre,
+   artiste, badge de préparation (`Prêt`, `Préparation`, `En attente`,
+   `Erreur`), glissement à droite pour lire maintenant, glissement à gauche
+   pour retirer avec annulation par toast, poignée pour réordonner, et
+   boutons accessibles équivalents ; bouton « Vider la file ». La liste se met
+   à jour en temps réel via `QueueLink`.
 4. **Ajouter** :
-   - recherche bibliothèque : champ + bouton, `GET /api/library?q=...`,
-     résultats avec « Ajouter » (`addQueueEntry` source library) et « Lire
-     maintenant » (ajout puis `playQueueEntry` sur l'entrée créée) ;
-   - ajout Deezer : champs « Titre » et « Artiste » + bouton « Ajouter à la
-     file » (`addQueueEntry` source deezer). Si le serveur refuse (titre vide),
-     afficher un message discret.
-   - après un ajout réussi, vider le champ de recherche ou les champs du
-     formulaire et afficher une confirmation discrète.
+   - recherche instantanée unique avec debounce de 200 ms, spinner et croix
+     d'effacement ; requêtes parallèles sur `GET /api/library?q=...` et
+     `GET /api/player/search/deezer?q=...` (à partir de 2 caractères pour
+     Deezer) ;
+   - résultats séparés en sections Bibliothèque et Deezer, chacun avec
+     vignette, titre, artiste, album et durée ; glissement à droite pour
+     ajouter, glissement à gauche pour lire maintenant, boutons équivalents ;
+   - une recherche vide affiche la bibliothèque par défaut ;
+   - un ajout en doublon affiche « Déjà dans la file. », un ajout réussi
+     « Ajouté à la file. » et une lecture immédiate « Lecture : titre » ;
+   - confirmation discrète par toast, jamais par alerte bloquante.
 
 Le jeton reste celui de la télécommande : `#t=<jeton>` dans l'URL puis
 `sessionStorage` sous la clé `night-light-remote-token`, retiré de la barre
