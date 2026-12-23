@@ -33,7 +33,7 @@ declare module "./app" {
     setStrobeBoost(active: boolean, durationSec?: number): void;
     syncFlashes(now?: number): void;
     currentStrobeBoost(now?: number): StrobeBoostState | null;
-    startShow(analysis: Analysis, startAtZero?: boolean, startAtSec?: number): Promise<void>;
+    startShow(analysis: Analysis, startAtZero?: boolean, startAtSec?: number, startPaused?: boolean): Promise<void>;
     startShowCrossfade(): void;
     buildPlan(analysis: Analysis, seed?: number, colorKey?: string): ShowPlan;
     effectiveReduced(): boolean;
@@ -207,6 +207,7 @@ export function installShow(Target: { prototype: App }): void {
     analysis: Analysis,
     startAtZero = false,
     startAtSec?: number,
+    startPaused = false,
   ): Promise<void> {
     // Les deux modes de show sont exclusifs : sans ça, le minuteur de
     // resynchronisation continue de tourner et finit par voir un « changement
@@ -302,6 +303,13 @@ export function installShow(Target: { prototype: App }): void {
     this.fps = 60;
     this.frame = 0;
     this.resize();
+
+    if (startPaused) {
+      setPlaying(false);
+      this.startLoop();
+      setStatus(`Spectacle en pause : ${title}.`);
+      return;
+    }
 
     try {
       await this.audio.play();

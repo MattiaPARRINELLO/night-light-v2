@@ -58,6 +58,7 @@ class QueueEntry:
     preparation: str = "pending"
     preparation_error: str = ""
     added_by: str = ""
+    owner_tag: str = ""
     added_at: float = 0.0
 
     @property
@@ -85,6 +86,7 @@ class QueueEntry:
             "preparation": self.preparation,
             "preparationError": self.preparation_error,
             "addedBy": self.added_by,
+            "ownerTag": self.owner_tag,
             "addedAt": float(self.added_at),
         }
 
@@ -119,6 +121,7 @@ class QueueEntry:
             preparation=preparation,
             preparation_error=_text(payload.get("preparationError")),
             added_by=_text(payload.get("addedBy"))[:40],
+            owner_tag=_text(payload.get("ownerTag"))[:32],
             added_at=_finite_number(payload.get("addedAt")),
         )
 
@@ -128,12 +131,14 @@ class QueuePlayback:
     status: str = "idle"
     position_sec: float = 0.0
     updated_at: float = 0.0
+    paused_by_user: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
             "positionSec": float(self.position_sec),
             "updatedAt": float(self.updated_at),
+            "pausedByUser": self.paused_by_user,
         }
 
     @classmethod
@@ -147,6 +152,7 @@ class QueuePlayback:
             status=status,
             position_sec=max(0.0, _finite_number(payload.get("positionSec"))),
             updated_at=_finite_number(payload.get("updatedAt")),
+            paused_by_user=payload.get("pausedByUser") is True,
         )
 
 

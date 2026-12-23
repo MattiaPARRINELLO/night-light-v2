@@ -1723,9 +1723,7 @@ def test_invite_autostart_premier_morceau_quota_et_annulation(tmp_path: Path, mo
         )
         assert other.status_code == 403
         # Son propre ajout, même lancé, s'annule dans la fenêtre de 60 s.
-        canceled = client.delete(
-            f"/api/player/queue/entries/{entry_id}/mine", headers=public
-        )
+        canceled = client.delete(f"/api/player/queue/entries/{entry_id}/mine", headers=public)
         assert canceled.status_code == 200
         assert canceled.json()["current"] is None
         assert canceled.json()["playback"]["status"] == "idle"
@@ -1744,8 +1742,8 @@ def test_invite_autostart_premier_morceau_quota_et_annulation(tmp_path: Path, mo
         )
         assert refused.status_code == 403
 
-        # Quand un morceau joue, l'autostart invité redevient interdit : on ne
-        # peut pas piloter la lecture en cours.
+        # Si un morceau a démarré entre-temps, l'autostart est simplement
+        # ignoré : le morceau est ajouté en file sans couper la lecture.
         started = client.post(
             "/api/player/queue/entries",
             headers={**public, "X-Nightlight-Owner": "appareil-deux"},
@@ -1759,7 +1757,7 @@ def test_invite_autostart_premier_morceau_quota_et_annulation(tmp_path: Path, mo
         )
         assert started.status_code == 200
         assert started.json()["current"]["title"] == "En attente"
-        forbidden = client.post(
+        queued = client.post(
             "/api/player/queue/entries",
             headers={**public, "X-Nightlight-Owner": "appareil-trois"},
             json={
@@ -1770,8 +1768,9 @@ def test_invite_autostart_premier_morceau_quota_et_annulation(tmp_path: Path, mo
                 "autostart": True,
             },
         )
-        assert forbidden.status_code == 403
-        assert forbidden.json()["detail"] == "Réservé à l'opérateur."
+        assert queued.status_code == 200
+        assert queued.json()["current"]["title"] == "En attente"
+        assert any(entry["title"] == "Trop tard" for entry in queued.json()["queue"])
 
 
 def test_invite_bulk_autostart_premier_morceau(tmp_path: Path, monkeypatch) -> None:
@@ -1866,11 +1865,24 @@ def test_invite_cover_url_validee(tmp_path: Path, monkeypatch) -> None:
                 "title": "Bonne pochette",
                 "artist": "A",
                 "coverUrl": (
-                    "https://e-cdns-images.dzcdn.net/images/cover/abc/"
-                    "264x264-000000-80-0-0.jpg"
+                    "https://e-cdns-images.dzcdn.net/images/cover/abc/264x264-000000-80-0-0.jpg"
                 ),
             },
         )
         assert proxied.status_code == 200, proxied.text
         cover_url = proxied.json()["queue"][0]["coverUrl"]
         assert cover_url.startswith("/api/player/cover?url=")
+
+
+def test_pause_utilisateur_persistee_et_reprise_suivante(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    state = manager.add_entry(
+        source="deezer", title="Titre", artist="A", deezer_id="1", duration_sec=200
+    )
+    state = manager.play_entry(state["queue"][0]["id"])
+    assert state["playback"]["pausedByUser"] is False
+    manager.set_paused(True)
+    assert manager.snapshot()["playback"]["pausedByUser"] is True
+    reloaded = type(manager)(manager.settings, manager.state)
+    assert reloaded.snapshot()["playback"]["status"] == "paused"
+    assert reloaded.snapshot()["playback"]["pausedByUser"] is True

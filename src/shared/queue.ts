@@ -33,6 +33,7 @@ export interface QueueEntry {
   preparation: PreparationState;
   preparationError: string;
   addedBy?: string;
+  ownerTag?: string;
   addedAt: number;
 }
 
@@ -40,6 +41,7 @@ export interface QueuePlayback {
   status: "idle" | "playing" | "paused";
   positionSec: number;
   updatedAt: number;
+  pausedByUser?: boolean;
 }
 
 export interface QueueState {
@@ -179,6 +181,7 @@ function parseQueueEntry(raw: unknown): QueueEntry | null {
   if (raw.coverUrl !== undefined && !isNullableString(raw.coverUrl)) return null;
   if (raw.previewUrl !== undefined && !isNullableString(raw.previewUrl)) return null;
   if (raw.addedBy !== undefined && typeof raw.addedBy !== "string") return null;
+  if (raw.ownerTag !== undefined && typeof raw.ownerTag !== "string") return null;
   if (typeof raw.preparationError !== "string") return null;
   if (!isFiniteNumber(raw.addedAt)) return null;
   return {
@@ -196,6 +199,7 @@ function parseQueueEntry(raw: unknown): QueueEntry | null {
     preparation: raw.preparation,
     preparationError: raw.preparationError,
     addedBy: typeof raw.addedBy === "string" ? raw.addedBy : "",
+    ownerTag: typeof raw.ownerTag === "string" ? raw.ownerTag : "",
     addedAt: raw.addedAt,
   };
 }
@@ -205,7 +209,12 @@ function parseQueuePlayback(raw: unknown): QueuePlayback | null {
   if (raw.status !== "idle" && raw.status !== "playing" && raw.status !== "paused") return null;
   if (!isFiniteNumber(raw.positionSec)) return null;
   if (!isFiniteNumber(raw.updatedAt)) return null;
-  return { status: raw.status, positionSec: raw.positionSec, updatedAt: raw.updatedAt };
+  return {
+    status: raw.status,
+    positionSec: raw.positionSec,
+    updatedAt: raw.updatedAt,
+    pausedByUser: raw.pausedByUser === true,
+  };
 }
 
 /**
