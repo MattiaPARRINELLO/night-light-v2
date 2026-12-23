@@ -23,8 +23,11 @@ let workerStarted = false;
 
 function firePending(timestamp: number): void {
   if (!document.hidden) return;
-  for (const [id, entry] of pending) {
-    if (entry.fired) continue;
+  // Copie d'abord : le callback de boucle planifie l'image suivante, et une
+  // Map parcourue pendant son ajout rejouerait cette image en boucle.
+  const due = Array.from(pending.entries());
+  for (const [id, entry] of due) {
+    if (entry.fired || pending.get(id) !== entry) continue;
     entry.fired = true;
     cancelAnimationFrame(entry.raf);
     pending.delete(id);
