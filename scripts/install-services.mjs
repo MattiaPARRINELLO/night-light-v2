@@ -41,6 +41,7 @@ StartLimitIntervalSec=0
 Type=simple
 WorkingDirectory=${root}
 EnvironmentFile=-${root}/.env
+ExecStartPre=-"${bun}" run build
 ExecStart=${apiCommand}
 Restart=always
 RestartSec=1
@@ -59,7 +60,6 @@ StartLimitIntervalSec=0
 Type=simple
 WorkingDirectory=${root}
 Environment=API_URL=http://127.0.0.1:8787
-ExecStartPre=-"${bun}" run build
 ExecStart=${webCommand}
 Restart=always
 RestartSec=1
@@ -74,6 +74,7 @@ writeFileSync(join(userDir, "nightlight-web.service"), webUnit);
 for (const args of [
   ["--user", "daemon-reload"],
   ["--user", "enable", "--now", "nightlight-api.service", "nightlight-web.service"],
+  ["--user", "restart", "nightlight-api.service", "nightlight-web.service"],
 ]) {
   const result = spawnSync("systemctl", args, { stdio: "inherit" });
   if (result.status !== 0) process.exit(result.status ?? 1);
