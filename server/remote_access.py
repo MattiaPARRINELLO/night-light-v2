@@ -137,12 +137,14 @@ def effective_client_host(direct: str | None, forwarded: str | None) -> str | No
     Vite écoute sur le réseau en mode `dev:lan` et relaie `/api` depuis la
     boucle locale : sans `X-Forwarded-For`, le serveur prendrait un téléphone
     pour localhost. L'en-tête n'est lu que lorsque le pair direct est lui-même
-    la boucle locale ; un client distant ne peut donc pas le falsifier.
+    la boucle locale ; on prend le **dernier** maillon, celui ajouté par le
+    proxy de confiance, car le premier peut être fourni par le client et
+    usurper `127.0.0.1`.
     """
     if is_loopback_address(direct) and forwarded:
-        first = forwarded.split(",", 1)[0].strip()
-        if first:
-            return first
+        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+        if parts:
+            return parts[-1]
     return direct
 
 

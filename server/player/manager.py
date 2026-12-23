@@ -100,6 +100,11 @@ class PlayerQueueManager:
         else:
             loaded.playback.status = "idle"
             loaded.playback.position_sec = 0.0
+        # Une préparation interrompue par un arrêt doit être rejouée, sinon
+        # l'entrée reste bloquée en « preparing » pour toujours.
+        for entry in [loaded.current, *loaded.queue, *loaded.auto_queue]:
+            if entry is not None and entry.preparation == "preparing":
+                entry.preparation = "pending"
         return loaded
 
     @staticmethod
@@ -140,6 +145,7 @@ class PlayerQueueManager:
         recent = [item for item in self._state.recent_played if item != identity]
         recent.append(identity)
         self._state.recent_played = recent[-RECENT_PLAYED_LIMIT:]
+        self._owners.pop(current.id, None)
         artist_key = current.artist.strip().lower()
         if artist_key != "":
             now = time.time()
@@ -165,7 +171,6 @@ class PlayerQueueManager:
             item for item in self._state.radio_seeds if item.identity != entry.identity
         ]
         self._state.radio_seeds = seeds[:3]
-        self._state.recent_played = []
 
     def _all_entries_locked(self) -> list[QueueEntry]:
         entries: list[QueueEntry] = []
@@ -298,6 +303,7 @@ class PlayerQueueManager:
             if play:
                 now = time.time()
                 if fresh:
+                    self._remember_current_locked()
                     played = fresh[0]
                     self._state.queue.remove(played)
                     self._state.current = played
@@ -338,7 +344,12 @@ class PlayerQueueManager:
                 fresh.append(candidate)
             random.shuffle(fresh)
             self._state.auto_queue.extend(fresh)
-            if play and self._state.current is None and self._state.auto_queue:
+            if (
+                play
+                and self._state.auto_play
+                and self._state.current is None
+                and self._state.auto_queue
+            ):
                 now = time.time()
                 played = self._state.auto_queue.pop(0)
                 self._state.current = played
@@ -465,6 +476,7 @@ class PlayerQueueManager:
                 if entry.id == entry_id:
                     self._remember_current_locked()
                     del self._state.queue[index]
+                    self._owners.pop(entry.id, None)
                     self._state.current = entry
                     self._state.current_auto = False
                     self._set_radio_seed_locked(entry)
@@ -507,6 +519,7 @@ class PlayerQueueManager:
         self._remember_current_locked()
         if self._state.queue:
             self._state.current = self._state.queue.pop(0)
+            self._owners.pop(self._state.current.id, None)
             self._state.current_auto = False
             self._set_radio_seed_locked(self._state.current)
             self._state.playback = QueuePlayback(status="playing", position_sec=0.0, updated_at=now)

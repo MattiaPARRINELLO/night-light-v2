@@ -21,7 +21,7 @@ from ..queue.models import QueueTrack
 from ..retrieve.cache import AudioCache
 from ..retrieve.deezer import DeezerProvider
 from ..retrieve.models import audio_cache_key
-from ..retrieve.resolver import resolve_track
+from ..retrieve.resolver import RetrievalError, resolve_track
 from .search import fetch_deezer_cover
 
 _LOGGER = logging.getLogger("night-light.player")
@@ -138,13 +138,25 @@ class PreparationWorker:
             arl=self.settings.deezer_arl,
             work_dir=Path(self.settings.cache_dir) / "streamrip",
         )
-        result = resolve_track(
-            query,
-            provider,
-            audio_cache,
-            thresholds=provider.thresholds,
-            preselected=[lookup.candidate] if lookup.candidate is not None else None,
-        )
+        try:
+            result = resolve_track(
+                query,
+                provider,
+                audio_cache,
+                thresholds=provider.thresholds,
+                preselected=[lookup.candidate] if lookup.candidate is not None else None,
+            )
+        except RetrievalError:
+            if lookup.candidate is None:
+                raise
+            # Même repli que le flux de lecture : le candidat présélectionné
+            # peut avoir disparu de Deezer, la recherche libre reste valable.
+            result = resolve_track(
+                query,
+                provider,
+                audio_cache,
+                thresholds=provider.thresholds,
+            )
         already_cached = analysis_cache is not None and analysis_cache.get(analysis_key) is not None
         if already_cached:
             return

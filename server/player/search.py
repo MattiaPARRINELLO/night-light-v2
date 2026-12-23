@@ -78,12 +78,12 @@ def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT, offset: int = 0)
     try:
         payload = _get_json(url)
     except (OSError, urllib.error.URLError, ValueError):
-        return {"items": [], "total": start}
+        return {"items": [], "total": 0}
     if payload.get("error"):
-        return {"items": [], "total": start}
+        return {"items": [], "total": 0}
     data = payload.get("data")
     if not isinstance(data, list):
-        return {"items": [], "total": start}
+        return {"items": [], "total": 0}
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     filter_noise = _SEARCH_NOISE.search(cleaned) is None
@@ -196,12 +196,12 @@ def search_deezer_collection(
     try:
         payload = _get_json(url)
     except (OSError, urllib.error.URLError, ValueError):
-        return {"items": [], "total": start}
+        return {"items": [], "total": 0}
     if payload.get("error"):
-        return {"items": [], "total": start}
+        return {"items": [], "total": 0}
     data = payload.get("data")
     if not isinstance(data, list):
-        return {"items": [], "total": start}
+        return {"items": [], "total": 0}
     items: list[dict[str, Any]] = []
     for raw in data:
         if not isinstance(raw, dict):
@@ -262,12 +262,12 @@ def deezer_collection_tracks(
     try:
         payload = _get_json(url)
     except (OSError, urllib.error.URLError, ValueError):
-        return {"items": [], "total": start, "offset": start, "limit": bounded}
+        return {"items": [], "total": 0, "offset": start, "limit": bounded}
     if payload.get("error"):
-        return {"items": [], "total": start, "offset": start, "limit": bounded}
+        return {"items": [], "total": 0, "offset": start, "limit": bounded}
     data = payload.get("data")
     if not isinstance(data, list):
-        return {"items": [], "total": start, "offset": start, "limit": bounded}
+        return {"items": [], "total": 0, "offset": start, "limit": bounded}
     items: list[dict[str, Any]] = []
     for raw in data:
         if not isinstance(raw, dict):

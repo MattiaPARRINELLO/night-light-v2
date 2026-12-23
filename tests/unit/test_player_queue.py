@@ -1622,3 +1622,25 @@ def test_operateur_liste_bloque_et_vide_les_invites(tmp_path: Path) -> None:
         cleared = client.delete("/api/player/guests/appareil-lea/queue", headers=operator)
         assert cleared.status_code == 200
         assert cleared.json()["queue"] == []
+
+
+def test_invite_ne_peut_ni_rejeter_ni_lire_les_playlists(tmp_path: Path) -> None:
+    from fastapi import FastAPI
+
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    public = {"x-nightlight-public": "1"}
+    guest = {**public, "Authorization": "Bearer invite"}
+    operator = {**public, "Authorization": "Bearer operateur"}
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        rejected = client.post("/api/player/feedback", headers=guest, json={"artist": "Quelqu'un"})
+        assert rejected.status_code == 403
+        playlists = client.get("/api/player/playlists", headers=guest)
+        assert playlists.status_code == 403
+        tracks = client.get("/api/player/playlists/42/tracks", headers=guest)
+        assert tracks.status_code == 403
+        # L'opérateur garde la main.
+        assert client.get("/api/player/playlists", headers=operator).status_code != 403
