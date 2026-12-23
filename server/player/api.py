@@ -156,6 +156,7 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
     album = _optional_text_field(payload.get("album"), "album")
     duration = _duration_field(payload.get("durationSec"))
     cover_url = _optional_identifier(payload.get("coverUrl"), "coverUrl")
+    preview_url = _optional_identifier(payload.get("previewUrl"), "previewUrl")
     added_by = _added_by_field(payload.get("addedBy"))
     if source == "library":
         path = _required_text(payload.get("path"), "Le chemin est obligatoire.")
@@ -167,6 +168,7 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
             "album": album,
             "duration_sec": duration,
             "cover_url": cover_url,
+            "preview_url": preview_url,
             "added_by": added_by,
         }
     return {
@@ -178,6 +180,7 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
         "deezer_id": _optional_identifier(payload.get("deezerId"), "deezerId"),
         "isrc": _optional_identifier(payload.get("isrc"), "isrc"),
         "cover_url": cover_url,
+        "preview_url": preview_url,
         "added_by": added_by,
     }
 
@@ -226,6 +229,7 @@ def attach_player_api(
         request.state.player_role = role
 
     guest_last_add: dict[str, float] = {}
+    blocked_owners: set[str] = set()
 
     def owner_id(request: Request) -> str | None:
         value = request.headers.get(OWNER_HEADER, "").strip()
@@ -240,6 +244,8 @@ def attach_player_api(
         owner = owner_id(request)
         if owner is None:
             raise HTTPException(status_code=400, detail="Identifiant d'appareil manquant.")
+        if owner in blocked_owners:
+            raise HTTPException(status_code=403, detail="Cet appareil a été bloqué.")
         now = time.monotonic()
         last = guest_last_add.get(owner)
         if last is not None and now - last < GUEST_ADD_INTERVAL_SEC:
@@ -452,9 +458,51 @@ def attach_player_api(
 
     @app.get("/api/player/discover")
     async def player_discover(_: None = Depends(require_access)) -> dict[str, Any]:
-        seed = manager.recommendation_seed()
-        exclusions = manager.recommendation_exclusions()
-        return await asyncio.to_thread(discover_items, seed, exclusions)
+        context = manager.recommendation_context()
+        return await asyncio.to_thread(
+            discover_items,
+            context["seed"],
+            context["excluded"],
+            seeds=context["seeds"],
+            exclude_artists=context["excluded_artists"],
+            familiar_artists=context["familiar_artists"],
+        )
+
+    @app.get("/api/player/guests")
+    async def player_guests(_: None = Depends(require_operator)) -> dict[str, Any]:
+        guests = manager.guest_summary()
+        for guest in guests:
+            guest["blocked"] = guest["owner"] in blocked_owners
+        return {"guests": guests}
+
+    @app.post("/api/player/guests/{owner}/block")
+    async def block_guest(
+        owner: str, request: Request, _: None = Depends(require_operator)
+    ) -> dict[str, Any]:
+        payload = await _read_body(request)
+        blocked = payload.get("blocked")
+        if not isinstance(blocked, bool):
+            raise HTTPException(status_code=400, detail="blocked doit être un booléen.")
+        if blocked:
+            blocked_owners.add(owner)
+        else:
+            blocked_owners.discard(owner)
+        return {"ok": True, "blocked": blocked}
+
+    @app.delete("/api/player/guests/{owner}/queue")
+    async def clear_guest_queue(owner: str, _: None = Depends(require_operator)) -> dict[str, Any]:
+        return manager.remove_owner_entries(owner)
+
+    @app.post("/api/player/feedback")
+    async def player_feedback(
+        request: Request, _: None = Depends(require_access)
+    ) -> dict[str, Any]:
+        payload = await _read_body(request)
+        artist = payload.get("artist")
+        if not isinstance(artist, str) or artist.strip() == "":
+            raise HTTPException(status_code=400, detail="Artiste obligatoire.")
+        manager.reject_artist(artist)
+        return {"ok": True}
 
     @app.get("/api/player/deezer/tracks")
     async def player_deezer_tracks(

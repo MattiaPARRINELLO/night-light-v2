@@ -8,6 +8,7 @@ le téléchargement reste fait par le worker de préparation.
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -18,6 +19,13 @@ from ..tls import ssl_context
 from .deezer_account import cover_url, proxy_cover_url
 
 DEEZER_API = "https://api.deezer.com"
+
+# Variantes qui polluent la recherche quand l'utilisateur ne les demande pas.
+_SEARCH_NOISE = re.compile(
+    r"\b(live|remix|karaok[eé]|cover|tribute|instrumental|sped up|slowed|"
+    r"nightcore|demo|bootleg|mashup)\b",
+    re.IGNORECASE,
+)
 SEARCH_LIMIT = 8
 
 
@@ -54,6 +62,8 @@ def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
         "album": album,
         "durationSec": duration_sec,
         "coverUrl": cover,
+        "previewUrl": str(payload.get("preview") or "").strip() or None,
+        "explicit": bool(payload.get("explicit_lyrics")),
     }
 
 
@@ -75,12 +85,22 @@ def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT, offset: int = 0)
     if not isinstance(data, list):
         return {"items": [], "total": start}
     items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    filter_noise = _SEARCH_NOISE.search(cleaned) is None
     for raw in data:
         if not isinstance(raw, dict):
             continue
         item = _item_from_payload(raw)
-        if item is not None:
-            items.append(item)
+        if item is None:
+            continue
+        title = str(item.get("title") or "")
+        if filter_noise and _SEARCH_NOISE.search(title) is not None:
+            continue
+        key = f"{title.strip().lower()}|{str(item.get('artist') or '').strip().lower()}"
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(item)
     try:
         total = int(payload.get("total"))
     except (TypeError, ValueError):
@@ -284,12 +304,18 @@ def _radio_track_item(track: dict[str, Any]) -> dict[str, Any] | None:
         "album": str(track.get("album") or "").strip(),
         "durationSec": float(track.get("duration_sec") or 0.0),
         "coverUrl": cover if isinstance(cover, str) and cover != "" else None,
+        "previewUrl": str(track.get("preview_url") or "").strip() or None,
+        "explicit": bool(track.get("explicit")),
     }
 
 
 def discover_items(
     seed: dict[str, Any] | None = None,
     exclude_ids: set[str] | None = None,
+    *,
+    seeds: list[dict[str, Any]] | None = None,
+    exclude_artists: set[str] | None = None,
+    familiar_artists: set[str] | None = None,
 ) -> dict[str, Any]:
     """Suggestions du moment, ancrées sur le thème de la soirée si disponible.
 
@@ -301,11 +327,12 @@ def discover_items(
     now = time.time()
     theme_title = str((seed or {}).get("title") or "").strip()
     theme_artist = str((seed or {}).get("artist") or "").strip()
-    cache_key = (
-        f"{theme_title}|{theme_artist}|{(seed or {}).get('deezer_id') or ''}"
-        if seed is not None
-        else "charts"
+    seed_sig = "|".join(
+        f"{item.get('title', '')}:{item.get('artist', '')}:{item.get('deezer_id') or ''}"
+        for item in (seeds or ([seed] if seed is not None else []))
     )
+    excluded_sig = ",".join(sorted(exclude_artists or set()))
+    cache_key = f"{seed_sig}|{excluded_sig}" if seed is not None or seeds else "charts"
     entry = _DISCOVER_CACHE.get(cache_key)
     cached = entry.get("payload") if isinstance(entry, dict) else None
     age = now - float(entry.get("at") or 0.0) if isinstance(entry, dict) else 0.0
@@ -328,6 +355,9 @@ def discover_items(
                         theme_artist,
                         str(seed.get("deezer_id") or "") or None,
                         limit=16,
+                        seeds=seeds,
+                        exclude_artists=exclude_artists,
+                        familiar_artists=familiar_artists,
                     )
                     if (item := _radio_track_item(raw)) is not None
                 ]

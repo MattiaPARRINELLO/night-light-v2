@@ -140,6 +140,16 @@ class PlayerQueueManager:
         recent = [item for item in self._state.recent_played if item != identity]
         recent.append(identity)
         self._state.recent_played = recent[-RECENT_PLAYED_LIMIT:]
+        artist_key = current.artist.strip().lower()
+        if artist_key != "":
+            now = time.time()
+            recent_artists = {
+                key: at
+                for key, at in self._state.recent_artists.items()
+                if now - at < 7 * 24 * 3600
+            }
+            recent_artists[artist_key] = now
+            self._state.recent_artists = recent_artists
         # Seul un morceau lancé à la main définit le thème de la radio. Un
         # morceau suggéré ne devient jamais la nouvelle graine : sinon le thème
         # dérive de proche en proche jusqu'à n'avoir plus de rapport.
@@ -151,6 +161,10 @@ class PlayerQueueManager:
         if seed is not None and seed.identity == entry.identity:
             return
         self._state.radio_seed = replace(entry)
+        seeds = [replace(entry)] + [
+            item for item in self._state.radio_seeds if item.identity != entry.identity
+        ]
+        self._state.radio_seeds = seeds[:3]
         self._state.recent_played = []
 
     def _all_entries_locked(self) -> list[QueueEntry]:
@@ -192,6 +206,8 @@ class PlayerQueueManager:
         deezer_id: str | None = None,
         isrc: str | None = None,
         cover_url: str | None = None,
+        preview_url: str | None = None,
+        explicit: Any = None,
         added_by: str = "",
     ) -> QueueEntry:
         clean_title = (title or "").strip()
@@ -221,6 +237,7 @@ class PlayerQueueManager:
             deezer_id=entry_deezer_id,
             isrc=entry_isrc,
             cover_url=_clean_optional(cover_url),
+            preview_url=_clean_optional(preview_url),
             preparation="pending",
             preparation_error="",
             added_by=(added_by or "").strip()[:40],
@@ -329,6 +346,34 @@ class PlayerQueueManager:
                 self._state.playback = QueuePlayback(
                     status="playing", position_sec=0.0, updated_at=now
                 )
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def guest_summary(self) -> list[dict[str, Any]]:
+        """Liste des invités ayant des morceaux en attente, pour l'opérateur."""
+        with self._lock:
+            found: dict[str, dict[str, Any]] = {}
+            for entry in self._state.queue:
+                owner_info = self._owners.get(entry.id)
+                if owner_info is None:
+                    continue
+                owner = owner_info[0]
+                slot = found.setdefault(owner, {"owner": owner, "name": entry.added_by, "count": 0})
+                if slot["name"] == "" and entry.added_by:
+                    slot["name"] = entry.added_by
+                slot["count"] += 1
+            return sorted(found.values(), key=lambda item: item["name"].lower())
+
+    def remove_owner_entries(self, owner_id: str) -> dict[str, Any]:
+        with self._lock:
+            kept = []
+            for entry in self._state.queue:
+                owner_info = self._owners.get(entry.id)
+                if owner_info is not None and owner_info[0] == owner_id:
+                    self._owners.pop(entry.id, None)
+                    continue
+                kept.append(entry)
+            self._state.queue = kept
             self._commit_locked()
             return self._state.to_dict()
 
@@ -443,11 +488,22 @@ class PlayerQueueManager:
 
     def next_entry(self) -> dict[str, Any]:
         with self._lock:
-            self._advance_locked()
+            self._advance_locked(skipped=True)
             return self._state.to_dict()
 
-    def _advance_locked(self) -> None:
+    def _advance_locked(self, *, skipped: bool = False) -> None:
         now = time.time()
+        if (
+            skipped
+            and self._state.current is not None
+            and self._state.current_auto
+            and self._state.playback.position_sec < 30
+        ):
+            artist = self._state.current.artist.strip().lower()
+            if artist != "":
+                rejected = [item for item in self._state.rejected_artists if item != artist]
+                rejected.append(artist)
+                self._state.rejected_artists = rejected[-30:]
         self._remember_current_locked()
         if self._state.queue:
             self._state.current = self._state.queue.pop(0)
@@ -463,6 +519,38 @@ class PlayerQueueManager:
             self._state.current_auto = False
             self._state.playback = QueuePlayback(status="idle", position_sec=0.0, updated_at=now)
         self._commit_locked()
+
+    def reject_artist(self, artist: str) -> dict[str, Any]:
+        key = artist.strip().lower()
+        if key != "":
+            with self._lock:
+                rejected = [item for item in self._state.rejected_artists if item != key]
+                rejected.append(key)
+                self._state.rejected_artists = rejected[-30:]
+                self._commit_locked()
+        return self._state.to_dict()
+
+    def recommendation_context(self) -> dict[str, Any]:
+        """Tout ce dont la découverte a besoin : graines, exclusions, goût."""
+        with self._lock:
+            seeds = [
+                {"title": item.title, "artist": item.artist, "deezer_id": item.deezer_id}
+                for item in self._state.radio_seeds
+            ]
+            seed = self.recommendation_seed()
+            if not seeds and seed is not None:
+                seeds = [seed]
+            now = time.time()
+            familiar = {
+                key for key, at in self._state.recent_artists.items() if now - at < 7 * 24 * 3600
+            }
+            return {
+                "seed": seed,
+                "seeds": seeds,
+                "excluded": self.recommendation_exclusions(),
+                "excluded_artists": set(self._state.rejected_artists),
+                "familiar_artists": familiar,
+            }
 
     def recommendation_seed(self) -> dict[str, str | None] | None:
         """Morceau de référence pour les suggestions (thème de la soirée)."""

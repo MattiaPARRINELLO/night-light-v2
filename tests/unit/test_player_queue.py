@@ -636,6 +636,8 @@ def test_recherche_deezer_route_et_parsing(tmp_path: Path, monkeypatch) -> None:
                 "album": "Discovery",
                 "durationSec": 320.0,
                 "coverUrl": None,
+                "previewUrl": None,
+                "explicit": False,
             }
         ]
         assert payload["offset"] == 0
@@ -1539,3 +1541,84 @@ def test_decouverte_ancree_sur_le_theme_et_sans_doublons(tmp_path: Path, monkeyp
         assert payload["theme"]["label"] == "Dans l'esprit de Artiste"
         titles = [track["title"] for track in payload["tracks"]]
         assert titles == ["Nouveau"]
+
+
+def test_radio_exclut_les_artistes_rejetes(monkeypatch) -> None:
+    from server.player import radio
+
+    def fake_get(url: str, timeout: float = 6.0) -> dict[str, Any]:
+        if "/track/" in url:
+            return {"artist": {"id": 1}, "duration": 200, "explicit_lyrics": False}
+        if "/artist/1/top" in url:
+            return {
+                "data": [
+                    {
+                        "id": 11,
+                        "title": "OK",
+                        "artist": {"name": "Artiste"},
+                        "duration": 190,
+                    },
+                    {
+                        "id": 12,
+                        "title": "Rejeté",
+                        "artist": {"name": "Artiste"},
+                        "duration": 190,
+                    },
+                ]
+            }
+        if "/artist/1/related" in url:
+            return {"data": []}
+        return {"data": []}
+
+    monkeypatch.setattr(radio, "_get_json", fake_get)
+    tracks = radio.radio_tracks("Seed", "Artiste", "10", exclude_artists={"artiste"})
+    assert all(track["artist"] != "Artiste" for track in tracks)
+
+
+def test_operateur_liste_bloque_et_vide_les_invites(tmp_path: Path) -> None:
+    from fastapi import FastAPI
+
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    public = {"x-nightlight-public": "1"}
+    guest_headers = {
+        **public,
+        "Authorization": "Bearer invite",
+        "X-Nightlight-Owner": "appareil-lea",
+    }
+    operator = {**public, "Authorization": "Bearer operateur"}
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        added = client.post(
+            "/api/player/queue/entries",
+            headers=guest_headers,
+            json={
+                "source": "deezer",
+                "title": "Léa",
+                "artist": "A",
+                "deezerId": "1",
+                "addedBy": "Léa",
+            },
+        )
+        assert added.status_code == 200
+        guests = client.get("/api/player/guests", headers=operator).json()["guests"]
+        assert guests[0]["name"] == "Léa"
+        assert guests[0]["count"] == 1
+        assert guest_headers["Authorization"] != operator["Authorization"]
+        blocked = client.post(
+            "/api/player/guests/appareil-lea/block",
+            headers=operator,
+            json={"blocked": True},
+        )
+        assert blocked.status_code == 200
+        refused = client.post(
+            "/api/player/queue/entries",
+            headers=guest_headers,
+            json={"source": "deezer", "title": "Bloqué", "artist": "A", "deezerId": "2"},
+        )
+        assert refused.status_code == 403
+        cleared = client.delete("/api/player/guests/appareil-lea/queue", headers=operator)
+        assert cleared.status_code == 200
+        assert cleared.json()["queue"] == []
