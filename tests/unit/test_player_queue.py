@@ -1665,3 +1665,212 @@ def test_ajout_autostart_demarre_si_rien_ne_joue(tmp_path: Path) -> None:
         assert state["current"]["title"] == "Premier"
         assert state["queue"] == []
         assert state["playback"]["status"] == "playing"
+
+
+def test_invite_autostart_premier_morceau_quota_et_annulation(tmp_path: Path, monkeypatch) -> None:
+    from fastapi import FastAPI
+
+    from server.player import api as player_api
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    public = {
+        "x-nightlight-public": "1",
+        "Authorization": "Bearer invite",
+        "X-Nightlight-Owner": "appareil-premier",
+    }
+    monkeypatch.setattr(player_api, "GUEST_ADD_INTERVAL_SEC", 0.0)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        # L'autostart ne contourne pas la limite de durée des morceaux invités.
+        too_long = client.post(
+            "/api/player/queue/entries",
+            headers=public,
+            json={
+                "source": "deezer",
+                "title": "Trop long",
+                "artist": "A",
+                "deezerId": "1",
+                "durationSec": 1200,
+                "autostart": True,
+            },
+        )
+        assert too_long.status_code == 400
+
+        first = client.post(
+            "/api/player/queue/entries",
+            headers=public,
+            json={
+                "source": "deezer",
+                "title": "Premier invité",
+                "artist": "A",
+                "deezerId": "2",
+                "autostart": True,
+            },
+        )
+        assert first.status_code == 200, first.text
+        state = first.json()
+        assert state["current"]["title"] == "Premier invité"
+        assert state["playback"]["status"] == "playing"
+        assert state["queue"] == []
+        entry_id = state["current"]["id"]
+
+        # Le morceau courant garde son propriétaire : un autre invité est refusé.
+        other = client.delete(
+            f"/api/player/queue/entries/{entry_id}/mine",
+            headers={**public, "X-Nightlight-Owner": "appareil-autre"},
+        )
+        assert other.status_code == 403
+        # Son propre ajout, même lancé, s'annule dans la fenêtre de 60 s.
+        canceled = client.delete(
+            f"/api/player/queue/entries/{entry_id}/mine", headers=public
+        )
+        assert canceled.status_code == 200
+        assert canceled.json()["current"] is None
+        assert canceled.json()["playback"]["status"] == "idle"
+
+        # Un ajout en attente ne peut jamais être retiré par un autre appareil.
+        queued = client.post(
+            "/api/player/queue/entries",
+            headers=public,
+            json={"source": "deezer", "title": "En attente", "artist": "A", "deezerId": "3"},
+        )
+        assert queued.status_code == 200
+        queued_id = queued.json()["queue"][0]["id"]
+        refused = client.delete(
+            f"/api/player/queue/entries/{queued_id}/mine",
+            headers={**public, "X-Nightlight-Owner": "appareil-autre"},
+        )
+        assert refused.status_code == 403
+
+        # Quand un morceau joue, l'autostart invité redevient interdit : on ne
+        # peut pas piloter la lecture en cours.
+        started = client.post(
+            "/api/player/queue/entries",
+            headers={**public, "X-Nightlight-Owner": "appareil-deux"},
+            json={
+                "source": "deezer",
+                "title": "Deuxième",
+                "artist": "A",
+                "deezerId": "4",
+                "autostart": True,
+            },
+        )
+        assert started.status_code == 200
+        assert started.json()["current"]["title"] == "En attente"
+        forbidden = client.post(
+            "/api/player/queue/entries",
+            headers={**public, "X-Nightlight-Owner": "appareil-trois"},
+            json={
+                "source": "deezer",
+                "title": "Trop tard",
+                "artist": "A",
+                "deezerId": "5",
+                "autostart": True,
+            },
+        )
+        assert forbidden.status_code == 403
+        assert forbidden.json()["detail"] == "Réservé à l'opérateur."
+
+
+def test_invite_bulk_autostart_premier_morceau(tmp_path: Path, monkeypatch) -> None:
+    from fastapi import FastAPI
+
+    from server.player import api as player_api
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    headers = {
+        "x-nightlight-public": "1",
+        "Authorization": "Bearer invite",
+        "X-Nightlight-Owner": "appareil-bulk",
+    }
+    monkeypatch.setattr(player_api, "GUEST_ADD_INTERVAL_SEC", 0.0)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        bulk = client.post(
+            "/api/player/queue/entries/bulk",
+            headers=headers,
+            json={
+                "entries": [
+                    {"source": "deezer", "title": "Lot 1", "artist": "A"},
+                    {"source": "deezer", "title": "Lot 2", "artist": "A"},
+                ],
+                "autostart": True,
+            },
+        )
+        assert bulk.status_code == 200, bulk.text
+        state = bulk.json()
+        assert state["current"]["title"] in {"Lot 1", "Lot 2"}
+        assert len(state["queue"]) == 1
+        # play et replace restent réservés à l'opérateur.
+        for body in (
+            {
+                "entries": [{"source": "deezer", "title": "Lot 3", "artist": "A"}],
+                "play": True,
+            },
+            {
+                "entries": [{"source": "deezer", "title": "Lot 4", "artist": "A"}],
+                "replace": True,
+            },
+        ):
+            refused = client.post("/api/player/queue/entries/bulk", headers=headers, json=body)
+            assert refused.status_code == 403
+
+
+def test_invite_cover_url_validee(tmp_path: Path, monkeypatch) -> None:
+    from fastapi import FastAPI
+
+    from server.player import api as player_api
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    headers = {
+        "x-nightlight-public": "1",
+        "Authorization": "Bearer invite",
+        "X-Nightlight-Owner": "appareil-cover",
+    }
+    monkeypatch.setattr(player_api, "GUEST_ADD_INTERVAL_SEC", 0.0)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        bad_host = client.post(
+            "/api/player/queue/entries",
+            headers=headers,
+            json={
+                "source": "deezer",
+                "title": "Mauvaise pochette",
+                "artist": "A",
+                "coverUrl": "https://evil.example/cover.jpg",
+            },
+        )
+        assert bad_host.status_code == 400
+        traversal = client.post(
+            "/api/player/queue/entries",
+            headers=headers,
+            json={
+                "source": "library",
+                "path": "a.mp3",
+                "title": "Traversée",
+                "coverUrl": "/api/library/cover?path=../secret.mp3",
+            },
+        )
+        assert traversal.status_code == 400
+        proxied = client.post(
+            "/api/player/queue/entries",
+            headers=headers,
+            json={
+                "source": "deezer",
+                "title": "Bonne pochette",
+                "artist": "A",
+                "coverUrl": (
+                    "https://e-cdns-images.dzcdn.net/images/cover/abc/"
+                    "264x264-000000-80-0-0.jpg"
+                ),
+            },
+        )
+        assert proxied.status_code == 200, proxied.text
+        cover_url = proxied.json()["queue"][0]["coverUrl"]
+        assert cover_url.startswith("/api/player/cover?url=")

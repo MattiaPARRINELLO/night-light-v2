@@ -572,6 +572,7 @@ class Studio {
 
   private bindKeyboard(): void {
     window.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.isComposing) return;
       const target = event.target;
       if (
         event.ctrlKey ||
@@ -581,10 +582,16 @@ class Studio {
         target instanceof HTMLSelectElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLButtonElement ||
-        (target instanceof HTMLElement && target.isContentEditable)
+        target instanceof HTMLAnchorElement ||
+        (target instanceof HTMLElement && target.isContentEditable) ||
+        (target instanceof HTMLElement &&
+          target.closest("input, select, textarea, button, a, [contenteditable], [role='textbox']") !==
+            null)
       ) {
         return;
       }
+      const key = event.key.toLowerCase();
+      if (event.repeat && (key === "r" || key === "f" || key === "p")) return;
       if (event.code === "Space") {
         event.preventDefault();
         this.togglePlay();
@@ -594,11 +601,11 @@ class Studio {
         const delta = event.code === "ArrowRight" ? 1 : -1;
         const next = EFFECTS[(index + delta + EFFECTS.length) % EFFECTS.length];
         if (next !== undefined) this.selectFamily(next.id);
-      } else if (event.key.toLowerCase() === "r") {
+      } else if (key === "r") {
         this.randomize();
-      } else if (event.key.toLowerCase() === "f") {
+      } else if (key === "f") {
         void this.toggleFullscreen();
-      } else if (event.key.toLowerCase() === "p") {
+      } else if (key === "p") {
         this.toggleProjection();
       }
     });
@@ -688,9 +695,10 @@ class Studio {
     const effect = this.currentEffect();
     if (effect === undefined) return;
     el<HTMLElement>("fx-current-name").textContent = effect.label;
+    el<HTMLElement>("fx-current-name").title = effect.label;
     el<HTMLElement>("fx-current-id").textContent = effect.id;
     el<HTMLElement>("fx-current-category").textContent = effect.categoryLabel;
-    document.title = `Night Light — ${effect.label}`;
+    document.title = `Night Light · Studio d'effets, ${effect.label}`;
   }
 
   private togglePlay(): void {

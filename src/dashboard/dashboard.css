@@ -189,10 +189,18 @@ dd,
   color: var(--faint);
 }
 
+.topbar-links {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
 .topbar-links a {
   font-size: 13px;
   color: var(--muted);
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .topbar-links a:hover {
@@ -392,6 +400,16 @@ dd,
   cursor: not-allowed;
 }
 
+.btn:disabled:hover {
+  background: transparent;
+  border-color: var(--control);
+}
+
+.btn-primary:disabled:hover {
+  background: #fff;
+  border-color: #fff;
+}
+
 .btn-primary {
   background: #fff;
   border-color: #fff;
@@ -484,7 +502,8 @@ dd,
   background: var(--surface);
   border-radius: 999px;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
 }
 
 .tabs::-webkit-scrollbar {
@@ -515,10 +534,19 @@ dd,
   font-weight: 600;
 }
 
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+
 .tab-panel {
   display: grid;
   gap: var(--gap);
-  outline: none;
+}
+
+.tab-panel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius-inner);
 }
 
 .tab-panel[hidden] {
@@ -619,6 +647,38 @@ dd,
 .note b {
   font-weight: 500;
   color: var(--muted);
+}
+
+.note.is-bad,
+.note.is-warn {
+  color: var(--warning);
+}
+
+.note.is-bad {
+  color: var(--negative);
+}
+
+.note a {
+  color: var(--accent);
+}
+
+.required-mark {
+  margin-left: 4px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--faint);
+  text-transform: none;
+}
+
+.form-error {
+  color: var(--negative);
+  font-size: 13px;
+}
+
+input[aria-invalid="true"],
+select[aria-invalid="true"] {
+  border-color: var(--negative);
 }
 
 /* Guide de saisie du cookie Deezer : une liste courte, lisible comme du texte. */
@@ -799,6 +859,10 @@ dd,
   content: "+";
   margin-right: 8px;
   color: var(--faint);
+}
+
+.advanced[open] > summary {
+  background: var(--surface-2);
 }
 
 .advanced[open] > summary::before {
@@ -1503,6 +1567,31 @@ input[type="range"]::-moz-range-thumb {
   transform: translateX(12px);
 }
 
+.switch input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.switch.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+input:disabled,
+select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.field.is-disabled > span {
+  opacity: 0.55;
+}
+
+.quick:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .sep {
   border: 0;
   border-top: 1px solid var(--rule);
@@ -1728,6 +1817,19 @@ input[type="range"]::-moz-range-thumb {
     gap: 4px;
   }
 
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    overflow: visible;
+  }
+
+  .tab {
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+
   .row-2 {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1778,6 +1880,11 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (max-width: 420px) {
+  .tab {
+    padding: 0 2px;
+    font-size: 11px;
+  }
+
   .title-actions {
     width: 100%;
     justify-content: space-between;
@@ -1818,6 +1925,11 @@ input[type="range"]::-moz-range-thumb {
 .library-search input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.library-search input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .library-list {
@@ -1989,6 +2101,29 @@ input[type="range"]::-moz-range-thumb {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+.host-only {
+  max-width: 680px;
+  margin: 48px auto;
+  gap: 16px;
+}
+
+.host-only[hidden] {
+  display: none !important;
+}
+
+body.is-host-blocked .canvas > :not(#host-only) {
+  display: none !important;
+}
+
+body.is-host-blocked .profiles,
+body.is-host-blocked .topbar-links {
+  display: none;
+}
+
+body.is-host-blocked .canvas {
+  padding-top: 24px;
 }
 
 /* Lien d'évitement : il n'apparaît qu'au clavier, pour sauter la navigation. */

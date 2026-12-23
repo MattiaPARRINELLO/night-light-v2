@@ -84,18 +84,38 @@ l'opérateur.
 - **Rôle** : `GET /api/player/session` renvoie `operator` ou `guest`. La page
   `/remote` masque l'onglet Lumière et les commandes de lecture pour un
   invité.
+- **Premier morceau d'un invité** : quand rien ne joue (`current` nul), un
+  invité peut ajouter un morceau avec `autostart` et le serveur démarre le
+  premier de la file. Dès qu'un morceau joue, `autostart`, `play` et `replace`
+  restent réservés à l'opérateur (403 `Réservé à l'opérateur.`). Les quotas
+  invités (5 morceaux en attente, 30 dans la file, 10 minutes par morceau,
+  cadence de 15 s) s'appliquent avant l'ajout, autostart compris.
+- **Annulation** : `DELETE /api/player/queue/entries/{id}/mine` avec le jeton
+  invité et l'en-tête `X-Nightlight-Owner` retire son propre ajout pendant
+  60 s, qu'il soit encore en attente ou déjà lancé comme courant. Un invité ne
+  peut jamais retirer le morceau d'un autre (403).
 
 Le tunnel public ne doit exposer que la page et les routes utiles aux invités.
 Le proxy ajoute `X-Nightlight-Public: 1` (et remplace toute valeur envoyée par
 le client) : le serveur traite alors la requête comme publique même si elle
 arrive de la boucle locale par le tunnel, et le jeton devient obligatoire.
 
+Sans jeton, sur le tunnel public, seules les pochettes en lecture
+(`GET /api/player/cover?url=...` et `GET /api/library/cover?path=...`) restent
+accessibles : les balises `<img>` ne peuvent pas envoyer d'en-tête
+`Authorization`. Le proxy `cover` n'accepte que les URLs HTTPS du CDN Deezer
+(redirections comprises) et la pochette bibliothèque reste confinée au dossier
+de musique, donc aucune requête arbitraire (SSRF) n'est possible. Toute autre
+route API sans jeton répond 403.
+
 Le serveur applique aussi une liste blanche : en rôle `guest`, seules les
 routes de la file (`/api/player/*`), la recherche bibliothèque
 (`GET /api/library` sans `path`) et les pochettes (`/api/library/cover`,
 `/api/player/cover`) sont ouvertes. Les réglages, le DMX, le cache, l'analyse,
 les jobs, les mutations de bibliothèque et `status`/`progress` exigent le jeton
-opérateur. Côté Caddy, on n'expose donc pas tout `/api/library/*` :
+opérateur. Sans dossier de musique configuré, `GET /api/library` renvoie 200
+avec une liste vide et le message `Aucun dossier de musique configuré.` au lieu
+d'une erreur 400. Côté Caddy, on n'expose donc pas tout `/api/library/*` :
 
 ```caddyfile
 main.mprnl.fr {
@@ -123,6 +143,15 @@ local de la machine du show.
 Le bloc `handle @nightlight` s'appuie sur `base: "./"` côté Vite : la page
 `/nightlight/remote` charge ses scripts en relatif et tous les appels REST ou
 WebSocket portent le préfixe `/nightlight`.
+
+Sous ce préfixe, seules `/nightlight/remote`, ses assets et les routes
+whitelistées ci-dessus existent. Caddy retire `/nightlight` avant de pousser au
+socket, donc le serveur FastAPI voit `/remote`, `/dashboard`, `/api/...` comme à
+la racine ; `/nightlight/dashboard` n'est pas dans le matcher et n'est jamais
+transmis. En accès direct au serveur, les pages du show et du tableau de bord
+(`/`, `/dashboard`, `/effets`, `/dmx`, `/diagnostic`) répondent 403 avec une
+page « Accès refusé » dès qu'elles viennent du réseau local ou du tunnel ;
+seule `/remote` et ses assets restent servis aux téléphones.
 
 Le conteneur Caddy monte le dossier du socket :
 

@@ -124,6 +124,8 @@ class PlayerQueueManager:
         if not isinstance(raw, dict):
             return {}
         queued = {entry.id for entry in self._state.queue}
+        if self._state.current is not None:
+            queued.add(self._state.current.id)
         owners: dict[str, tuple[str, float]] = {}
         for entry_id, value in raw.items():
             if not isinstance(entry_id, str) or entry_id not in queued:
@@ -457,16 +459,32 @@ class PlayerQueueManager:
             for index, entry in enumerate(self._state.queue):
                 if entry.id != entry_id:
                     continue
-                owner, added_at = self._owners.get(entry_id, ("", 0.0))
-                if owner != owner_id:
-                    raise PermissionError("Cette entrée n'est pas la tienne.")
-                if current_time - added_at > window_sec:
-                    raise ValueError("Trop tard pour annuler ce morceau.")
+                self._check_own_window_locked(entry_id, owner_id, current_time, window_sec)
                 del self._state.queue[index]
                 self._owners.pop(entry_id, None)
                 self._commit_locked()
                 return self._state.to_dict()
+            current = self._state.current
+            if current is not None and current.id == entry_id:
+                self._check_own_window_locked(entry_id, owner_id, current_time, window_sec)
+                self._owners.pop(entry_id, None)
+                self._state.current = None
+                self._state.current_auto = False
+                self._state.playback = QueuePlayback(
+                    status="idle", position_sec=0.0, updated_at=current_time
+                )
+                self._commit_locked()
+                return self._state.to_dict()
             raise KeyError(entry_id)
+
+    def _check_own_window_locked(
+        self, entry_id: str, owner_id: str, current_time: float, window_sec: float
+    ) -> None:
+        owner, added_at = self._owners.get(entry_id, ("", 0.0))
+        if owner != owner_id:
+            raise PermissionError("Cette entrée n'est pas la tienne.")
+        if current_time - added_at > window_sec:
+            raise ValueError("Trop tard pour annuler ce morceau.")
 
     def remove_entry(self, entry_id: str) -> dict[str, Any]:
         with self._lock:
@@ -484,6 +502,7 @@ class PlayerQueueManager:
             current = self._state.current
             if current is not None and current.id == entry_id:
                 self._remember_current_locked()
+                self._owners.pop(entry_id, None)
                 self._state.current = None
                 self._state.current_auto = False
                 self._state.playback = QueuePlayback(
@@ -527,7 +546,6 @@ class PlayerQueueManager:
                 if entry.id == entry_id:
                     self._remember_current_locked()
                     del self._state.queue[index]
-                    self._owners.pop(entry.id, None)
                     self._state.current = entry
                     self._state.current_auto = False
                     self._set_radio_seed_locked(entry)
@@ -570,7 +588,6 @@ class PlayerQueueManager:
         self._remember_current_locked()
         if self._state.queue:
             self._state.current = self._state.queue.pop(0)
-            self._owners.pop(self._state.current.id, None)
             self._state.current_auto = False
             self._set_radio_seed_locked(self._state.current)
             self._state.playback = QueuePlayback(status="playing", position_sec=0.0, updated_at=now)

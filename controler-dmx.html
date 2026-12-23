@@ -7,9 +7,9 @@
     <meta name="theme-color" content="#000000" />
     <meta
       name="description"
-      content="Console DMX manuelle de Night Light : un fader par canal du patch, un niveau par appareil et un master général."
+      content="Console DMX manuelle de Night Light : un fader par canal pilotable du patch, un niveau par appareil et un master général."
     />
-    <title>Night Light, console DMX</title>
+    <title>Night Light · Console DMX</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%94%8C%3C/text%3E%3C/svg%3E"
@@ -21,7 +21,7 @@
     <!-- Console manuelle : elle prend le câble au show, comme une vraie
          console de salle. Le patch reste la seule source de vérité. -->
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Night Light, accueil">
+      <a class="brand" href="/" aria-label="Night Light, console DMX, accueil">
         <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-text">
           <b>Night Light</b>
@@ -39,9 +39,10 @@
         <div>
           <h1>Console DMX</h1>
           <p class="lede">
-            Un fader par canal du patch, un niveau par appareil et un master. Le premier geste
-            prend la main sur la salle : le show s'efface et reprend tout seul quand tu rends la
-            main.
+            Un fader par canal pilotable du patch, un niveau par appareil et un master. Les canaux
+            réservés ou reset n'ont pas de fader : la console ne les écrit jamais. Le premier
+            geste prend la main sur la salle : le show s'efface et reprend tout seul quand tu
+            rends la main.
           </p>
         </div>
       </div>
@@ -57,7 +58,7 @@
             <button id="take" class="pad pad-go" type="button">Prendre la main</button>
             <button id="release" class="pad" type="button" hidden>Rendre la main</button>
             <button id="blackout" class="pad pad-noir" type="button" aria-pressed="false">
-              Noir
+              Blackout
             </button>
             <button id="reset" class="pad" type="button">Tout à zéro</button>
             <button id="reload" class="pad" type="button">Recharger le patch</button>
@@ -108,18 +109,24 @@
 
       <section class="card console" id="panel-monitor" aria-labelledby="monitor-heading">
         <header class="card-head">
-          <h2 id="monitor-heading">Univers</h2>
-          <span class="tag" id="extent-tag">1 canal</span>
+          <h2 id="monitor-heading">Univers DMX</h2>
+          <span
+            class="tag"
+            id="extent-tag"
+            title="Plus haute adresse utilisée par le patch ; la trame complète fait 512 canaux"
+            >1 canal</span
+          >
         </header>
         <canvas
           id="universe-monitor"
           width="1024"
           height="240"
-          aria-label="Barres des canaux DMX envoyés par la console"
+          aria-label="Barres des canaux utilisés dans l'univers DMX ; le câble reçoit 512 canaux"
         ></canvas>
-        <p class="note">
-          Une barre par canal, de la première adresse du patch à la dernière. C'est exactement
-          l'univers envoyé sur le câble, niveaux et noir compris.
+        <p class="note" id="monitor-note">
+          Une barre par canal utilisé dans le patch, de l'adresse 1 à la dernière adresse occupée
+          (sur le câble, la console envoie toujours l'univers complet de 512 canaux, le reste à
+          zéro), niveaux et blackout compris.
         </p>
       </section>
     </main>

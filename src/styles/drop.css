@@ -109,7 +109,7 @@
 .notice-list {
   display: grid;
   gap: 8px;
-  color: var(--ink-faint);
+  color: var(--ink-dim);
   font-size: 0.8rem;
   line-height: 1.55;
   text-align: left;

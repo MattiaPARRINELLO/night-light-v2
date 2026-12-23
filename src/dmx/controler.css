@@ -132,7 +132,7 @@
 }
 
 .lcd-line span {
-  color: #5a8f44;
+  color: #8fd477;
 }
 
 .lcd-line b {
@@ -287,8 +287,36 @@
   gap: 4px;
   min-width: 0;
   overflow-x: auto;
-  padding: 6px 2px 2px;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
+  scrollbar-color: #5b6672 #0b0d10;
+  padding: 6px 2px 8px;
+}
+
+.faders::-webkit-scrollbar {
+  height: 8px;
+}
+
+.faders::-webkit-scrollbar-track {
+  border-radius: 4px;
+  background: #0b0d10;
+}
+
+.faders::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: #5b6672;
+}
+
+.faders-hint {
+  display: none;
+  margin: -8px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.faders-hint.is-wide {
+  display: block;
 }
 
 .fader {
@@ -531,11 +559,19 @@
     grid-template-columns: 1fr;
   }
 
+  .bank {
+    padding: 14px 12px 12px;
+  }
+
   .bank-head {
     flex-wrap: wrap;
   }
 
   .level input[type="range"] {
     width: 72px;
+  }
+
+  .faders-hint {
+    display: block;
   }
 }

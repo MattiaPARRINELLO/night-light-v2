@@ -46,10 +46,23 @@ const LOG_LIMIT = 200;
 const TAB_IDS = ["scene", "track", "audio", "dmx", "system"] as const;
 type TabId = (typeof TAB_IDS)[number];
 
-/** Onglet demandé par le fragment d'URL, « scène » par défaut. */
-function tabIdFromHash(): TabId {
-  const value = window.location.hash.replace("#", "");
-  return ((TAB_IDS as readonly string[]).find((id) => id === value) as TabId | undefined) ?? "scene";
+/**
+ * Résout le fragment d'URL : un onglet (`#audio`) ou un panneau / bloc
+ * (`#panel-audio`, `#advanced-settings`…). Les alias des liens du diagnostic
+ * ouvrent l'onglet qui contient la cible puis la ramènent à l'écran.
+ */
+function hashTarget(): { tab: TabId; target: HTMLElement | null } {
+  const value = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+  const direct = (TAB_IDS as readonly string[]).find((id) => id === value) as TabId | undefined;
+  if (direct !== undefined) return { tab: direct, target: null };
+  const target = value === "" ? null : document.getElementById(value);
+  if (target !== null) {
+    const panel = target.closest<HTMLElement>(".tab-panel");
+    const id = panel?.id.startsWith("tab-") ? panel.id.slice(4) : "";
+    const tab = (TAB_IDS as readonly string[]).find((entry) => entry === id) as TabId | undefined;
+    if (tab !== undefined) return { tab, target };
+  }
+  return { tab: "scene", target: null };
 }
 
 interface Sample {
@@ -443,6 +456,9 @@ class Dashboard {
       if (!document.hidden) this.render();
       this.sample();
     });
+    this.link.onStatus(() => {
+      if (!document.hidden) this.checkLink();
+    });
     this.send({ type: "hello" });
     window.setInterval(() => this.send({ type: "hello" }), 2000);
     window.setInterval(() => this.checkLink(), 1000);
@@ -635,9 +651,13 @@ class Dashboard {
     const save = el<HTMLButtonElement>("deezer-arl-save");
     const clear = el<HTMLButtonElement>("deezer-arl-clear");
     const status = el<HTMLElement>("deezer-arl-state");
+    let configuree = false;
+    let origine: "env" | "file" | null = null;
+    let enCours = false;
+    let erreur: string | null = null;
 
-    const show = (configured: boolean, source: "env" | "file" | null): void => {
-      if (source === "env") {
+    const appliquer = (): void => {
+      if (origine === "env") {
         setText(
           status,
           "Cookie fourni par la variable d'environnement DEEZER_ARL : la saisie ici n'a aucun effet.",
@@ -649,45 +669,56 @@ class Dashboard {
       }
       setText(
         status,
-        configured
-          ? "Cookie enregistré : la recherche Deezer est active."
-          : "Aucun cookie enregistré : la recherche Deezer est désactivée, le dépôt de fichier fonctionne.",
+        erreur ??
+          (configuree
+            ? "Cookie enregistré : la recherche Deezer est active."
+            : "Aucun cookie enregistré : la recherche Deezer est désactivée, le dépôt de fichier fonctionne."),
       );
       input.disabled = false;
-      save.disabled = false;
-      clear.disabled = !configured;
+      save.disabled = enCours;
+      clear.disabled = enCours || !configuree;
+    };
+
+    const show = (configured: boolean, source: "env" | "file" | null): void => {
+      configuree = configured;
+      origine = source;
+      appliquer();
     };
 
     const refresh = async (): Promise<void> => {
       try {
         const settings = await fetchSettings();
         const state = settings.secrets?.deezerArl;
+        erreur = null;
         show(state?.configured === true, state?.source ?? null);
-      } catch {
-        setText(status, "Réglages indisponibles : le serveur d'analyse ne répond pas.");
+      } catch (error) {
+        erreur = error instanceof Error ? error.message : String(error);
+        appliquer();
+        setText(status, erreur);
       }
-    };
-
-    const failure = (error: unknown): void => {
-      setText(status, error instanceof Error ? error.message : String(error));
     };
 
     const submit = async (): Promise<void> => {
+      if (enCours) return;
       const value = input.value.trim();
       if (value === "") {
-        setText(status, "Colle d'abord la valeur du cookie arl.");
+        erreur = "Colle d'abord la valeur du cookie arl.";
+        appliquer();
         input.focus();
         return;
       }
-      save.disabled = true;
+      enCours = true;
+      appliquer();
       try {
         await saveDeezerArl(value);
         input.value = "";
+        erreur = null;
         await refresh();
       } catch (error) {
-        failure(error);
+        erreur = error instanceof Error ? error.message : String(error);
       } finally {
-        save.disabled = false;
+        enCours = false;
+        appliquer();
       }
     };
 
@@ -698,12 +729,20 @@ class Dashboard {
       void submit();
     });
     clear.addEventListener("click", () => {
-      clear.disabled = true;
+      if (enCours || !configuree) return;
+      enCours = true;
+      appliquer();
       void saveDeezerArl("")
-        .then(refresh)
-        .catch(failure)
+        .then(async () => {
+          erreur = null;
+          await refresh();
+        })
+        .catch((error: unknown) => {
+          erreur = error instanceof Error ? error.message : String(error);
+        })
         .finally(() => {
-          clear.disabled = false;
+          enCours = false;
+          appliquer();
         });
     });
     await refresh();
@@ -789,16 +828,15 @@ class Dashboard {
   private requestAnalysisIfNeeded(): void {
     const remote = this.state.analysis;
     if (remote === null) {
-      // Le show ne porte plus de morceau : changement de piste (retour au direct
-      // pendant la résolution), écran de dépôt. Garder le graphe précédent
-      // laisserait croire que le dashboard suit encore le morceau terminé.
-      const mode = this.state.mode;
-      const suivant = mode === "live" || mode === "syncing" || mode === "lost";
-      if (suivant && Date.now() - this.analysisLoadedAt > 2000) {
+      // Le show ne porte plus de morceau : changement de piste, retour au
+      // dépôt ou morceau terminé. Garder le graphe, les paroles et les sections
+      // précédents laisserait croire que le dashboard suit encore l'ancien.
+      if (Date.now() - this.analysisLoadedAt > 2000) {
         this.analysis = null;
         this.analysisTitle = "";
         this.analysisArtist = "";
         this.sectionsSource = null;
+        this.lastUpcomingKey = "";
       }
       return;
     }
@@ -891,8 +929,75 @@ class Dashboard {
     }
     this.refreshAlerts();
     this.renderSystem(alive);
+    document.body.classList.toggle("is-show-offline", !alive);
+    this.applyOperatorAvailability(alive);
+  }
 
-    el<HTMLButtonElement>("btn-force-show").disabled = this.state.analysis === null && this.analysis === null;
+  /**
+   * Les commandes opérateur n'agissent que si le show répond : hors ligne,
+   * elles sont désactivées au lieu de laisser croire qu'un réglage est passé.
+   * Le mode réduit neutralise aussi les contrôles de flashs et de profil.
+   */
+  private applyOperatorAvailability(alive: boolean): void {
+    const state = this.state;
+    const reduced = alive && state.settings.reduced;
+    const setDisabled = (id: string, disabled: boolean): void => {
+      const node = document.getElementById(id) as HTMLButtonElement | HTMLInputElement | HTMLSelectElement | null;
+      if (node !== null) node.disabled = disabled;
+    };
+    for (const id of [
+      "hard-toggle",
+      "dynamic-toggle",
+      "blackout-toggle",
+      "intensity",
+      "chk-reduced",
+      "chk-noflash",
+      "hard-mode",
+      "transition-mode",
+      "evening-seed",
+      "latency",
+      "latency-wired",
+      "latency-bt",
+      "latency-calibrate",
+      "btn-capture",
+      "btn-force-live",
+      "btn-debug",
+      "btn-cancel",
+    ]) {
+      setDisabled(id, !alive);
+    }
+    setDisabled("flashes", !alive || reduced);
+    setDisabled("hard-mode", !alive || reduced);
+    setDisabled("hard-toggle", !alive || reduced);
+    setDisabled("dynamic-toggle", !alive || reduced);
+    setDisabled("btn-force-show", !alive || (state.analysis === null && this.analysis === null));
+
+    const flashesField = document.getElementById("flashes-field");
+    flashesField?.classList.toggle("is-disabled", reduced);
+    const flashes = document.getElementById("flashes") as HTMLInputElement | null;
+    if (flashes !== null) {
+      flashes.title = reduced
+        ? "Mode réduit actif : les flashs sont désactivés."
+        : "";
+    }
+    const reducedNote = document.getElementById("reduced-note");
+    if (reducedNote !== null) reducedNote.hidden = !reduced;
+    const hardToggle = document.getElementById("hard-toggle");
+    if (hardToggle !== null) {
+      hardToggle.title = reduced
+        ? "Mode réduit actif : le profil Rave est désactivé."
+        : this.hardActive
+          ? "Mode rave actif, touche H pour couper"
+          : "Mode rave inactif, touche H pour forcer";
+    }
+    const dynamicToggle = document.getElementById("dynamic-toggle");
+    if (dynamicToggle !== null) {
+      dynamicToggle.title = reduced
+        ? "Mode réduit actif : le profil Concert est désactivé."
+        : this.dynamicActive
+          ? "Mode concert actif, touche C pour couper"
+          : "Mode concert inactif, touche C pour forcer";
+    }
   }
 
   /**
@@ -1199,6 +1304,7 @@ class Dashboard {
     this.syncHardToggle(state);
     this.syncDynamicToggle(state);
     this.syncBlackout(state);
+    this.applyOperatorAvailability(this.linkAlive());
 
     // canvases
     // Sans signal, tous les relevés audio tombent à plat : un niveau de repos de
@@ -1602,32 +1708,33 @@ class Dashboard {
 
   /** Reflète l'état réel du profil dans le bouton rapide du header. */
   private syncHardToggle(state: ShowState): void {
-    this.hardActive = state.profile === "hard" || state.settings.hard === "on";
+    this.hardActive =
+      !state.settings.reduced && (state.profile === "hard" || state.settings.hard === "on");
     this.paintHardToggle();
   }
   private paintHardToggle(): void {
     const button = el<HTMLButtonElement>("hard-toggle");
     button.classList.toggle("is-on", this.hardActive);
     button.setAttribute("aria-pressed", String(this.hardActive));
-    el<HTMLElement>("hard-toggle-label").textContent = this.hardActive ? "Rave on" : "Rave off";
+    el<HTMLElement>("hard-toggle-label").textContent = this.hardActive ? "Rave actif" : "Rave";
     button.title = this.hardActive
       ? "Mode rave actif, touche H pour couper"
       : "Mode rave inactif, touche H pour forcer";
   }
 
-  /** Bascule rapide hard on/off. Le mode auto reste réglable dans le panneau. */
+  /**
+   * Bascule rapide rave. L'état affiché ne change qu'à la confirmation du show
+   * via ShowState : un clic hors ligne ou refusé ne fait pas mentir le bouton.
+   */
   private toggleHard(): void {
-    const patch: Partial<ShowState["settings"]> = { hard: this.hardActive ? "off" : "on" };
-    this.send({ type: "set-settings", patch });
-    this.hardActive = patch.hard === "on";
-    this.dynamicActive = false;
-    this.paintHardToggle();
-    this.paintDynamicToggle();
+    if (!this.linkAlive() || this.state.settings.reduced) return;
+    this.send({ type: "set-settings", patch: { hard: this.hardActive ? "off" : "on" } });
   }
 
   /** Reflète l'état réel du profil concert dans son bouton du header. */
   private syncDynamicToggle(state: ShowState): void {
-    this.dynamicActive = state.profile === "dynamic" || state.settings.hard === "dynamic";
+    this.dynamicActive =
+      !state.settings.reduced && (state.profile === "dynamic" || state.settings.hard === "dynamic");
     this.paintDynamicToggle();
   }
 
@@ -1636,39 +1743,38 @@ class Dashboard {
     button.classList.toggle("is-on", this.dynamicActive);
     button.setAttribute("aria-pressed", String(this.dynamicActive));
     el<HTMLElement>("dynamic-toggle-label").textContent = this.dynamicActive
-      ? "Concert on"
-      : "Concert off";
+      ? "Concert actif"
+      : "Concert";
     button.title = this.dynamicActive
       ? "Mode concert actif, touche C pour couper"
       : "Mode concert inactif, touche C pour forcer";
   }
 
-  /** Bascule rapide concert on/off. Rave et concert sont exclusifs. */
+  /** Bascule rapide concert. Rave et concert sont exclusifs. */
   private toggleDynamic(): void {
-    const patch: Partial<ShowState["settings"]> = {
-      hard: this.dynamicActive ? "off" : "dynamic",
-    };
-    this.send({ type: "set-settings", patch });
-    this.dynamicActive = patch.hard === "dynamic";
-    this.hardActive = false;
-    this.paintHardToggle();
-    this.paintDynamicToggle();
+    if (!this.linkAlive() || this.state.settings.reduced) return;
+    this.send({
+      type: "set-settings",
+      patch: { hard: this.dynamicActive ? "off" : "dynamic" },
+    });
   }
 
-  /** Reflète le blackout dans le bouton du header. */
+  /** Reflète le blackout confirmé par le show dans le bouton du header. */
   private syncBlackout(state: ShowState): void {
     const on = state.settings.blackout;
     const button = el<HTMLButtonElement>("blackout-toggle");
     button.classList.toggle("is-on", on);
     button.setAttribute("aria-pressed", String(on));
-    el<HTMLElement>("blackout-toggle-label").textContent = on ? "Blackout on" : "Blackout";
+    el<HTMLElement>("blackout-toggle-label").textContent = on ? "Blackout actif" : "Blackout";
+    button.title = on
+      ? "Blackout actif, touche B pour rétablir la lumière"
+      : "Blackout inactif, touche B pour couper la lumière";
+    button.setAttribute("aria-label", on ? "Blackout actif, rétablir la lumière" : "Activer le blackout");
   }
 
   private toggleBlackout(): void {
-    const next = !this.state.settings.blackout;
-    this.state.settings.blackout = next;
-    this.syncBlackout(this.state);
-    this.send({ type: "set-settings", patch: { blackout: next } });
+    if (!this.linkAlive()) return;
+    this.send({ type: "set-settings", patch: { blackout: !this.state.settings.blackout } });
   }
 
   /**
@@ -1692,8 +1798,30 @@ class Dashboard {
         this.showTab(next.dataset.tab as TabId);
       });
     }
-    window.addEventListener("hashchange", () => this.showTab(tabIdFromHash(), false));
-    this.showTab(tabIdFromHash(), false);
+    window.addEventListener("hashchange", () => this.applyHash());
+    this.applyHash();
+  }
+
+  /** Ouvre la cible si c'est un bloc replié et tous ses parents repliés. */
+  private openAncestors(target: HTMLElement): void {
+    let node: HTMLElement | null = target;
+    while (node !== null) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+      node = node.parentElement;
+    }
+  }
+
+  /** Ouvre l'onglet du fragment et, si c'est un panneau, l'amène à l'écran. */
+  private applyHash(): void {
+    const { tab, target } = hashTarget();
+    this.showTab(tab, false);
+    if (target === null) return;
+    this.openAncestors(target);
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.remove("sb-flash");
+    void target.offsetWidth;
+    target.classList.add("sb-flash");
+    window.setTimeout(() => target.classList.remove("sb-flash"), 1300);
   }
 
   /** Affiche un onglet, masque les autres et repeint la vue qui arrive. */
@@ -1729,10 +1857,8 @@ class Dashboard {
         // sinon le défilement n'aurait rien à montrer.
         const panel = target.closest<HTMLElement>(".tab-panel");
         if (panel !== null) this.showTab((panel.id.replace("tab-", "") || "scene") as TabId);
-        // Le panneau visé peut aussi vivre dans un bloc replié.
-        for (let parent = target.parentElement; parent !== null; parent = parent.parentElement) {
-          if (parent instanceof HTMLDetailsElement) parent.open = true;
-        }
+        // Le panneau visé peut aussi vivre dans un bloc replié, ou être un bloc.
+        this.openAncestors(target);
         target.scrollIntoView({ behavior: "smooth", block: "center" });
         target.classList.remove("sb-flash");
         void target.offsetWidth;
@@ -1926,11 +2052,30 @@ class Dashboard {
       if (file !== undefined) void this.analyzeFile(file);
     });
 
+    const resolveTitle = el<HTMLInputElement>("resolve-title");
+    const resolveArtist = el<HTMLInputElement>("resolve-artist");
+    const resolveStatus = el<HTMLElement>("resolve-status");
+    const clearResolveError = (): void => {
+      resolveTitle.removeAttribute("aria-invalid");
+      resolveArtist.removeAttribute("aria-invalid");
+      resolveStatus.hidden = true;
+      resolveStatus.textContent = "";
+    };
+    resolveTitle.addEventListener("input", clearResolveError);
+    resolveArtist.addEventListener("input", clearResolveError);
     el<HTMLFormElement>("resolve-form").addEventListener("submit", (event) => {
       event.preventDefault();
-      const title = el<HTMLInputElement>("resolve-title").value.trim();
-      const artist = el<HTMLInputElement>("resolve-artist").value.trim();
-      if (title === "" || artist === "") return;
+      const title = resolveTitle.value.trim();
+      const artist = resolveArtist.value.trim();
+      if (title === "" || artist === "") {
+        resolveStatus.textContent = "Le titre et l'artiste sont requis.";
+        resolveStatus.hidden = false;
+        resolveTitle.setAttribute("aria-invalid", String(title === ""));
+        resolveArtist.setAttribute("aria-invalid", String(artist === ""));
+        (title === "" ? resolveTitle : resolveArtist).focus();
+        return;
+      }
+      clearResolveError();
       void this.resolve(title, artist);
     });
   }
@@ -2091,12 +2236,37 @@ class Dashboard {
   }
 }
 
-function boot(): void {
+/** Le dashboard complet est réservé au PC hôte : l'API refuse le LAN en 403. */
+async function hostOnlyBlocked(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/health", { cache: "no-store" });
+    return response.status === 403;
+  } catch {
+    return false;
+  }
+}
+
+function showHostOnly(): void {
+  document.body.classList.add("is-host-blocked");
+  const notice = document.getElementById("host-only");
+  if (notice !== null) notice.hidden = false;
+  for (const id of ["hard-toggle", "dynamic-toggle", "blackout-toggle"]) {
+    const button = document.getElementById(id);
+    if (button instanceof HTMLButtonElement) button.disabled = true;
+  }
+  notice?.querySelector<HTMLElement>("h1")?.focus();
+}
+
+async function boot(): Promise<void> {
+  if (await hostOnlyBlocked()) {
+    showHostOnly();
+    return;
+  }
   new Dashboard();
 }
 
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", boot, { once: true });
+  document.addEventListener("DOMContentLoaded", () => void boot(), { once: true });
 } else {
-  boot();
+  void boot();
 }

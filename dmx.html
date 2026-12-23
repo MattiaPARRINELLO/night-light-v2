@@ -9,7 +9,7 @@
       name="description"
       content="Configuration et test du DMX de Night Light : patch, appareils, adresses, test canal par canal et moniteur des 512 canaux."
     />
-    <title>Night Light, DMX</title>
+    <title>Night Light · Setup DMX</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%94%8C%3C/text%3E%3C/svg%3E"
@@ -20,7 +20,7 @@
     <!-- Page de setup indépendante du show : elle règle le patch et vérifie le
          câble, sans lancer de musique. -->
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Night Light, accueil">
+      <a class="brand" href="/" aria-label="Night Light, setup DMX, accueil">
         <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-text">
           <b>Night Light</b>
@@ -552,6 +552,11 @@
         </p>
       </section>
     </main>
+
+    <div class="undo-toast" id="undo-toast" hidden>
+      <span id="undo-message" role="status" aria-live="polite"></span>
+      <button id="undo-button" class="btn" type="button">Annuler</button>
+    </div>
 
     <script type="module" src="/src/dmx/main.ts"></script>
   </body>

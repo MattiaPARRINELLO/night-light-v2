@@ -10,12 +10,16 @@
 import { apiBase, apiUrl } from "../shared/apiBase";
 import { ControlLink, type ShowState } from "../shared/control";
 import { takeQueueToken, type QueueLinkStatus } from "../shared/queue";
-import { initPlayer, type RemoteRole } from "./player";
+import { initPlayer, type AccessFailure, type RemoteRole } from "./player";
 
 /** Durée de chaque impulsion de boost, en secondes. */
 const BOOST_PULSE_SEC = 3;
 /** Renouvellement de l'impulsion tant que le bouton est maintenu. */
 const BOOST_PULSE_MS = 1200;
+
+type AccessReason = AccessFailure | "missing" | "network";
+
+type Access = { kind: RemoteRole } | { kind: "blocked"; reason: AccessReason };
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -24,39 +28,89 @@ function el<T extends HTMLElement>(id: string): T {
 }
 
 const status = el<HTMLElement>("rm-status");
+const blocked = el<HTMLElement>("rm-blocked");
+const blockedTitle = el<HTMLElement>("rm-blocked-title");
+const blockedText = el<HTMLElement>("rm-blocked-text");
+const blockedCode = el<HTMLElement>("rm-blocked-code");
 const intensity = el<HTMLInputElement>("rm-intensity");
 const intensityValue = el<HTMLOutputElement>("rm-intensity-value");
 const flashes = el<HTMLInputElement>("rm-flashes");
 const flashesValue = el<HTMLOutputElement>("rm-flashes-value");
+const lightNote = el<HTMLElement>("rm-light-note");
 const boost = el<HTMLButtonElement>("rm-boost");
 const reduced = el<HTMLButtonElement>("rm-reduced");
 const noflash = el<HTMLButtonElement>("rm-noflash");
 const blackout = el<HTMLButtonElement>("rm-blackout");
 const blackoutLabel = el<HTMLElement>("rm-blackout-label");
+const blackoutHelp = el<HTMLElement>("rm-blackout-help");
 
 const token = takeQueueToken();
 
 /** Le serveur dit si ce jeton est celui de l'opérateur ou d'un invité. */
-async function fetchRole(): Promise<RemoteRole> {
+async function resolveAccess(): Promise<Access> {
   try {
     const headers: HeadersInit = token === undefined ? {} : { Authorization: `Bearer ${token}` };
     const response = await fetch(apiUrl("/api/player/session"), { headers, cache: "no-store" });
-    if (!response.ok) return token === undefined ? "operator" : "guest";
-    const payload = (await response.json()) as { role?: unknown };
-    return payload.role === "guest" ? "guest" : "operator";
+    if (response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as { role?: unknown };
+      return { kind: payload.role === "guest" ? "guest" : "operator" };
+    }
+    if (response.status === 403) {
+      return { kind: "blocked", reason: token === undefined ? "missing" : "forbidden" };
+    }
+    return { kind: "blocked", reason: "network" };
   } catch {
-    return token === undefined ? "operator" : "guest";
+    return { kind: "blocked", reason: "network" };
   }
 }
 
-const role = await fetchRole();
-const isGuest = role === "guest";
-if (isGuest) document.body.classList.add("is-guest");
-const link = isGuest ? null : new ControlLink({ token });
+/** Écran clair quand un invité arrive sans jeton ou avec un lien refusé. */
+function showBlocked(reason: AccessReason): void {
+  document.body.classList.add("is-blocked");
+  document.body.classList.remove("is-guest");
+  if (reason === "missing") {
+    blockedTitle.textContent = "Lien invité incomplet";
+    blockedText.textContent =
+      "Ce lien ne contient pas de jeton invité. Scanne le QR code affiché par l'hôte pour rejoindre la soirée.";
+    blockedCode.textContent = "Jeton manquant";
+  } else if (reason === "forbidden") {
+    blockedTitle.textContent = "Lien invité expiré ou refusé";
+    blockedText.textContent =
+      "Ce lien n'est plus valide (accès refusé 403). Scanne à nouveau le QR code affiché par l'hôte.";
+    blockedCode.textContent = "HTTP 403";
+  } else if (reason === "expired") {
+    blockedTitle.textContent = "Session invité expirée";
+    blockedText.textContent =
+      "Le serveur a refusé la session (code 1008). Scanne à nouveau le QR code affiché par l'hôte.";
+    blockedCode.textContent = "WebSocket 1008";
+  } else {
+    blockedTitle.textContent = "Serveur injoignable";
+    blockedText.textContent =
+      "Impossible de joindre la soirée pour l'instant. Vérifie le Wi-Fi de la salle puis réessaie.";
+    blockedCode.textContent = "";
+  }
+  blockedCode.hidden = blockedCode.textContent === "";
+  blocked.hidden = false;
+  status.textContent = "accès refusé";
+  status.classList.remove("is-online");
+  status.classList.add("is-offline");
+  document
+    .querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      "button, input, select, textarea",
+    )
+    .forEach((control) => {
+      control.disabled = true;
+    });
+}
+
+const access = await resolveAccess();
+const isGuest = access.kind === "guest";
+let link: ControlLink | null = null;
 
 let holding = false;
 let pulseTimer: number | null = null;
 let pointerBoost = false;
+let blackoutActive = false;
 
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
@@ -64,9 +118,13 @@ function setText(node: HTMLElement, text: string): void {
 
 function setStatus(kind: QueueLinkStatus): void {
   status.classList.toggle("is-online", kind === "open");
-  status.classList.toggle("is-offline", kind === "offline");
+  status.classList.toggle("is-offline", kind === "offline" || kind === "denied");
   if (kind === "open") {
     setText(status, isGuest ? "invité · connecté" : "connecté");
+    return;
+  }
+  if (kind === "denied") {
+    setText(status, "accès refusé");
     return;
   }
   setText(status, kind === "offline" ? "hors ligne" : "connexion…");
@@ -160,6 +218,14 @@ document.addEventListener("visibilitychange", () => {
 
 /* ----------------------------------------------------------------- réglages */
 
+function clampPercent(input: HTMLInputElement, percent: number): number {
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const low = Number.isFinite(min) ? min : 0;
+  const high = Number.isFinite(max) ? max : 100;
+  return Math.min(high, Math.max(low, Math.round(percent)));
+}
+
 intensity.addEventListener("input", () => {
   const percent = Math.round(Number(intensity.value));
   intensityValue.value = `${percent} %`;
@@ -175,6 +241,7 @@ flashes.addEventListener("input", () => {
 reduced.addEventListener("click", () => {
   const on = reduced.getAttribute("aria-pressed") !== "true";
   setToggle(reduced, on);
+  if (on) stopBoost();
   sendSettings({ reduced: on });
 });
 
@@ -185,65 +252,101 @@ noflash.addEventListener("click", () => {
   if (on) stopBoost();
 });
 
+function paintBlackout(on: boolean): void {
+  blackoutActive = on;
+  blackout.classList.toggle("is-active", on);
+  setText(blackoutLabel, on ? "Rétablir la lumière" : "Blackout");
+  setText(
+    blackoutHelp,
+    on
+      ? "Blackout actif : l'écran est noir, la musique continue."
+      : "Écran noir, la musique continue.",
+  );
+  blackout.setAttribute(
+    "aria-label",
+    on ? "Blackout actif, rétablir la lumière" : "Activer le blackout",
+  );
+}
+
 blackout.addEventListener("click", () => {
-  const on = blackout.getAttribute("aria-pressed") !== "true";
-  setToggle(blackout, on);
-  setText(blackoutLabel, on ? "Lumière rétablie" : "Blackout");
-  sendSettings({ blackout: on });
+  paintBlackout(!blackoutActive);
+  sendSettings({ blackout: blackoutActive });
 });
 
 /* ------------------------------------------------------------------- rendu */
 
 function paintState(state: ShowState): void {
+  const intensityPercent = clampPercent(intensity, state.settings.intensity * 100);
+  const flashesPercent = clampPercent(flashes, state.settings.flashes * 100);
   // Ne pas voler le curseur pendant que l'utilisateur le déplace.
-  if (document.activeElement !== intensity) {
-    intensity.value = String(Math.round(state.settings.intensity * 100));
-  }
-  if (document.activeElement !== flashes) {
-    flashes.value = String(Math.round(state.settings.flashes * 100));
-  }
+  if (document.activeElement !== intensity) intensity.value = String(intensityPercent);
+  if (document.activeElement !== flashes) flashes.value = String(flashesPercent);
   intensityValue.value = `${Math.round(Number(intensity.value))} %`;
   flashesValue.value = `${Math.round(Number(flashes.value))} %`;
 
   setToggle(reduced, state.settings.reduced);
   setToggle(noflash, state.settings.noflash);
-  setToggle(blackout, state.settings.blackout);
-  setText(blackoutLabel, state.settings.blackout ? "Lumière rétablie" : "Blackout");
+  paintBlackout(state.settings.blackout);
 
-  if (state.settings.noflash && holding) stopBoost();
-  boost.disabled = state.settings.noflash;
-  boost.setAttribute("aria-pressed", String(holding || state.strobeBoost !== null));
+  const locked = state.settings.reduced || state.settings.noflash;
+  if (locked && holding) stopBoost();
+  flashes.disabled = locked;
+  flashes.closest(".rm-field")?.classList.toggle("is-locked", locked);
+  boost.disabled = locked;
+  boost.classList.toggle("is-locked", locked);
+
+  const notes: string[] = [];
+  if (state.settings.reduced) notes.push("Mode réduit actif");
+  if (state.settings.noflash) notes.push("Sans flashs actif");
+  lightNote.hidden = notes.length === 0;
+  lightNote.textContent = notes.length === 0 ? "" : `${notes.join(" · ")} : flashs et boost coupés.`;
+
+  const active = holding || state.strobeBoost !== null;
+  boost.setAttribute("aria-pressed", String(active));
   const sub = boost.querySelector<HTMLElement>(".rm-boost-sub");
   if (sub !== null) {
-    const active = holding || state.strobeBoost !== null;
     setText(
       sub,
-      state.settings.noflash
-        ? "Sans flashs actif"
-        : active
-          ? "Boost en cours"
-          : "Maintenir pour booster",
+      state.settings.reduced
+        ? "Mode réduit actif"
+        : state.settings.noflash
+          ? "Sans flashs actif"
+          : active
+            ? "Boost en cours"
+            : "Maintenir pour booster",
     );
   }
 }
 
 /* ---------------------------------------------------------------- liaison */
 
-if (link !== null) {
-  link.onStatus((kind) => {
-    if (kind === "open") link.send({ type: "hello" });
-  });
-  link.onMessage((message) => {
-    if (message.state === undefined) return;
-    paintState(message.state);
-  });
-  // Battement de cœur : garde le show en mode piloté et réessaie le hello
-  // après une reconnexion, sans jamais envoyer de réglage à la place.
-  link.send({ type: "hello" });
-  window.setInterval(() => link.send({ type: "hello" }), 2000);
-}
+if (access.kind === "blocked") {
+  showBlocked(access.reason);
+} else {
+  if (isGuest) document.body.classList.add("is-guest");
+  link = isGuest ? null : new ControlLink({ token });
 
-initPlayer({ token, onStatus: setStatus, role });
+  if (link !== null) {
+    link.onStatus((kind) => {
+      if (kind === "open") link?.send({ type: "hello" });
+    });
+    link.onMessage((message) => {
+      if (message.state === undefined) return;
+      paintState(message.state);
+    });
+    // Battement de cœur : garde le show en mode piloté et réessaie le hello
+    // après une reconnexion, sans jamais envoyer de réglage à la place.
+    link.send({ type: "hello" });
+    window.setInterval(() => link?.send({ type: "hello" }), 2000);
+  }
+
+  initPlayer({
+    token,
+    onStatus: setStatus,
+    role: access.kind,
+    onAuthError: (reason) => showBlocked(reason),
+  });
+}
 
 // PWA : la télécommande peut être ajoutée à l'écran d'accueil de l'invité.
 if ("serviceWorker" in navigator) {

@@ -9,7 +9,7 @@
       name="description"
       content="Light show musical personnel : depose un morceau, l'analyse audio tourne sur le serveur, le spectacle se synchronise sur la musique."
     />
-    <title>Night Light — light show musical</title>
+    <title>Night Light · light show musical</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%92%A1%3C/text%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/src/styles/base.css" />
   </head>
@@ -99,7 +99,7 @@
           <div class="resolve-capture">
             <button id="latency-preset-wired" class="btn btn-ghost" type="button">Filaire</button>
             <button id="latency-preset-bt" class="btn btn-ghost" type="button">Bluetooth</button>
-            <button id="latency-calibrate" class="btn btn-ghost" type="button">Caler</button>
+            <button id="latency-calibrate" class="btn btn-ghost" type="button" title="Cale la latence sur le temps fort le plus proche">Caler</button>
           </div>
           </section>
 
@@ -110,7 +110,7 @@
               spectacle sont terminés.
             </li>
             <li>
-              <strong>Confort visuel :</strong> mode intensité réduite et réglage des flashs disponibles pendant le
+              <strong>Confort visuel :</strong> mode réduit et réglage des flashs disponibles pendant le
               spectacle.
             </li>
           </ul>
@@ -259,9 +259,9 @@
             <div class="hud-grid">
               <label class="field">
                 <span class="field-label">Intensité</span>
-                <input id="intensity" type="range" min="20" max="150" value="100" aria-label="Intensité visuelle" />
+                <input id="intensity" type="range" min="0" max="150" value="100" aria-label="Intensité visuelle" />
               </label>
-              <label class="field">
+              <label class="field" id="flashes-field">
                 <span class="field-label">Flashs</span>
                 <input id="flashes" type="range" min="0" max="150" value="90" aria-label="Intensité des flashs" />
               </label>
@@ -295,7 +295,7 @@
             <div class="hud-toggles">
               <label class="switch">
                 <input id="chk-reduced" type="checkbox" />
-                <span>Intensité réduite</span>
+                <span>Mode réduit</span>
               </label>
               <label class="switch">
                 <input id="chk-noflash" type="checkbox" />
@@ -306,6 +306,7 @@
                 <span>Blackout</span>
               </label>
             </div>
+            <p id="reduced-note" class="field-hint">En mode réduit, les flashs et le boost de strobe sont désactivés.</p>
 
             <div class="hud-block">
               <p id="section-label" class="section-label">—</p>

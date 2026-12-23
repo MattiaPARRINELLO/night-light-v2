@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#000000" />
     <meta name="description" content="Tableau de bord de Night Light : audio, synchronisation, morceau en cours, programme et visualisation complète." />
-    <title>Night Light — Contrôle</title>
+    <title>Night Light · Contrôle</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%92%A1%3C/text%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/src/dashboard/dashboard.css" />
   </head>
@@ -29,12 +29,12 @@
       <div class="profiles" role="group" aria-label="Profils du show">
         <button class="toggle" id="hard-toggle" type="button" aria-pressed="false" title="Mode rave, raccourci H">
           <span class="toggle-dot" aria-hidden="true"></span>
-          <span id="hard-toggle-label">Rave off</span>
+          <span id="hard-toggle-label">Rave</span>
           <kbd>H</kbd>
         </button>
         <button class="toggle" id="dynamic-toggle" type="button" aria-pressed="false" title="Mode concert, raccourci C">
           <span class="toggle-dot" aria-hidden="true"></span>
-          <span id="dynamic-toggle-label">Concert off</span>
+          <span id="dynamic-toggle-label">Concert</span>
           <kbd>C</kbd>
         </button>
         <button class="toggle" id="blackout-toggle" type="button" aria-pressed="false" title="Blackout, raccourci B">
@@ -45,7 +45,16 @@
       </div>
     </header>
 
-    <main class="canvas" id="main" tabindex="-1">
+    <main class="canvas" id="main" tabindex="-1" aria-label="Tableau de bord Night Light">
+      <section class="card host-only" id="host-only" hidden role="alert" aria-labelledby="host-only-heading">
+        <h1 id="host-only-heading" tabindex="-1">Dashboard réservé au PC hôte</h1>
+        <p class="verdict">Cette page pilote le spectacle depuis la machine qui l'héberge. Depuis un autre appareil, utilise la télécommande.</p>
+        <div class="actions-row">
+          <a class="btn btn-primary" href="/remote">Ouvrir la télécommande</a>
+        </div>
+        <p class="note">Rouvre cette page sur le PC hôte (http://127.0.0.1:8787) pour accéder au tableau de bord complet.</p>
+      </section>
+
       <!-- Ce que l'écran répond d'abord : le show suit-il le son, et où en est
            le morceau ? Le titre, la phrase de constat, puis le geste courant. -->
       <div class="title-row">
@@ -79,7 +88,7 @@
            au panneau qui le détaille. -->
       <section class="strip" aria-label="État du spectacle">
         <button class="stat" id="sb-link" type="button" data-jump="panel-sync">
-          <span class="stat-label">Écran du spectacle</span>
+          <span class="stat-label">Écran de show</span>
           <b class="stat-value" id="link-pill">Show hors ligne</b>
           <span class="stat-note" id="sb-link-note">aucun signe</span>
         </button>
@@ -156,9 +165,10 @@
           <form id="resolve-form" class="form" novalidate>
             <p class="form-title">Ou par titre</p>
             <div class="form-grid">
-              <label class="field"><span>Titre</span><input id="resolve-title" type="text" placeholder="Ex. Get Lucky" /></label>
-              <label class="field"><span>Artiste</span><input id="resolve-artist" type="text" placeholder="Ex. Daft Punk" /></label>
+              <label class="field"><span>Titre <em class="required-mark" aria-hidden="true">requis</em></span><input id="resolve-title" type="text" placeholder="Ex. Get Lucky" required aria-required="true" /></label>
+              <label class="field"><span>Artiste <em class="required-mark" aria-hidden="true">requis</em></span><input id="resolve-artist" type="text" placeholder="Ex. Daft Punk" required aria-required="true" /></label>
             </div>
+            <p class="note form-error" id="resolve-status" role="alert" hidden></p>
             <button id="btn-resolve" class="btn btn-primary" type="submit">Rechercher et analyser</button>
           </form>
           <details class="sub" id="deezer-arl-box">
@@ -272,7 +282,7 @@
             <p class="note">File du serveur, partagée avec la télécommande. Le badge indique la préparation en arrière-plan.</p>
             <ul class="library-list" id="library-queue"></ul>
             <div class="actions-row">
-              <button id="queue-local-clear" class="btn" type="button">Vider la file</button>
+              <button id="queue-local-clear" class="btn" type="button" disabled>Vider la file</button>
             </div>
           </section>
         </div>
@@ -294,7 +304,7 @@
             </header>
             <ul class="library-list" id="cache-list"></ul>
             <div class="actions-row">
-              <button id="cache-purge-all" class="btn" type="button">Tout supprimer</button>
+              <button id="cache-purge-all" class="btn" type="button">Purger tout le cache</button>
             </div>
           </section>
         </div>
@@ -526,16 +536,17 @@
           <span class="summary-hint">profils, latence, actions et file d'attente</span>
         </summary>
         <div class="row-2">
-          <section class="card" id="panel-settings" aria-labelledby="settings-heading">
+          <section class="card card-wide" id="panel-settings" aria-labelledby="settings-heading">
             <header class="card-head">
               <h2 id="settings-heading">Réglages</h2>
             </header>
-            <label class="field field-range"><span>Intensité <b id="intensity-value">100 %</b></span><input id="intensity" type="range" min="20" max="150" value="100" /></label>
-            <label class="field field-range"><span>Flashs <b id="flashes-value">90 %</b></span><input id="flashes" type="range" min="0" max="150" value="90" /></label>
+            <label class="field field-range"><span>Intensité <b id="intensity-value">100 %</b></span><input id="intensity" type="range" min="0" max="150" value="100" /></label>
+            <label class="field field-range" id="flashes-field"><span>Flashs <b id="flashes-value">90 %</b></span><input id="flashes" type="range" min="0" max="150" value="90" /></label>
             <div class="switches">
-              <label class="switch"><input id="chk-reduced" type="checkbox" /><span>Intensité réduite</span></label>
+              <label class="switch"><input id="chk-reduced" type="checkbox" /><span>Mode réduit</span></label>
               <label class="switch"><input id="chk-noflash" type="checkbox" /><span>Sans flashs</span></label>
             </div>
+            <p class="note is-warn" id="reduced-note" hidden>Mode réduit actif : les flashs et le boost de strobe sont désactivés.</p>
             <div class="form-grid">
               <label class="field">
                 <span>Profil</span>
@@ -565,10 +576,10 @@
               <div class="actions-row">
                 <button id="latency-wired" class="btn" type="button">Filaire</button>
                 <button id="latency-bt" class="btn" type="button">Bluetooth</button>
-                <button id="latency-calibrate" class="btn" type="button">Caler</button>
+                <button id="latency-calibrate" class="btn" type="button" title="Envoyer la latence saisie à l'écran de show">Appliquer</button>
               </div>
             </div>
-            <p class="note">La latence avance le show sur le son : augmente-la quand les effets arrivent après la musique.</p>
+            <p class="note">La latence avance le show sur le son : augmente-la quand les effets arrivent après la musique. « Appliquer » envoie la valeur saisie ; sur l'écran de show, « Caler » la cale sur le temps fort le plus proche.</p>
             <hr class="sep" />
             <div class="remote-panel" id="remote-panel" hidden>
               <div class="remote-panel-copy">
@@ -623,7 +634,7 @@
               <button id="btn-debug" class="btn" type="button">Overlay de debug</button>
               <button id="btn-cancel" class="btn" type="button">Annuler l'analyse</button>
             </div>
-            <p class="note">L'écran de show n'a pas d'interface : tout se règle ici. Raccourcis clavier sur l'écran de show : <b>D</b> overlay, <b>S</b> show local, <b>Échap</b> annuler, <b>F</b> plein écran.</p>
+            <p class="note">Le show se pilote depuis ce tableau de bord et la télécommande ; le HUD de l'écran de show reste masqué pendant la projection. Raccourcis clavier sur l'écran de show : <b>D</b> overlay, <b>S</b> show local, <b>Échap</b> annuler, <b>F</b> plein écran.</p>
           </section>
 
           <section class="card card-wide" id="panel-queue" aria-labelledby="queue-heading">

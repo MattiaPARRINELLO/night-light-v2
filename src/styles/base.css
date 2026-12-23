@@ -7,7 +7,7 @@
   --bg: #05060a;
   --ink: #eef1fb;
   --ink-dim: #9aa3bd;
-  --ink-faint: #6a7391;
+  --ink-faint: #8d96b5;
   --line: rgba(150, 165, 210, 0.14);
   --line-strong: rgba(150, 165, 210, 0.28);
   --glass: rgba(14, 17, 28, 0.72);
@@ -354,17 +354,60 @@ input[type="range"]::-moz-range-thumb {
 
 
 /* ---------------------------------------------------------------- dock compact */
+/* Panneau de dépôt du show seul : il doit rester déroulable sans jamais cacher
+   le bouton « Choisir un fichier » au premier écran. En kiosk (dashboard
+   connecté), #screen-drop est masqué en entier et ce panneau ne s'affiche plus. */
 .drop-shell {
   position: fixed;
   left: 12px;
   right: 12px;
   bottom: 12px;
+  z-index: 5;
   width: auto;
-  max-width: 460px;
-  max-height: min(42vh, 420px);
+  max-width: 540px;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  padding: 16px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(16px) saturate(1.25);
+  scroll-padding-bottom: 16px;
+}
+
+.drop-shell::-webkit-scrollbar {
+  width: 10px;
+}
+
+.drop-shell::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.drop-shell::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--line-strong);
+  background-clip: padding-box;
+}
+
+.drop-shell .dropzone {
+  padding: 20px 22px;
+  gap: 10px;
+}
+
+.drop-shell .notice-list {
+  gap: 6px;
+  font-size: 0.76rem;
+}
+
+.drop-shell .resolve-panel {
+  margin-top: 0;
   padding: 14px;
-  backdrop-filter: blur(14px) saturate(1.2);
 }
 
 .drop-shell.is-hidden { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
@@ -543,6 +586,22 @@ body.kiosk #stage {
   height: 132px;
   border-radius: 8px;
   background: #fff;
+}
+
+@media (max-height: 720px) {
+  .drop-shell {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .drop-shell .dropzone {
+    padding: 14px 18px;
+  }
+
+  .drop-shell .dropzone-icon {
+    width: 40px;
+    height: 40px;
+  }
 }
 
 body.kiosk .remote-link {
