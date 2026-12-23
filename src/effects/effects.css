@@ -133,6 +133,10 @@ body.effects * {
   gap: 5px;
 }
 
+.fx-card[hidden] {
+  display: none;
+}
+
 .fx-card {
   appearance: none;
   display: grid;

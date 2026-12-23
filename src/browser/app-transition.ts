@@ -129,9 +129,11 @@ export function installTransition(Target: { prototype: App }): void {
    */
   Target.prototype.fadeTarget = function (this: App, layer: FadeLayer): CanvasRenderingContext2D {
     const fade = this.crossfade;
-    if (fade !== null && fade.active) {
-      if (fade.from === layer) return fade.fromCtx;
+    if (fade !== null) {
+      // La couche entrante rend toujours hors écran, même pendant le délai
+      // d'attente du temps fort, sinon elle peint déjà le show sur la toile.
       if (fade.to === layer) return fade.toCtx;
+      if (fade.active && fade.from === layer) return fade.fromCtx;
     }
     return this.ctx;
   };

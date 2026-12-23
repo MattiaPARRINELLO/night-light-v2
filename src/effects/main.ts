@@ -129,7 +129,14 @@ function loadState(): StudioState {
     if (raw === null) return { ...DEFAULT_STATE };
     const parsed: unknown = JSON.parse(raw);
     if (parsed === null || typeof parsed !== "object") return { ...DEFAULT_STATE };
-    return { ...DEFAULT_STATE, ...(parsed as Partial<StudioState>) };
+    const state = { ...DEFAULT_STATE, ...(parsed as Partial<StudioState>) };
+    if (!EFFECTS.some((effect) => effect.id === state.family)) {
+      state.family = DEFAULT_STATE.family;
+    }
+    if (!EFFECTS.some((effect) => effect.id === state.variant)) {
+      state.variant = state.family;
+    }
+    return state;
   } catch {
     return { ...DEFAULT_STATE };
   }
@@ -566,7 +573,16 @@ class Studio {
   private bindKeyboard(): void {
     window.addEventListener("keydown", (event) => {
       const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) {
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLSelectElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLButtonElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
         return;
       }
       if (event.code === "Space") {

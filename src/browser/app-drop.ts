@@ -107,6 +107,11 @@ export function installDrop(Target: { prototype: App }): void {
       meta: "Analyse audio en approche",
     });
 
+    // Un dépôt manuel annule toute résolution ou relance automatique en cours.
+    this.cancelAutoRetry();
+    this.cancelScheduledAutoResolve();
+    this.resolveSeq += 1;
+    this.analysisController?.abort();
     const controller = new AbortController();
     this.analysisController = controller;
     this.autoResolving = false;

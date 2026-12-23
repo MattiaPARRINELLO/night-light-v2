@@ -10,9 +10,10 @@ import type { Point } from "../types";
 
 /** `m:ss.d` — le format des étiquettes de temps. */
 export function fmtTime(value: number): string {
-  const minutes = Math.floor(value / 60);
-  const secondsPart = value % 60;
-  return `${minutes}:${secondsPart.toFixed(1).padStart(4, "0")}`;
+  const tenths = Math.round(Math.max(0, value) * 10);
+  const minutes = Math.floor(tenths / 600);
+  const seconds = (tenths % 600) / 10;
+  return `${minutes}:${seconds.toFixed(1).padStart(4, "0")}`;
 }
 
 /** Valeur d'une courbe à `timeValue`, interpolée linéairement entre deux points. */
