@@ -32,8 +32,9 @@ from fastapi.responses import JSONResponse
 from .remote_access import (
     effective_client_host,
     is_local_network_address,
-    is_loopback_address,
+    is_loopback_client,
     is_public_request,
+    websocket_origin_allowed,
 )
 
 # Un message porte au plus une analyse complète (courbes comprises) : quelques
@@ -125,7 +126,9 @@ def _client_host(websocket: WebSocket) -> str | None:
     return effective_client_host(direct, websocket.headers.get("x-forwarded-for"))
 
 
-def attach_control_relay(app: FastAPI, remote_token: str | None = None) -> ControlRelay:
+def attach_control_relay(
+    app: FastAPI, remote_token: str | None = None, public_url: str = ""
+) -> ControlRelay:
     """Ajoute le relais de contrôle à une application.
 
     `/api/control` est toujours présent. Un client non loopback y est admis
@@ -164,9 +167,12 @@ def attach_control_relay(app: FastAPI, remote_token: str | None = None) -> Contr
 
     @app.websocket("/api/control")
     async def control_socket(websocket: WebSocket) -> None:
+        if not websocket_origin_allowed(websocket, public_url):
+            await websocket.close(code=REMOTE_CLOSE_CODE)
+            return
         host = _client_host(websocket)
         public = is_public_request(websocket.headers)
-        if not public and is_loopback_address(host):
+        if not public and is_loopback_client(host):
             await websocket.accept()
             await pump(websocket)
             return
@@ -183,6 +189,9 @@ def attach_control_relay(app: FastAPI, remote_token: str | None = None) -> Contr
 
         @app.websocket("/api/remote")
         async def remote_socket(websocket: WebSocket) -> None:
+            if not websocket_origin_allowed(websocket, public_url):
+                await websocket.close(code=REMOTE_CLOSE_CODE)
+                return
             # Le canal de contrôle reste réservé à l'opérateur : un jeton
             # invité ne doit jamais pouvoir changer la lumière ou le show.
             if not _authorized(websocket.headers.get("authorization"), token):

@@ -16,17 +16,92 @@ import asyncio
 import contextlib
 import json
 import logging
+import secrets
 import time
 from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from ..remote_access import (
+    bearer_token,
+    effective_client_host,
+    is_loopback_client,
+    is_public_request,
+    websocket_origin_allowed,
+)
 from . import protocols
 from .protocols import DmxUnavailable
 from .universe import UNIVERSE_SIZE, PreviewHub, UniverseBuffer
 
 _LOGGER = logging.getLogger("night-light.dmx")
+
+# Code de fermeture « policy violation » : origine ou jeton refusé.
+REMOTE_CLOSE_CODE = 1008
+
+# Accès configuré par `server.main` au démarrage : le jeton opérateur est
+# exigé sur `/ws/dmx`, même en boucle locale, pour qu'un simple onglet du
+# réseau local ne puisse pas piloter la lumière. Sans configuration (routeur
+# monté seul, tests), la boucle locale reste admise.
+_operator_token = ""
+_public_url = ""
+
+
+def configure_dmx_access(token: str = "", public_url: str = "") -> None:
+    """Fixe le jeton opérateur et le domaine public autorisé pour `/ws/dmx`."""
+    global _operator_token, _public_url
+    _operator_token = (token or "").strip()
+    _public_url = (public_url or "").strip()
+
+
+def _dmx_access_settings(websocket: WebSocket) -> tuple[str, str]:
+    """Jeton et origine publiques propres à l'application montée.
+
+    L'état est porté par `app.state` pour qu'un routeur importé seul (tests,
+    autre application) ne subisse pas la configuration de `server.main`.
+    """
+    state = getattr(websocket.app, "state", None)
+    token = getattr(state, "dmx_operator_token", None)
+    public = getattr(state, "dmx_public_url", None)
+    return (
+        (token if isinstance(token, str) else _operator_token).strip(),
+        (public if isinstance(public, str) else _public_url).strip(),
+    )
+
+
+def _provided_token(websocket: WebSocket) -> str | None:
+    header = bearer_token(websocket.headers.get("authorization"))
+    if header is not None:
+        return header
+    query = websocket.query_params.get("token")
+    return query.strip() if isinstance(query, str) and query.strip() else None
+
+
+def _websocket_host(websocket: WebSocket) -> str | None:
+    direct = websocket.client.host if websocket.client is not None else None
+    return effective_client_host(direct, websocket.headers.get("x-forwarded-for"))
+
+
+def _dmx_access_allowed(websocket: WebSocket, public_url: str = "") -> bool:
+    token, configured_public = _dmx_access_settings(websocket)
+    public_url = public_url or configured_public
+    host = _websocket_host(websocket)
+    public = is_public_request(websocket.headers)
+    if token:
+        provided = _provided_token(websocket)
+        if provided is not None:
+            return secrets.compare_digest(provided.encode("utf-8"), token.encode("utf-8"))
+        # Le navigateur local de la machine du show (Origin présent et local)
+        # garde l'accès sans jeton ; un client sans Origin doit s'authentifier.
+        origin = websocket.headers.get("origin")
+        return (
+            not public
+            and is_loopback_client(host)
+            and bool(origin and origin.strip())
+            and websocket_origin_allowed(websocket, public_url)
+        )
+    return not public and is_loopback_client(host)
+
 
 DMX_FPS = 40
 SEND_INTERVAL_SEC = 1 / DMX_FPS
@@ -494,6 +569,12 @@ _active: DmxSession | None = None
 async def dmx_socket(websocket: WebSocket) -> None:
     """Un seul client actif : `configure` arbitre entre le show et le test."""
     global _active
+    public_url = _dmx_access_settings(websocket)[1]
+    if not websocket_origin_allowed(websocket, public_url) or not _dmx_access_allowed(
+        websocket, public_url
+    ):
+        await websocket.close(code=REMOTE_CLOSE_CODE)
+        return
     await websocket.accept()
 
     session = DmxSession(websocket)
@@ -586,6 +667,10 @@ class PreviewSession:
 @router.websocket("/ws/dmx-preview")
 async def dmx_preview_socket(websocket: WebSocket) -> None:
     """Canal d'observation pur : rien de ce qu'il reçoit ne touche l'univers."""
+    _token, public_url = _dmx_access_settings(websocket)
+    if not websocket_origin_allowed(websocket, public_url):
+        await websocket.close(code=REMOTE_CLOSE_CODE)
+        return
     await websocket.accept()
     session = PreviewSession(websocket)
     session.start()

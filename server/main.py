@@ -93,7 +93,12 @@ from .queue.deezer import lookup_for_queue_track, track_query
 from .queue.manager import QueueManager
 from .queue.models import QueueTrack
 from .relay import attach_control_relay
-from .remote_access import attach_remote_access, generate_guest_token, generate_remote_token
+from .remote_access import (
+    attach_remote_access,
+    client_role,
+    generate_guest_token,
+    generate_remote_token,
+)
 from .retrieve.cache import AudioCache
 from .retrieve.deezer import DeezerProvider
 from .retrieve.models import Candidate, TrackQuery, audio_cache_key, normalize_text
@@ -928,8 +933,46 @@ app = FastAPI(
 # sans lui.
 _remote_token = generate_remote_token(state.settings.remote_token)
 _guest_token = generate_guest_token(state.settings.guest_token)
-attach_control_relay(app, _remote_token)
-attach_player_api(app, state.player, _remote_token, _guest_token)
+
+
+def _guest_api_allowed(request: Request) -> bool:
+    """Routes REST ouvertes à un invité : file du lecteur et bibliothèque en lecture."""
+    method = request.method.upper()
+    path = request.url.path
+    if path.startswith("/api/player/"):
+        # Le routeur joueur applique ses propres dépendances de rôle.
+        return True
+    if path == "/api/library" and method == "GET":
+        # Le dossier est imposé par le serveur : pas de parcours libre.
+        return request.query_params.get("path", "").strip() == ""
+    return path == "/api/library/cover" and method == "GET"
+
+
+@app.middleware("http")
+async def enforce_api_access(request: Request, call_next: Any) -> Response:
+    """Contrôle l'accès à l'API selon le rôle effectif du client."""
+    path = request.url.path
+    if not path.startswith("/api/"):
+        return await call_next(request)
+    direct = request.client.host if request.client is not None else None
+    role = client_role(request.headers, direct, _remote_token, _guest_token)
+    if role == "operator":
+        request.state.access_role = role
+        return await call_next(request)
+    if role == "guest" and _guest_api_allowed(request):
+        request.state.access_role = role
+        return await call_next(request)
+    return JSONResponse(status_code=403, content={"detail": "Accès refusé."})
+
+
+attach_control_relay(app, _remote_token, public_url=state.settings.public_url)
+attach_player_api(
+    app,
+    state.player,
+    _remote_token,
+    _guest_token,
+    public_url=state.settings.public_url,
+)
 attach_remote_access(
     app,
     _remote_token,
@@ -939,6 +982,8 @@ attach_remote_access(
 )
 # Transport DMX : optionnel, sans matériel ni pyserial le routeur répond une
 # erreur de configuration et le reste du serveur vit normalement.
+app.state.dmx_operator_token = _remote_token
+app.state.dmx_public_url = state.settings.public_url
 app.include_router(dmx_ws.router)
 
 

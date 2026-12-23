@@ -17,16 +17,20 @@ import secrets
 import time
 from contextlib import asynccontextmanager, suppress
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 
 from ..remote_access import (
+    client_role,
     effective_client_host,
     is_local_network_address,
-    is_loopback_address,
+    is_loopback_client,
     is_public_request,
+    websocket_origin_allowed,
 )
-from .deezer_account import DeezerAccountError, list_playlists, playlist_tracks
+from .covers import allowed_cover_url
+from .deezer_account import DeezerAccountError, list_playlists, playlist_tracks, proxy_cover_url
 from .radio import radio_tracks
 from .search import (
     SEARCH_LIMIT,
@@ -37,7 +41,10 @@ from .search import (
 )
 
 REMOTE_CLOSE_CODE = 1008
-AUTH_TIMEOUT_SEC = 5.0
+AUTH_TIMEOUT_SEC = 2.0
+# Plafond de connexions simultanées au canal de file, authentifications en
+# cours comprises : un invité ne doit pas pouvoir saturer le serveur.
+MAX_PLAYER_SOCKETS = 64
 # Garde-fous des invités : la soirée reste fluide et chacun a sa place.
 GUEST_MAX_PENDING = 5
 GUEST_MAX_BULK = 5
@@ -45,6 +52,17 @@ GUEST_QUEUE_CAP = 30
 GUEST_ADD_INTERVAL_SEC = 15.0
 GUEST_MAX_TRACK_DURATION_SEC = 600.0
 OWN_CANCEL_WINDOW_SEC = 60.0
+# Tailles maximales des champs et du corps JSON : une file ne doit jamais
+# absorber de méga-chaînes ni un JSON démesuré.
+MAX_TITLE_LEN = 300
+MAX_ARTIST_LEN = 300
+MAX_ALBUM_LEN = 300
+MAX_PATH_LEN = 1024
+MAX_URL_LEN = 2048
+MAX_IDENTIFIER_LEN = 128
+MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
+GUEST_MAX_JSON_BODY_BYTES = 64 * 1024
+MAX_TRACK_DURATION_SEC = 24 * 3600.0
 OWNER_HEADER = "x-nightlight-owner"
 BROADCAST_INTERVAL_SEC = 0.2
 FRAME_INTERVAL_SEC = 0.033
@@ -100,26 +118,42 @@ def _websocket_host(websocket: WebSocket) -> str | None:
     return effective_client_host(direct, websocket.headers.get("x-forwarded-for"))
 
 
-def _required_text(value: Any, message: str) -> str:
+def _required_text(
+    value: Any, message: str, *, label: str = "champ", max_len: int | None = None
+) -> str:
     if not isinstance(value, str) or not value.strip():
         raise HTTPException(status_code=400, detail=message)
-    return value.strip()
+    cleaned = value.strip()
+    if max_len is not None and len(cleaned) > max_len:
+        raise HTTPException(
+            status_code=400, detail=f"Le champ {label} dépasse {max_len} caractères."
+        )
+    return cleaned
 
 
-def _optional_text_field(value: Any, label: str) -> str:
+def _optional_text_field(value: Any, label: str, *, max_len: int | None = None) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
         raise HTTPException(status_code=400, detail=f"Le champ {label} doit être un texte.")
-    return value.strip()
+    cleaned = value.strip()
+    if max_len is not None and len(cleaned) > max_len:
+        raise HTTPException(
+            status_code=400, detail=f"Le champ {label} dépasse {max_len} caractères."
+        )
+    return cleaned
 
 
-def _optional_identifier(value: Any, label: str) -> str | None:
+def _optional_identifier(value: Any, label: str, *, max_len: int | None = None) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
         raise HTTPException(status_code=400, detail=f"Le champ {label} doit être un texte.")
     cleaned = value.strip()
+    if max_len is not None and len(cleaned) > max_len:
+        raise HTTPException(
+            status_code=400, detail=f"Le champ {label} dépasse {max_len} caractères."
+        )
     return cleaned or None
 
 
@@ -129,14 +163,56 @@ def _duration_field(value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise HTTPException(status_code=400, detail="durationSec invalide.")
     number = float(value)
-    if not math.isfinite(number) or number < 0:
+    if not math.isfinite(number) or number < 0 or number > MAX_TRACK_DURATION_SEC:
         raise HTTPException(status_code=400, detail="durationSec invalide.")
     return number
 
 
+def _guest_cover_url(value: str | None) -> str | None:
+    """Restreint la pochette d'un invité aux URLs du proxy serveur ou au CDN Deezer."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if cleaned == "":
+        return None
+    if cleaned.startswith("/api/library/cover?"):
+        return cleaned
+    if cleaned.startswith("/api/player/cover?"):
+        target = parse_qs(urlsplit(cleaned).query).get("url", [""])[0]
+        if target and allowed_cover_url(target):
+            return cleaned
+        raise HTTPException(status_code=400, detail="URL de pochette non autorisée.")
+    if allowed_cover_url(cleaned):
+        proxied = proxy_cover_url(cleaned)
+        if proxied is not None and len(proxied) <= MAX_URL_LEN:
+            return proxied
+    raise HTTPException(status_code=400, detail="URL de pochette non autorisée.")
+
+
 async def _read_body(request: Request) -> dict[str, Any]:
+    role = getattr(request.state, "player_role", "operator")
+    limit = GUEST_MAX_JSON_BODY_BYTES if role == "guest" else MAX_JSON_BODY_BYTES
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            if int(declared) > limit:
+                raise HTTPException(status_code=413, detail="Corps JSON trop volumineux.")
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
     try:
-        payload = await request.json()
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > limit:
+                raise HTTPException(status_code=413, detail="Corps JSON trop volumineux.")
+            chunks.append(chunk)
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 - flux illisible
+        raise HTTPException(status_code=400, detail="Corps JSON invalide.") from None
+    try:
+        payload = json.loads(b"".join(chunks).decode("utf-8"))
     except Exception:  # noqa: BLE001 - tout JSON illisible est un corps invalide
         raise HTTPException(status_code=400, detail="Corps JSON invalide.") from None
     if not isinstance(payload, dict):
@@ -156,15 +232,22 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
     source = payload.get("source")
     if source not in ("library", "deezer"):
         raise HTTPException(status_code=400, detail="Source inconnue.")
-    title = _required_text(payload.get("title"), "Le titre est obligatoire.")
-    artist = _optional_text_field(payload.get("artist"), "artist")
-    album = _optional_text_field(payload.get("album"), "album")
+    title = _required_text(
+        payload.get("title"), "Le titre est obligatoire.", label="title", max_len=MAX_TITLE_LEN
+    )
+    artist = _optional_text_field(payload.get("artist"), "artist", max_len=MAX_ARTIST_LEN)
+    album = _optional_text_field(payload.get("album"), "album", max_len=MAX_ALBUM_LEN)
     duration = _duration_field(payload.get("durationSec"))
-    cover_url = _optional_identifier(payload.get("coverUrl"), "coverUrl")
-    preview_url = _optional_identifier(payload.get("previewUrl"), "previewUrl")
+    cover_url = _optional_identifier(payload.get("coverUrl"), "coverUrl", max_len=MAX_URL_LEN)
+    preview_url = _optional_identifier(payload.get("previewUrl"), "previewUrl", max_len=MAX_URL_LEN)
     added_by = _added_by_field(payload.get("addedBy"))
     if source == "library":
-        path = _required_text(payload.get("path"), "Le chemin est obligatoire.")
+        path = _required_text(
+            payload.get("path"),
+            "Le chemin est obligatoire.",
+            label="path",
+            max_len=MAX_PATH_LEN,
+        )
         return {
             "source": "library",
             "path": path,
@@ -182,8 +265,10 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
         "artist": artist,
         "album": album,
         "duration_sec": duration,
-        "deezer_id": _optional_identifier(payload.get("deezerId"), "deezerId"),
-        "isrc": _optional_identifier(payload.get("isrc"), "isrc"),
+        "deezer_id": _optional_identifier(
+            payload.get("deezerId"), "deezerId", max_len=MAX_IDENTIFIER_LEN
+        ),
+        "isrc": _optional_identifier(payload.get("isrc"), "isrc", max_len=MAX_IDENTIFIER_LEN),
         "cover_url": cover_url,
         "preview_url": preview_url,
         "added_by": added_by,
@@ -195,32 +280,20 @@ def attach_player_api(
     manager: Any,
     token: str | None = None,
     guest_token: str | None = None,
+    public_url: str = "",
 ) -> None:
     secret = (token or "").strip()
     guest_secret = (guest_token or "").strip()
     clients: set[WebSocket] = set()
     frame_clients: set[WebSocket] = set()
     clients_lock = asyncio.Lock()
+    pending_connections = 0
     broadcast_task: dict[str, asyncio.Task[None] | None] = {"task": None}
 
     def role_for(request: Request) -> str | None:
         """« operator », « guest » ou None selon l'origine et le porteur."""
-        host = _request_host(request)
-        public = is_public_request(request.headers)
-        if not public and is_loopback_address(host):
-            return "operator"
-        if not public and not is_local_network_address(host):
-            return None
-        provided = _bearer_token(request.headers.get("authorization"))
-        if provided is None:
-            return None
-        if secret and secrets.compare_digest(provided.encode("utf-8"), secret.encode("utf-8")):
-            return "operator"
-        if guest_secret and secrets.compare_digest(
-            provided.encode("utf-8"), guest_secret.encode("utf-8")
-        ):
-            return "guest"
-        return None
+        direct = request.client.host if request.client is not None else None
+        return client_role(request.headers, direct, secret, guest_secret)
 
     def require_access(request: Request) -> None:
         role = role_for(request)
@@ -259,6 +332,8 @@ def attach_player_api(
         if last is not None and now - last < GUEST_ADD_INTERVAL_SEC:
             wait = max(1, int(GUEST_ADD_INTERVAL_SEC - (now - last)))
             raise HTTPException(status_code=429, detail=f"Doucement : réessaie dans {wait} s.")
+        for entry in entries:
+            entry["cover_url"] = _guest_cover_url(entry.get("cover_url"))
         if any(
             entry["duration_sec"] > GUEST_MAX_TRACK_DURATION_SEC and entry["duration_sec"] > 0
             for entry in entries
@@ -406,6 +481,47 @@ def attach_player_api(
             return False
         return _frame_authorized_any(text, expected)
 
+    async def authenticate_socket_role(websocket: WebSocket) -> str | None:
+        """Rôle porté par la première trame d'authentification, ou None."""
+        try:
+            text = await asyncio.wait_for(websocket.receive_text(), timeout=AUTH_TIMEOUT_SEC)
+        except Exception:  # noqa: BLE001 - délai, déconnexion ou socket cassé
+            return None
+        provided = _frame_token(text)
+        if provided is None:
+            return None
+        if secret and secrets.compare_digest(provided.encode("utf-8"), secret.encode("utf-8")):
+            return "operator"
+        if guest_secret and secrets.compare_digest(
+            provided.encode("utf-8"), guest_secret.encode("utf-8")
+        ):
+            return "guest"
+        return None
+
+    async def reserve_socket_slot() -> bool:
+        nonlocal pending_connections
+        async with clients_lock:
+            if len(clients) + pending_connections >= MAX_PLAYER_SOCKETS:
+                return False
+            pending_connections += 1
+            return True
+
+    async def release_socket_slot() -> None:
+        nonlocal pending_connections
+        async with clients_lock:
+            pending_connections = max(0, pending_connections - 1)
+
+    async def claim_socket_slot(websocket: WebSocket, wants_frames: bool) -> bool:
+        nonlocal pending_connections
+        async with clients_lock:
+            pending_connections = max(0, pending_connections - 1)
+            if len(clients) >= MAX_PLAYER_SOCKETS:
+                return False
+            clients.add(websocket)
+            if wants_frames:
+                frame_clients.add(websocket)
+            return True
+
     @app.get("/api/player/session")
     async def player_session(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
         return {"role": getattr(request.state, "player_role", "operator")}
@@ -418,6 +534,10 @@ def attach_player_api(
     async def add_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
         payload = await _read_body(request)
         fields = _entry_fields(payload)
+        if getattr(request.state, "player_role", "") != "operator" and (
+            payload.get("autostart") is True
+        ):
+            raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         owner = check_guest_add(request, [fields])
         state = manager.add_entry(owner_id=owner, **fields)
         if owner is not None:
@@ -443,7 +563,9 @@ def attach_player_api(
                 raise HTTPException(status_code=400, detail="Chaque entrée doit être un objet.")
             fields.append(_entry_fields(item))
         if getattr(request.state, "player_role", "") != "operator" and (
-            payload.get("play") is True or payload.get("replace") is True
+            payload.get("play") is True
+            or payload.get("replace") is True
+            or payload.get("autostart") is True
         ):
             raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         owner = check_guest_add(request, fields)
@@ -689,26 +811,38 @@ def attach_player_api(
 
     @app.websocket("/api/player/ws")
     async def player_socket(websocket: WebSocket) -> None:
-        host = _websocket_host(websocket)
-        public = is_public_request(websocket.headers)
-        if not public and is_loopback_address(host):
-            await websocket.accept()
-        else:
-            allowed = public or is_local_network_address(host)
-            if not allowed or not (secret or guest_secret):
-                await websocket.close(code=REMOTE_CLOSE_CODE)
-                return
-            await websocket.accept()
-            if not await authenticate_socket_any(websocket, (secret, guest_secret)):
-                await websocket.close(code=REMOTE_CLOSE_CODE)
-                return
-        ensure_broadcast_task()
-        wants_frames = websocket.query_params.get("frames") == "1"
-        async with clients_lock:
-            clients.add(websocket)
-            if wants_frames:
-                frame_clients.add(websocket)
+        if not websocket_origin_allowed(websocket, public_url):
+            await websocket.close(code=REMOTE_CLOSE_CODE)
+            return
+        if not await reserve_socket_slot():
+            await websocket.close(code=REMOTE_CLOSE_CODE)
+            return
+        slot_claimed = False
+        added = False
         try:
+            host = _websocket_host(websocket)
+            public = is_public_request(websocket.headers)
+            if not public and is_loopback_client(host):
+                role: str | None = "operator"
+                await websocket.accept()
+            else:
+                allowed = public or is_local_network_address(host)
+                if not allowed or not (secret or guest_secret):
+                    await websocket.close(code=REMOTE_CLOSE_CODE)
+                    return
+                await websocket.accept()
+                role = await authenticate_socket_role(websocket)
+                if role is None:
+                    await websocket.close(code=REMOTE_CLOSE_CODE)
+                    return
+            wants_frames = role == "operator" and websocket.query_params.get("frames") == "1"
+            if not await claim_socket_slot(websocket, wants_frames):
+                slot_claimed = True
+                await websocket.close(code=REMOTE_CLOSE_CODE)
+                return
+            slot_claimed = True
+            added = True
+            ensure_broadcast_task()
             initial = json.dumps({"type": "state", "state": manager.snapshot()}, ensure_ascii=False)
             await websocket.send_text(initial)
             while True:
@@ -718,6 +852,9 @@ def attach_player_api(
         except Exception:  # noqa: BLE001 - client parti ou trame invalide, on ignore
             pass
         finally:
-            async with clients_lock:
-                clients.discard(websocket)
-                frame_clients.discard(websocket)
+            if not slot_claimed:
+                await release_socket_slot()
+            if added:
+                async with clients_lock:
+                    clients.discard(websocket)
+                    frame_clients.discard(websocket)

@@ -26,6 +26,23 @@ APK Android
 - Le WebSocket porte `Authorization: Bearer <jeton>`, comparé en temps constant
   par le serveur. Le jeton n'apparaît ni dans l'URL, ni dans les logs.
 
+## Adresse LAN et QR
+
+Le QR code et le ticket opérateur (`/api/remote/ticket`, `/api/remote/qr.svg`)
+ne sont proposés que si une adresse IPv4 privée joignable depuis un téléphone
+de la salle est trouvée.
+
+- La détection automatique privilégie l'adresse source de la route par défaut
+  (aucun paquet envoyé), puis se rabat sur les adresses privées du nom de la
+  machine.
+- Si plusieurs interfaces existent (VPN, pont Docker, second réseau), la
+  détection peut choisir une adresse que le téléphone n'atteint pas. Forcer
+  l'adresse de la carte de la salle avec `NIGHTLIGHT_LAN_ADDRESS`, par exemple
+  `NIGHTLIGHT_LAN_ADDRESS=192.168.1.42` dans `.env`.
+- Une valeur vide, non privée, loopback ou link-local est ignorée et le QR est
+  masqué. Sans trame publique (`NIGHTLIGHT_PUBLIC_URL`), le lien invité pointe
+  vers `http://<adresse>:<port>/remote#g=<jeton>`.
+
 ## Jeton
 
 Le jeton vit dans l'environnement, jamais dans le dépôt :
@@ -73,6 +90,13 @@ Le proxy ajoute `X-Nightlight-Public: 1` (et remplace toute valeur envoyée par
 le client) : le serveur traite alors la requête comme publique même si elle
 arrive de la boucle locale par le tunnel, et le jeton devient obligatoire.
 
+Le serveur applique aussi une liste blanche : en rôle `guest`, seules les
+routes de la file (`/api/player/*`), la recherche bibliothèque
+(`GET /api/library` sans `path`) et les pochettes (`/api/library/cover`,
+`/api/player/cover`) sont ouvertes. Les réglages, le DMX, le cache, l'analyse,
+les jobs, les mutations de bibliothèque et `status`/`progress` exigent le jeton
+opérateur. Côté Caddy, on n'expose donc pas tout `/api/library/*` :
+
 ```caddyfile
 main.mprnl.fr {
     handle_path /cm-stats/* {
@@ -80,7 +104,7 @@ main.mprnl.fr {
     }
     # Télécommande Night Light : tunnel SSH vers un socket Unix.
     # Seules la page invité, ses assets et l'API de file sont exposés.
-    @nightlight path /nightlight/remote /nightlight/assets/* /nightlight/manifest.webmanifest /nightlight/sw.js /nightlight/icon.svg /nightlight/api/player/* /nightlight/api/control /nightlight/api/library /nightlight/api/library/* /nightlight/api/remote/*
+    @nightlight path /nightlight/remote /nightlight/assets/* /nightlight/manifest.webmanifest /nightlight/sw.js /nightlight/icon.svg /nightlight/api/player/* /nightlight/api/control /nightlight/api/library /nightlight/api/library/cover /nightlight/api/remote/*
     handle @nightlight {
         uri strip_prefix /nightlight
         reverse_proxy unix//srv/nightlight/remote.sock {
@@ -90,6 +114,11 @@ main.mprnl.fr {
     reverse_proxy homarr:7575
 }
 ```
+
+Les WebSockets (`/api/control`, `/api/remote`, `/api/player/ws`, `/ws/dmx`)
+refusent une origine distante non configurée. `/ws/dmx` exige en plus le jeton
+opérateur (en-tête `Authorization: Bearer` ou `?token=`), sauf le navigateur
+local de la machine du show.
 
 Le bloc `handle @nightlight` s'appuie sur `base: "./"` côté Vite : la page
 `/nightlight/remote` charge ses scripts en relatif et tous les appels REST ou

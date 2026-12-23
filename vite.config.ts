@@ -20,9 +20,12 @@ const proxy = {
   },
   // La page /dmx envoie l'univers sur la même origine que Vite : sans ce
   // proxy, `bun run dev` ne relierait jamais le transport au serveur DMX.
+  // `xfwd` transmet l'adresse réelle du client : un téléphone du réseau local
+  // ne doit jamais paraître en boucle locale et contourner le jeton opérateur.
   "/ws/dmx": {
     target: apiTarget,
     changeOrigin: true,
+    xfwd: true,
     ws: true,
   },
 };
@@ -45,7 +48,7 @@ export default defineConfig({
   build: {
     outDir: "dist",
     target: "es2022",
-    sourcemap: true,
+    sourcemap: false,
     assetsDir: "assets",
     // Sept pages : l'écran de show (toile nue), le tableau de bord, le studio
     // d'effets, le setup DMX, la console manuelle, la télécommande mobile et le

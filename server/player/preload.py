@@ -87,6 +87,14 @@ class PreparationWorker:
             return
         raise ValueError("Source inconnue.")
 
+    def _record_duration(self, entry: Any, schema: Any) -> None:
+        if not isinstance(schema, dict):
+            return
+        duration = schema.get("duration")
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+            return
+        self.manager.record_probed_duration(entry.id, duration)
+
     def _prepare_library(self, entry: Any) -> None:
         root = resolve_music_dir(self.settings.music_dir)
         if root is None:
@@ -101,9 +109,12 @@ class PreparationWorker:
             relative = entry.path or ""
         key = analysis_key_for(root, relative, mtime_ns=stat.st_mtime_ns, size=stat.st_size)
         analysis_cache = getattr(self.state, "analysis_cache", None)
-        if analysis_cache is not None and analysis_cache.get(key) is not None:
+        cached = analysis_cache.get(key) if analysis_cache is not None else None
+        if cached is not None:
+            self._record_duration(entry, cached)
             return
         schema = self._analyze(target)
+        self._record_duration(entry, schema)
         if analysis_cache is not None:
             analysis_cache.put(key, schema)
 
@@ -133,6 +144,7 @@ class PreparationWorker:
         analysis_cache = getattr(self.state, "analysis_cache", None)
         cached_analysis = analysis_cache.get(analysis_key) if analysis_cache is not None else None
         if cached_analysis is not None and audio_cache.get(audio_key) is not None:
+            self._record_duration(entry, cached_analysis)
             return
         provider = DeezerProvider(
             arl=self.settings.deezer_arl,
@@ -157,10 +169,12 @@ class PreparationWorker:
                 audio_cache,
                 thresholds=provider.thresholds,
             )
-        already_cached = analysis_cache is not None and analysis_cache.get(analysis_key) is not None
-        if already_cached:
+        already_cached = analysis_cache.get(analysis_key) if analysis_cache is not None else None
+        if already_cached is not None:
+            self._record_duration(entry, already_cached)
             return
         schema = self._analyze(result.cache_entry_path)
+        self._record_duration(entry, schema)
         if analysis_cache is not None:
             analysis_cache.put(analysis_key, schema)
 

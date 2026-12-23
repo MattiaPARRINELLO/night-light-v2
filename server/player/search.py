@@ -8,17 +8,22 @@ le téléchargement reste fait par le worker de préparation.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from ..tls import ssl_context
 from .deezer_account import cover_url, proxy_cover_url
 
 DEEZER_API = "https://api.deezer.com"
+DEEZER_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
+DISCOVER_BUDGET_SEC = 10.0
+_LOGGER = logging.getLogger("night-light.player")
 
 # Variantes qui polluent la recherche quand l'utilisateur ne les demande pas.
 _SEARCH_NOISE = re.compile(
@@ -32,7 +37,10 @@ SEARCH_LIMIT = 8
 def _get_json(url: str, timeout: float = 6.0) -> dict[str, Any]:
     request = urllib.request.Request(url, headers={"User-Agent": "night-light/2"})
     with urllib.request.urlopen(request, timeout=timeout, context=ssl_context()) as response:
-        payload = json.loads(response.read().decode("utf-8"))
+        raw = response.read(DEEZER_RESPONSE_MAX_BYTES + 1)
+    if len(raw) > DEEZER_RESPONSE_MAX_BYTES:
+        raise ValueError("réponse Deezer trop volumineuse")
+    payload = json.loads(raw.decode("utf-8"))
     return payload if isinstance(payload, dict) else {}
 
 
@@ -291,6 +299,13 @@ _DISCOVER_CACHE: dict[str, dict[str, Any]] = {}
 _DISCOVER_TTL_SEC = 600.0
 
 
+def _time_left(deadline: float, cap: float = 6.0) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.05:
+        return 0.05
+    return min(cap, remaining)
+
+
 def _radio_track_item(track: dict[str, Any]) -> dict[str, Any] | None:
     track_id = str(track.get("deezer_id") or "").strip()
     title = str(track.get("title") or "").strip()
@@ -337,6 +352,7 @@ def discover_items(
     cached = entry.get("payload") if isinstance(entry, dict) else None
     age = now - float(entry.get("at") or 0.0) if isinstance(entry, dict) else 0.0
     if not (isinstance(cached, dict) and age < _DISCOVER_TTL_SEC):
+        deadline = time.monotonic() + DISCOVER_BUDGET_SEC
         payload: dict[str, Any] = {
             "tracks": [],
             "albums": [],
@@ -358,10 +374,12 @@ def discover_items(
                         seeds=seeds,
                         exclude_artists=exclude_artists,
                         familiar_artists=familiar_artists,
+                        deadline=deadline,
                     )
                     if (item := _radio_track_item(raw)) is not None
                 ]
-            except Exception:  # noqa: BLE001 - la découverte ne doit jamais casser la page
+            except Exception as error:  # noqa: BLE001 - la découverte ne doit jamais casser la page
+                _LOGGER.warning("Découverte : radio en échec · %s", error)
                 radio_items = []
             if radio_items:
                 payload["tracks"] = radio_items
@@ -375,22 +393,32 @@ def discover_items(
                     from .radio import _safe_get, _seed_profile
 
                     profile = _seed_profile(
-                        theme_title, theme_artist, str(seed.get("deezer_id") or "") or None
+                        theme_title,
+                        theme_artist,
+                        str(seed.get("deezer_id") or "") or None,
+                        deadline=deadline,
                     )
                     artist_id = profile.get("artist_id")
                     if artist_id:
-                        albums_payload = _safe_get(
-                            f"{DEEZER_API}/artist/{artist_id}/albums?limit=6"
-                        )
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            albums_future = pool.submit(
+                                _safe_get,
+                                f"{DEEZER_API}/artist/{artist_id}/albums?limit=6",
+                                deadline=deadline,
+                            )
+                            related_future = pool.submit(
+                                _safe_get,
+                                f"{DEEZER_API}/artist/{artist_id}/related?limit=6",
+                                deadline=deadline,
+                            )
+                            albums_payload = albums_future.result()
+                            related_payload = related_future.result()
                         albums = [
                             item
                             for raw_album in albums_payload.get("data", [])
                             if isinstance(raw_album, dict)
                             if (item := _collection_item("album", raw_album)) is not None
                         ]
-                        related_payload = _safe_get(
-                            f"{DEEZER_API}/artist/{artist_id}/related?limit=6"
-                        )
                         artists = [
                             item
                             for raw_artist in related_payload.get("data", [])
@@ -399,28 +427,39 @@ def discover_items(
                         ]
                         payload["albums"] = albums
                         payload["artists"] = artists
-                except Exception:  # noqa: BLE001 - collections facultatives
-                    pass
+                except Exception as error:  # noqa: BLE001 - collections facultatives
+                    _LOGGER.warning("Découverte : collections Deezer en échec · %s", error)
         if not payload["tracks"]:
             try:
-                chart = _get_json(f"{DEEZER_API}/chart/0/tracks?limit=10")
+                chart = _get_json(
+                    f"{DEEZER_API}/chart/0/tracks?limit=10",
+                    timeout=_time_left(deadline),
+                )
                 tracks = [
                     _track_item(raw) for raw in chart.get("data", []) if isinstance(raw, dict)
                 ]
                 payload["tracks"] = [item for item in tracks if item is not None]
-            except (OSError, urllib.error.URLError, ValueError):
-                pass
-        for kind, key, limit in (
-            ("album", "albums", 6),
-            ("artist", "artists", 6),
-            ("playlist", "playlists", 6),
-        ):
-            if payload.get(key):
-                continue
+            except (OSError, urllib.error.URLError, ValueError) as error:
+                _LOGGER.warning("Découverte : charts Deezer en échec · %s", error)
+        chart_kinds = [
+            (kind, key, limit)
+            for kind, key, limit in (
+                ("album", "albums", 6),
+                ("artist", "artists", 6),
+                ("playlist", "playlists", 6),
+            )
+            if not payload.get(key)
+        ]
+
+        def fetch_chart(kind: str, key: str, limit: int) -> tuple[str, list[dict[str, Any]]]:
             try:
-                chart = _get_json(f"{DEEZER_API}/chart/0/{key}?limit={limit}")
-            except (OSError, urllib.error.URLError, ValueError):
-                continue
+                chart = _get_json(
+                    f"{DEEZER_API}/chart/0/{key}?limit={limit}",
+                    timeout=_time_left(deadline),
+                )
+            except (OSError, urllib.error.URLError, ValueError) as error:
+                _LOGGER.warning("Découverte : chart %s en échec · %s", key, error)
+                return key, []
             items: list[dict[str, Any]] = []
             for raw in chart.get("data", []):
                 if not isinstance(raw, dict):
@@ -428,7 +467,12 @@ def discover_items(
                 item = _collection_item(kind, raw)
                 if item is not None:
                     items.append(item)
-            payload[key] = items
+            return key, items
+
+        if chart_kinds:
+            with ThreadPoolExecutor(max_workers=len(chart_kinds)) as pool:
+                for key, items in pool.map(lambda args: fetch_chart(*args), chart_kinds):
+                    payload[key] = items
         entry = {"at": now, "payload": payload}
         if len(_DISCOVER_CACHE) > 12:
             _DISCOVER_CACHE.clear()

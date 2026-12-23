@@ -28,6 +28,7 @@ import secrets
 import socket
 from io import BytesIO
 from typing import Any
+from urllib.parse import urlsplit
 
 import segno
 from fastapi import FastAPI, Query, Request
@@ -99,6 +100,103 @@ def is_loopback_address(host: str | None) -> bool:
     return address is not None and address.is_loopback
 
 
+def is_loopback_client(host: str | None) -> bool:
+    """Boucle locale, ou client de test Starlette qui simule un poste local."""
+    if host is None:
+        return False
+    return host.strip().lower() == "testclient" or is_loopback_address(host)
+
+
+def bearer_token(header: str | None) -> str | None:
+    """Extrait un jeton d'un en-tête `Authorization: Bearer <jeton>`."""
+    if header is None:
+        return None
+    scheme, separator, value = header.partition(" ")
+    if separator == "" or scheme.lower() != "bearer":
+        return None
+    token = value.strip()
+    return token or None
+
+
+def client_role(
+    headers: Any,
+    direct_host: str | None,
+    operator_token: str,
+    guest_token: str,
+) -> str | None:
+    """Rôle effectif d'un client : `operator`, `guest` ou `None` (refusé).
+
+    Une requête de la boucle locale sans en-tête public reste opérateur. Un
+    client du réseau local ou du tunnel public doit présenter un jeton ;
+    l'adresse publique sans en-tête de proxy reste refusée.
+    """
+    forwarded = headers.get("x-forwarded-for") if headers is not None else None
+    host = effective_client_host(direct_host, forwarded)
+    public = is_public_request(headers)
+    if not public and is_loopback_client(host):
+        return "operator"
+    if not public and not is_local_network_address(host):
+        return None
+    provided = bearer_token(headers.get("authorization") if headers is not None else None)
+    if provided is None:
+        return None
+    operator = (operator_token or "").strip()
+    guest = (guest_token or "").strip()
+    if operator and secrets.compare_digest(provided.encode("utf-8"), operator.encode("utf-8")):
+        return "operator"
+    if guest and secrets.compare_digest(provided.encode("utf-8"), guest.encode("utf-8")):
+        return "guest"
+    return None
+
+
+def is_allowed_origin(origin: str | None, public_url: str = "") -> bool:
+    """Vrai pour une origine locale ou le domaine public configuré.
+
+    L'absence d'en-tête `Origin` vient d'un client non navigateur (APK,
+    script, test) et reste acceptée. Une origine fournie par un navigateur
+    doit être locale, `*.localhost` ou le domaine public de la télécommande.
+    """
+    if origin is None:
+        return True
+    text = origin.strip()
+    if text == "":
+        return True
+    if text.lower() == "null":
+        return False
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https", "ws", "wss"}:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+        return False
+    host = parsed.hostname
+    if not host:
+        return False
+    lowered = host.lower()
+    if lowered == "localhost" or lowered.endswith(".localhost"):
+        return True
+    if is_local_network_address(host):
+        return True
+    base = (public_url or os.environ.get("NIGHTLIGHT_PUBLIC_URL") or "").strip().rstrip("/")
+    if base:
+        try:
+            public_host = urlsplit(base).hostname
+        except ValueError:
+            public_host = None
+        if public_host and lowered == public_host.lower():
+            return True
+    return False
+
+
+def websocket_origin_allowed(websocket: Any, public_url: str = "") -> bool:
+    """Contrôle l'en-tête `Origin` d'un WebSocket avant de l'accepter."""
+    return is_allowed_origin(websocket.headers.get("origin"), public_url)
+
+
 def is_local_network_address(host: str | None) -> bool:
     """Vrai si l'adresse appartient au réseau local (jamais Internet).
 
@@ -141,7 +239,7 @@ def effective_client_host(direct: str | None, forwarded: str | None) -> str | No
     proxy de confiance, car le premier peut être fourni par le client et
     usurper `127.0.0.1`.
     """
-    if is_loopback_address(direct) and forwarded:
+    if is_loopback_client(direct) and forwarded:
         parts = [part.strip() for part in forwarded.split(",") if part.strip()]
         if parts:
             return parts[-1]
@@ -167,16 +265,41 @@ def _probe_default_route() -> str | None:
     return address if is_usable_lan_address(address) else None
 
 
+def _hostname_lan_addresses() -> list[str]:
+    """Adresses IPv4 privées attachées au nom de la machine, en secours.
+
+    Quand la route par défaut pointe vers un pont ou une interface non privée
+    (conteneur, VPN), le noyau ne renvoie pas d'adresse utilisable. Les
+    résoudre par le nom de la machine couvre les configurations où la carte de
+    la salle y est déclarée, sans envoyer de paquet.
+    """
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError:
+        return []
+    addresses: list[str] = []
+    for info in infos:
+        host = str(info[4][0])
+        if is_usable_lan_address(host) and host not in addresses:
+            addresses.append(host)
+    return addresses
+
+
 def detect_lan_address() -> str | None:
     """Adresse LAN joignable, ou `None` si l'appareil n'en a pas.
 
     `NIGHTLIGHT_LAN_ADDRESS` force une valeur quand la détection automatique
     choisit la mauvaise interface (plusieurs cartes, VPN, machine de test).
+    La route par défaut est privilégiée, puis le nom de la machine en secours.
     """
     override = (os.environ.get("NIGHTLIGHT_LAN_ADDRESS") or "").strip()
     if override:
         return override if is_usable_lan_address(override) else None
-    return _probe_default_route()
+    probe = _probe_default_route()
+    if probe is not None:
+        return probe
+    candidates = _hostname_lan_addresses()
+    return candidates[0] if candidates else None
 
 
 def _public_port(default: int, requested: int | None) -> int:
