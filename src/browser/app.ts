@@ -44,6 +44,7 @@ import { AppDmx } from "./app-dmx";
 import { createScreenHueSampler } from "./screenHue";
 import { setFrameObserver } from "../core/render";
 
+import { installWakeLock, releaseWakeLock } from "./wakeLock";
 import { installControl } from "./app-control";
 import { installDrop } from "./app-drop";
 import { installEffects } from "./app-effects";
@@ -410,6 +411,7 @@ export class App {
     this.debugTimer = window.setInterval(() => this.updateDebugOverlay(), 500);
     this.bindControl();
     this.bindPlayerQueue();
+    installWakeLock();
     window.addEventListener("resize", this.resize);
     this.resize();
     // Après l'initialisation du rendu : le DMX lit des frames qui existent.
@@ -488,6 +490,7 @@ export class App {
     this.stopLoop();
     this.stopLiveMode();
     this.closeExternalCapture();
+    releaseWakeLock();
     this.stopLyricsAlignment();
     this.cancelAutoRetry();
     this.dmx?.stop();

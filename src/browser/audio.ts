@@ -14,6 +14,7 @@ export class AudioEngine {
    * mode intégré ne restait pas prioritaire.
    */
   private muted = false;
+  private objectUrl: string | null = null;
 
   constructor() {
     this.element = document.createElement("audio");
@@ -27,6 +28,34 @@ export class AudioEngine {
   load(src: string): void {
     this.element.src = src;
     this.element.load();
+  }
+
+  /**
+   * Charge le morceau en mémoire locale avant lecture.
+   *
+   * Un flux direct vers l'API coupe le son dès que le serveur redémarre. En
+   * récupérant le blob d'abord, le morceau continue de jouer même si le
+   * serveur disparaît pendant la soirée.
+   */
+  async loadResilient(url: string): Promise<void> {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const blob = await response.blob();
+        if (this.objectUrl !== null) URL.revokeObjectURL(this.objectUrl);
+        this.objectUrl = URL.createObjectURL(blob);
+        this.load(this.objectUrl);
+        return;
+      } catch (error) {
+        lastError = error;
+        await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
+    void lastError;
+    // Dernier recours : flux direct si le téléchargement échoue.
+    this.load(url);
   }
 
   async play(): Promise<void> {
@@ -92,5 +121,9 @@ export class AudioEngine {
     this.element.pause();
     this.element.removeAttribute("src");
     this.element.load();
+    if (this.objectUrl !== null) {
+      URL.revokeObjectURL(this.objectUrl);
+      this.objectUrl = null;
+    }
   }
 }

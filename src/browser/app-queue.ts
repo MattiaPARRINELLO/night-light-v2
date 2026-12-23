@@ -168,19 +168,18 @@ export function installPlayerQueue(Target: { prototype: App }): void {
         // morceau et on reprend à la position sauvegardée par le serveur.
         if (element.error !== null || this.audio.paused) {
           const target = Math.max(0, saved > 0.001 ? saved : this.audio.currentTime);
-          this.audio.load(audioUrl(this.jobId));
-          element.addEventListener(
-            "loadedmetadata",
-            () => {
+          void this.audio.loadResilient(audioUrl(this.jobId)).then(() => {
+            const resume = (): void => {
               try {
                 element.currentTime = Math.min(target, this.audio.duration || target);
               } catch {
                 // Position non applicable : on reprend au début.
               }
               void this.audio.play().catch(() => undefined);
-            },
-            { once: true },
-          );
+            };
+            if (element.readyState >= 1) resume();
+            else element.addEventListener("loadedmetadata", resume, { once: true });
+          });
         }
         this.reportPlayback("playing", this.audio.paused ? saved : this.audio.currentTime);
         return;
