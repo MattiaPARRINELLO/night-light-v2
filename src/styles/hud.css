@@ -333,3 +333,14 @@
 #hud {
   display: none !important;
 }
+
+
+/* Le bandeau titre / durée / BPM / paroles est retiré de l'écran de
+   projection : la salle ne montre plus que le spectacle. */
+.show-top .now-playing {
+  display: none !important;
+}
+
+.show-top #btn-fullscreen {
+  margin-left: auto;
+}
