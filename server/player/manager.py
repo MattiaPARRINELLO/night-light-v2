@@ -32,6 +32,9 @@ from .preload import PreparationWorker
 
 _LOGGER = logging.getLogger("night-light.player")
 QUEUE_FILE_NAME = "player-queue.json"
+# Mémoire de la radio : assez pour éviter qu'un thème ne se répète en boucle
+# pendant une soirée, assez court pour ne pas peser dans le fichier d'état.
+RECENT_PLAYED_LIMIT = 120
 
 
 def _safe_position(value: Any) -> float:
@@ -126,8 +129,26 @@ class PlayerQueueManager:
         self.preload.wake()
 
     def _remember_current_locked(self) -> None:
-        if self._state.current is not None:
-            self._last_played = replace(self._state.current)
+        current = self._state.current
+        if current is None:
+            return
+        self._last_played = replace(current)
+        identity = current.identity
+        recent = [item for item in self._state.recent_played if item != identity]
+        recent.append(identity)
+        self._state.recent_played = recent[-RECENT_PLAYED_LIMIT:]
+        # Seul un morceau lancé à la main définit le thème de la radio. Un
+        # morceau suggéré ne devient jamais la nouvelle graine : sinon le thème
+        # dérive de proche en proche jusqu'à n'avoir plus de rapport.
+        if not self._state.current_auto:
+            self._set_radio_seed_locked(current)
+
+    def _set_radio_seed_locked(self, entry: QueueEntry) -> None:
+        seed = self._state.radio_seed
+        if seed is not None and seed.identity == entry.identity:
+            return
+        self._state.radio_seed = replace(entry)
+        self._state.recent_played = []
 
     def _all_entries_locked(self) -> list[QueueEntry]:
         entries: list[QueueEntry] = []
@@ -251,6 +272,7 @@ class PlayerQueueManager:
                     self._state.queue.remove(played)
                     self._state.current = played
                     self._state.current_auto = False
+                    self._set_radio_seed_locked(played)
                     self._state.playback = QueuePlayback(
                         status="playing", position_sec=0.0, updated_at=now
                     )
@@ -270,6 +292,7 @@ class PlayerQueueManager:
         candidates = [self._candidate_entry(**payload) for payload in payloads]
         with self._lock:
             seen = {entry.identity for entry in self._all_entries_locked()}
+            seen.update(self._state.recent_played)
             used_ids = {entry.id for entry in self._all_entries_locked()}
             fresh: list[QueueEntry] = []
             for candidate in candidates:
@@ -356,6 +379,7 @@ class PlayerQueueManager:
                     del self._state.queue[index]
                     self._state.current = entry
                     self._state.current_auto = False
+                    self._set_radio_seed_locked(entry)
                     self._state.playback = QueuePlayback(
                         status="playing", position_sec=0.0, updated_at=now
                     )
@@ -385,6 +409,7 @@ class PlayerQueueManager:
         if self._state.queue:
             self._state.current = self._state.queue.pop(0)
             self._state.current_auto = False
+            self._set_radio_seed_locked(self._state.current)
             self._state.playback = QueuePlayback(status="playing", position_sec=0.0, updated_at=now)
         elif self._state.auto_play and self._state.auto_queue:
             self._state.current = self._state.auto_queue.pop(0)
@@ -397,7 +422,12 @@ class PlayerQueueManager:
         self._commit_locked()
 
     def radio_target(self) -> tuple[QueueEntry, bool] | None:
-        """Morceau de départ de la radio et s'il faut le lancer tout de suite."""
+        """Morceau de départ de la radio et s'il faut le lancer tout de suite.
+
+        La graine est le dernier morceau lancé à la main, jamais une suggestion
+        auto : le thème reste stable toute la soirée tant qu'un nouveau morceau
+        manuel ne le change pas.
+        """
         with self._lock:
             if not self._state.auto_play:
                 return None
@@ -405,11 +435,15 @@ class PlayerQueueManager:
             # n'est pas vide, ni quand la file automatique a déjà de quoi jouer.
             if self._state.queue or self._state.auto_queue:
                 return None
-            if self._state.current is not None:
-                return replace(self._state.current), False
-            if self._last_played is not None:
-                return replace(self._last_played), True
-            return None
+            current = self._state.current
+            if current is not None and not self._state.current_auto:
+                return replace(current), False
+            seed = self._state.radio_seed
+            if seed is None and self._last_played is not None:
+                seed = self._last_played
+            if seed is None:
+                return None
+            return replace(seed), current is None
 
     def set_paused(self, paused: bool) -> dict[str, Any]:
         with self._lock:
