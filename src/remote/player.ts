@@ -45,6 +45,7 @@ interface PlayerOptions {
   token: string | undefined;
   onStatus: (status: QueueLinkStatus) => void;
   role: RemoteRole;
+  ownerTag?: string;
   onAuthError?: (reason: AccessFailure) => void;
 }
 
@@ -398,7 +399,7 @@ function makeIconButton(
   return button;
 }
 
-export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions): void {
+export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }: PlayerOptions): void {
   const isGuest = role === "guest";
   /* -------------------------------------------------------------- éléments */
   const mini = el<HTMLElement>("rm-mini");
@@ -595,8 +596,7 @@ export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions
     pruneOwnEntries();
     const at = ownEntries.get(entry.id);
     if (at !== undefined && Date.now() - at <= OWN_WINDOW_MS) return true;
-    const addedBy = (entry.addedBy ?? "").trim();
-    if (addedBy === "" || !isMine(addedBy)) return false;
+    if (!isOwnEntry(entry)) return false;
     if (!Number.isFinite(entry.addedAt) || entry.addedAt <= 0) return false;
     return Date.now() / 1000 - entry.addedAt <= OWN_WINDOW_MS / 1000 + 2;
   }
@@ -652,6 +652,13 @@ export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions
     return name !== "" && addedBy.trim().toLowerCase() === name;
   }
 
+  /** Propriété réelle d'un morceau : identifiant serveur, jamais le prénom. */
+  function isOwnEntry(entry: QueueEntry): boolean {
+    const tag = (entry.ownerTag ?? "").trim();
+    if (ownerTag !== "" && tag !== "") return tag === ownerTag;
+    return isOwnEntry(entry);
+  }
+
   function currentRemainingSec(current: QueueState): number {
     if (current.current === null) return 0;
     return Math.max(0, current.current.durationSec - current.playback.positionSec);
@@ -659,7 +666,10 @@ export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions
 
   function waitLabel(current: QueueState, entries: QueueEntry[], index: number): string {
     let seconds = currentRemainingSec(current);
-    for (let i = 0; i < index; i += 1) seconds += entries[i]?.durationSec ?? 0;
+    for (let i = 0; i < index; i += 1) {
+      const duration = entries[i]?.durationSec ?? 0;
+      seconds += duration > 0 ? duration : 180;
+    }
     if (seconds <= 5) return "maintenant";
     return `~${Math.max(1, Math.round(seconds / 60))} min`;
   }
@@ -858,7 +868,7 @@ export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions
         lastCurrentId !== null &&
         entry.id !== lastCurrentId &&
         !current.currentAuto &&
-        isMine(entry.addedBy ?? "")
+        isOwnEntry(entry)
       ) {
         vibrate(14);
         showToast(`C'est ton morceau : ${entry.title}`);
@@ -873,7 +883,7 @@ export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions
     }
 
     const mineNow =
-      !current.currentAuto && (isMine(entry.addedBy ?? "") || isOwnRecent(entry));
+      !current.currentAuto && (isOwnEntry(entry) || isOwnRecent(entry));
     ownedBanner.hidden = !mineNow;
     if (mineNow) ownedText.textContent = `Ton morceau passe maintenant : ${entry.title}`;
 
@@ -1333,7 +1343,7 @@ export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions
     lastQueueSignature = signature;
     const mineOnly = isGuest && showMine;
     const visibleEntries = mineOnly
-      ? entries.filter((entry) => isMine(entry.addedBy ?? "") || isOwnRecent(entry))
+      ? entries.filter((entry) => isOwnEntry(entry) || isOwnRecent(entry))
       : entries;
     queueMineButton.setAttribute("aria-pressed", String(mineOnly));
     const totalWaitSec =
@@ -1525,7 +1535,13 @@ export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions
     const existing = state === null ? undefined : findEntryInState(state, identity);
     if (existing !== undefined && !playNow) {
       const placement = state === null ? "" : placementLabel(state, identity);
-      showToast(placement === "" ? "Déjà dans la file." : `Déjà dans la file, ${placement}.`);
+      showToast(
+        state?.current?.id === existing.id
+          ? "Déjà en cours de lecture."
+          : placement === ""
+            ? "Déjà dans la file."
+            : `Déjà dans la file, ${placement}.`,
+      );
       return;
     }
     pendingAdds.add(identity);
@@ -1540,7 +1556,7 @@ export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions
         showToast("Ajout en cours…");
         const before = state?.revision ?? 0;
         const input = inputForResult(item, nickname(), isGuest);
-        if (state === null || state.current === null) input.autostart = true;
+        if (!playNow && (state === null || state.current === null)) input.autostart = true;
         const next = await addQueueEntry(input, token);
         const entry = findEntryInState(next, identity);
         if (isGuest && entry !== undefined && next.revision !== before) {

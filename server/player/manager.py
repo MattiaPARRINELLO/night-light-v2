@@ -100,6 +100,8 @@ class PlayerQueueManager:
         # Au redémarrage, un morceau courant revient en pause à sa dernière
         # position : la lecture est une intention de l'écran, pas du serveur.
         if loaded.current is not None:
+            if loaded.playback.status != "paused":
+                loaded.playback.paused_by_user = False
             loaded.playback.status = "paused"
         else:
             loaded.playback.status = "idle"
@@ -266,6 +268,7 @@ class PlayerQueueManager:
         cover_url: str | None = None,
         preview_url: str | None = None,
         explicit: Any = None,
+        owner_tag: str = "",
         added_by: str = "",
     ) -> QueueEntry:
         clean_title = (title or "").strip()
@@ -299,11 +302,14 @@ class PlayerQueueManager:
             preparation="pending",
             preparation_error="",
             added_by=(added_by or "").strip()[:40],
+            owner_tag=(owner_tag or "").strip()[:32],
             added_at=time.time(),
         )
 
-    def add_entry(self, *, owner_id: str | None = None, **fields: Any) -> dict[str, Any]:
-        candidate = self._candidate_entry(**fields)
+    def add_entry(
+        self, *, owner_id: str | None = None, owner_tag: str = "", **fields: Any
+    ) -> dict[str, Any]:
+        candidate = self._candidate_entry(owner_tag=owner_tag, **fields)
         with self._lock:
             if any(entry.identity == candidate.identity for entry in self._all_entries_locked()):
                 return self._state.to_dict()
@@ -322,9 +328,10 @@ class PlayerQueueManager:
         play: bool = False,
         replace: bool = False,
         owner_id: str | None = None,
+        owner_tag: str = "",
     ) -> dict[str, Any]:
         """Ajout groupé : playlist entière, éventuellement mélangée et lancée."""
-        candidates = [self._candidate_entry(**payload) for payload in payloads]
+        candidates = [self._candidate_entry(owner_tag=owner_tag, **payload) for payload in payloads]
         with self._lock:
             if replace:
                 for removed in self._state.queue:
@@ -468,11 +475,21 @@ class PlayerQueueManager:
             if current is not None and current.id == entry_id:
                 self._check_own_window_locked(entry_id, owner_id, current_time, window_sec)
                 self._owners.pop(entry_id, None)
-                self._state.current = None
-                self._state.current_auto = False
-                self._state.playback = QueuePlayback(
-                    status="idle", position_sec=0.0, updated_at=current_time
-                )
+                if self._state.queue:
+                    following = self._state.queue.pop(0)
+                    self._owners.pop(following.id, None)
+                    self._state.current = following
+                    self._state.current_auto = False
+                    self._set_radio_seed_locked(following)
+                    self._state.playback = QueuePlayback(
+                        status="playing", position_sec=0.0, updated_at=current_time
+                    )
+                else:
+                    self._state.current = None
+                    self._state.current_auto = False
+                    self._state.playback = QueuePlayback(
+                        status="idle", position_sec=0.0, updated_at=current_time
+                    )
                 self._commit_locked()
                 return self._state.to_dict()
             raise KeyError(entry_id)
@@ -696,9 +713,11 @@ class PlayerQueueManager:
             changed = False
             if paused and self._state.current is not None and status == "playing":
                 self._state.playback.status = "paused"
+                self._state.playback.paused_by_user = True
                 changed = True
             elif not paused and self._state.current is not None and status == "paused":
                 self._state.playback.status = "playing"
+                self._state.playback.paused_by_user = False
                 changed = True
             if changed:
                 self._state.playback.updated_at = time.time()
@@ -738,6 +757,7 @@ class PlayerQueueManager:
                 self._advance_locked()
                 return self._state.to_dict()
             self._state.playback.status = status
+            self._state.playback.paused_by_user = status == "paused"
             self._state.playback.position_sec = _safe_position(position_sec)
             self._state.playback.updated_at = time.time()
             self._commit_locked()

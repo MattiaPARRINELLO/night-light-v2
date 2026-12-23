@@ -9,7 +9,7 @@
 
 import { apiBase, apiUrl } from "../shared/apiBase";
 import { ControlLink, type ShowState } from "../shared/control";
-import { takeQueueToken, type QueueLinkStatus } from "../shared/queue";
+import { queueOwnerId, takeQueueToken, type QueueLinkStatus } from "../shared/queue";
 import { initPlayer, type AccessFailure, type RemoteRole } from "./player";
 
 /** Durée de chaque impulsion de boost, en secondes. */
@@ -19,7 +19,9 @@ const BOOST_PULSE_MS = 1200;
 
 type AccessReason = AccessFailure | "missing" | "network";
 
-type Access = { kind: RemoteRole } | { kind: "blocked"; reason: AccessReason };
+type Access =
+  | { kind: RemoteRole; ownerTag: string }
+  | { kind: "blocked"; reason: AccessReason };
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -49,11 +51,18 @@ const token = takeQueueToken();
 /** Le serveur dit si ce jeton est celui de l'opérateur ou d'un invité. */
 async function resolveAccess(): Promise<Access> {
   try {
-    const headers: HeadersInit = token === undefined ? {} : { Authorization: `Bearer ${token}` };
+    const headers: Record<string, string> = { "X-Nightlight-Owner": queueOwnerId() };
+    if (token !== undefined) headers.Authorization = `Bearer ${token}`;
     const response = await fetch(apiUrl("/api/player/session"), { headers, cache: "no-store" });
     if (response.ok) {
-      const payload = (await response.json().catch(() => ({}))) as { role?: unknown };
-      return { kind: payload.role === "guest" ? "guest" : "operator" };
+      const payload = (await response.json().catch(() => ({}))) as {
+        role?: unknown;
+        ownerTag?: unknown;
+      };
+      return {
+        kind: payload.role === "guest" ? "guest" : "operator",
+        ownerTag: typeof payload.ownerTag === "string" ? payload.ownerTag : "",
+      };
     }
     if (response.status === 403) {
       return { kind: "blocked", reason: token === undefined ? "missing" : "forbidden" };
@@ -344,6 +353,7 @@ if (access.kind === "blocked") {
     token,
     onStatus: setStatus,
     role: access.kind,
+    ownerTag: access.ownerTag,
     onAuthError: (reason) => showBlocked(reason),
   });
 }

@@ -10,12 +10,14 @@ toujours refusée. La diffusion WebSocket compare `manager.revision` toutes les
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import os
 import secrets
 import time
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -319,12 +321,46 @@ def attach_player_api(
 
     guest_last_add: dict[str, float] = {}
     blocked_owners: set[str] = set()
+    policy_path = Path(manager.settings.data_dir) / "player-guest-policy.json"
+
+    def load_guest_policy() -> None:
+        try:
+            raw = json.loads(policy_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return
+        if not isinstance(raw, dict):
+            return
+        blocked = raw.get("blocked")
+        if isinstance(blocked, list):
+            blocked_owners.update(item for item in blocked if isinstance(item, str))
+        recent = raw.get("lastAdd")
+        if isinstance(recent, dict):
+            for key, value in recent.items():
+                if isinstance(key, str) and isinstance(value, (int, float)):
+                    guest_last_add[key] = float(value)
+
+    def save_guest_policy() -> None:
+        payload = {"blocked": sorted(blocked_owners), "lastAdd": guest_last_add}
+        try:
+            policy_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = policy_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(policy_path)
+        except OSError:
+            pass
+
+    load_guest_policy()
 
     def owner_id(request: Request) -> str | None:
         value = request.headers.get(OWNER_HEADER, "").strip()
         if value == "" or len(value) > 80:
             return None
         return value
+
+    def owner_tag(owner: str | None) -> str:
+        if not owner:
+            return ""
+        return hashlib.sha256(owner.encode("utf-8")).hexdigest()[:16]
 
     def check_guest_add(request: Request, entries: list[dict[str, Any]]) -> str | None:
         """Vérifie rate limit, quota, plafond de file et durée pour un invité."""
@@ -532,7 +568,11 @@ def attach_player_api(
 
     @app.get("/api/player/session")
     async def player_session(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
-        return {"role": getattr(request.state, "player_role", "operator")}
+        role = getattr(request.state, "player_role", "operator")
+        return {
+            "role": role,
+            "ownerTag": owner_tag(owner_id(request)) if role == "guest" else None,
+        }
 
     @app.get("/api/player/state")
     async def player_state(_: None = Depends(require_access)) -> dict[str, Any]:
@@ -542,14 +582,11 @@ def attach_player_api(
     async def add_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
         payload = await _read_body(request)
         fields = _entry_fields(payload)
-        if getattr(request.state, "player_role", "") != "operator" and (
-            payload.get("autostart") is True
-        ) and manager.snapshot()["current"] is not None:
-            raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         owner = check_guest_add(request, [fields])
-        state = manager.add_entry(owner_id=owner, **fields)
+        state = manager.add_entry(owner_id=owner, owner_tag=owner_tag(owner), **fields)
         if owner is not None:
             guest_last_add[owner] = time.monotonic()
+            save_guest_policy()
         if payload.get("autostart") is True and state["current"] is None and state["queue"]:
             state = manager.play_entry(state["queue"][0]["id"])
         schedule_radio()
@@ -571,12 +608,7 @@ def attach_player_api(
                 raise HTTPException(status_code=400, detail="Chaque entrée doit être un objet.")
             fields.append(_entry_fields(item))
         if getattr(request.state, "player_role", "") != "operator" and (
-            payload.get("play") is True
-            or payload.get("replace") is True
-            or (
-                payload.get("autostart") is True
-                and manager.snapshot()["current"] is not None
-            )
+            payload.get("play") is True or payload.get("replace") is True
         ):
             raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         owner = check_guest_add(request, fields)
@@ -586,9 +618,11 @@ def attach_player_api(
             play=payload.get("play") is True,
             replace=payload.get("replace") is True,
             owner_id=owner,
+            owner_tag=owner_tag(owner),
         )
         if owner is not None:
             guest_last_add[owner] = time.monotonic()
+            save_guest_policy()
         if payload.get("autostart") is True and state["current"] is None and state["queue"]:
             state = manager.play_entry(state["queue"][0]["id"])
         schedule_radio()
@@ -646,6 +680,7 @@ def attach_player_api(
             blocked_owners.add(owner)
         else:
             blocked_owners.discard(owner)
+        save_guest_policy()
         return {"ok": True, "blocked": blocked}
 
     @app.delete("/api/player/guests/{owner}/queue")
@@ -725,7 +760,8 @@ def attach_player_api(
             raise HTTPException(status_code=403, detail=str(error)) from None
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
-        schedule_radio()
+        if state["current"] is not None:
+            schedule_radio()
         return state
 
     @app.delete("/api/player/queue/entries/{entry_id}")

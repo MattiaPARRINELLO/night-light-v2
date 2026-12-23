@@ -59,7 +59,7 @@ declare module "./app" {
     queueProgressTimer: number | null;
     bindPlayerQueue(): void;
     applyPlayerState(state: QueueState): void;
-    startQueueEntry(entry: QueueEntry, resumeAt?: number): void;
+    startQueueEntry(entry: QueueEntry, resumeAt?: number, startPaused?: boolean): void;
     scheduleQueuePrefetch(state: QueueState): void;
     beginQueuePrefetch(entry: QueueEntry, retry?: number): void;
     queueAudioFailed(): void;
@@ -340,7 +340,9 @@ export function installPlayerQueue(Target: { prototype: App }): void {
           : 0;
       this.queueReconnectResume = false;
       this.queuePlaybackIntent = false;
-      this.startQueueEntry(current, resumeAt);
+      const startPaused =
+        state.playback.status === "paused" && state.playback.pausedByUser === true;
+      this.startQueueEntry(current, resumeAt, startPaused);
       return;
     }
     if (this.queueReconnectResume) {
@@ -389,6 +391,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     this: App,
     entry: QueueEntry,
     resumeAt = 0,
+    startPaused = false,
   ): void {
     cancelEndedReport(this);
     const prefetched = this.queuePrefetch ?? null;
@@ -412,6 +415,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
         timings: prefetched.timings,
         local: true,
         ...(resumeAt > 0.5 ? { startAtSec: resumeAt } : {}),
+        ...(startPaused ? { startPaused: true } : {}),
       });
       return;
     }
@@ -461,6 +465,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
           timings,
           local: true,
           ...(resumeAt > 0.5 ? { startAtSec: resumeAt } : {}),
+          ...(startPaused ? { startPaused: true } : {}),
         });
       })
       .catch((error) => {
