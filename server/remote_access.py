@@ -186,12 +186,16 @@ def _public_port(default: int, requested: int | None) -> int:
     return default
 
 
-def remote_url(address: str, port: int, token: str) -> str:
+def remote_url(address: str, port: int, token: str, public_url: str = "") -> str:
     """URL de la télécommande, jeton dans le fragment.
 
     Le fragment n'est jamais envoyé au serveur : le jeton n'apparaît donc ni
-    dans les journaux d'accès ni dans les en-têtes de requête.
+    dans les journaux d'accès ni dans les en-têtes de requête. Quand le tunnel
+    public est configuré, il sert aussi pour le contrôleur opérateur.
     """
+    base = (public_url or "").strip().rstrip("/")
+    if base != "":
+        return f"{base}/remote#t={token}"
     return f"http://{address}:{port}/remote#t={token}"
 
 
@@ -214,12 +218,17 @@ def qr_svg(data: str) -> str:
 
 
 def ticket_payload(
-    token: str, port: int, address: str | None, requested_port: int | None = None
+    token: str,
+    port: int,
+    address: str | None,
+    requested_port: int | None = None,
+    public_url: str = "",
 ) -> dict[str, Any]:
     """Contenu de `/api/remote/ticket`, sans URL quand aucune adresse n'existe."""
-    if address is None:
+    base = (public_url or "").strip().rstrip("/")
+    if base == "" and address is None:
         return {"ok": True, "available": False, "url": None, "token": None}
-    url = remote_url(address, _public_port(port, requested_port), token)
+    url = remote_url(address or "", _public_port(port, requested_port), token, public_url=base)
     return {"ok": True, "available": True, "url": url, "token": token}
 
 
@@ -290,7 +299,9 @@ def attach_remote_access(
         if not _is_loopback_owner(request):
             return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
         address = requested_address()
-        payload = ticket_payload(token, port, address, _requested_port(request, port_query))
+        payload = ticket_payload(
+            token, port, address, _requested_port(request, port_query), public_url
+        )
         return JSONResponse(content=payload, headers=_NO_STORE)
 
     @app.get("/api/remote/qr.svg")
@@ -298,7 +309,9 @@ def attach_remote_access(
         if not _is_loopback_owner(request):
             return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
         address = requested_address()
-        payload = ticket_payload(token, port, address, _requested_port(request, port_query))
+        payload = ticket_payload(
+            token, port, address, _requested_port(request, port_query), public_url
+        )
         url = payload.get("url")
         if url is None:
             return JSONResponse(status_code=404, content={"ok": False}, headers=_NO_STORE)

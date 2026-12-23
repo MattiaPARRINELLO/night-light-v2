@@ -238,3 +238,20 @@ def test_ticket_utilise_le_port_web_du_proxy() -> None:
             params={"port": 5173},
         )
         assert explicit.json()["url"] == "http://192.168.1.51:5173/remote#g=invite"
+
+
+def test_ticket_operateur_public_quand_tunnel_configure() -> None:
+    app = FastAPI()
+    attach_remote_access(
+        app,
+        TOKEN,
+        PORT,
+        address_probe=lambda: "192.168.1.51",
+        guest_token="invite",
+        public_url="https://main.mprnl.fr/nightlight",
+    )
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        ticket = client.get("/api/remote/ticket").json()
+        assert ticket["url"] == f"https://main.mprnl.fr/nightlight/remote#t={TOKEN}"
+        guest = client.get("/api/remote/guest-ticket").json()
+        assert guest["url"] == "https://main.mprnl.fr/nightlight/remote#g=invite"
