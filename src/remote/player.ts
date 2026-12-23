@@ -1312,7 +1312,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       } else {
         showToast("Ajout en cours…");
         const before = state?.revision ?? 0;
-        const next = await addQueueEntry(inputForResult(item, nickname()), token);
+        const input = inputForResult(item, nickname());
+        if (state === null || state.current === null) input.autostart = true;
+        const next = await addQueueEntry(input, token);
         applyState(next);
         const entry = findEntryInState(next, identity);
         const added = next.revision !== before;
@@ -2208,6 +2210,7 @@ searchMessage.textContent = messages.join(" ");
           shuffle,
           play: shuffle,
           replace: shuffle,
+          autostart: !shuffle && (state === null || state.current === null),
         },
         token,
       );

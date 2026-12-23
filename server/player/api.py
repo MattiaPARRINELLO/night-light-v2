@@ -416,6 +416,8 @@ def attach_player_api(
         state = manager.add_entry(owner_id=owner, **fields)
         if owner is not None:
             guest_last_add[owner] = time.monotonic()
+        if payload.get("autostart") is True and state["current"] is None and state["queue"]:
+            state = manager.play_entry(state["queue"][0]["id"])
         schedule_radio()
         return state
 
@@ -448,6 +450,8 @@ def attach_player_api(
         )
         if owner is not None:
             guest_last_add[owner] = time.monotonic()
+        if payload.get("autostart") is True and state["current"] is None and state["queue"]:
+            state = manager.play_entry(state["queue"][0]["id"])
         schedule_radio()
         return state
 
