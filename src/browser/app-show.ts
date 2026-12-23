@@ -33,7 +33,7 @@ declare module "./app" {
     setStrobeBoost(active: boolean, durationSec?: number): void;
     syncFlashes(now?: number): void;
     currentStrobeBoost(now?: number): StrobeBoostState | null;
-    startShow(analysis: Analysis, startAtZero?: boolean): Promise<void>;
+    startShow(analysis: Analysis, startAtZero?: boolean, startAtSec?: number): Promise<void>;
     startShowCrossfade(): void;
     buildPlan(analysis: Analysis, seed?: number, colorKey?: string): ShowPlan;
     effectiveReduced(): boolean;
@@ -203,6 +203,7 @@ export function installShow(Target: { prototype: App }): void {
     this: App,
     analysis: Analysis,
     startAtZero = false,
+    startAtSec?: number,
   ): Promise<void> {
     // Les deux modes de show sont exclusifs : sans ça, le minuteur de
     // resynchronisation continue de tourner et finit par voir un « changement
@@ -247,6 +248,25 @@ export function installShow(Target: { prototype: App }): void {
       this.pendingSeekHandler = null;
     }
     this.audio.load(audioUrl(this.jobId));
+    const resumeAt = startAtSec ?? 0;
+    if (resumeAt > 0.5) {
+      // Reprise après coupure du serveur ou rechargement de la page : on se
+      // replace à la position sauvegardée avant de relancer la lecture.
+      this.audio.element.addEventListener(
+        "loadedmetadata",
+        () => {
+          try {
+            this.audio.element.currentTime = Math.min(
+              resumeAt,
+              this.audio.duration || resumeAt,
+            );
+          } catch {
+            // Position non applicable : lecture depuis le début.
+          }
+        },
+        { once: true },
+      );
+    }
     const detectedPosition = startAtZero ? undefined : this.nowPlaying?.positionSec;
     if (!startAtZero && this.nowPlaying?.status === "playing" && Number.isFinite(detectedPosition)) {
       const offset = detectedPosition as number;

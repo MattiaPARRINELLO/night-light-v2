@@ -155,7 +155,7 @@ export function installControl(Target: { prototype: App }): void {
       // l'analyse complète remplace ensuite le plan sans relancer l'audio.
       if (command.partial === true) {
         if (this.view === null || previousJobId !== command.jobId) {
-          void this.startShow(command.analysis, true);
+          void this.startShow(command.analysis, true, command.startAtSec);
         }
         return;
       }
@@ -163,7 +163,7 @@ export function installControl(Target: { prototype: App }): void {
         this.updateLocalAnalysis(command.analysis);
         return;
       }
-      void this.startShow(command.analysis, true);
+      void this.startShow(command.analysis, true, command.startAtSec);
       return;
     }
     if (command.partial === true) {

@@ -8,7 +8,7 @@
  */
 
 import type { App } from "./app";
-import { playLibraryTrack, resolveAndAnalyze, type JobTimings } from "../core/api";
+import { audioUrl, playLibraryTrack, resolveAndAnalyze, type JobTimings } from "../core/api";
 import type { Analysis } from "../types";
 import {
   QueueLink,
@@ -33,11 +33,15 @@ declare module "./app" {
     queueEndedReported: boolean;
     /** Vrai quand le morceau courant a effectivement été confié au show. */
     queueReady: boolean;
+    /** Le son jouait-il localement quand la liaison serveur s'est coupée ? */
+    queuePlaybackIntent: boolean;
+    /** Vrai dès que le WebSocket se rouvre après une coupure. */
+    queueReconnectResume: boolean;
     /** Minuteur du rapport de progression (une seconde). */
     queueProgressTimer: number | null;
     bindPlayerQueue(): void;
     applyPlayerState(state: QueueState): void;
-    startQueueEntry(entry: QueueEntry): void;
+    startQueueEntry(entry: QueueEntry, resumeAt?: number): void;
     reportPlayback(status: PlaybackReport["status"], positionSec: number): void;
   }
 }
@@ -76,9 +80,28 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     this.queueLoadController = null;
     this.queueEndedReported = false;
     this.queueReady = false;
+    this.queuePlaybackIntent = false;
+    this.queueReconnectResume = false;
     const token = this.queueToken;
     const link = new QueueLink(token === undefined ? {} : { token });
     this.queueLink = link;
+    let linkOpened = false;
+    link.onStatus((status) => {
+      if (this.queueLink !== link) return;
+      if (status === "offline") {
+        this.queuePlaybackIntent =
+          this.queueEntryId !== null &&
+          this.queueEntryId !== undefined &&
+          !this.audio.paused;
+        return;
+      }
+      if (status === "open") {
+        if (linkOpened && this.queueEntryId !== null) {
+          this.queueReconnectResume = true;
+        }
+        linkOpened = true;
+      }
+    });
     link.onState((state) => {
       if (this.queueLink !== link) return;
       this.applyPlayerState(state);
@@ -119,8 +142,49 @@ export function installPlayerQueue(Target: { prototype: App }): void {
       this.queueEntryId = current.id;
       this.queueEndedReported = false;
       this.queueReady = false;
-      this.startQueueEntry(current);
+      const saved = Number.isFinite(state.playback.positionSec)
+        ? state.playback.positionSec
+        : 0;
+      const resumeAt =
+        (state.playback.status === "paused" || state.playback.status === "playing") &&
+        saved > 0.5
+          ? saved
+          : 0;
+      this.queueReconnectResume = false;
+      this.queuePlaybackIntent = false;
+      this.startQueueEntry(current, resumeAt);
       return;
+    }
+    if (this.queueReconnectResume) {
+      this.queueReconnectResume = false;
+      const wanted = this.queuePlaybackIntent;
+      this.queuePlaybackIntent = false;
+      if (wanted) {
+        const saved = Number.isFinite(state.playback.positionSec)
+          ? state.playback.positionSec
+          : 0;
+        const element = this.audio.element;
+        // Le flux audio a pu être coupé avec le serveur : on recharge le
+        // morceau et on reprend à la position sauvegardée par le serveur.
+        if (element.error !== null || this.audio.paused) {
+          const target = Math.max(0, saved > 0.001 ? saved : this.audio.currentTime);
+          this.audio.load(audioUrl(this.jobId));
+          element.addEventListener(
+            "loadedmetadata",
+            () => {
+              try {
+                element.currentTime = Math.min(target, this.audio.duration || target);
+              } catch {
+                // Position non applicable : on reprend au début.
+              }
+              void this.audio.play().catch(() => undefined);
+            },
+            { once: true },
+          );
+        }
+        this.reportPlayback("playing", this.audio.paused ? saved : this.audio.currentTime);
+        return;
+      }
     }
     const action = queuePlaybackAction(
       state.playback.status,
@@ -133,7 +197,11 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     }
   };
 
-  Target.prototype.startQueueEntry = function (this: App, entry: QueueEntry): void {
+  Target.prototype.startQueueEntry = function (
+    this: App,
+    entry: QueueEntry,
+    resumeAt = 0,
+  ): void {
     const controller = new AbortController();
     this.queueLoadController = controller;
     this.queueEndedReported = false;
@@ -151,6 +219,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
         timings,
         local: true,
         partial: true,
+        ...(resumeAt > 0.5 ? { startAtSec: resumeAt } : {}),
       });
     };
     const handlers = { signal: controller.signal, onPartial };
@@ -177,6 +246,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
           analysis,
           timings,
           local: true,
+          ...(resumeAt > 0.5 ? { startAtSec: resumeAt } : {}),
         });
       })
       .catch((error) => {
