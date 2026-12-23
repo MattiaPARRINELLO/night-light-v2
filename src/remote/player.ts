@@ -338,11 +338,14 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   const nextButton = el<HTMLButtonElement>("rm-next");
   const upnextList = el<HTMLUListElement>("rm-upnext");
   const upnextEmpty = el<HTMLElement>("rm-upnext-empty");
+  const upnextOpen = el<HTMLButtonElement>("rm-upnext-open");
 
   const queuePanel = el<HTMLElement>("rm-panel-queue");
   const queueCount = el<HTMLElement>("rm-queue-count");
   const queueList = el<HTMLUListElement>("rm-queue-list");
   const queueEmpty = el<HTMLElement>("rm-queue-empty");
+  const queueEmptyWrap = el<HTMLElement>("rm-queue-empty-wrap");
+  const queueEmptyAdd = el<HTMLButtonElement>("rm-queue-empty-add");
   const clearButton = el<HTMLButtonElement>("rm-clear");
   const autoList = el<HTMLUListElement>("rm-auto-list");
   const autoEmpty = el<HTMLElement>("rm-auto-empty");
@@ -517,6 +520,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
 
   function activateTab(name: TabName): void {
     const index = tabNames.indexOf(name);
+    document.body.dataset.tab = name;
     for (const item of tabs) {
       const active = item.name === name;
       item.tab.setAttribute("aria-selected", String(active));
@@ -525,6 +529,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       item.panel.classList.toggle("is-active", active);
     }
     navIndicator.style.transform = `translateX(${Math.max(0, index) * 100}%)`;
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   tabs.forEach(({ tab, name }, index) => {
@@ -544,6 +549,11 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   });
 
   miniOpen.addEventListener("click", () => activateTab("listen"));
+  upnextOpen.addEventListener("click", () => activateTab("queue"));
+  queueEmptyAdd.addEventListener("click", () => {
+    activateTab("add");
+    window.setTimeout(() => searchQuery.focus(), 60);
+  });
 
   /* ------------------------------------------------------------------ toast */
   function showToast(text: string, actionLabel?: string, onAction?: () => void): void {
@@ -847,6 +857,11 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     const row = document.createElement("div");
     row.className = "rm-row";
 
+    const position = document.createElement("span");
+    position.className = "rm-row-pos";
+    position.textContent = String(index + 1);
+    position.setAttribute("aria-hidden", "true");
+
     const art = document.createElement("span");
     art.className = "rm-art";
     art.setAttribute("aria-hidden", "true");
@@ -898,7 +913,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       "rm-handle",
     );
 
-    row.append(art, info);
+    row.append(position, art, info);
     if (!isGuest) {
       actions.append(playButton, removeButton, handle);
       row.append(actions);
@@ -1107,6 +1122,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     queueCount.textContent = `${mineOnly ? "Ma musique · " : ""}${countLabel}${waitTotal}`;
     clearButton.disabled = entries.length === 0;
     queueEmpty.hidden = visibleEntries.length > 0;
+    queueEmptyWrap.hidden = visibleEntries.length > 0;
+    queueEmptyAdd.hidden = mineOnly;
     queueEmpty.textContent =
       mineOnly && entries.length > 0
         ? "Tu n'as aucun morceau en attente."

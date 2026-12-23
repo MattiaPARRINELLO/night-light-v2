@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="/src/styles/base.css" />
     <link rel="stylesheet" href="/src/remote/remote.css" />
   </head>
-  <body class="remote">
+  <body class="remote" data-tab="listen">
     <div class="rm-shell">
       <header class="rm-head">
         <a class="rm-brand" href="/dashboard" aria-label="Night Light, tableau de bord">
@@ -91,10 +91,15 @@
             </div>
           </section>
 
-          <section class="rm-card" aria-labelledby="rm-upnext-label">
-            <h2 class="rm-card-title" id="rm-upnext-label">À suivre</h2>
+          <section class="rm-card rm-upnext-card" aria-labelledby="rm-upnext-label">
+            <div class="rm-panel-head">
+              <h2 class="rm-card-title" id="rm-upnext-label">À suivre</h2>
+              <button id="rm-upnext-open" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+                Voir la file
+              </button>
+            </div>
             <ul id="rm-upnext" class="rm-upnext"></ul>
-            <p id="rm-upnext-empty" class="rm-empty">La file est vide.</p>
+            <p id="rm-upnext-empty" class="rm-empty">La file est vide. Ajoute un morceau pour lancer la suite.</p>
           </section>
         </section>
 
@@ -118,7 +123,12 @@
           </div>
           <p class="rm-swipe-hint">Glisse à droite pour lire, à gauche pour retirer, ou utilise la poignée pour réordonner.</p>
           <ul id="rm-queue-list" class="rm-queue-list"></ul>
-          <p id="rm-queue-empty" class="rm-empty">Ta file est vide.</p>
+          <div id="rm-queue-empty-wrap" class="rm-empty-state">
+            <p id="rm-queue-empty" class="rm-empty">Ta file est vide.</p>
+            <button id="rm-queue-empty-add" class="rm-btn rm-btn-primary rm-btn-small" type="button">
+              Ajouter un morceau
+            </button>
+          </div>
 
           <section class="rm-auto" aria-labelledby="rm-auto-label">
             <div class="rm-panel-head">
@@ -217,15 +227,15 @@
               <div id="rm-recent-chips" class="rm-chips"></div>
             </section>
 
+            <section id="rm-deezer-section" class="rm-result-section" aria-labelledby="rm-deezer-label" hidden>
+              <h2 class="rm-card-title" id="rm-deezer-label">Deezer</h2>
+              <ul id="rm-deezer-results" class="rm-results"></ul>
+            </section>
+
             <section id="rm-lib-section" class="rm-result-section" aria-labelledby="rm-lib-label">
               <h2 class="rm-card-title" id="rm-lib-label">Bibliothèque</h2>
               <ul id="rm-lib-results" class="rm-results"></ul>
               <p id="rm-lib-empty" class="rm-empty" hidden>Aucun morceau dans la bibliothèque.</p>
-            </section>
-
-            <section id="rm-deezer-section" class="rm-result-section" aria-labelledby="rm-deezer-label" hidden>
-              <h2 class="rm-card-title" id="rm-deezer-label">Deezer</h2>
-              <ul id="rm-deezer-results" class="rm-results"></ul>
             </section>
 
             <section id="rm-albums-section" class="rm-result-section" aria-labelledby="rm-albums-label" hidden>
