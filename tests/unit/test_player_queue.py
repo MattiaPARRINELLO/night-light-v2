@@ -1311,7 +1311,11 @@ def test_invite_lit_et_ajoute_sans_piloter_ni_toucher_la_lumiere(tmp_path: Path)
     app = FastAPI()
     attach_player_api(app, manager, "operateur", "invite")
     public = {"x-nightlight-public": "1"}
-    guest = {**public, "Authorization": "Bearer invite"}
+    guest = {
+        **public,
+        "Authorization": "Bearer invite",
+        "X-Nightlight-Owner": "appareil-1",
+    }
     operator = {**public, "Authorization": "Bearer operateur"}
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         # Le tunnel public arrive de la boucle locale : sans jeton, tout est refusé.
@@ -1350,6 +1354,32 @@ def test_invite_lit_et_ajoute_sans_piloter_ni_toucher_la_lumiere(tmp_path: Path)
             },
         )
         assert bulk.status_code == 403
+        # Signature du morceau et annulation de son propre ajout récent.
+        added = client.post(
+            "/api/player/queue/entries",
+            headers={**guest, "X-Nightlight-Owner": "appareil-2"},
+            json={
+                "source": "deezer",
+                "title": "Signé",
+                "artist": "Artiste",
+                "deezerId": "2",
+                "addedBy": "Léa",
+            },
+        )
+        assert added.status_code == 200
+        signed = added.json()["queue"][-1]
+        assert signed["addedBy"] == "Léa"
+        mine = client.delete(
+            f"/api/player/queue/entries/{signed['id']}/mine",
+            headers={**guest, "X-Nightlight-Owner": "appareil-2"},
+        )
+        assert mine.status_code == 200
+        assert all(entry["title"] != "Signé" for entry in mine.json()["queue"])
+        refused = client.delete(
+            f"/api/player/queue/entries/{signed['id']}/mine",
+            headers={**guest, "X-Nightlight-Owner": "autre"},
+        )
+        assert refused.status_code in (403, 404)
 
         # L'opérateur garde tous les droits.
         assert client.post("/api/player/queue/clear", headers=operator).status_code == 200
@@ -1363,3 +1393,96 @@ def test_invite_lit_et_ajoute_sans_piloter_ni_toucher_la_lumiere(tmp_path: Path)
         socket_ws.send_text('{"type":"auth","token":"invite"}')
         first = socket_ws.receive_text()
         assert '"type": "state"' in first or '"type":"state"' in first
+
+
+def test_invite_quotas_et_garde_fous(tmp_path: Path, monkeypatch) -> None:
+    from fastapi import FastAPI
+
+    from server.player import api as player_api
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    public = {"x-nightlight-public": "1", "Authorization": "Bearer invite"}
+    owner = "appareil-quota"
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        missing = client.post(
+            "/api/player/queue/entries",
+            headers=public,
+            json={"source": "deezer", "title": "Sans identifiant", "artist": "A"},
+        )
+        assert missing.status_code == 400
+
+        monkeypatch.setattr(player_api, "GUEST_ADD_INTERVAL_SEC", 0.0)
+        for index in range(player_api.GUEST_MAX_PENDING):
+            response = client.post(
+                "/api/player/queue/entries",
+                headers={**public, "X-Nightlight-Owner": owner},
+                json={
+                    "source": "deezer",
+                    "title": f"Titre {index}",
+                    "artist": "Artiste",
+                    "deezerId": str(index),
+                },
+            )
+            assert response.status_code == 200, response.text
+        extra = client.post(
+            "/api/player/queue/entries",
+            headers={**public, "X-Nightlight-Owner": owner},
+            json={"source": "deezer", "title": "Trop", "artist": "A", "deezerId": "99"},
+        )
+        assert extra.status_code == 429
+
+        bulk = client.post(
+            "/api/player/queue/entries/bulk",
+            headers={**public, "X-Nightlight-Owner": "autre-appareil"},
+            json={
+                "entries": [
+                    {"source": "deezer", "title": f"Lot {i}", "artist": "A"}
+                    for i in range(player_api.GUEST_MAX_BULK + 1)
+                ]
+            },
+        )
+        assert bulk.status_code == 400
+
+        long_track = client.post(
+            "/api/player/queue/entries",
+            headers={**public, "X-Nightlight-Owner": "appareil-long"},
+            json={
+                "source": "deezer",
+                "title": "Mix interminable",
+                "artist": "A",
+                "durationSec": 1200,
+            },
+        )
+        assert long_track.status_code == 400
+
+        monkeypatch.setattr(player_api, "GUEST_ADD_INTERVAL_SEC", 15.0)
+        response = client.post(
+            "/api/player/queue/entries",
+            headers={**public, "X-Nightlight-Owner": "appareil-rapide"},
+            json={"source": "deezer", "title": "Rapide 1", "artist": "A"},
+        )
+        assert response.status_code == 200
+        again = client.post(
+            "/api/player/queue/entries",
+            headers={**public, "X-Nightlight-Owner": "appareil-rapide"},
+            json={"source": "deezer", "title": "Rapide 2", "artist": "A"},
+        )
+        assert again.status_code == 429
+
+
+def test_annulation_invite_expire_apres_60_secondes(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    state = manager.add_entry(
+        owner_id="appareil",
+        source="deezer",
+        title="Titre",
+        artist="A",
+        deezer_id="42",
+    )
+    entry_id = state["queue"][0]["id"]
+    with pytest.raises(ValueError):
+        manager.remove_own_entry(entry_id, "appareil", now=entry_id and 1e12)
+    assert manager.remove_own_entry(entry_id, "appareil")["queue"] == []

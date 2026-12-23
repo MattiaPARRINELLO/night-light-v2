@@ -61,6 +61,9 @@ class PlayerQueueManager:
         self._lock = threading.RLock()
         self._state = self._load()
         self._last_played: QueueEntry | None = None
+        # Propriétaire et heure d'ajout des entrées manuelles, en mémoire :
+        # sert uniquement à la fenêtre d'annulation de 60 s et au quota invité.
+        self._owners: dict[str, tuple[str, float]] = {}
         self.preload = PreparationWorker(settings, state, self)
 
     def start(self) -> None:
@@ -189,6 +192,7 @@ class PlayerQueueManager:
         deezer_id: str | None = None,
         isrc: str | None = None,
         cover_url: str | None = None,
+        added_by: str = "",
     ) -> QueueEntry:
         clean_title = (title or "").strip()
         if not clean_title:
@@ -219,16 +223,19 @@ class PlayerQueueManager:
             cover_url=_clean_optional(cover_url),
             preparation="pending",
             preparation_error="",
+            added_by=(added_by or "").strip()[:40],
             added_at=time.time(),
         )
 
-    def add_entry(self, **fields: Any) -> dict[str, Any]:
+    def add_entry(self, *, owner_id: str | None = None, **fields: Any) -> dict[str, Any]:
         candidate = self._candidate_entry(**fields)
         with self._lock:
             if any(entry.identity == candidate.identity for entry in self._all_entries_locked()):
                 return self._state.to_dict()
             candidate.id = self._new_id_locked()
             self._state.queue.append(candidate)
+            if owner_id:
+                self._owners[candidate.id] = (owner_id, candidate.added_at)
             self._commit_locked()
             return self._state.to_dict()
 
@@ -239,11 +246,14 @@ class PlayerQueueManager:
         shuffle: bool = False,
         play: bool = False,
         replace: bool = False,
+        owner_id: str | None = None,
     ) -> dict[str, Any]:
         """Ajout groupé : playlist entière, éventuellement mélangée et lancée."""
         candidates = [self._candidate_entry(**payload) for payload in payloads]
         with self._lock:
             if replace:
+                for removed in self._state.queue:
+                    self._owners.pop(removed.id, None)
                 self._state.queue = []
                 if play:
                     self._remember_current_locked()
@@ -265,6 +275,9 @@ class PlayerQueueManager:
             if shuffle:
                 random.shuffle(fresh)
             self._state.queue.extend(fresh)
+            if owner_id:
+                for entry in fresh:
+                    self._owners[entry.id] = (owner_id, entry.added_at)
             if play:
                 now = time.time()
                 if fresh:
@@ -319,11 +332,41 @@ class PlayerQueueManager:
             self._commit_locked()
             return self._state.to_dict()
 
+    def owner_queue_count(self, owner_id: str) -> int:
+        """Nombre de morceaux encore en attente ajoutés par cet invité."""
+        with self._lock:
+            return sum(
+                1
+                for entry in self._state.queue
+                if self._owners.get(entry.id, ("", 0.0))[0] == owner_id
+            )
+
+    def remove_own_entry(
+        self, entry_id: str, owner_id: str, *, window_sec: float = 60.0, now: float | None = None
+    ) -> dict[str, Any]:
+        """Retire une entrée ajoutée par cet invité pendant sa fenêtre d'annulation."""
+        with self._lock:
+            current_time = time.time() if now is None else now
+            for index, entry in enumerate(self._state.queue):
+                if entry.id != entry_id:
+                    continue
+                owner, added_at = self._owners.get(entry_id, ("", 0.0))
+                if owner != owner_id:
+                    raise PermissionError("Cette entrée n'est pas la tienne.")
+                if current_time - added_at > window_sec:
+                    raise ValueError("Trop tard pour annuler ce morceau.")
+                del self._state.queue[index]
+                self._owners.pop(entry_id, None)
+                self._commit_locked()
+                return self._state.to_dict()
+            raise KeyError(entry_id)
+
     def remove_entry(self, entry_id: str) -> dict[str, Any]:
         with self._lock:
             for index, entry in enumerate(self._state.queue):
                 if entry.id == entry_id:
                     del self._state.queue[index]
+                    self._owners.pop(entry_id, None)
                     self._commit_locked()
                     return self._state.to_dict()
             for index, entry in enumerate(self._state.auto_queue):
@@ -462,6 +505,8 @@ class PlayerQueueManager:
 
     def clear(self) -> dict[str, Any]:
         with self._lock:
+            for entry in self._state.queue:
+                self._owners.pop(entry.id, None)
             self._state.queue = []
             self._commit_locked()
             return self._state.to_dict()

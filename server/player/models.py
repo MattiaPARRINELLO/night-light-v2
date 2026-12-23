@@ -56,6 +56,7 @@ class QueueEntry:
     cover_url: str | None = None
     preparation: str = "pending"
     preparation_error: str = ""
+    added_by: str = ""
     added_at: float = 0.0
 
     @property
@@ -81,6 +82,7 @@ class QueueEntry:
             "coverUrl": self.cover_url,
             "preparation": self.preparation,
             "preparationError": self.preparation_error,
+            "addedBy": self.added_by,
             "addedAt": float(self.added_at),
         }
 
@@ -113,6 +115,7 @@ class QueueEntry:
             cover_url=_optional_text(payload.get("coverUrl")),
             preparation=preparation,
             preparation_error=_text(payload.get("preparationError")),
+            added_by=_text(payload.get("addedBy"))[:40],
             added_at=_finite_number(payload.get("addedAt")),
         )
 
