@@ -393,6 +393,7 @@ export class ControlLink {
   private closed = false;
   private retry = 0;
   private retryTimer: number | null = null;
+  private pending: ControlMessage[] = [];
 
   constructor(options: ControlLinkOptions = {}) {
     const token = options.token?.trim();
@@ -436,6 +437,9 @@ export class ControlLink {
         }
         this.retry = 0;
         this.statusHandler?.("open");
+        const pending = this.pending;
+        this.pending = [];
+        for (const message of pending) socket.send(JSON.stringify(message));
       });
       socket.addEventListener("message", (event: MessageEvent<unknown>) => {
         if (typeof event.data !== "string") return;
@@ -445,10 +449,14 @@ export class ControlLink {
           // Un message illisible est ignoré : le canal reste ouvert.
         }
       });
-      const drop = (): void => {
+      const drop = (event: CloseEvent): void => {
         if (this.socket !== socket) return;
         this.socket = null;
         this.statusHandler?.("offline");
+        if (event.code === 1008) {
+          this.closed = true;
+          return;
+        }
         this.scheduleReconnect();
       };
       socket.addEventListener("close", drop);
@@ -477,6 +485,11 @@ export class ControlLink {
   private transmit(message: ControlMessage): void {
     if (this.socket !== null && this.socket.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify(message));
+      return;
+    }
+    if (this.socket !== null && this.socket.readyState === WebSocket.CONNECTING) {
+      this.pending.push(message);
+      if (this.pending.length > 30) this.pending.shift();
       return;
     }
     this.channel.postMessage(message);

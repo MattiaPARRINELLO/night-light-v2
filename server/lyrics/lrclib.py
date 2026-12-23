@@ -8,6 +8,7 @@ https://lrclib.net/docs#implementation-requirements).
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 import time
@@ -219,9 +220,14 @@ class LrclibClient:
         if not isinstance(record_id, int):
             return None
         duration = record.get("duration")
-        duration_ms = (
-            int(round(float(duration) * 1000)) if isinstance(duration, (int, float)) else 0
-        )
+        duration_ms = 0
+        if isinstance(duration, (int, float)):
+            try:
+                seconds = float(duration)
+                if math.isfinite(seconds) and 0 <= seconds <= 3600:
+                    duration_ms = int(round(seconds * 1000))
+            except (OverflowError, ValueError):
+                duration_ms = 0
         instrumental = bool(record.get("instrumental"))
         plain = str(record.get("plainLyrics") or "")
 

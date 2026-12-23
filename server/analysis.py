@@ -370,7 +370,7 @@ def detect_pulses(
         delta=PULSE_DELTA,
         wait=wait,
     )
-    times = librosa.frames_to_time(frames, sr=sr, hop_length=hop_length) + GROUP_DELAY_SEC
+    times = librosa.frames_to_time(frames, sr=sr, hop_length=hop_length) + (NFFT / 2) / sr
     return sorted({round(float(moment), 3) for moment in times if np.isfinite(moment)})
 
 
@@ -490,7 +490,7 @@ def detect_rhythm(
         tempo_value = 120.0
     report(phase, 0.8, "Temps forts et attaques")
     started = time.monotonic()
-    beats = librosa.frames_to_time(beat_frames, sr=sr, hop_length=HOP) + GROUP_DELAY_SEC
+    beats = librosa.frames_to_time(beat_frames, sr=sr, hop_length=HOP) + (NFFT / 2) / sr
     onsets = (
         librosa.onset.onset_detect(
             onset_envelope=onset_env,
@@ -499,7 +499,7 @@ def detect_rhythm(
             units="time",
             backtrack=False,
         )
-        + GROUP_DELAY_SEC
+        + (NFFT / 2) / sr
     )
     if timings is not None:
         timings["onsetsSec"] = round(time.monotonic() - started, 3)
@@ -587,7 +587,7 @@ def estimate_grid(
     accents = np.zeros(count, dtype=float)
     if envelope.size > 0:
         frame_rate = sr / float(HOP)
-        frames = np.round((beat_times - GROUP_DELAY_SEC) * frame_rate).astype(int)
+        frames = np.round((beat_times - (NFFT / 2) / sr) * frame_rate).astype(int)
         # Fenêtre large de 30 % d'un temps de chaque côté : la grille de
         # beat_track peut dériver de quelques dizaines de millisecondes sur un
         # tempo quantifié, et l'attaque réelle doit rester comptée pour le
@@ -648,9 +648,7 @@ def estimate_grid(
     section_confidence = float(section_votes[phase] / matched_sections) if matched_sections else 0.0
     confidence = float(
         np.clip(
-            0.25 * stability_score
-            + 0.55 * accent_confidence
-            + 0.20 * section_confidence,
+            0.25 * stability_score + 0.55 * accent_confidence + 0.20 * section_confidence,
             0.0,
             1.0,
         )
@@ -671,10 +669,7 @@ def estimate_grid(
         if 0.0 <= float(beat_times[index]) <= fallback_duration + 0.05
     ]
     phrase_levels = (4, 8, 16)
-    phrases = {
-        str(level): bars[::level]
-        for level in phrase_levels
-    }
+    phrases = {str(level): bars[::level] for level in phrase_levels}
     phrase_confidence: dict[str, float] = {}
     for level in phrase_levels:
         starts = phrases[str(level)]

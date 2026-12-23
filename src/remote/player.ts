@@ -235,6 +235,7 @@ function inputForEntry(entry: QueueEntry): QueueEntryInput {
       durationSec: entry.durationSec,
       coverUrl,
       previewUrl: entry.previewUrl ?? null,
+      ...(entry.addedBy === undefined || entry.addedBy === "" ? {} : { addedBy: entry.addedBy }),
     };
   }
   return {
@@ -247,6 +248,7 @@ function inputForEntry(entry: QueueEntry): QueueEntryInput {
     durationSec: entry.durationSec,
     coverUrl,
     previewUrl: entry.previewUrl ?? null,
+    ...(entry.addedBy === undefined || entry.addedBy === "" ? {} : { addedBy: entry.addedBy }),
   };
 }
 
@@ -521,6 +523,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
 
   function activateTab(name: TabName): void {
     const index = tabNames.indexOf(name);
+    stopPreview();
     document.body.dataset.tab = name;
     for (const item of tabs) {
       const active = item.name === name;
@@ -850,6 +853,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     index: number,
     total: number,
     wait: string,
+    realIndex: number,
   ): HTMLLIElement {
     const shell = document.createElement("li");
     shell.className = "rm-swipe";
@@ -908,7 +912,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       "remove",
       "is-danger",
     );
-    removeButton.addEventListener("click", () => void removeWithUndo(entry, index, shell, row));
+    removeButton.addEventListener("click", () => void removeWithUndo(entry, realIndex, shell, row));
 
     const handle = makeIconButton(
       "Réordonner",
@@ -931,9 +935,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         onRight: () => {
           void mutate(() => playQueueEntry(entry.id, token));
         },
-        onLeft: () => void removeWithUndo(entry, index, shell, row),
+        onLeft: () => void removeWithUndo(entry, realIndex, shell, row),
       });
-      attachReorder(handle, row, entry, index, total);
+      attachReorder(handle, row, entry, realIndex, total);
     }
     return shell;
   }
@@ -1103,9 +1107,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     const signature = `${entries
       .map(
         (entry) =>
-          `${entry.id}|${entry.preparation}|${entry.preparationError}|${entry.addedBy ?? ""}`,
+          `${entry.id}|${entry.preparation}|${entry.preparationError}|${entry.addedBy ?? ""}|${entry.durationSec}|${entry.coverUrl ?? ""}`,
       )
-      .join("|")}#${showMine ? "mine" : "all"}|${nickname().toLowerCase()}#${auto
+      .join("|")}#${showMine ? "mine" : "all"}|${nickname().toLowerCase()}|${Math.floor((current.playback.positionSec ?? 0) / 15)}#${auto
       .map((entry) => `${entry.id}|${entry.preparation}|${entry.title}|${entry.artist}`)
       .join("|")}#${current.autoPlay ? "1" : "0"}`;
     if (signature === lastQueueSignature) return;
@@ -1138,8 +1142,15 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
           : "Ta file est vide.";
     queueList.replaceChildren();
     visibleEntries.forEach((entry, index) => {
+      const realIndex = Math.max(0, entries.indexOf(entry));
       queueList.append(
-        queueRow(entry, index, visibleEntries.length, waitLabel(current, visibleEntries, index)),
+        queueRow(
+          entry,
+          index,
+          visibleEntries.length,
+          waitLabel(current, entries, realIndex),
+          realIndex,
+        ),
       );
     });
     autoList.replaceChildren();
@@ -1265,7 +1276,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     if (current.current !== null && entryIdentity(current.current) === identity) {
       return current.current;
     }
-    return current.queue.find((entry) => entryIdentity(entry) === identity);
+    const manual = current.queue.find((entry) => entryIdentity(entry) === identity);
+    if (manual !== undefined) return manual;
+    return current.autoQueue.find((entry) => entryIdentity(entry) === identity);
   }
 
   async function undoAdd(entryId: string): Promise<void> {
@@ -1314,11 +1327,15 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         } else if (entry !== undefined) {
           const placement = placementLabel(next, identity);
           vibrate(8);
-          showToast(
-            placement === "" ? "Ajouté à la file." : `Ajouté en ${placement}.`,
-            "Annuler",
-            () => void undoAdd(entry.id),
-          );
+          if (isGuest) {
+            showToast(
+              placement === "" ? "Ajouté à la file." : `Ajouté en ${placement}.`,
+              "Annuler",
+              () => void undoAdd(entry.id),
+            );
+          } else {
+            showToast(placement === "" ? "Ajouté à la file." : `Ajouté en ${placement}.`);
+          }
         } else {
           vibrate(8);
           showToast("Ajouté à la file.");
@@ -1657,13 +1674,10 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   function paintSearchEmpty(): void {
     librarySection.hidden = searchLibraryItems.length === 0;
     libraryEmpty.hidden = true;
-    libraryEmpty.textContent =
-      searchQueryText === ""
-        ? "Aucun morceau dans la bibliothèque."
-        : "Aucun résultat dans la bibliothèque.";
   }
 
   async function runSearch(rawQuery: string): Promise<void> {
+    stopPreview();
     const query = rawQuery.trim();
     const generation = ++searchGeneration;
     searchController?.abort();
@@ -1744,6 +1758,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         artists = discoverOutcome.value.artists;
         playlists = discoverOutcome.value.playlists;
         deezerLabel.textContent = discoverOutcome.value.theme?.label ?? "Suggestions";
+      } else if (discoverOutcome.status === "rejected") {
+        messages.push(errorMessage(discoverOutcome.reason));
       }
     } else {
       deezerLabel.textContent = "Deezer";
@@ -1761,7 +1777,15 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     paintCardSection(playlistsSearchSection, playlistsSearchResults, playlists);
     paintSearchEmpty();
     updateSearchMore();
-    searchMessage.textContent = messages.join(" ");
+        if (
+      query !== "" &&
+      searchLibraryItems.length === 0 &&
+      searchDeezerItems.length === 0 &&
+      messages.length === 0
+    ) {
+      messages.push("Aucun résultat.");
+    }
+searchMessage.textContent = messages.join(" ");
     window.setTimeout(maybeLoadMoreSearch, 120);
   }
 
@@ -1918,6 +1942,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         album: track.album,
         durationSec: track.durationSec,
         coverUrl: track.coverUrl,
+        previewUrl: track.previewUrl ?? null,
+        explicit: track.explicit === true,
       },
     };
   }
@@ -2043,6 +2069,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   }
 
   async function openCollection(collection: ActiveCollection): Promise<void> {
+    stopPreview();
     activeCollection = collection;
     activeCollectionTracks = [];
     activeCollectionTotal = collection.trackCount;
@@ -2314,7 +2341,12 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
 
   async function refreshGuests(): Promise<void> {
     if (isGuest || guestsList === null) return;
-    const guests = await fetchGuests(token);
+    let guests: Awaited<ReturnType<typeof fetchGuests>> = [];
+    try {
+      guests = await fetchGuests(token);
+    } catch {
+      return;
+    }
     guestsList.replaceChildren();
     if (guests.length === 0) {
       const empty = document.createElement("li");

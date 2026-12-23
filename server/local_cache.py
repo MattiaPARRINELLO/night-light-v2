@@ -277,7 +277,7 @@ class LocalUploadCache:
         if total <= self.max_bytes:
             return
         kept: list[dict[str, Any]] = []
-        for entry, size, _ in sorted(sizes, key=lambda item: item[2], reverse=True):
+        for entry, size, _ in sorted(sizes, key=lambda item: item[2]):
             if total > self.max_bytes:
                 shutil.rmtree(self.root / str(entry.get("key")), ignore_errors=True)
                 total -= size

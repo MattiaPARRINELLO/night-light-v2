@@ -7,7 +7,7 @@
  * jamais en strobe si le téléphone se déconnecte.
  */
 
-import { apiUrl } from "../shared/apiBase";
+import { apiBase, apiUrl } from "../shared/apiBase";
 import { ControlLink, type ShowState } from "../shared/control";
 import { takeQueueToken, type QueueLinkStatus } from "../shared/queue";
 import { initPlayer, type RemoteRole } from "./player";
@@ -56,6 +56,7 @@ const link = isGuest ? null : new ControlLink({ token });
 
 let holding = false;
 let pulseTimer: number | null = null;
+let pointerBoost = false;
 
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
@@ -116,6 +117,7 @@ function stopBoost(event?: Event): void {
 }
 
 boost.addEventListener("pointerdown", (event) => {
+  pointerBoost = true;
   if (event.button !== 0 && event.pointerType === "mouse") return;
   try {
     boost.setPointerCapture(event.pointerId);
@@ -128,7 +130,17 @@ boost.addEventListener("pointerup", (event) => stopBoost(event));
 boost.addEventListener("pointercancel", (event) => stopBoost(event));
 boost.addEventListener("lostpointercapture", () => stopBoost());
 boost.addEventListener("contextmenu", (event) => event.preventDefault());
-boost.addEventListener("click", (event) => event.preventDefault());
+boost.addEventListener("click", (event) => {
+  event.preventDefault();
+  if (pointerBoost) {
+    pointerBoost = false;
+    return;
+  }
+  // Clic synthétique (lecteur d'écran, double-tap) : impulsion courte.
+  if (boost.disabled || holding) return;
+  startBoost(event);
+  window.setTimeout(() => stopBoost(), 3000);
+});
 boost.addEventListener("keydown", (event) => {
   if (event.key === " " || event.key === "Enter") startBoost(event);
 });
@@ -236,8 +248,7 @@ initPlayer({ token, onStatus: setStatus, role });
 // PWA : la télécommande peut être ajoutée à l'écran d'accueil de l'invité.
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    const url = new URL("./sw.js", location.href).pathname;
-    void navigator.serviceWorker.register(url).catch(() => {
+    void navigator.serviceWorker.register(`${apiBase()}/sw.js`).catch(() => {
       // Pas de service worker : la page reste utilisable normalement.
     });
   });

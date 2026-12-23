@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import math
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -195,7 +196,14 @@ def _cue_from_item(item: Any, lyrics: Lyrics) -> KeywordCue | None:
         return None
     start_ms, end_ms = window
     impact = item.get("impact")
-    impact_value = float(impact) if isinstance(impact, (int, float)) else 0.5
+    impact_value = 0.5
+    if isinstance(impact, (int, float)):
+        try:
+            candidate = float(impact)
+            if math.isfinite(candidate):
+                impact_value = candidate
+        except (OverflowError, ValueError):
+            pass
     kind = item.get("kind")
     kind_value = kind if isinstance(kind, str) and kind in KINDS else "image"
     return KeywordCue(

@@ -98,11 +98,14 @@ class SystemAudioCapture:
                 self._start_locked()
 
     def release(self) -> None:
+        thread = None
         with self._lock:
             if self._clients > 0:
                 self._clients -= 1
             if self._clients == 0:
-                self._stop_locked()
+                thread = self._stop_locked()
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
 
     def level(self) -> AudioLevel:
         with self._lock:
@@ -169,7 +172,7 @@ class SystemAudioCapture:
         )
         self._thread.start()
 
-    def _stop_locked(self) -> None:
+    def _stop_locked(self) -> threading.Thread | None:
         self._stop.set()
         if self._proc is not None:
             try:
@@ -179,14 +182,14 @@ class SystemAudioCapture:
                 with contextlib.suppress(OSError):
                     self._proc.kill()
             self._proc = None
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
+        thread = self._thread
         self._thread = None
         self._stop.clear()
         self._silent_since = None
         self._level = AudioLevel(
             active=False, available=self._available, state="inactive", updated_at=time.time()
         )
+        return thread if thread is not None and thread.is_alive() else None
 
     def _read_loop(self) -> None:
         proc = self._proc

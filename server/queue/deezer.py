@@ -124,7 +124,12 @@ def snapshot_from_userscript(payload: dict[str, Any]) -> QueueSnapshot:
             for item in next_items[:3]
             if isinstance(item, dict)
         ],
-        checked_at=float(payload.get("checkedAt") or 0.0) or time.time(),
+        checked_at=(
+            float(payload.get("checkedAt"))
+            if isinstance(payload.get("checkedAt"), (int, float))
+            else 0.0
+        )
+        or time.time(),
         note=str(payload.get("note") or ""),
         resolution_method=str(payload.get("resolutionMethod") or ""),
     )

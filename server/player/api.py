@@ -75,14 +75,18 @@ def _frame_authorized(text: str, expected: str) -> bool:
     provided = _frame_token(text)
     if provided is None:
         return False
-    return secrets.compare_digest(provided, expected)
+    return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _frame_authorized_any(text: str, expected: tuple[str, ...]) -> bool:
     provided = _frame_token(text)
     if provided is None:
         return False
-    return any(secrets.compare_digest(provided, value) for value in expected if value)
+    return any(
+        secrets.compare_digest(provided.encode("utf-8"), value.encode("utf-8"))
+        for value in expected
+        if value
+    )
 
 
 def _request_host(request: Request) -> str | None:
@@ -208,9 +212,11 @@ def attach_player_api(
         provided = _bearer_token(request.headers.get("authorization"))
         if provided is None:
             return None
-        if secret and secrets.compare_digest(provided, secret):
+        if secret and secrets.compare_digest(provided.encode("utf-8"), secret.encode("utf-8")):
             return "operator"
-        if guest_secret and secrets.compare_digest(provided, guest_secret):
+        if guest_secret and secrets.compare_digest(
+            provided.encode("utf-8"), guest_secret.encode("utf-8")
+        ):
             return "guest"
         return None
 
