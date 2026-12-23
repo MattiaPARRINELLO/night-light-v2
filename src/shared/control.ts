@@ -315,6 +315,8 @@ export type DashboardCommand =
       artist: string;
       /** Analyse complète, ou rapide quand `partial` est vrai. */
       analysis: Analysis;
+      /** Position de reprise en secondes après une coupure ou un redémarrage. */
+      startAtSec?: number;
       /** Analyse rapide de fenêtre : permet de démarrer le show tout de suite. */
       partial?: boolean;
       /** Morceau local : le show le joue lui-même, sans chercher un lecteur. */
