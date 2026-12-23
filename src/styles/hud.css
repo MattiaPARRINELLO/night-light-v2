@@ -344,3 +344,9 @@
 .show-top #btn-fullscreen {
   margin-left: auto;
 }
+
+
+/* Plus aucun bandeau ni bouton par-dessus la projection. */
+.show-top {
+  display: none !important;
+}
