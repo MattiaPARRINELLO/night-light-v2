@@ -247,7 +247,7 @@ export function installShow(Target: { prototype: App }): void {
       this.audio.element.removeEventListener("loadedmetadata", this.pendingSeekHandler);
       this.pendingSeekHandler = null;
     }
-    this.audio.load(audioUrl(this.jobId));
+    await this.audio.loadResilient(audioUrl(this.jobId));
     const resumeAt = startAtSec ?? 0;
     if (resumeAt > 0.5) {
       // Reprise après coupure du serveur ou rechargement de la page : on se
