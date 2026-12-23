@@ -1723,3 +1723,46 @@ body.remote input[type="range"]::-moz-range-thumb {
   color: #1b0c03;
   font-weight: 800;
 }
+
+/* ------------------------------------------------------------------ invité */
+
+/* Un invité ne voit que la file et l'ajout : ni réglages lumière, ni
+   commandes de lecture, ni actions destructrices. Le serveur refuse aussi
+   ces routes avec son jeton, l'interface ne fait que refléter ce droit. */
+
+body.is-guest #rm-tab-light,
+body.is-guest #rm-panel-light,
+body.is-guest .rm-now-actions,
+body.is-guest #rm-mini-actions,
+body.is-guest #rm-clear,
+body.is-guest #rm-auto-toggle,
+body.is-guest #rm-auto-clear,
+body.is-guest #rm-playlist-shuffle,
+body.is-guest .rm-swipe-hint {
+  display: none;
+}
+
+body.is-guest .rm-nav {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+body.is-guest .rm-nav-indicator {
+  width: calc((100% - 12px) / 3);
+}
+
+/* ------------------------------------------------------------- mode invité */
+
+body.is-guest #rm-tab-light,
+body.is-guest #rm-panel-light,
+body.is-guest .rm-mini-actions,
+body.is-guest .rm-now-actions,
+body.is-guest #rm-clear,
+body.is-guest .rm-auto-actions,
+body.is-guest #rm-playlist-shuffle,
+body.is-guest .rm-swipe-hint {
+  display: none;
+}
+
+body.is-guest .rm-status.is-online {
+  color: var(--rm-pink);
+}

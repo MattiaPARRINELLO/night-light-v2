@@ -8,6 +8,7 @@
  * tactile par-dessus les mêmes actions, toujours doublées de boutons.
  */
 
+import { apiUrl } from "../shared/apiBase";
 import {
   QueueLink,
   addQueueEntry,
@@ -32,9 +33,12 @@ import {
   type QueueState,
 } from "../shared/queue";
 
+export type RemoteRole = "operator" | "guest";
+
 interface PlayerOptions {
   token: string | undefined;
   onStatus: (status: QueueLinkStatus) => void;
+  role: RemoteRole;
 }
 
 interface LibraryTrack {
@@ -154,7 +158,7 @@ const ART_PALETTES: ReadonlyArray<readonly [string, string]> = [
 ];
 
 function libraryCoverUrl(path: string): string {
-  return `/api/library/cover?path=${encodeURIComponent(path)}`;
+  return apiUrl(`/api/library/cover?path=${encodeURIComponent(path)}`);
 }
 
 /**
@@ -173,13 +177,13 @@ function paintArt(node: HTMLElement, title: string, artist: string, coverUrl?: s
   image.alt = "";
   image.loading = "lazy";
   image.decoding = "async";
-  image.src = coverUrl;
+  image.src = apiUrl(coverUrl);
   image.addEventListener("error", () => image.remove());
   node.append(image);
 }
 
 function entryCoverUrl(entry: QueueEntry): string | null {
-  if (entry.coverUrl !== null && entry.coverUrl !== "") return entry.coverUrl;
+  if (entry.coverUrl !== null && entry.coverUrl !== "") return apiUrl(entry.coverUrl);
   if (entry.source === "library" && entry.path !== null && entry.path !== "") {
     return libraryCoverUrl(entry.path);
   }
@@ -297,7 +301,8 @@ function makeIconButton(
   return button;
 }
 
-export function initPlayer({ token, onStatus }: PlayerOptions): void {
+export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
+  const isGuest = role === "guest";
   /* -------------------------------------------------------------- éléments */
   const mini = el<HTMLElement>("rm-mini");
   const miniOpen = el<HTMLButtonElement>("rm-mini-open");
@@ -394,7 +399,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
 
   /* ----------------------------------------------------------------- onglets */
   type TabName = "listen" | "queue" | "add" | "light";
-  const tabNames: TabName[] = ["listen", "queue", "add", "light"];
+  const tabNames: TabName[] = isGuest ? ["listen", "queue", "add"] : ["listen", "queue", "add", "light"];
   const tabs = tabNames.map((name) => ({
     name,
     tab: el<HTMLButtonElement>(`rm-tab-${name}`),
@@ -758,21 +763,22 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       "rm-handle",
     );
 
-    actions.append(playButton, removeButton, handle);
-    row.append(art, info, actions);
+    row.append(art, info);
+    if (!isGuest) {
+      actions.append(playButton, removeButton, handle);
+      row.append(actions);
+      attachSwipe(shell, row, {
+        rightLabel: "Lire maintenant",
+        leftLabel: "Retirer",
+        playStyle: true,
+        onRight: () => {
+          void mutate(() => playQueueEntry(entry.id, token));
+        },
+        onLeft: () => void removeWithUndo(entry, index, shell, row),
+      });
+      attachReorder(handle, row, entry, index, total);
+    }
     shell.append(row);
-
-    attachSwipe(shell, row, {
-      rightLabel: "Lire maintenant",
-      leftLabel: "Retirer",
-      playStyle: true,
-      onRight: () => {
-        void mutate(() => playQueueEntry(entry.id, token));
-      },
-      onLeft: () => void removeWithUndo(entry, index, shell, row),
-    });
-
-    attachReorder(handle, row, entry, index, total);
     return shell;
   }
 
@@ -925,8 +931,12 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     removeButton.addEventListener("click", () => {
       void mutate(() => removeQueueEntry(entry.id, token));
     });
-    actions.append(playButton, removeButton);
-    row.append(art, info, actions);
+    if (!isGuest) {
+      actions.append(playButton, removeButton);
+      row.append(art, info, actions);
+    } else {
+      row.append(art, info);
+    }
     item.append(row);
     return item;
   }
@@ -1026,16 +1036,26 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     );
     playButton.addEventListener("click", () => void addResult(item, true, shell));
 
-    actions.append(addButton, playButton);
-    row.append(art, info, actions);
+    if (!isGuest) {
+      actions.append(addButton, playButton);
+      row.append(art, info, actions);
+      attachSwipe(shell, row, {
+        rightLabel: "Ajouter",
+        leftLabel: "Lire maintenant",
+        onRight: () => void addResult(item, false, shell),
+        onLeft: () => void addResult(item, true, shell),
+      });
+    } else {
+      actions.append(addButton);
+      row.append(art, info, actions);
+      attachSwipe(shell, row, {
+        rightLabel: "Ajouter",
+        leftLabel: "Ajouter",
+        onRight: () => void addResult(item, false, shell),
+        onLeft: () => void addResult(item, false, shell),
+      });
+    }
     shell.append(row);
-
-    attachSwipe(shell, row, {
-      rightLabel: "Ajouter",
-      leftLabel: "Lire maintenant",
-      onRight: () => void addResult(item, false, shell),
-      onLeft: () => void addResult(item, true, shell),
-    });
     return shell;
   }
 
@@ -1180,7 +1200,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
     if (query !== "") params.set("q", query);
     params.set("limit", String(SEARCH_PAGE_SIZE));
     params.set("offset", String(offset));
-    const response = await fetch(`/api/library?${params.toString()}`, {
+    const response = await fetch(apiUrl(`/api/library?${params.toString()}`), {
       cache: "no-store",
       headers: authHeaders(token),
       signal,
@@ -1217,7 +1237,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       limit: String(SEARCH_PAGE_SIZE),
       offset: String(offset),
     });
-    const response = await fetch(`/api/player/search/deezer?${params.toString()}`, {
+    const response = await fetch(apiUrl(`/api/player/search/deezer?${params.toString()}`), {
       cache: "no-store",
       headers: authHeaders(token),
       signal,
@@ -1259,7 +1279,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       limit: "6",
       offset: "0",
     });
-    const response = await fetch(`/api/player/search/deezer?${params.toString()}`, {
+    const response = await fetch(apiUrl(`/api/player/search/deezer?${params.toString()}`), {
       cache: "no-store",
       headers: authHeaders(token),
       signal,
@@ -1278,7 +1298,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
   }
 
   async function fetchDiscover(signal: AbortSignal): Promise<DiscoverPayload> {
-    const response = await fetch("/api/player/discover", {
+    const response = await fetch(apiUrl("/api/player/discover"), {
       cache: "no-store",
       headers: authHeaders(token),
       signal,
@@ -1771,7 +1791,7 @@ export function initPlayer({ token, onStatus }: PlayerOptions): void {
       limit: String(limit),
       offset: String(offset),
     });
-    const response = await fetch(`/api/player/deezer/tracks?${params.toString()}`, {
+    const response = await fetch(apiUrl(`/api/player/deezer/tracks?${params.toString()}`), {
       cache: "no-store",
       headers: authHeaders(token),
     });

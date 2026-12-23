@@ -184,17 +184,20 @@ Pour l'ouvrir :
 bun run dev:lan     # puis http://<ip-du-pc>:<port>/remote
 ```
 
-Le QR code s'affiche sur l'écran de dépôt et dans les réglages avancés du
-tableau de bord, uniquement quand une adresse du réseau local est réellement
-joignable. Le jeton de session voyage dans le fragment de l'URL et n'est jamais
-envoyé au serveur.
+Le QR code affiché sur l'écran de dépôt et dans le tableau de bord est un lien
+**invité** : il permet de consulter la file, chercher et ajouter des morceaux,
+mais pas de toucher à la lumière ni de piloter le show. Pour un accès
+opérateur complet, utilise le jeton `NIGHTLIGHT_REMOTE_TOKEN` (`#t=…`). Le QR
+invité n'apparaît que si une adresse LAN joignable existe ou si
+`NIGHTLIGHT_PUBLIC_URL` est configurée. Le jeton voyage dans le fragment de
+l'URL et n'est jamais envoyé au serveur.
 
 Règles à respecter :
 
-- utilise la télécommande sur un réseau local maîtrisé, jamais sur un réseau
-  public ;
-- ne publie jamais `/remote` sur Internet : elle peut couper la lumière de la
-  salle ;
+- les invités n'ont accès qu'à la file ; ne leur donne jamais le jeton
+  opérateur ;
+- sur un réseau public, passe par le tunnel HTTPS décrit dans
+  `docs/remote-deck.md` avec `NIGHTLIGHT_PUBLIC_URL` ;
 - le mode sans flashs et le mode réduit gagnent toujours sur la télécommande.
 
 ## 9. Formats et limites connues

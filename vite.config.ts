@@ -24,6 +24,8 @@ const proxy = {
 };
 
 export default defineConfig({
+  // Chemins relatifs : la même page marche à la racine et sous /nightlight/.
+  base: "./",
   server: {
     host: "127.0.0.1",
     port: 5173,

@@ -14,9 +14,11 @@
  * version, elles se ignorent au lieu de se comprendre de travers.
  */
 
+import { socketUrl } from "./apiBase";
 import type { Analysis, HardMode } from "../types";
 import type { JobTimings } from "../core/api";
 import type { FamilyId, Mood, SceneRole, ShowProfile } from "../core/show";
+
 
 export const CONTROL_CHANNEL = "night-light-control";
 /** Version du protocole. Incrémentée à toute rupture de compatibilité. */
@@ -365,8 +367,7 @@ export interface ControlLinkOptions {
 function controlSocketUrl(): string {
   const configured = import.meta.env.VITE_CONTROL_WS as string | undefined;
   if (typeof configured === "string" && configured.trim() !== "") return configured.trim();
-  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${location.host}/api/control`;
+  return socketUrl("/api/control");
 }
 
 /**

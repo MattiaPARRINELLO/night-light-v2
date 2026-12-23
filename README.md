@@ -962,9 +962,18 @@ bun run dev:lan     # puis http://<ip-du-pc>:<port>/remote
 Le QR code s'affiche sur l'écran de dépôt et dans les réglages avancés du
 dashboard. Il n'apparaît que si le serveur trouve une adresse LAN réellement
 joignable : hors ligne, ou sur la boucle locale seule, aucune URL n'est proposée.
-Le jeton voyage dans le fragment de l'URL (`#t=…`) : il n'est jamais envoyé au
-serveur, n'apparaît pas dans les journaux d'accès, et la page le retire de la
-barre d'adresse après lecture.
+Le jeton voyage dans le fragment de l'URL (`#t=…` pour l'opérateur, `#g=…` pour
+un invité) : il n'est jamais envoyé au serveur, n'apparaît pas dans les journaux
+d'accès, et la page le retire de la barre d'adresse après lecture.
+
+Deux rôles :
+
+- **opérateur** : tout, y compris la lumière et les commandes show. C'est le
+  jeton `NIGHTLIGHT_REMOTE_TOKEN` et le lien `#t=…` ;
+- **invité** : file, recherche et ajout seulement. La lumière et les commandes
+  show sont refusées par le serveur, et l'interface masque l'onglet Lumière et
+  les commandes de lecture. C'est le jeton `NIGHTLIGHT_GUEST_TOKEN` (ou généré
+  pour la session) et le lien `#g=…` affiché par défaut dans le QR.
 
 Modèle d'accès :
 

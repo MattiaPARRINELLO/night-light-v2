@@ -7,9 +7,10 @@
  * jamais en strobe si le téléphone se déconnecte.
  */
 
+import { apiUrl } from "../shared/apiBase";
 import { ControlLink, type ShowState } from "../shared/control";
 import { takeQueueToken, type QueueLinkStatus } from "../shared/queue";
-import { initPlayer } from "./player";
+import { initPlayer, type RemoteRole } from "./player";
 
 /** Durée de chaque impulsion de boost, en secondes. */
 const BOOST_PULSE_SEC = 3;
@@ -34,7 +35,24 @@ const blackout = el<HTMLButtonElement>("rm-blackout");
 const blackoutLabel = el<HTMLElement>("rm-blackout-label");
 
 const token = takeQueueToken();
-const link = new ControlLink({ token });
+
+/** Le serveur dit si ce jeton est celui de l'opérateur ou d'un invité. */
+async function fetchRole(): Promise<RemoteRole> {
+  try {
+    const headers: HeadersInit = token === undefined ? {} : { Authorization: `Bearer ${token}` };
+    const response = await fetch(apiUrl("/api/player/session"), { headers, cache: "no-store" });
+    if (!response.ok) return token === undefined ? "operator" : "guest";
+    const payload = (await response.json()) as { role?: unknown };
+    return payload.role === "guest" ? "guest" : "operator";
+  } catch {
+    return token === undefined ? "operator" : "guest";
+  }
+}
+
+const role = await fetchRole();
+const isGuest = role === "guest";
+if (isGuest) document.body.classList.add("is-guest");
+const link = isGuest ? null : new ControlLink({ token });
 
 let holding = false;
 let pulseTimer: number | null = null;
@@ -47,7 +65,7 @@ function setStatus(kind: QueueLinkStatus): void {
   status.classList.toggle("is-online", kind === "open");
   status.classList.toggle("is-offline", kind === "offline");
   if (kind === "open") {
-    setText(status, "connecté");
+    setText(status, isGuest ? "invité · connecté" : "connecté");
     return;
   }
   setText(status, kind === "offline" ? "hors ligne" : "connexion…");
@@ -58,13 +76,13 @@ function setToggle(button: HTMLButtonElement, on: boolean): void {
 }
 
 function sendSettings(patch: Partial<ShowState["settings"]>): void {
-  link.send({ type: "set-settings", patch });
+  link?.send({ type: "set-settings", patch });
 }
 
 /* ------------------------------------------------------------------- boost */
 
 function sendBoost(active: boolean): void {
-  link.send({
+  link?.send({
     type: "strobe-boost",
     active,
     durationSec: active ? BOOST_PULSE_SEC : undefined,
@@ -199,18 +217,18 @@ function paintState(state: ShowState): void {
 
 /* ---------------------------------------------------------------- liaison */
 
-link.onStatus((kind) => {
-  if (kind === "open") link.send({ type: "hello" });
-});
+if (link !== null) {
+  link.onStatus((kind) => {
+    if (kind === "open") link.send({ type: "hello" });
+  });
+  link.onMessage((message) => {
+    if (message.state === undefined) return;
+    paintState(message.state);
+  });
+  // Battement de cœur : garde le show en mode piloté et réessaie le hello
+  // après une reconnexion, sans jamais envoyer de réglage à la place.
+  link.send({ type: "hello" });
+  window.setInterval(() => link.send({ type: "hello" }), 2000);
+}
 
-link.onMessage((message) => {
-  if (message.state === undefined) return;
-  paintState(message.state);
-});
-
-// Battement de cœur : garde le show en mode piloté et réessaie le hello après
-// une reconnexion, sans jamais envoyer de réglage à la place.
-link.send({ type: "hello" });
-window.setInterval(() => link.send({ type: "hello" }), 2000);
-
-initPlayer({ token, onStatus: setStatus });
+initPlayer({ token, onStatus: setStatus, role });
