@@ -79,7 +79,7 @@ const LABELS: Record<string, string> = {
   "music-dir": "Dossier de musique",
   "disk-space": "Espace disque",
   "media-backend": "Lecteur multimédia",
-  "capture-backend": "Capture audio",
+  "capture-backend": "Capture audio (parec/PulseAudio)",
   "analysis-workers": "Workers d'analyse",
 };
 
@@ -198,7 +198,7 @@ function playerRow(show: ShowFacts | null): DiagnosticRow {
   if (show === null || !show.linkAlive) {
     return {
       id: "player",
-      label: "Lecteur",
+      label: "Lecteur actif",
       tone: "warn",
       value: "Inconnu",
       cause:
@@ -210,7 +210,7 @@ function playerRow(show: ShowFacts | null): DiagnosticRow {
   if (show.playerSource === "" && show.playerTitle === "") {
     return {
       id: "player",
-      label: "Lecteur",
+      label: "Lecteur actif",
       tone: "bad",
       value: "Aucun lecteur détecté",
       cause:
@@ -222,7 +222,7 @@ function playerRow(show: ShowFacts | null): DiagnosticRow {
   const lecture = show.playerTitle === "" ? "aucun morceau en lecture" : show.playerTitle;
   return {
     id: "player",
-    label: "Lecteur",
+    label: "Lecteur actif",
     tone: "good",
     value: "Détecté",
     cause: `${show.playerSource} · ${lecture}`,
@@ -238,7 +238,7 @@ function captureRow(report: HealthReport, show: ShowFacts | null): DiagnosticRow
     const clue = backendError !== "" ? backendError : backendDetail;
     return {
       id: "capture",
-      label: "Capture audio",
+      label: "Capture audio du show",
       tone: "bad",
       value: "Indisponible",
       cause:
@@ -251,7 +251,7 @@ function captureRow(report: HealthReport, show: ShowFacts | null): DiagnosticRow
   if (show !== null && show.linkAlive && !show.captureOpen) {
     return {
       id: "capture",
-      label: "Capture audio",
+      label: "Capture audio du show",
       tone: "warn",
       value: "Fermée",
       cause: "Le show n'écoute pas le son du PC : ouvre la capture depuis le tableau de bord.",
@@ -260,7 +260,7 @@ function captureRow(report: HealthReport, show: ShowFacts | null): DiagnosticRow
   }
   return {
     id: "capture",
-    label: "Capture audio",
+    label: "Capture audio du show",
     tone: "good",
     value: "Disponible",
     cause: backend?.detail?.trim() || "Le son du PC peut être capté.",
@@ -320,7 +320,8 @@ export function diagnosticView(
   // Un backend peut être indisponible sans que le contrôle générique du
   // serveur passe à l'échec : la page le signale quand même.
   const media = report.backends?.media;
-  if (media?.available === false) {
+  const mediaCheckedByServer = checks.some((check) => check.id === "media-backend");
+  if (media?.available === false && !mediaCheckedByServer) {
     rows.push({
       id: "media",
       label: "Lecteur multimédia",

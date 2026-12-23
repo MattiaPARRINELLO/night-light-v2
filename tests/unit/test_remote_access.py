@@ -255,3 +255,152 @@ def test_ticket_operateur_public_quand_tunnel_configure() -> None:
         assert ticket["url"] == f"https://main.mprnl.fr/nightlight/remote#t={TOKEN}"
         guest = client.get("/api/remote/guest-ticket").json()
         assert guest["url"] == "https://main.mprnl.fr/nightlight/remote#g=invite"
+
+
+def test_pochettes_utilisables_sans_jeton_et_sans_ssrf(monkeypatch) -> None:
+    from server import main
+
+    monkeypatch.setattr(
+        main,
+        "fetch_remote_cover",
+        lambda url, cache_dir: (b"\xff\xd8\xffcover", "image/jpeg"),
+    )
+    monkeypatch.setattr(
+        main,
+        "_library_cover_data",
+        lambda path: (b"\x89PNG\r\n\x1a\ncover", "image/png")
+        if path == "titre.mp3"
+        else None,
+    )
+    public = {"x-nightlight-public": "1"}
+    key = "https://e-cdns-images.dzcdn.net/images/cover/abc/264x264-000000-80-0-0.jpg"
+    client = TestClient(main.app, client=("127.0.0.1", 50000))
+    # <img> n'envoie pas d'en-tête Authorization : la pochette passe quand même.
+    player = client.get("/api/player/cover", params={"url": key}, headers=public)
+    assert player.status_code == 200, player.text
+    assert player.headers["content-type"] == "image/jpeg"
+    local = client.get(
+        "/api/library/cover", params={"path": "titre.mp3"}, headers=public
+    )
+    assert local.status_code == 200, local.text
+    assert local.headers["content-type"] == "image/png"
+
+    # Les URLs invitées restent validées : pas de SSRF ni de fuite hors dossier.
+    assert (
+        client.get(
+            "/api/player/cover",
+            params={"url": "http://127.0.0.1/secret"},
+            headers=public,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.get(
+            "/api/library/cover", params={"path": "../secret.mp3"}, headers=public
+        ).status_code
+        == 404
+    )
+    # Le reste de l'API demeure fermé sans jeton sur le tunnel public.
+    assert client.get("/api/player/state", headers=public).status_code == 403
+    assert client.get("/api/settings", headers=public).status_code == 403
+
+    # Une URL de pochette renvoyée par la recherche Deezer est directement lisible.
+    from server.player import search
+
+    monkeypatch.setattr(
+        search,
+        "_get_json",
+        lambda url, timeout=6.0: {
+            "data": [
+                {
+                    "id": 3135556,
+                    "title": "One More Time",
+                    "artist": {"name": "Daft Punk"},
+                    "album": {"title": "Discovery", "cover_medium": key},
+                    "duration": 320,
+                }
+            ]
+        },
+    )
+    guest = {
+        **public,
+        "Authorization": f"Bearer {main._guest_token}",
+    }
+    found = client.get(
+        "/api/player/search/deezer",
+        params={"q": "one more time"},
+        headers=guest,
+    )
+    assert found.status_code == 200, found.text
+    cover_url = found.json()["items"][0]["coverUrl"]
+    assert cover_url.startswith("/api/player/cover?url=")
+    image = client.get(cover_url, headers=public)
+    assert image.status_code == 200
+
+
+def test_invite_bibliotheque_sans_dossier_et_sans_path_libre(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from server import main
+
+    monkeypatch.setattr(
+        main.state, "settings", replace(main.state.settings, music_dir="")
+    )
+    guest = {
+        "x-nightlight-public": "1",
+        "Authorization": f"Bearer {main._guest_token}",
+    }
+    client = TestClient(main.app, client=("127.0.0.1", 50000))
+    response = client.get("/api/library", headers=guest)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["items"] == []
+    assert payload["message"] == "Aucun dossier de musique configuré."
+    assert "erreur" not in payload["message"].lower()
+    # L'invité ne peut pas imposer un dossier ni lire l'état technique.
+    assert (
+        client.get("/api/library", params={"path": "/etc"}, headers=guest).status_code
+        == 403
+    )
+    assert client.get("/api/library/status", headers=guest).status_code == 403
+    assert client.get("/api/library/progress", headers=guest).status_code == 403
+
+
+def test_pages_privees_refusees_hors_boucle_locale_et_remote_accessible() -> None:
+    from server import main
+
+    lan = TestClient(main.app, client=("192.168.1.20", 50000))
+    dashboard = lan.get("/dashboard")
+    assert dashboard.status_code == 403
+    assert "Accès refusé" in dashboard.text
+    assert lan.get("/").status_code == 403
+    # La page de télécommande reste servie aux téléphones (404 seulement si
+    # le build statique n'est pas présent).
+    assert lan.get("/remote").status_code != 403
+    # Les routes API gardent leur JSON 403 clair.
+    api = lan.get("/api/settings")
+    assert api.status_code == 403
+    assert api.json()["detail"] == "Accès refusé."
+    local = TestClient(main.app, client=("127.0.0.1", 50000))
+    public = local.get("/dashboard", headers={"x-nightlight-public": "1"})
+    assert public.status_code == 403
+    assert "Accès refusé" in public.text
+
+
+def test_jeton_jamais_logge(caplog) -> None:
+    from server import main
+
+    caplog.set_level("DEBUG")
+    client = TestClient(main.app, client=("127.0.0.1", 50000))
+    client.get("/api/remote/ticket")
+    client.get("/api/remote/guest-ticket")
+    client.get("/api/health")
+    client.get("/api/diagnostic")
+    client.get("/api/player/state", headers={"Authorization": "Bearer mauvais"})
+    bad = client.get(
+        "/api/remote/health", headers={"Authorization": "Bearer mauvais"}
+    )
+    assert bad.status_code == 403
+    text = caplog.text + bad.text
+    assert main._remote_token not in text
+    assert main._guest_token not in text

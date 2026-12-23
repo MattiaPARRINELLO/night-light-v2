@@ -91,7 +91,18 @@ export interface PlaybackReport {
   status: "playing" | "paused" | "ended";
 }
 
-export type QueueLinkStatus = "connecting" | "open" | "offline";
+export type QueueLinkStatus = "connecting" | "open" | "offline" | "denied";
+
+/** Erreur HTTP du serveur, avec le code pour distinguer 403 des autres échecs. */
+export class QueueRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "QueueRequestError";
+    this.status = status;
+  }
+}
 
 /**
  * Récupère le jeton de la télécommande dans le fragment `#t=`, sinon dans
@@ -310,7 +321,7 @@ async function requestQueue(
   if (body !== undefined) init.body = JSON.stringify(body);
   const response = await fetch(apiUrl(path), init);
   const payload = await readJson(response);
-  if (!response.ok) throw new Error(errorMessage(payload, response.status));
+  if (!response.ok) throw new QueueRequestError(errorMessage(payload, response.status), response.status);
   const state = parseQueueState(payload);
   if (state === null) throw new Error("État de file invalide reçu du serveur.");
   return state;
@@ -391,7 +402,7 @@ async function requestQueueJson(
     body: JSON.stringify(body),
   });
   const payload = await readJson(response);
-  if (!response.ok) throw new Error(errorMessage(payload, response.status));
+  if (!response.ok) throw new QueueRequestError(errorMessage(payload, response.status), response.status);
   return payload;
 }
 
@@ -433,6 +444,8 @@ export interface QueueLinkOptions {
   token?: string;
   /** Demande au serveur un tick à ~30 Hz pour garder le show actif en arrière-plan. */
   stageFrames?: boolean;
+  /** Appelé quand le serveur refuse le jeton (code de fermeture 1008). */
+  onAuthError?: (code: number) => void;
 }
 
 /**
@@ -444,6 +457,7 @@ export interface QueueLinkOptions {
 export class QueueLink {
   private readonly token: string | undefined;
   private readonly stageFrames: boolean;
+  private readonly authErrorHandler: ((code: number) => void) | undefined;
   private socket: WebSocket | null = null;
   private stateHandler: ((state: QueueState) => void) | null = null;
   private statusHandler: ((status: QueueLinkStatus) => void) | null = null;
@@ -455,6 +469,7 @@ export class QueueLink {
   constructor(options: QueueLinkOptions = {}) {
     this.token = normalizedToken(options.token);
     this.stageFrames = options.stageFrames === true;
+    this.authErrorHandler = options.onAuthError;
     this.connect();
   }
 
@@ -509,8 +524,10 @@ export class QueueLink {
           // Jeton refusé : inutile de marteler le serveur, il faut rescanner.
           // On annule aussi toute reconnexion déjà armée pour ne jamais boucler.
           this.closed = true;
+          this.setStatus("denied");
           if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
           this.retryTimer = null;
+          this.authErrorHandler?.(1008);
           return;
         }
         this.scheduleReconnect();
@@ -582,7 +599,7 @@ async function requestPage<T>(
   if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
   const response = await fetch(apiUrl(path), { headers, cache: "no-store" });
   const payload = await readJson(response);
-  if (!response.ok) throw new Error(errorMessage(payload, response.status));
+  if (!response.ok) throw new QueueRequestError(errorMessage(payload, response.status), response.status);
   if (!isRecord(payload) || !Array.isArray(payload.items)) {
     throw new Error("Réponse du serveur invalide.");
   }

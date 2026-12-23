@@ -208,6 +208,45 @@ const presetEditor = byId("preset-editor");
 const presetStatus = byId("preset-status");
 const presetErrors = byId("preset-errors");
 
+const undoToast = byId<HTMLElement>("undo-toast");
+const undoMessage = byId("undo-message");
+const undoButton = byId<HTMLButtonElement>("undo-button");
+let undoTimer: number | null = null;
+let undoAction: (() => void) | null = null;
+
+/** Masque la barre d'annulation et oublie l'action en attente. */
+function hideUndoToast(): void {
+  if (undoTimer !== null) window.clearTimeout(undoTimer);
+  undoTimer = null;
+  undoAction = null;
+  undoToast.hidden = true;
+}
+
+/**
+ * Annonce une suppression et laisse quelques secondes pour l'annuler.
+ *
+ * Les suppressions d'appareil et de point restent immédiates (le patch est
+ * sauvé tout de suite), mais l'utilisateur peut revenir à l'état d'avant sans
+ * avoir à recréer l'élément à la main.
+ */
+function showUndoToast(message: string, restore: () => void): void {
+  if (undoTimer !== null) window.clearTimeout(undoTimer);
+  undoMessage.textContent = message;
+  undoAction = restore;
+  undoToast.hidden = false;
+  undoTimer = window.setTimeout(() => {
+    undoTimer = null;
+    undoAction = null;
+    undoToast.hidden = true;
+  }, 9000);
+}
+
+undoButton.addEventListener("click", () => {
+  const restore = undoAction;
+  hideUndoToast();
+  restore?.();
+});
+
 // Le setup durable arrive du serveur avant la première lecture du patch : le
 // profil du navigateur est temporaire, donc `localStorage` est vide au départ.
 // L'attente est bornée dans `hydrateDmxState` et ne bloque pas indéfiniment.
@@ -613,6 +652,8 @@ function pointRow(point: AimPoint): HTMLElement {
   remove.type = "button";
   remove.textContent = "Supprimer";
   remove.addEventListener("click", () => {
+    const snapshot = structuredClone(patch);
+    const pointName = point.name;
     commit(() => {
       patch.points = patch.points.filter((entry) => entry.id !== point.id);
     });
@@ -620,6 +661,12 @@ function pointRow(point: AimPoint): HTMLElement {
     const selected = selectedFixture();
     if (selected !== null) renderReach(selected);
     paintSimulator();
+    showUndoToast(`Point « ${pointName} » supprimé.`, () => {
+      patch = snapshot;
+      savePatch(patch);
+      renderAll();
+      paintSimulator();
+    });
   });
   row.append(remove);
   return row;
@@ -817,13 +864,15 @@ function renderPositionInputs(fixture: Fixture): void {
 
 function channelRow(fixture: Fixture, index: number): HTMLTableRowElement {
   const channel = fixture.channels[index];
+  const channelNumber = index + 1;
   const row = document.createElement("tr");
 
   const offset = document.createElement("td");
-  offset.textContent = String(index + 1);
+  offset.textContent = String(channelNumber);
 
   const fnCell = document.createElement("td");
   const fnSelect = document.createElement("select");
+  fnSelect.setAttribute("aria-label", `Fonction du canal ${channelNumber}`);
   for (const [value, label] of Object.entries(FUNCTION_LABELS)) {
     const option = document.createElement("option");
     option.value = value;
@@ -846,6 +895,7 @@ function channelRow(fixture: Fixture, index: number): HTMLTableRowElement {
   minInput.type = "number";
   minInput.min = "0";
   minInput.max = "255";
+  minInput.setAttribute("aria-label", `Minimum du canal ${channelNumber}`);
   minInput.value = channel?.min === undefined ? "" : String(channel.min);
   minInput.placeholder = "0";
   minInput.addEventListener("input", () => {
@@ -862,6 +912,7 @@ function channelRow(fixture: Fixture, index: number): HTMLTableRowElement {
   maxInput.type = "number";
   maxInput.min = "0";
   maxInput.max = "255";
+  maxInput.setAttribute("aria-label", `Maximum du canal ${channelNumber}`);
   maxInput.value = channel?.max === undefined ? "" : String(channel.max);
   maxInput.placeholder = "255";
   maxInput.addEventListener("input", () => {
@@ -876,6 +927,7 @@ function channelRow(fixture: Fixture, index: number): HTMLTableRowElement {
   const invertCell = document.createElement("td");
   const invertInput = document.createElement("input");
   invertInput.type = "checkbox";
+  invertInput.setAttribute("aria-label", `Inverser le canal ${channelNumber}`);
   invertInput.checked = channel?.invert === true;
   invertInput.addEventListener("change", () => {
     const target = fixture.channels[index];
@@ -966,6 +1018,9 @@ fixtureAdd.addEventListener("click", () => {
 fixtureDelete.addEventListener("click", () => {
   const fixture = selectedFixture();
   if (fixture === null) return;
+  const snapshot = structuredClone(patch);
+  const previousSelected = selectedId;
+  const removedName = fixture.name;
   stopCalibration();
   commit(() => {
     patch.fixtures = patch.fixtures.filter((entry) => entry.id !== fixture.id);
@@ -973,6 +1028,14 @@ fixtureDelete.addEventListener("click", () => {
   selectedId = patch.fixtures[0]?.id ?? null;
   renderFixtureList();
   renderFixtureDetail();
+  paintSimulator();
+  showUndoToast(`Appareil « ${removedName} » supprimé.`, () => {
+    patch = snapshot;
+    selectedId = previousSelected;
+    savePatch(patch);
+    renderAll();
+    paintSimulator();
+  });
 });
 
 fixtureChannelAdd.addEventListener("click", () => {
@@ -1629,10 +1692,12 @@ function transportConfig(): TransportConfig {
 function renderStatus(): void {
   const status = transport.status;
   const parts = status.connected
-    ? ["connecté", status.protocol, status.device === "" ? "port auto" : status.device, `${status.fps} i/s`]
+    ? ["connecté", status.protocol, status.device === "" ? "port auto" : status.device, `${status.fps} Hz`]
     : ["déconnecté"];
   if (status.error !== "") parts.push(status.error);
-  statusEl.textContent = parts.join(" · ");
+  const text = parts.join(" · ");
+  statusEl.textContent = text;
+  statusEl.title = text;
 }
 
 connectButton.addEventListener("click", () => {

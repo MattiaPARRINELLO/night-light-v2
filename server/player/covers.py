@@ -21,6 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from ..library import resolve_library_path, resolve_music_dir
@@ -96,14 +97,33 @@ def _write_cache(cache_dir: Path | None, key: str, data: bytes, media_type: str)
         pass
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse toute redirection sortant du CDN de pochettes autorisé."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if not allowed_cover_url(newurl):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _download(url: str) -> tuple[bytes, str] | None:
     if not allowed_cover_url(url):
         return None
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+    opener = urllib.request.build_opener(
+        _SafeRedirectHandler,
+        urllib.request.HTTPSHandler(context=ssl_context()),
+    )
     try:
-        with urllib.request.urlopen(
-            request, timeout=_FETCH_TIMEOUT_SEC, context=ssl_context()
-        ) as response:
+        with opener.open(request, timeout=_FETCH_TIMEOUT_SEC) as response:
             data = response.read(_MAX_IMAGE_BYTES + 1)
             header = response.headers.get_content_type()
     except (OSError, urllib.error.URLError, ValueError):

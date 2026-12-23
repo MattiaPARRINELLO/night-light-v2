@@ -176,7 +176,15 @@ def _guest_cover_url(value: str | None) -> str | None:
     if cleaned == "":
         return None
     if cleaned.startswith("/api/library/cover?"):
-        return cleaned
+        path = parse_qs(urlsplit(cleaned).query).get("path", [""])[0].strip()
+        if (
+            path
+            and len(path) <= MAX_PATH_LEN
+            and not path.startswith("/")
+            and ".." not in path.replace("\\", "/").split("/")
+        ):
+            return cleaned
+        raise HTTPException(status_code=400, detail="URL de pochette non autorisée.")
     if cleaned.startswith("/api/player/cover?"):
         target = parse_qs(urlsplit(cleaned).query).get("url", [""])[0]
         if target and allowed_cover_url(target):
@@ -536,7 +544,7 @@ def attach_player_api(
         fields = _entry_fields(payload)
         if getattr(request.state, "player_role", "") != "operator" and (
             payload.get("autostart") is True
-        ):
+        ) and manager.snapshot()["current"] is not None:
             raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         owner = check_guest_add(request, [fields])
         state = manager.add_entry(owner_id=owner, **fields)
@@ -565,7 +573,10 @@ def attach_player_api(
         if getattr(request.state, "player_role", "") != "operator" and (
             payload.get("play") is True
             or payload.get("replace") is True
-            or payload.get("autostart") is True
+            or (
+                payload.get("autostart") is True
+                and manager.snapshot()["current"] is not None
+            )
         ):
             raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         owner = check_guest_add(request, fields)

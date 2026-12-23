@@ -225,21 +225,33 @@ function renderFixture(
   heading.textContent = fixture.name;
   const meta = document.createElement("span");
   meta.className = "bank-meta";
-  meta.textContent = `${CATEGORY_LABELS[fixture.category]} · ${ROLE_LABELS[fixture.role ?? "ambiance"] ?? "ambiance"} · ${addressRangeText(fixture)}`;
+  const hiddenChannels = fixture.channels.length - channels.length;
+  const faderText = `${channels.length} ${channels.length > 1 ? "faders affichés" : "fader affiché"}`;
+  const hiddenText =
+    hiddenChannels > 0
+      ? `, ${hiddenChannels} ${hiddenChannels > 1 ? "canaux réservés ou reset masqués" : "canal réservé ou reset masqué"}`
+      : "";
+  meta.textContent = `${CATEGORY_LABELS[fixture.category]} · ${ROLE_LABELS[fixture.role ?? "ambiance"] ?? "ambiance"} · ${addressRangeText(fixture)} · ${faderText}${hiddenText}`;
   title.append(bankIndex, heading, meta);
 
-  head.append(title, renderLevel(fixture.id));
+  head.append(title, renderLevel(fixture.id, fixture.name));
 
   const faders = document.createElement("div");
   faders.className = "faders";
-  for (const channel of channels) faders.append(renderFader(fixture.id, channel));
+  for (const channel of channels) faders.append(renderFader(fixture.id, fixture.name, channel));
 
-  card.append(head, faders);
+  const hint = document.createElement("p");
+  hint.className = "faders-hint";
+  if (channels.length > 9) hint.classList.add("is-wide");
+  hint.textContent = "Fais défiler les faders horizontalement pour voir tous les canaux.";
+
+  if (channels.length > 5) card.append(head, faders, hint);
+  else card.append(head, faders);
   return card;
 }
 
 /** Niveau de l'appareil, en pourcentage : une prise en main rapide. */
-function renderLevel(fixtureId: string): HTMLElement {
+function renderLevel(fixtureId: string, fixtureName: string): HTMLElement {
   const label = document.createElement("label");
   label.className = "level";
   label.textContent = "Niveau";
@@ -251,7 +263,7 @@ function renderLevel(fixtureId: string): HTMLElement {
   input.step = "1";
   const fixture = state.fixtures.find((entry) => entry.id === fixtureId);
   input.value = String(Math.round((fixture?.level ?? 1) * 100));
-  input.setAttribute("aria-label", "Niveau de l'appareil");
+  input.setAttribute("aria-label", `Niveau de ${fixtureName}`);
 
   const output = document.createElement("output");
   output.textContent = `${input.value} %`;
@@ -271,7 +283,7 @@ function renderLevel(fixtureId: string): HTMLElement {
 }
 
 /** Un fader de canal, borné par les min/max du patch. */
-function renderFader(fixtureId: string, channel: ConsoleChannel): HTMLElement {
+function renderFader(fixtureId: string, fixtureName: string, channel: ConsoleChannel): HTMLElement {
   const label = document.createElement("label");
   label.className = "fader";
   label.dataset.fn = channel.fn;
@@ -300,7 +312,10 @@ function renderFader(fixtureId: string, channel: ConsoleChannel): HTMLElement {
   input.max = String(channel.max);
   input.step = "1";
   input.value = String(channel.value);
-  input.setAttribute("aria-label", `${FUNCTION_LABELS[channel.fn]}, canal ${channel.address}`);
+  input.setAttribute(
+    "aria-label",
+    `${FUNCTION_LABELS[channel.fn]} du canal ${channel.address}, ${fixtureName}`,
+  );
   body.append(rail, fill, input);
 
   const output = document.createElement("output");
@@ -431,9 +446,9 @@ releaseButton.addEventListener("click", () => releaseControl());
 blackoutButton.addEventListener("click", () => {
   blackout = !blackout;
   blackoutButton.setAttribute("aria-pressed", String(blackout));
-  blackoutButton.textContent = blackout ? "Noir actif" : "Noir";
+  blackoutButton.textContent = blackout ? "Blackout actif" : "Blackout";
   dirty = true;
-  // Un noir doit couper la lumière maintenant : la console prend la main.
+  // Un blackout doit couper la lumière maintenant : la console prend la main.
   if (blackout) ensureControl();
 });
 
@@ -453,7 +468,7 @@ function loadPatchIntoConsole(): void {
   state = createConsoleState(patch);
   blackout = false;
   blackoutButton.setAttribute("aria-pressed", "false");
-  blackoutButton.textContent = "Noir";
+  blackoutButton.textContent = "Blackout";
   renderFixtures();
   dirty = true;
 }

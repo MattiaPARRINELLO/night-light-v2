@@ -4,7 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#05060a" />
+    <meta name="theme-color" content="#07090d" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Night Light" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta
       name="description"
       content="Télécommande Night Light : lecture, file d'attente, recherche et ajout de morceaux, lumière et ambiance depuis un téléphone."
@@ -12,6 +15,8 @@
     <title>Night Light, télécommande</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="./icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="./icon-180.png" sizes="180x180" />
     <link rel="stylesheet" href="/src/styles/base.css" />
     <link rel="stylesheet" href="/src/remote/remote.css" />
     <style>
@@ -22,6 +27,21 @@
   </head>
   <body class="remote" data-tab="listen">
     <div class="rm-shell">
+      <section
+        id="rm-blocked"
+        class="rm-blocked"
+        role="alert"
+        aria-labelledby="rm-blocked-title"
+        hidden
+      >
+        <span class="rm-blocked-mark" aria-hidden="true">♪</span>
+        <h1 id="rm-blocked-title">Lien invité requis</h1>
+        <p id="rm-blocked-text">
+          Scanne le QR code affiché par l'hôte pour rejoindre la soirée.
+        </p>
+        <p id="rm-blocked-code" class="rm-blocked-code" hidden></p>
+      </section>
+
       <header class="rm-head">
         <a class="rm-brand" href="./dashboard" aria-label="Night Light, tableau de bord">
           <span class="brand-mark" aria-hidden="true"></span>
@@ -119,11 +139,17 @@
           <div class="rm-panel-head">
             <p class="rm-kicker" id="rm-queue-count">0 morceau en attente</p>
             <span class="rm-queue-tools">
-              <button id="rm-queue-mine" class="rm-btn rm-btn-subtle rm-btn-small" type="button" aria-pressed="false">
-                Ma musique
+              <button
+                id="rm-queue-mine"
+                class="rm-btn rm-btn-subtle rm-btn-small"
+                type="button"
+                aria-pressed="false"
+                title="Afficher seulement mes morceaux"
+              >
+                Mes morceaux
               </button>
               <button id="rm-clear" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
-                Vider ma file
+                Vider la file
               </button>
             </span>
           </div>
@@ -140,7 +166,13 @@
             <div class="rm-panel-head">
               <h2 class="rm-card-title" id="rm-auto-label">Radio auto</h2>
               <div class="rm-auto-actions">
-                <button id="rm-auto-toggle" class="rm-btn rm-btn-subtle rm-btn-small" type="button" aria-pressed="true">
+                <button
+                  id="rm-auto-toggle"
+                  class="rm-btn rm-btn-subtle rm-btn-small rm-autoswitch"
+                  type="button"
+                  aria-pressed="true"
+                  aria-label="Radio automatique"
+                >
                   Activée
                 </button>
                 <button id="rm-auto-clear" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
@@ -164,8 +196,8 @@
           <section class="rm-onboard" id="rm-onboard" hidden>
             <p class="rm-onboard-title">Ajoute ton morceau</p>
             <p class="rm-onboard-text">
-              Cherche un titre, ajoute-le : il passe après la file en cours. La lumière reste
-              automatique.
+              Cherche un titre et ajoute-le : il démarre tout de suite si rien ne joue, sinon il
+              passe après la file. La lumière reste automatique.
             </p>
             <label class="rm-nick-label" for="rm-nickname">Ton prénom (optionnel)</label>
             <input
@@ -181,19 +213,38 @@
             </button>
           </section>
 
-          <div class="rm-switch" role="tablist" aria-label="Ajouter un morceau">
-            <button id="rm-add-tab-search" class="rm-switch-btn" type="button" role="tab" aria-selected="true">
+          <div class="rm-switch" role="tablist" aria-label="Mode d'ajout de morceau">
+            <button
+              id="rm-add-tab-search"
+              class="rm-switch-btn"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              aria-controls="rm-search-view"
+            >
               Recherche
             </button>
-            <button id="rm-add-tab-playlists" class="rm-switch-btn" type="button" role="tab" aria-selected="false">
+            <button
+              id="rm-add-tab-playlists"
+              class="rm-switch-btn"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-controls="rm-playlists-view"
+            >
               Mes playlists
             </button>
           </div>
 
-          <div id="rm-search-view" class="rm-add-view">
+          <div
+            id="rm-search-view"
+            class="rm-add-view"
+            role="tabpanel"
+            aria-labelledby="rm-add-tab-search"
+          >
             <div class="rm-search-tools">
               <button id="rm-explicit-toggle" class="rm-chip" type="button" aria-pressed="false">
-                Sans explicite
+                Sans explicite : désactivé
               </button>
             </div>
             <form id="rm-search-form" class="rm-search-form" role="search">
@@ -264,7 +315,13 @@
             </button>
           </div>
 
-          <div id="rm-playlists-view" class="rm-add-view" hidden>
+          <div
+            id="rm-playlists-view"
+            class="rm-add-view"
+            role="tabpanel"
+            aria-labelledby="rm-add-tab-playlists"
+            hidden
+          >
             <section id="rm-playlist-list-section" class="rm-result-section" aria-labelledby="rm-playlists-label">
               <div class="rm-panel-head">
                 <h2 class="rm-card-title" id="rm-playlists-label">Mes playlists Deezer</h2>
@@ -294,6 +351,10 @@
               <span id="rm-collection-art" class="rm-art rm-collection-art" aria-hidden="true" hidden></span>
               <h2 id="rm-playlist-title" class="rm-playlist-title">Playlist</h2>
               <p id="rm-playlist-meta" class="rm-meta"></p>
+              <p id="rm-playlist-loading" class="rm-loading" role="status" hidden>
+                <span class="rm-loading-spinner" aria-hidden="true"></span>
+                <span id="rm-playlist-loading-text">Chargement des morceaux…</span>
+              </p>
               <p id="rm-playlist-msg" class="rm-msg" role="status" aria-live="polite"></p>
               <ul id="rm-playlist-tracks" class="rm-results"></ul>
               <button id="rm-playlist-more" class="rm-btn rm-btn-subtle rm-playlist-more" type="button" hidden>
@@ -321,8 +382,8 @@
               <input
                 id="rm-intensity"
                 type="range"
-                min="0"
-                max="200"
+                min="20"
+                max="150"
                 step="1"
                 value="100"
                 autocomplete="off"
@@ -338,13 +399,15 @@
                 id="rm-flashes"
                 type="range"
                 min="0"
-                max="200"
+                max="150"
                 step="1"
                 value="90"
                 autocomplete="off"
               />
             </div>
           </section>
+
+          <p id="rm-light-note" class="rm-light-note" role="status" aria-live="polite" hidden></p>
 
           <button
             id="rm-boost"
@@ -385,14 +448,14 @@
             </button>
           </section>
 
-          <button id="rm-blackout" class="rm-blackout" type="button" aria-pressed="false">
+          <button id="rm-blackout" class="rm-blackout" type="button" aria-describedby="rm-blackout-help">
             <span id="rm-blackout-label">Blackout</span>
-            <small>Écran noir, la musique continue.</small>
+            <small id="rm-blackout-help">Écran noir, la musique continue.</small>
           </button>
         </section>
       </main>
 
-      <nav class="rm-nav" aria-label="Navigation de la télécommande">
+      <nav class="rm-nav" role="tablist" aria-label="Navigation de la télécommande" aria-orientation="horizontal">
         <span id="rm-nav-indicator" class="rm-nav-indicator" aria-hidden="true"></span>
         <button id="rm-tab-listen" class="rm-nav-btn" role="tab" type="button" aria-selected="true" aria-controls="rm-panel-listen">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>

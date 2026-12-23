@@ -30,6 +30,7 @@ from typing import Any
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (
     FileResponse,
+    HTMLResponse,
     JSONResponse,
     PlainTextResponse,
     Response,
@@ -96,8 +97,11 @@ from .relay import attach_control_relay
 from .remote_access import (
     attach_remote_access,
     client_role,
+    effective_client_host,
     generate_guest_token,
     generate_remote_token,
+    is_loopback_client,
+    is_public_request,
 )
 from .retrieve.cache import AudioCache
 from .retrieve.deezer import DeezerProvider
@@ -948,6 +952,19 @@ def _guest_api_allowed(request: Request) -> bool:
     return path == "/api/library/cover" and method == "GET"
 
 
+def _public_cover_route(request: Request) -> bool:
+    """Pochettes chargées par <img> : pas d'en-tête Authorization possible.
+
+    Seules ces deux routes de lecture d'images sont ouvertes sans jeton ; le
+    proxy Deezer valide l'URL (CDN uniquement) et la pochette locale reste
+    confinée au dossier de musique.
+    """
+    return request.method.upper() == "GET" and request.url.path in {
+        "/api/library/cover",
+        "/api/player/cover",
+    }
+
+
 @app.middleware("http")
 async def enforce_api_access(request: Request, call_next: Any) -> Response:
     """Contrôle l'accès à l'API selon le rôle effectif du client."""
@@ -962,7 +979,54 @@ async def enforce_api_access(request: Request, call_next: Any) -> Response:
     if role == "guest" and _guest_api_allowed(request):
         request.state.access_role = role
         return await call_next(request)
+    if _public_cover_route(request):
+        request.state.access_role = role or "cover"
+        return await call_next(request)
     return JSONResponse(status_code=403, content={"detail": "Accès refusé."})
+
+
+_PUBLIC_PAGE_PATHS = {"/remote", "/remote.html"}
+_PUBLIC_ASSET_PREFIXES = ("/assets/",)
+_PUBLIC_ASSET_PATHS = {
+    "/manifest.webmanifest",
+    "/sw.js",
+    "/icon.svg",
+    "/favicon.ico",
+}
+
+
+def _page_request_allowed(request: Request) -> bool:
+    """Seule la télécommande est servie hors de la boucle locale ; le reste est privé."""
+    path = request.url.path
+    if path in _PUBLIC_PAGE_PATHS:
+        return True
+    if path.startswith(_PUBLIC_ASSET_PREFIXES) or path in _PUBLIC_ASSET_PATHS:
+        return True
+    direct = request.client.host if request.client is not None else None
+    host = effective_client_host(direct, request.headers.get("x-forwarded-for"))
+    if is_public_request(request.headers):
+        return False
+    return is_loopback_client(host)
+
+
+@app.middleware("http")
+async def enforce_page_access(request: Request, call_next: Any) -> Response:
+    """Réserve les pages du show et du tableau de bord à la machine du show."""
+    path = request.url.path
+    if path.startswith("/api/") or _page_request_allowed(request):
+        return await call_next(request)
+    return HTMLResponse(
+        status_code=403,
+        content=(
+            "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\">"
+            "<title>Accès refusé · Night Light</title>"
+            "<body style=\"font-family:system-ui;background:#05060a;color:#f8fafc;"
+            "padding:2rem\"><h1>Accès refusé</h1>"
+            "<p>Le tableau de bord et l'écran de show ne sont accessibles que "
+            "depuis la machine du show. Utilise la télécommande <code>/remote</code> "
+            "pour ajouter des morceaux.</p></body></html>"
+        ),
+    )
 
 
 attach_control_relay(app, _remote_token, public_url=state.settings.public_url)
@@ -1325,6 +1389,18 @@ async def library(
     refresh: bool = Query(False),
 ) -> dict[str, Any]:
     """Morceaux du dossier de musique, avec recherche par titre, artiste ou album."""
+    if not state.settings.music_dir.strip() and not path.strip():
+        return {
+            "root": "",
+            "count": 0,
+            "total": 0,
+            "offset": offset,
+            "truncated": False,
+            "formats": sorted(AUDIO_EXTENSIONS),
+            "items": [],
+            "configured": False,
+            "message": "Aucun dossier de musique configuré.",
+        }
     result = await asyncio.to_thread(
         _library_view, state.settings.music_dir, path, q, limit, offset, refresh
     )

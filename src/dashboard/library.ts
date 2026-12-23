@@ -85,6 +85,7 @@ export function installLibrary(context: LibraryContext): void {
   if (results === null) return;
   const queueList = element("library-queue");
   const queueCount = element("queue-local-count");
+  const queueClear = element("queue-local-clear") as HTMLButtonElement | null;
   const historyList = element("library-history");
   const cacheList = element("cache-list");
   const status = element("library-status");
@@ -113,6 +114,25 @@ export function installLibrary(context: LibraryContext): void {
     if (message === null) return;
     message.textContent = text;
     message.className = `note library-message${tone === "neutral" ? "" : ` is-${tone}`}`;
+  };
+
+  const sayUnconfigured = (): void => {
+    if (message === null) return;
+    message.className = "note library-message is-bad";
+    message.replaceChildren(
+      document.createTextNode(
+        "Aucun dossier de musique configuré. Ouvre État du système puis Relancer l'assistant, ou ",
+      ),
+    );
+    const link = document.createElement("a");
+    link.href = "/bienvenue";
+    link.textContent = "ouvrir l'assistant";
+    message.append(link, document.createTextNode("."));
+  };
+
+  const setSearchEnabled = (enabled: boolean): void => {
+    if (search !== null) search.disabled = !enabled;
+    if (refresh !== null) refresh.disabled = !enabled;
   };
 
   const errorText = (error: unknown): string =>
@@ -169,6 +189,15 @@ export function installLibrary(context: LibraryContext): void {
     const entries = queueState?.queue ?? [];
     queueList.replaceChildren();
     if (queueCount !== null) queueCount.textContent = String(entries.length);
+    if (queueClear !== null) {
+      queueClear.disabled = queueUnavailable || entries.length === 0;
+      queueClear.title =
+        queueUnavailable
+          ? "File indisponible : le serveur ne répond pas."
+          : entries.length === 0
+            ? "La file est vide."
+            : "Vider toute la file d'attente (confirmation demandée).";
+    }
     if (entries.length === 0) {
       queueList.append(
         emptyRow(
@@ -260,8 +289,11 @@ export function installLibrary(context: LibraryContext): void {
   };
 
   const clearLocalQueue = async (): Promise<void> => {
+    if ((queueState?.queue.length ?? 0) === 0) return;
+    if (!window.confirm("Vider toute la file d'attente ?")) return;
     try {
       applyQueueState(await clearQueue());
+      say("File d'attente vidée.", "good");
     } catch (error) {
       say(errorText(error), "bad");
     }
@@ -382,6 +414,7 @@ export function installLibrary(context: LibraryContext): void {
       const library = await fetchLibrary(query);
       if (generation !== searchGeneration) return;
       tracks = library.items;
+      setSearchEnabled(true);
       if (status !== null) {
         status.textContent = library.truncated
           ? `${library.count} morceaux (partiel)`
@@ -391,15 +424,15 @@ export function installLibrary(context: LibraryContext): void {
     } catch (error) {
       if (generation !== searchGeneration) return;
       tracks = [];
-      renderResults();
+      results.replaceChildren();
       const text = errorText(error);
       if (status !== null) status.textContent = "Indisponible";
-      say(
-        text.includes("dossier de musique")
-          ? "Aucun dossier de musique configuré. Ouvre l'assistant depuis les réglages."
-          : text,
-        "bad",
-      );
+      if (text.includes("dossier de musique")) {
+        setSearchEnabled(false);
+        sayUnconfigured();
+      } else {
+        say(text, "bad");
+      }
     } finally {
       if (generation === searchGeneration) stopProgress();
     }
@@ -516,7 +549,7 @@ export function installLibrary(context: LibraryContext): void {
     editing = null;
   });
   refresh?.addEventListener("click", () => void loadLibrary());
-  element("queue-local-clear")?.addEventListener("click", () => void clearLocalQueue());
+  queueClear?.addEventListener("click", () => void clearLocalQueue());
   element("history-clear")?.addEventListener("click", () => {
     if (!window.confirm("Effacer tout l'historique des morceaux joués ?")) return;
     void clearHistory()

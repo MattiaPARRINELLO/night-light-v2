@@ -9,7 +9,7 @@
       name="description"
       content="Studio d'effets de Night Light : tous les effets visuels, découverts automatiquement, lançables un par un avec leurs réglages."
     />
-    <title>Night Light — Studio d'effets</title>
+    <title>Night Light · Studio d'effets</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%92%A1%3C/text%3E%3C/svg%3E"
@@ -37,6 +37,11 @@
           <input id="fx-search" type="search" placeholder="Filtrer les effets…" autocomplete="off" spellcheck="false" />
         </label>
 
+        <p class="fx-shortcut-hint" id="fx-shortcut-hint">
+          Clavier : <kbd>Espace</kbd> lecture · <kbd>←</kbd><kbd>→</kbd> effet · <kbd>R</kbd> aléatoire ·
+          <kbd>P</kbd> projeter · <kbd>F</kbd> plein écran
+        </p>
+
         <div id="fx-gallery" class="fx-gallery"></div>
 
         <p class="fx-empty" id="fx-empty" hidden>Aucun effet ne correspond à ce filtre.</p>
@@ -61,7 +66,8 @@
                 id="fx-project"
                 type="button"
                 aria-pressed="false"
-                title="Envoyer cet effet à l'écran de projection"
+                aria-keyshortcuts="P"
+                title="Envoyer cet effet à l'écran de projection (P)"
               >
                 <span class="fx-project-dot" aria-hidden="true"></span>
                 Projeter
@@ -70,15 +76,34 @@
                 <span aria-hidden="true">↺</span>
                 <span class="visually-hidden">Relancer</span>
               </button>
-              <button class="fx-icon-btn" id="fx-random" type="button" title="Effet aléatoire">
+              <button
+                class="fx-icon-btn"
+                id="fx-random"
+                type="button"
+                aria-keyshortcuts="R"
+                title="Effet aléatoire (R)"
+              >
                 <span aria-hidden="true">⚄</span>
                 <span class="visually-hidden">Effet aléatoire</span>
               </button>
-              <button class="fx-icon-btn" id="fx-play" type="button" title="Lecture / pause" aria-pressed="true">
+              <button
+                class="fx-icon-btn"
+                id="fx-play"
+                type="button"
+                title="Lecture / pause (Espace)"
+                aria-keyshortcuts="Space"
+                aria-pressed="true"
+              >
                 <span aria-hidden="true" id="fx-play-icon">❚❚</span>
                 <span class="visually-hidden">Lecture / pause</span>
               </button>
-              <button class="fx-icon-btn" id="fx-fullscreen" type="button" title="Plein écran">
+              <button
+                class="fx-icon-btn"
+                id="fx-fullscreen"
+                type="button"
+                aria-keyshortcuts="F"
+                title="Plein écran (F)"
+              >
                 <span aria-hidden="true">⛶</span>
                 <span class="visually-hidden">Plein écran</span>
               </button>
@@ -96,47 +121,74 @@
           <fieldset class="fx-group">
             <legend>Apparence</legend>
 
-            <label class="fx-field">
-              <span><b>Teinte</b><output id="fx-hue-out">210°</output></span>
+            <div class="fx-field">
+              <span>
+                <label for="fx-hue"><b>Teinte</b></label>
+                <output id="fx-hue-out" for="fx-hue">210°</output>
+              </span>
               <input id="fx-hue" type="range" min="0" max="360" step="1" value="210" />
-            </label>
-            <label class="fx-field">
-              <span><b>Écart complémentaire</b><output id="fx-spread-out">60°</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-spread"><b>Écart complémentaire</b></label>
+                <output id="fx-spread-out" for="fx-spread">60°</output>
+              </span>
               <input id="fx-spread" type="range" min="0" max="180" step="1" value="60" />
-            </label>
-            <label class="fx-field">
-              <span><b>Saturation</b><output id="fx-saturation-out">80 %</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-saturation"><b>Saturation</b></label>
+                <output id="fx-saturation-out" for="fx-saturation">80 %</output>
+              </span>
               <input id="fx-saturation" type="range" min="0" max="100" step="1" value="80" />
-            </label>
-            <label class="fx-field">
-              <span><b>Luminosité</b><output id="fx-lightness-out">60 %</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-lightness"><b>Luminosité</b></label>
+                <output id="fx-lightness-out" for="fx-lightness">60 %</output>
+              </span>
               <input id="fx-lightness" type="range" min="0" max="100" step="1" value="60" />
-            </label>
+            </div>
           </fieldset>
 
           <fieldset class="fx-group">
             <legend>Mouvement</legend>
 
-            <label class="fx-field">
-              <span><b>Tempo</b><output id="fx-tempo-out">120 BPM</output></span>
+            <div class="fx-field">
+              <span>
+                <label for="fx-tempo"><b>Tempo</b></label>
+                <output id="fx-tempo-out" for="fx-tempo">120 BPM</output>
+              </span>
               <input id="fx-tempo" type="range" min="40" max="200" step="1" value="120" />
-            </label>
-            <label class="fx-field">
-              <span><b>Énergie</b><output id="fx-energy-out">70 %</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-energy"><b>Énergie</b></label>
+                <output id="fx-energy-out" for="fx-energy">70 %</output>
+              </span>
               <input id="fx-energy" type="range" min="0" max="100" step="1" value="70" />
-            </label>
-            <label class="fx-field">
-              <span><b>Basses</b><output id="fx-bass-out">55 %</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-bass"><b>Basses</b></label>
+                <output id="fx-bass-out" for="fx-bass">55 %</output>
+              </span>
               <input id="fx-bass" type="range" min="0" max="100" step="1" value="55" />
-            </label>
-            <label class="fx-field">
-              <span><b>Aigus</b><output id="fx-high-out">45 %</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-high"><b>Aigus</b></label>
+                <output id="fx-high-out" for="fx-high">45 %</output>
+              </span>
               <input id="fx-high" type="range" min="0" max="100" step="1" value="45" />
-            </label>
-            <label class="fx-field">
-              <span><b>Vitesse de lecture</b><output id="fx-speed-out">1,00×</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-speed"><b>Vitesse de lecture</b></label>
+                <output id="fx-speed-out" for="fx-speed">1,00×</output>
+              </span>
               <input id="fx-speed" type="range" min="0.25" max="2" step="0.05" value="1" />
-            </label>
+            </div>
             <label class="fx-field fx-switch-field">
               <span><b>Cycle montée → impact</b><small>Fait vraiment retomber les drops.</small></span>
               <input id="fx-impacts" type="checkbox" checked />
@@ -146,18 +198,27 @@
           <fieldset class="fx-group">
             <legend>Rendu</legend>
 
-            <label class="fx-field">
-              <span><b>Intensité</b><output id="fx-intensity-out">100 %</output></span>
+            <div class="fx-field">
+              <span>
+                <label for="fx-intensity"><b>Intensité</b></label>
+                <output id="fx-intensity-out" for="fx-intensity">100 %</output>
+              </span>
               <input id="fx-intensity" type="range" min="20" max="150" step="1" value="100" />
-            </label>
-            <label class="fx-field">
-              <span><b>Flashs</b><output id="fx-flashes-out">90 %</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-flashes"><b>Flashs</b></label>
+                <output id="fx-flashes-out" for="fx-flashes">90 %</output>
+              </span>
               <input id="fx-flashes" type="range" min="0" max="150" step="1" value="90" />
-            </label>
-            <label class="fx-field">
-              <span><b>Qualité</b><output id="fx-quality-out">100 %</output></span>
+            </div>
+            <div class="fx-field">
+              <span>
+                <label for="fx-quality"><b>Qualité</b></label>
+                <output id="fx-quality-out" for="fx-quality">100 %</output>
+              </span>
               <input id="fx-quality" type="range" min="25" max="100" step="1" value="100" />
-            </label>
+            </div>
             <label class="fx-field fx-switch-field">
               <span><b>Mode réduit</b><small>Moins d'éléments, jamais de flash.</small></span>
               <input id="fx-reduced" type="checkbox" />
@@ -196,13 +257,16 @@
                 <option value="sombre">Sombre</option>
               </select>
             </label>
-            <label class="fx-field fx-seed-field">
-              <span><b>Graine</b><small>Change les tirages internes de l'effet.</small></span>
+            <div class="fx-field fx-seed-field">
+              <span>
+                <label for="fx-seed"><b>Graine</b></label>
+                <small>Change les tirages internes de l'effet.</small>
+              </span>
               <span class="fx-seed-row">
                 <input id="fx-seed" type="number" min="0" max="99999" step="1" value="7" />
                 <button class="fx-mini-btn" id="fx-seed-random" type="button">Tirer</button>
               </span>
-            </label>
+            </div>
           </fieldset>
         </section>
       </main>

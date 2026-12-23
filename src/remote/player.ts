@@ -8,9 +8,10 @@
  * tactile par-dessus les mêmes actions, toujours doublées de boutons.
  */
 
-import { apiUrl } from "../shared/apiBase";
+import { apiBase, apiUrl } from "../shared/apiBase";
 import {
   QueueLink,
+  QueueRequestError,
   addQueueEntry,
   addQueueEntriesBulk,
   clearAutoQueue,
@@ -38,11 +39,13 @@ import {
 } from "../shared/queue";
 
 export type RemoteRole = "operator" | "guest";
+export type AccessFailure = "forbidden" | "expired";
 
 interface PlayerOptions {
   token: string | undefined;
   onStatus: (status: QueueLinkStatus) => void;
   role: RemoteRole;
+  onAuthError?: (reason: AccessFailure) => void;
 }
 
 interface LibraryTrack {
@@ -128,6 +131,30 @@ function errorMessage(error: unknown): string {
   return error instanceof Error && error.message !== "" ? error.message : "Action impossible.";
 }
 
+class LibraryUnavailableError extends Error {
+  constructor() {
+    super("Bibliothèque indisponible.");
+    this.name = "LibraryUnavailableError";
+  }
+}
+
+async function responseDetail(response: Response): Promise<string> {
+  try {
+    const payload = (await response.json()) as { detail?: unknown };
+    return typeof payload.detail === "string" ? payload.detail : "";
+  } catch {
+    return "";
+  }
+}
+
+function isAuthFailure(error: unknown): boolean {
+  return (
+    error instanceof QueueRequestError &&
+    error.status === 403 &&
+    error.message === "Accès refusé."
+  );
+}
+
 function vibrate(pattern: number | number[]): void {
   if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
     navigator.vibrate(pattern);
@@ -164,8 +191,60 @@ const ART_PALETTES: ReadonlyArray<readonly [string, string]> = [
   ["#14b8a6", "#8b5cf6"],
 ];
 
-function libraryCoverUrl(path: string): string {
-  return apiUrl(`/api/library/cover?path=${encodeURIComponent(path)}`);
+function libraryCoverPath(path: string): string {
+  return `/api/library/cover?path=${encodeURIComponent(path)}`;
+}
+
+/**
+ * Ramène une URL de pochette vers un chemin d'API local autorisé.
+ *
+ * Les URL absolues du même hôte sont ramenées à `/api/...` ; les images du CDN
+ * Deezer passent par le proxy serveur (jamais un accès direct depuis le
+ * téléphone, et jamais une URL refusée en 403 à l'ajout). Les autres URL
+ * externes sont laissées telles quelles pour l'affichage opérateur seulement.
+ */
+function normalizeCoverUrl(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const base = apiBase();
+  if (trimmed.startsWith("/api/")) return trimmed;
+  if (base !== "" && trimmed.startsWith(`${base}/api/`)) return trimmed.slice(base.length);
+  try {
+    const parsed = new URL(trimmed, location.href);
+    if (parsed.origin === location.origin) {
+      let path = parsed.pathname + parsed.search;
+      if (base !== "" && path.startsWith(`${base}/api/`)) path = path.slice(base.length);
+      return path.startsWith("/api/") ? path : null;
+    }
+    if (
+      parsed.protocol === "https:" &&
+      parsed.username === "" &&
+      parsed.password === "" &&
+      /(^|\.)dzcdn\.net$/i.test(parsed.hostname)
+    ) {
+      return `/api/player/cover?url=${encodeURIComponent(trimmed)}`;
+    }
+  } catch {
+    return null;
+  }
+  return trimmed;
+}
+
+/** URL d'affichage d'une pochette, préfixée par la base publique si besoin. */
+function displayCoverUrl(raw: string | null | undefined): string | null {
+  const normalized = normalizeCoverUrl(raw);
+  if (normalized === null) return null;
+  if (normalized.startsWith("/api/")) return apiUrl(normalized);
+  return normalized;
+}
+
+/** Pochette envoyée au serveur : jamais une URL externe pour un invité. */
+function sendableCoverUrl(raw: string | null | undefined, isGuest: boolean): string | null {
+  const normalized = normalizeCoverUrl(raw);
+  if (normalized === null) return null;
+  if (normalized.startsWith("/api/")) return normalized;
+  return isGuest ? null : normalized;
 }
 
 /**
@@ -178,23 +257,25 @@ function paintArt(node: HTMLElement, title: string, artist: string, coverUrl?: s
   node.textContent = initials(title);
   node.style.background = `linear-gradient(135deg, ${light}, ${dark})`;
   node.querySelectorAll("img").forEach((image) => image.remove());
-  if (coverUrl === null || coverUrl === undefined || coverUrl === "") return;
+  const src = displayCoverUrl(coverUrl);
+  if (src === null) return;
   const image = document.createElement("img");
   image.className = "rm-art-img";
   image.alt = "";
   image.loading = "lazy";
   image.decoding = "async";
-  image.src = apiUrl(coverUrl);
+  image.src = src;
   image.addEventListener("error", () => image.remove());
   node.append(image);
 }
 
-function entryCoverUrl(entry: QueueEntry): string | null {
-  if (entry.coverUrl !== null && entry.coverUrl !== "") return apiUrl(entry.coverUrl);
+function entryCoverSource(entry: QueueEntry): string | null {
+  const raw = normalizeCoverUrl(entry.coverUrl);
+  if (raw !== null && (raw.startsWith("/api/") || !raw.startsWith("http"))) return raw;
   if (entry.source === "library" && entry.path !== null && entry.path !== "") {
-    return libraryCoverUrl(entry.path);
+    return libraryCoverPath(entry.path);
   }
-  return null;
+  return raw;
 }
 
 function authHeaders(token: string | undefined): HeadersInit {
@@ -223,8 +304,8 @@ function entryIdentity(entry: QueueEntry): string {
   return `text:${entry.title.trim().toLowerCase()}|${entry.artist.trim().toLowerCase()}`;
 }
 
-function inputForEntry(entry: QueueEntry): QueueEntryInput {
-  const coverUrl = entryCoverUrl(entry);
+function inputForEntry(entry: QueueEntry, isGuest: boolean): QueueEntryInput {
+  const coverUrl = sendableCoverUrl(entryCoverSource(entry), isGuest);
   if (entry.source === "library") {
     return {
       source: "library",
@@ -252,8 +333,9 @@ function inputForEntry(entry: QueueEntry): QueueEntryInput {
   };
 }
 
-function inputForResult(item: ResultItem, addedBy: string): QueueEntryInput {
+function inputForResult(item: ResultItem, addedBy: string, isGuest: boolean): QueueEntryInput {
   if (item.kind === "library") {
+    const coverUrl = sendableCoverUrl(item.track.coverUrl, isGuest);
     return {
       source: "library",
       path: item.track.path,
@@ -261,7 +343,7 @@ function inputForResult(item: ResultItem, addedBy: string): QueueEntryInput {
       artist: item.track.artist,
       album: item.track.album,
       durationSec: item.track.durationSec,
-      coverUrl: item.track.coverUrl,
+      coverUrl,
       previewUrl: item.track.previewUrl ?? null,
       ...(addedBy === "" ? {} : { addedBy }),
     };
@@ -273,7 +355,7 @@ function inputForResult(item: ResultItem, addedBy: string): QueueEntryInput {
     album: item.track.album,
     deezerId: item.track.deezerId,
     durationSec: item.track.durationSec,
-    coverUrl: item.track.coverUrl,
+    coverUrl: sendableCoverUrl(item.track.coverUrl, isGuest),
     previewUrl: item.track.previewUrl ?? null,
     ...(addedBy === "" ? {} : { addedBy }),
   };
@@ -316,7 +398,7 @@ function makeIconButton(
   return button;
 }
 
-export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
+export function initPlayer({ token, onStatus, role, onAuthError }: PlayerOptions): void {
   const isGuest = role === "guest";
   /* -------------------------------------------------------------- éléments */
   const mini = el<HTMLElement>("rm-mini");
@@ -394,6 +476,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   const collectionArt = el<HTMLElement>("rm-collection-art");
   const playlistTitle = el<HTMLElement>("rm-playlist-title");
   const playlistMeta = el<HTMLElement>("rm-playlist-meta");
+  const playlistLoading = el<HTMLElement>("rm-playlist-loading");
+  const playlistLoadingText = el<HTMLElement>("rm-playlist-loading-text");
   const playlistMessage = el<HTMLElement>("rm-playlist-msg");
   const playlistTracksEl = el<HTMLUListElement>("rm-playlist-tracks");
 
@@ -425,6 +509,23 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   let progressDuration = 0;
   let previewAudio: HTMLAudioElement | null = null;
   let previewButton: HTMLButtonElement | null = null;
+  let libraryAvailable = true;
+  const OWN_ENTRIES_KEY = "night-light-own-entries";
+  const OWN_WINDOW_MS = 60_000;
+  const ownEntries = new Map<string, number>();
+  try {
+    const raw = localStorage.getItem(OWN_ENTRIES_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (typeof parsed === "object" && parsed !== null) {
+        for (const [id, at] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof at === "number" && Date.now() - at <= OWN_WINDOW_MS) ownEntries.set(id, at);
+        }
+      }
+    }
+  } catch {
+    // Stockage indisponible : pas de suivi local des ajouts récents.
+  }
   let hideExplicit = false;
   try {
     hideExplicit = localStorage.getItem("night-light-hide-explicit") === "1";
@@ -441,7 +542,63 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   function applyExplicitFilter(): void {
     document.body.classList.toggle("rm-hide-explicit", hideExplicit);
     explicitToggle.setAttribute("aria-pressed", String(hideExplicit));
-    explicitToggle.textContent = hideExplicit ? "Sans explicite ✓" : "Sans explicite";
+    explicitToggle.textContent = hideExplicit
+      ? "Sans explicite : activé"
+      : "Sans explicite : désactivé";
+    explicitToggle.title = hideExplicit
+      ? "Les morceaux explicites sont masqués et exclus des ajouts groupés"
+      : "Afficher les morceaux explicites";
+  }
+
+  function saveOwnEntries(): void {
+    try {
+      localStorage.setItem(OWN_ENTRIES_KEY, JSON.stringify(Object.fromEntries(ownEntries)));
+    } catch {
+      // Stockage indisponible : le suivi reste en mémoire pour la session.
+    }
+  }
+
+  function pruneOwnEntries(): boolean {
+    const now = Date.now();
+    let changed = false;
+    for (const [id, at] of ownEntries) {
+      if (now - at > OWN_WINDOW_MS) {
+        ownEntries.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) saveOwnEntries();
+    return changed;
+  }
+
+  function rememberOwnEntry(id: string): void {
+    if (!isGuest) return;
+    pruneOwnEntries();
+    ownEntries.set(id, Date.now());
+    saveOwnEntries();
+  }
+
+  function forgetOwnEntry(id: string): void {
+    if (ownEntries.delete(id)) saveOwnEntries();
+  }
+
+  function rememberNewOwnEntries(before: QueueState | null, next: QueueState): void {
+    if (!isGuest || before === null) return;
+    const known = new Set(before.queue.map((entry) => entry.id));
+    for (const entry of next.queue) {
+      if (!known.has(entry.id)) rememberOwnEntry(entry.id);
+    }
+  }
+
+  function isOwnRecent(entry: QueueEntry): boolean {
+    if (!isGuest) return false;
+    pruneOwnEntries();
+    const at = ownEntries.get(entry.id);
+    if (at !== undefined && Date.now() - at <= OWN_WINDOW_MS) return true;
+    const addedBy = (entry.addedBy ?? "").trim();
+    if (addedBy === "" || !isMine(addedBy)) return false;
+    if (!Number.isFinite(entry.addedAt) || entry.addedAt <= 0) return false;
+    return Date.now() / 1000 - entry.addedAt <= OWN_WINDOW_MS / 1000 + 2;
   }
 
   function stopPreview(): void {
@@ -451,7 +608,10 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     }
     if (previewButton !== null) {
       previewButton.classList.remove("is-playing");
-      previewButton.textContent = "▶";
+      previewButton.textContent = "Extrait";
+      previewButton.setAttribute("aria-pressed", "false");
+      const idleLabel = previewButton.dataset.idleLabel;
+      if (idleLabel !== undefined) previewButton.setAttribute("aria-label", idleLabel);
       previewButton = null;
     }
   }
@@ -466,7 +626,10 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     previewAudio = audio;
     previewButton = button;
     button.classList.add("is-playing");
-    button.textContent = "■";
+    button.textContent = "Arrêter";
+    button.setAttribute("aria-pressed", "true");
+    const playingLabel = button.dataset.playingLabel;
+    if (playingLabel !== undefined) button.setAttribute("aria-label", playingLabel);
     audio.addEventListener("ended", () => {
       if (previewAudio === audio) stopPreview();
     });
@@ -542,10 +705,14 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       vibrate(6);
     });
     tab.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      let targetIndex = -1;
+      if (event.key === "ArrowRight") targetIndex = (index + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") targetIndex = (index - 1 + tabs.length) % tabs.length;
+      else if (event.key === "Home") targetIndex = 0;
+      else if (event.key === "End") targetIndex = tabs.length - 1;
+      if (targetIndex < 0) return;
       event.preventDefault();
-      const step = event.key === "ArrowRight" ? 1 : -1;
-      const next = tabs[(index + step + tabs.length) % tabs.length];
+      const next = tabs[targetIndex];
       if (next === undefined) return;
       activateTab(next.name);
       next.tab.focus();
@@ -556,7 +723,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   upnextOpen.addEventListener("click", () => activateTab("queue"));
   queueEmptyAdd.addEventListener("click", () => {
     activateTab("add");
-    window.setTimeout(() => searchQuery.focus(), 60);
+    if (isGuest) {
+      searchQuery.focus({ preventScroll: true });
+    }
   });
 
   /* ------------------------------------------------------------------ toast */
@@ -600,6 +769,10 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       void refreshGuests();
       return next;
     } catch (error) {
+      if (isAuthFailure(error)) {
+        onAuthError?.("forbidden");
+        return null;
+      }
       showToast(errorMessage(error));
       return null;
     }
@@ -677,7 +850,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       return;
     }
 
-    const coverUrl = entryCoverUrl(entry);
+    const coverUrl = entryCoverSource(entry);
     const signature = `${entry.id}|${entry.title}|${entry.artist}|${coverUrl ?? ""}|${current.currentAuto}`;
     if (signature !== lastNowSignature) {
       lastNowSignature = signature;
@@ -699,7 +872,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       paintArt(nowArt, entry.title, entry.artist, coverUrl);
     }
 
-    const mineNow = !current.currentAuto && isMine(entry.addedBy ?? "");
+    const mineNow =
+      !current.currentAuto && (isMine(entry.addedBy ?? "") || isOwnRecent(entry));
     ownedBanner.hidden = !mineNow;
     if (mineNow) ownedText.textContent = `Ton morceau passe maintenant : ${entry.title}`;
 
@@ -722,11 +896,11 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     const manual = current.queue.length > 0;
     const entries = (manual ? current.queue : current.autoQueue).slice(0, 3);
     const signature = `${manual ? "m" : "a"}|${entries
-      .map((entry) => `${entry.id}|${entry.title}|${entry.artist}|${entryCoverUrl(entry) ?? ""}`)
+      .map((entry) => `${entry.id}|${entry.title}|${entry.artist}|${entryCoverSource(entry) ?? ""}`)
       .join("~")}`;
     if (signature === lastUpnextSignature) return;
     lastUpnextSignature = signature;
-    upnextLabel.textContent = manual ? "À suivre" : "Radio auto";
+    upnextLabel.textContent = "À suivre";
     upnextList.replaceChildren();
     upnextEmpty.hidden = entries.length > 0;
     entries.forEach((entry, index) => {
@@ -736,7 +910,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       const art = document.createElement("span");
       art.className = "rm-art rm-art-mini";
       art.setAttribute("aria-hidden", "true");
-      paintArt(art, entry.title, entry.artist, entryCoverUrl(entry));
+      paintArt(art, entry.title, entry.artist, entryCoverSource(entry));
       const info = document.createElement("span");
       info.className = "rm-upnext-info";
       const title = document.createElement("span");
@@ -850,27 +1024,27 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   /* ------------------------------------------------------------- file */
   function queueRow(
     entry: QueueEntry,
-    index: number,
+    animIndex: number,
+    realIndex: number,
     total: number,
     wait: string,
-    realIndex: number,
   ): HTMLLIElement {
     const shell = document.createElement("li");
     shell.className = "rm-swipe";
-    shell.style.setProperty("--i", String(index));
+    shell.style.setProperty("--i", String(animIndex));
 
     const row = document.createElement("div");
     row.className = "rm-row";
 
     const position = document.createElement("span");
     position.className = "rm-row-pos";
-    position.textContent = String(index + 1);
+    position.textContent = String(realIndex + 1);
     position.setAttribute("aria-hidden", "true");
 
     const art = document.createElement("span");
     art.className = "rm-art";
     art.setAttribute("aria-hidden", "true");
-    paintArt(art, entry.title, entry.artist, entryCoverUrl(entry));
+    paintArt(art, entry.title, entry.artist, entryCoverSource(entry));
 
     const info = document.createElement("div");
     info.className = "rm-row-info";
@@ -881,7 +1055,13 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     artist.className = "rm-row-artist";
     const artistName = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
     const addedBy = (entry.addedBy ?? "").trim();
-    const owner = addedBy === "" ? "" : ` · ajouté par ${addedBy}${isMine(addedBy) ? " (toi)" : ""}`;
+    const ownRecent = isOwnRecent(entry);
+    const owner =
+      addedBy === ""
+        ? ownRecent
+          ? " · ajouté par toi"
+          : ""
+        : ` · ajouté par ${addedBy}${isMine(addedBy) || ownRecent ? " (toi)" : ""}`;
     artist.textContent = `${artistName}${owner}`;
     const waitLine = document.createElement("span");
     waitLine.className = "rm-row-meta rm-row-wait";
@@ -924,8 +1104,17 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     row.append(position, art, info);
     if (!isGuest) {
       actions.append(playButton, removeButton, handle);
-      row.append(actions);
+    } else if (ownRecent) {
+      const ownRemove = makeIconButton(
+        "Retirer",
+        `Retirer mon morceau ${entry.title} de la file`,
+        "remove",
+        "is-danger",
+      );
+      ownRemove.addEventListener("click", () => void removeOwnEntry(entry, shell, row));
+      actions.append(ownRemove);
     }
+    if (actions.childElementCount > 0) row.append(actions);
     shell.append(row);
     if (!isGuest) {
       attachSwipe(shell, row, {
@@ -942,6 +1131,30 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     return shell;
   }
 
+  async function removeOwnEntry(
+    entry: QueueEntry,
+    shell: HTMLElement,
+    row: HTMLElement,
+  ): Promise<void> {
+    shell.classList.add("is-removing");
+    row.style.transform = "translateX(-110%)";
+    try {
+      const next = await removeOwnQueueEntry(entry.id, token);
+      forgetOwnEntry(entry.id);
+      applyState(next);
+      showToast("Morceau retiré de la file.");
+    } catch (error) {
+      shell.classList.remove("is-removing");
+      row.style.transform = "";
+      if (error instanceof QueueRequestError && error.status === 403) forgetOwnEntry(entry.id);
+      if (isAuthFailure(error)) {
+        onAuthError?.("forbidden");
+        return;
+      }
+      showToast(errorMessage(error));
+    }
+  }
+
   async function removeWithUndo(
     entry: QueueEntry,
     index: number,
@@ -956,7 +1169,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       showToast("Retiré de la file", "Annuler", () => {
         void (async () => {
           try {
-            const restored = await addQueueEntry(inputForEntry(entry), token);
+            const restored = await addQueueEntry(inputForEntry(entry, isGuest), token);
             const identity = entryIdentity(entry);
             const match = restored.queue.find((candidate) => entryIdentity(candidate) === identity);
             if (match !== undefined && match.id !== undefined) {
@@ -1070,7 +1283,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     const art = document.createElement("span");
     art.className = "rm-art";
     art.setAttribute("aria-hidden", "true");
-    paintArt(art, entry.title, entry.artist, entryCoverUrl(entry));
+    paintArt(art, entry.title, entry.artist, entryCoverSource(entry));
     const info = document.createElement("div");
     info.className = "rm-row-info";
     const title = document.createElement("span");
@@ -1107,9 +1320,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     const signature = `${entries
       .map(
         (entry) =>
-          `${entry.id}|${entry.preparation}|${entry.preparationError}|${entry.addedBy ?? ""}|${entry.durationSec}|${entry.coverUrl ?? ""}`,
+          `${entry.id}|${entry.preparation}|${entry.preparationError}|${entry.addedBy ?? ""}|${entry.durationSec}|${entry.coverUrl ?? ""}|${isOwnRecent(entry) ? "own" : ""}`,
       )
-      .join("|")}#${showMine ? "mine" : "all"}|${nickname().toLowerCase()}|${Math.floor((current.playback.positionSec ?? 0) / 15)}#${auto
+      .join("|")}#${showMine ? "mine" : "all"}|${isGuest ? "g" : "o"}|${nickname().toLowerCase()}|${Math.floor((current.playback.positionSec ?? 0) / 15)}#${auto
       .map((entry) => `${entry.id}|${entry.preparation}|${entry.title}|${entry.artist}`)
       .join("|")}#${current.autoPlay ? "1" : "0"}`;
     if (signature === lastQueueSignature) return;
@@ -1118,18 +1331,18 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       return;
     }
     lastQueueSignature = signature;
-    const mineOnly = showMine && nickname() !== "";
+    const mineOnly = isGuest && showMine;
     const visibleEntries = mineOnly
-      ? entries.filter((entry) => isMine(entry.addedBy ?? ""))
+      ? entries.filter((entry) => isMine(entry.addedBy ?? "") || isOwnRecent(entry))
       : entries;
-    queueMineButton.setAttribute("aria-pressed", String(showMine));
+    queueMineButton.setAttribute("aria-pressed", String(mineOnly));
     const totalWaitSec =
       currentRemainingSec(current) +
       visibleEntries.reduce((sum, entry) => sum + entry.durationSec, 0);
     const waitTotal = totalWaitSec <= 5 ? "" : ` · ~${Math.max(1, Math.round(totalWaitSec / 60))} min`;
     const countLabel =
       visibleEntries.length === 1 ? "1 morceau en attente" : `${visibleEntries.length} morceaux en attente`;
-    queueCount.textContent = `${mineOnly ? "Ma musique · " : ""}${countLabel}${waitTotal}`;
+    queueCount.textContent = `${mineOnly ? "Mes morceaux · " : ""}${countLabel}${waitTotal}`;
     clearButton.disabled = entries.length === 0;
     queueEmpty.hidden = visibleEntries.length > 0;
     queueEmptyWrap.hidden = visibleEntries.length > 0;
@@ -1147,9 +1360,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         queueRow(
           entry,
           index,
-          visibleEntries.length,
-          waitLabel(current, entries, realIndex),
           realIndex,
+          entries.length,
+          waitLabel(current, entries, realIndex),
         ),
       );
     });
@@ -1166,7 +1379,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   clearButton.addEventListener("click", () => {
     void (async () => {
       const next = await mutate(() => clearQueue(token));
-      if (next !== null) showToast("Ma file est vidée.");
+      if (next !== null) showToast("File vidée.");
     })();
   });
 
@@ -1227,8 +1440,14 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       const preview = document.createElement("button");
       preview.type = "button";
       preview.className = "rm-icon-btn rm-preview-btn";
-      preview.textContent = "▶";
-      preview.setAttribute("aria-label", `Écouter un extrait de ${item.track.title}`);
+      preview.textContent = "Extrait";
+      const idleLabel = `Écouter un extrait de ${item.track.title}`;
+      const playingLabel = `Arrêter l'extrait de ${item.track.title}`;
+      preview.dataset.idleLabel = idleLabel;
+      preview.dataset.playingLabel = playingLabel;
+      preview.setAttribute("aria-label", idleLabel);
+      preview.setAttribute("aria-pressed", "false");
+      preview.title = "Extrait audio";
       preview.addEventListener("click", (event) => {
         event.stopPropagation();
         togglePreview(previewUrl, preview);
@@ -1284,9 +1503,14 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   async function undoAdd(entryId: string): Promise<void> {
     try {
       const next = await removeOwnQueueEntry(entryId, token);
+      forgetOwnEntry(entryId);
       applyState(next);
       showToast("Ajout annulé.");
     } catch (error) {
+      if (isAuthFailure(error)) {
+        onAuthError?.("forbidden");
+        return;
+      }
       showToast(errorMessage(error));
     }
   }
@@ -1315,11 +1539,14 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       } else {
         showToast("Ajout en cours…");
         const before = state?.revision ?? 0;
-        const input = inputForResult(item, nickname());
+        const input = inputForResult(item, nickname(), isGuest);
         if (state === null || state.current === null) input.autostart = true;
         const next = await addQueueEntry(input, token);
-        applyState(next);
         const entry = findEntryInState(next, identity);
+        if (isGuest && entry !== undefined && next.revision !== before) {
+          rememberOwnEntry(entry.id);
+        }
+        applyState(next);
         const added = next.revision !== before;
         if (playNow && entry !== undefined) {
           vibrate(10);
@@ -1330,16 +1557,20 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
           const placement = placementLabel(next, identity);
           showToast(placement === "" ? "Déjà dans la file." : `Déjà dans la file, ${placement}.`);
         } else if (entry !== undefined) {
-          const placement = placementLabel(next, identity);
           vibrate(8);
-          if (isGuest) {
-            showToast(
-              placement === "" ? "Ajouté à la file." : `Ajouté en ${placement}.`,
-              "Annuler",
-              () => void undoAdd(entry.id),
-            );
+          if (next.current !== null && next.current.id === entry.id) {
+            showToast(`Lecture : ${item.track.title}`);
           } else {
-            showToast(placement === "" ? "Ajouté à la file." : `Ajouté en ${placement}.`);
+            const placement = placementLabel(next, identity);
+            if (isGuest) {
+              showToast(
+                placement === "" ? "Ajouté à la file." : `Ajouté · ${placement}.`,
+                "Annuler",
+                () => void undoAdd(entry.id),
+              );
+            } else {
+              showToast(placement === "" ? "Ajouté à la file." : `Ajouté · ${placement}.`);
+            }
           }
         } else {
           vibrate(8);
@@ -1349,6 +1580,10 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       shell.classList.add("is-confirming");
       window.setTimeout(() => shell.classList.remove("is-confirming"), 500);
     } catch (error) {
+      if (isAuthFailure(error)) {
+        onAuthError?.("forbidden");
+        return;
+      }
       showToast(errorMessage(error));
     } finally {
       pendingAdds.delete(identity);
@@ -1447,7 +1682,16 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       headers: authHeaders(token),
       signal,
     });
-    if (!response.ok) throw new Error(`Recherche bibliothèque impossible (${response.status}).`);
+    if (!response.ok) {
+      const detail = await responseDetail(response);
+      if (response.status === 400) throw new LibraryUnavailableError();
+      if (response.status === 403 && detail === "Accès refusé.") {
+        throw new QueueRequestError(detail, response.status);
+      }
+      throw new Error(
+        detail !== "" ? detail : "La bibliothèque n'est pas disponible pour le moment.",
+      );
+    }
     const payload = (await response.json()) as { items?: unknown; count?: unknown };
     if (!Array.isArray(payload.items)) return { items: [], total: 0 };
     const items = payload.items.filter(isLibraryTrack).map((track) => ({
@@ -1459,7 +1703,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         artist: track.artist,
         album: typeof track.album === "string" ? track.album : "",
         durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
-        coverUrl: libraryCoverUrl(track.path),
+        coverUrl: libraryCoverPath(track.path),
       },
     }));
     const total =
@@ -1661,7 +1905,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   }
 
   function hasMoreLibrary(): boolean {
-    return searchLibraryItems.length < searchLibraryTotal;
+    return libraryAvailable && searchLibraryItems.length < searchLibraryTotal;
   }
 
   function hasMoreDeezer(): boolean {
@@ -1677,7 +1921,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   }
 
   function paintSearchEmpty(): void {
-    librarySection.hidden = searchLibraryItems.length === 0;
+    librarySection.hidden = !libraryAvailable || searchLibraryItems.length === 0;
     libraryEmpty.hidden = true;
   }
 
@@ -1710,7 +1954,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     recentSection.hidden = true;
     if (discover) renderRecentSearches();
 
-    const libraryPromise = fetchLibrary(query, 0, controller.signal);
+    const libraryPromise = libraryAvailable
+      ? fetchLibrary(query, 0, controller.signal)
+      : Promise.resolve<SearchPage>({ items: [], total: 0 });
     const deezerPromise =
       query.length >= 2
         ? fetchDeezer(query, 0, controller.signal)
@@ -1747,6 +1993,17 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       searchLibraryItems = libraryOutcome.value.items;
       searchLibraryTotal = libraryOutcome.value.total;
       appendResults(libraryResults, searchLibraryItems, 0);
+    } else if (libraryOutcome.reason instanceof LibraryUnavailableError) {
+      // Aucun dossier musique configuré : on masque la section sans erreur.
+      libraryAvailable = false;
+      searchLibraryItems = [];
+      searchLibraryTotal = 0;
+      libraryResults.replaceChildren();
+      librarySection.hidden = true;
+      libraryEmpty.hidden = true;
+    } else if (isAuthFailure(libraryOutcome.reason)) {
+      onAuthError?.("forbidden");
+      return;
     } else {
       messages.push(errorMessage(libraryOutcome.reason));
     }
@@ -1782,15 +2039,16 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     paintCardSection(playlistsSearchSection, playlistsSearchResults, playlists);
     paintSearchEmpty();
     updateSearchMore();
-        if (
-      query !== "" &&
-      searchLibraryItems.length === 0 &&
-      searchDeezerItems.length === 0 &&
-      messages.length === 0
-    ) {
+    const hasAnyResult =
+      searchLibraryItems.length > 0 ||
+      searchDeezerItems.length > 0 ||
+      albums.length > 0 ||
+      artists.length > 0 ||
+      playlists.length > 0;
+    if (query !== "" && !hasAnyResult && messages.length === 0) {
       messages.push("Aucun résultat.");
     }
-searchMessage.textContent = messages.join(" ");
+    searchMessage.textContent = messages.join(" ");
     window.setTimeout(maybeLoadMoreSearch, 120);
   }
 
@@ -1829,6 +2087,12 @@ searchMessage.textContent = messages.join(" ");
       searchLibraryItems = [...searchLibraryItems, ...fresh];
       searchLibraryTotal = Math.max(libraryOutcome.value.total, searchLibraryItems.length);
       appendResults(libraryResults, fresh, searchLibraryItems.length - fresh.length);
+    } else if (
+      libraryOutcome.status === "rejected" &&
+      libraryOutcome.reason instanceof LibraryUnavailableError
+    ) {
+      libraryAvailable = false;
+      librarySection.hidden = true;
     } else if (libraryOutcome.status === "rejected") {
       messages.push(errorMessage(libraryOutcome.reason));
     }
@@ -1881,7 +2145,7 @@ searchMessage.textContent = messages.join(" ");
     searchClear.hidden = true;
     if (searchTimer !== null) window.clearTimeout(searchTimer);
     void runSearch("");
-    searchQuery.focus();
+    searchQuery.focus({ preventScroll: true });
   });
 
   /* ------------------------------------------------------- playlists et collections */
@@ -1906,6 +2170,7 @@ searchMessage.textContent = messages.join(" ");
   let activeCollectionTotal = 0;
 
   function switchAddView(view: "search" | "playlists"): void {
+    stopPreview();
     const searchActive = view === "search";
     addTabSearch.setAttribute("aria-selected", String(searchActive));
     addTabPlaylists.setAttribute("aria-selected", String(!searchActive));
@@ -1935,6 +2200,17 @@ searchMessage.textContent = messages.join(" ");
     }
     switchAddView("playlists");
   });
+  for (const [tab, other, view] of [
+    [addTabSearch, addTabPlaylists, "search"],
+    [addTabPlaylists, addTabSearch, "playlists"],
+  ] as const) {
+    tab.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      switchAddView(view);
+      other.focus();
+    });
+  }
 
   function playlistTrackResult(track: DeezerPlaylistTrack): ResultItem {
     return {
@@ -2010,11 +2286,20 @@ searchMessage.textContent = messages.join(" ");
   }
 
   function showPlaylistList(): void {
+    stopPreview();
     activeCollection = null;
     activeCollectionTracks = [];
     activeCollectionTotal = 0;
     playlistDetail.hidden = true;
     playlistListSection.hidden = false;
+  }
+
+  function setPlaylistLoading(loading: boolean, text = "Chargement des morceaux…"): void {
+    playlistLoading.hidden = !loading;
+    playlistLoadingText.textContent = text;
+    playlistDetail.setAttribute("aria-busy", String(loading));
+    playlistAddAll.textContent = loading ? "Chargement…" : "Tout ajouter";
+    playlistShuffle.textContent = loading ? "Chargement…" : "Aléatoire";
   }
 
   function paintCollectionMeta(): void {
@@ -2088,14 +2373,16 @@ searchMessage.textContent = messages.join(" ");
     paintArt(collectionArt, collection.title, collection.subtitle, collection.coverUrl);
     playlistTitle.textContent = collection.title;
     playlistMeta.textContent = collection.subtitle;
-    playlistMessage.textContent = "Chargement des morceaux…";
+    playlistMessage.textContent = "";
     playlistTracksEl.replaceChildren();
     playlistAddAll.disabled = true;
     playlistShuffle.disabled = true;
     playlistMore.hidden = true;
+    setPlaylistLoading(true);
     try {
       const page = await fetchCollectionTracks(collection, PLAYLIST_PAGE_SIZE, 0);
       if (activeCollection !== collection) return;
+      setPlaylistLoading(false);
       activeCollectionTracks = page.items;
       activeCollectionTotal = Math.max(page.total, page.items.length);
       playlistMessage.textContent = page.items.length === 0 ? "Aucun morceau ici." : "";
@@ -2105,6 +2392,7 @@ searchMessage.textContent = messages.join(" ");
       paintCollectionMeta();
     } catch (error) {
       if (activeCollection !== collection) return;
+      setPlaylistLoading(false);
       playlistMessage.textContent = errorMessage(error);
     }
   }
@@ -2192,14 +2480,22 @@ searchMessage.textContent = messages.join(" ");
     playlistAddAll.disabled = true;
     playlistShuffle.disabled = true;
     playlistMore.disabled = true;
+    playlistAddAll.textContent = shuffle ? "Tout ajouter" : "Ajout…";
+    playlistShuffle.textContent = shuffle ? "Mélange…" : "Aléatoire";
     playlistMessage.textContent = "Préparation de la liste…";
     try {
-      const tracks = await fetchAllCollectionTracks(collection);
+      const allTracks = await fetchAllCollectionTracks(collection);
       if (activeCollection !== collection) return;
-      if (tracks.length === 0) {
+      if (allTracks.length === 0) {
         playlistMessage.textContent = "Aucun morceau à ajouter.";
         return;
       }
+      const tracks = hideExplicit ? allTracks.filter((track) => track.explicit !== true) : allTracks;
+      if (tracks.length === 0) {
+        playlistMessage.textContent = "Aucun morceau non explicite à ajouter.";
+        return;
+      }
+      const beforeState = state;
       const beforeTotal =
         (state?.queue.length ?? 0) + (state?.current !== null && state !== null ? 1 : 0);
       playlistMessage.textContent = shuffle
@@ -2208,7 +2504,7 @@ searchMessage.textContent = messages.join(" ");
       const next = await addQueueEntriesBulk(
         {
           entries: tracks.map((track) =>
-            inputForResult(playlistTrackResult(track), nickname()),
+            inputForResult(playlistTrackResult(track), nickname(), isGuest),
           ),
           shuffle,
           play: shuffle,
@@ -2217,6 +2513,7 @@ searchMessage.textContent = messages.join(" ");
         },
         token,
       );
+      rememberNewOwnEntries(beforeState, next);
       applyState(next);
       playlistMessage.textContent = "";
       vibrate(10);
@@ -2233,8 +2530,14 @@ searchMessage.textContent = messages.join(" ");
         );
       }
     } catch (error) {
+      if (isAuthFailure(error)) {
+        onAuthError?.("forbidden");
+        return;
+      }
       playlistMessage.textContent = errorMessage(error);
     } finally {
+      playlistAddAll.textContent = "Tout ajouter";
+      playlistShuffle.textContent = "Aléatoire";
       playlistAddAll.disabled = activeCollectionTracks.length === 0;
       playlistShuffle.disabled = activeCollectionTracks.length === 0;
       playlistMore.disabled = false;
@@ -2247,11 +2550,13 @@ searchMessage.textContent = messages.join(" ");
     void loadPlaylists(true);
   });
   playlistBack.addEventListener("click", () => {
+    stopPreview();
     const origin = activeCollection?.origin ?? "playlists";
     activeCollection = null;
     activeCollectionTracks = [];
     activeCollectionTotal = 0;
     playlistDetail.hidden = true;
+    setPlaylistLoading(false);
     if (origin === "search") {
       switchAddView("search");
     } else {
@@ -2278,15 +2583,31 @@ searchMessage.textContent = messages.join(" ");
     paintProgress();
   }
 
-  const link = new QueueLink(token === undefined ? {} : { token });
+  const link = new QueueLink({
+    ...(token === undefined ? {} : { token }),
+    onAuthError: (code) => {
+      if (code === 1008) onAuthError?.("expired");
+    },
+  });
   link.onStatus(onStatus);
   link.onState(applyState);
 
   void fetchQueueState(token)
     .then(applyState)
-    .catch(() => {
+    .catch((error: unknown) => {
+      if (isAuthFailure(error)) {
+        onAuthError?.("forbidden");
+        return;
+      }
       // Le WebSocket prendra le relais dès qu'une connexion aboutit.
     });
+
+  window.setInterval(() => {
+    if (!isGuest || ownEntries.size === 0) return;
+    if (!pruneOwnEntries()) return;
+    lastQueueSignature = "";
+    if (state !== null) paintQueue(state);
+  }, 1000);
 
   // Invité : atterrit directement sur l'ajout, avec le prénom facultatif pour
   // signer ses morceaux et savoir quand ils passent.
@@ -2303,6 +2624,7 @@ searchMessage.textContent = messages.join(" ");
     } catch {
       // Stockage indisponible : le prénom reste valable pour la session.
     }
+    onboard.classList.toggle("is-compact", nickname() !== "");
     if (state !== null) paintQueue(state);
   });
 
@@ -2317,30 +2639,61 @@ searchMessage.textContent = messages.join(" ");
     applyExplicitFilter();
   });
 
-  queueMineButton.setAttribute("aria-pressed", String(showMine));
+  queueMineButton.hidden = !isGuest;
+  queueMineButton.setAttribute("aria-pressed", String(isGuest && showMine));
   queueMineButton.addEventListener("click", () => {
-    if (!showMine && nickname() === "") {
-      showToast("Mets d'abord ton prénom dans l'onglet Ajouter.");
-      return;
-    }
+    if (!isGuest) return;
     showMine = !showMine;
     try {
       localStorage.setItem("night-light-show-mine", showMine ? "1" : "0");
     } catch {
       // Stockage indisponible : le filtre reste actif pour la session.
     }
+    lastQueueSignature = "";
     if (state !== null) paintQueue(state);
   });
 
+  function legacyCopy(text: string): boolean {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.setAttribute("aria-hidden", "true");
+    area.style.position = "fixed";
+    area.style.left = "-9999px";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+
   copyLinkButton.addEventListener("click", () => {
     const prefix = location.pathname.startsWith("/nightlight") ? "/nightlight" : "";
-    const link = `${location.origin}${prefix}/remote${token === undefined ? "" : `#g=${encodeURIComponent(token)}`}`;
-    const done = (): void => showToast("Lien invité copié.");
-    if (navigator.clipboard !== undefined) {
-      void navigator.clipboard.writeText(link).then(done).catch(() => showToast(link));
+    const shareLink = `${location.origin}${prefix}/remote${token === undefined ? "" : `#g=${encodeURIComponent(token)}`}`;
+    const finish = (ok: boolean): void => {
+      if (ok) {
+        showToast("Lien invité copié.");
+        return;
+      }
+      // Jamais l'URL complète avec le jeton à l'écran : on masque l'action.
+      copyLinkButton.hidden = true;
+      showToast("Copie impossible : scanne le QR affiché par l'hôte.");
+    };
+    if (window.isSecureContext && navigator.clipboard !== undefined) {
+      void navigator.clipboard
+        .writeText(shareLink)
+        .then(() => finish(true))
+        .catch(() => finish(legacyCopy(shareLink)));
       return;
     }
-    showToast(link);
+    finish(legacyCopy(shareLink));
   });
 
   let guestsList: HTMLUListElement | null = null;
@@ -2411,6 +2764,5 @@ searchMessage.textContent = messages.join(" ");
   void runSearch("");
   if (isGuest) {
     activateTab("add");
-    window.setTimeout(() => searchQuery.focus(), 60);
   }
 }

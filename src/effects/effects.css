@@ -3,6 +3,11 @@
    et cyan), mais la scène prend toute la place restante. */
 
 body.effects {
+  /* Textes secondaires plus clairs que la base : les petits libellés (10 à
+     12 px) doivent garder 4,5:1 sur le fond sombre du studio. */
+  --ink-dim: #b4bdd6;
+  --ink-faint: #8d96b3;
+
   height: 100dvh;
   overflow: hidden;
   color: var(--ink);
@@ -99,6 +104,39 @@ body.effects * {
 
 .fx-search input::placeholder {
   color: var(--ink-faint);
+}
+
+.fx-search input:focus-visible,
+.fx-select-field select:focus-visible,
+.fx-seed-row input:focus-visible,
+.fx-field input[type="range"]:focus-visible,
+.fx-switch-field input[type="checkbox"]:focus-visible,
+.fx-card:focus-visible,
+.fx-project-btn:focus-visible,
+.fx-icon-btn:focus-visible,
+.fx-mini-btn:focus-visible,
+.fx-brand:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* Légende discrète des raccourcis clavier du studio. */
+.fx-shortcut-hint {
+  margin: -4px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ink-faint);
+}
+
+.fx-shortcut-hint kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-dim);
+  font: 10px/1.5 var(--mono);
 }
 
 .fx-gallery {
@@ -457,6 +495,10 @@ body.effects * {
   color: var(--ink-dim);
 }
 
+.fx-field label {
+  cursor: pointer;
+}
+
 .fx-field output {
   font: 11px/1 var(--mono);
   color: var(--ink);
@@ -590,25 +632,52 @@ body.effects * {
 @media (max-width: 860px) {
   .fx-app {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(150px, 32dvh) minmax(0, 1fr);
+    grid-template-rows: minmax(160px, 34dvh) minmax(0, 1fr);
   }
 
   .fx-rail {
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    padding: 12px 12px 16px;
+    padding: 12px 12px 14px;
+    /* Un seul défilement vertical dans la galerie mobile : pas de rail
+       horizontal imbriqué. */
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .fx-gallery {
-    flex-direction: row;
-    gap: 12px;
-    overflow-x: auto;
+    flex-direction: column;
+    gap: 14px;
+    overflow: visible;
     padding-bottom: 4px;
   }
 
   .fx-cat {
     flex: none;
-    width: 230px;
+    width: auto;
+  }
+
+  .fx-cat-list {
+    gap: 4px;
+  }
+
+  .fx-card {
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 9px;
+    padding: 5px 6px;
+  }
+
+  .fx-card canvas {
+    width: 64px;
+    height: 36px;
+  }
+
+  .fx-card-name,
+  .fx-card-id {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .fx-note {
@@ -625,5 +694,58 @@ body.effects * {
 
   .fx-controls {
     max-height: 34dvh;
+  }
+}
+
+@media (max-width: 640px) {
+  .fx-stage-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .fx-stage-title {
+    flex: 1 1 100%;
+  }
+
+  .fx-stage-title b {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    font-size: 17px;
+    line-height: 1.15;
+  }
+
+  .fx-stage-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .fx-project-btn {
+    height: 34px;
+    padding: 0 12px;
+  }
+
+  .fx-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .fx-stage-foot {
+    padding: 8px 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 10px;
+  }
+
+  .fx-stage-foot span + span::before {
+    margin-right: 8px;
+  }
+
+  /* Empêche les réglages de créer un débordement horizontal sur téléphone. */
+  .fx-controls {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 32dvh;
   }
 }

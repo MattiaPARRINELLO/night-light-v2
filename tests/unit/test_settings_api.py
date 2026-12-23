@@ -356,12 +356,16 @@ def test_bibliotheque_refuse_une_correction_hors_dossier(configured, tmp_path: P
     assert response.status_code == 404, response.text
 
 
-def test_bibliotheque_refuse_un_dossier_absent(configured) -> None:
+def test_bibliotheque_sans_dossier_renvoie_un_message_metier(configured) -> None:
     client, _ = configured
     main.state.settings = replace(main.state.settings, music_dir="")
     response = client.get("/api/library")
-    assert response.status_code == 400, response.text
-    assert "dossier de musique" in response.text
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["items"] == []
+    assert payload["count"] == 0
+    assert payload["configured"] is False
+    assert payload["message"] == "Aucun dossier de musique configuré."
 
 
 def test_progression_du_scan_exposee(configured) -> None:
