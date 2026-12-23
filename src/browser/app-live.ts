@@ -3,6 +3,7 @@
  * Méthodes greffées sur `App` (voir le commentaire d'en-tête de `app.ts`).
  */
 
+import { cancelStageFrame, requestStageFrame } from "./frameScheduler";
 import type { App } from "./app";
 import { EMPTY_LIVE_AUDIO, normalizeLiveLevels, smoothLiveFeatures } from "../core/liveAudio";
 import { EMPTY_LIVE_MUSIC } from "../core/liveDirector";
@@ -43,7 +44,7 @@ export function installLive(Target: { prototype: App }): void {
   // spectacle invisible tournait pendant toute la capture.
 
   Target.prototype.stopLiveRender = function (this: App): void {
-    if (this.liveRaf !== 0) cancelAnimationFrame(this.liveRaf);
+    if (this.liveRaf !== 0) cancelStageFrame(this.liveRaf);
     this.liveRaf = 0;
     const canvas = document.getElementById("live-stage");
     if (canvas instanceof HTMLCanvasElement) {
@@ -198,7 +199,7 @@ export function installLive(Target: { prototype: App }): void {
     const dropScreen = document.getElementById("screen-drop");
     let lastDraw = 0;
     const loop = (timestamp: number): void => {
-      this.liveMainRaf = requestAnimationFrame(loop);
+      this.liveMainRaf = requestStageFrame(loop);
       if (!this.liveMode) return;
       if (this.liveLastTs === 0) {
         this.liveLastTs = timestamp;
@@ -236,11 +237,11 @@ export function installLive(Target: { prototype: App }): void {
       lastDraw = timestamp;
       this.tickLive();
     };
-    this.liveMainRaf = requestAnimationFrame(loop);
+    this.liveMainRaf = requestStageFrame(loop);
   };
 
   Target.prototype.stopLiveMode = function (this: App): void {
-    if (this.liveMainRaf !== 0) cancelAnimationFrame(this.liveMainRaf);
+    if (this.liveMainRaf !== 0) cancelStageFrame(this.liveMainRaf);
     this.liveMainRaf = 0;
   };
 
