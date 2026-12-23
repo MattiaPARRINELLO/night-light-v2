@@ -752,7 +752,9 @@ def test_pochette_deezer_prioritaire_et_proxy(tmp_path: Path, monkeypatch) -> No
     monkeypatch.setattr(
         covers,
         "_deezer_cover_url",
-        lambda title, artist, album: "https://e-cdns-images.dzcdn.net/images/cover/abc/264x264-000000-80-0-0.jpg",
+        lambda title, artist, album: (
+            "https://e-cdns-images.dzcdn.net/images/cover/abc/264x264-000000-80-0-0.jpg"
+        ),
     )
     monkeypatch.setattr(covers, "_download", lambda url: (b"\xff\xd8\xffdeezer", "image/jpeg"))
     cover = covers.cover_for_library(
@@ -806,9 +808,7 @@ def test_recherche_deezer_renvoie_une_pochette_proxy(tmp_path: Path, monkeypatch
 
 def test_ajout_groupe_playlist_melangee_et_lancee(tmp_path: Path) -> None:
     manager, _, _ = build_manager(tmp_path)
-    payloads = [
-        {"source": "library", "path": f"t{i}.mp3", "title": f"Titre {i}"} for i in range(5)
-    ]
+    payloads = [{"source": "library", "path": f"t{i}.mp3", "title": f"Titre {i}"} for i in range(5)]
     snapshot = manager.add_entries(payloads, shuffle=True, play=True, replace=True)
     assert snapshot["current"] is not None
     assert snapshot["playback"]["status"] == "playing"
@@ -827,9 +827,7 @@ def test_ajout_groupe_playlist_melangee_et_lancee(tmp_path: Path) -> None:
 def test_route_ajout_groupe_et_remplacement(tmp_path: Path) -> None:
     manager, _, _ = build_manager(tmp_path)
     app = make_app(manager)
-    entries = [
-        {"source": "library", "path": f"t{i}.mp3", "title": f"Titre {i}"} for i in range(3)
-    ]
+    entries = [{"source": "library", "path": f"t{i}.mp3", "title": f"Titre {i}"} for i in range(3)]
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         first = client.post(
             "/api/player/queue/entries/bulk",
@@ -940,11 +938,13 @@ def test_recherche_deezer_albums_artistes_playlists(tmp_path: Path, monkeypatch)
     monkeypatch.setattr(
         search,
         "_get_json",
-        lambda url, timeout=6.0: payloads["album"]
-        if "/search/album" in url
-        else payloads["artist"]
-        if "/search/artist" in url
-        else payloads["playlist"],
+        lambda url, timeout=6.0: (
+            payloads["album"]
+            if "/search/album" in url
+            else payloads["artist"]
+            if "/search/artist" in url
+            else payloads["playlist"]
+        ),
     )
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         album = client.get(
@@ -1015,8 +1015,11 @@ def test_radio_remplit_la_file_quand_elle_se_vide(tmp_path: Path, monkeypatch) -
 
     manager, _, _ = build_manager(tmp_path)
     app = make_app(manager)
+    calls: list[str] = []
+
     def fake_radio(title: str, *args, **kwargs) -> list[dict[str, Any]]:
-        second = title != "Titre"
+        calls.append(title)
+        second = len(calls) > 1
         return [
             {
                 "source": "deezer",
@@ -1063,6 +1066,62 @@ def test_radio_remplit_la_file_quand_elle_se_vide(tmp_path: Path, monkeypatch) -
         assert state is not None
         assert state["queue"] == []
         assert state["autoQueue"][0]["title"] == "Encore"
+        # Le thème reste ancré sur le morceau lancé à la main, pas sur la suggestion.
+        assert calls == ["Titre", "Titre"]
+
+
+def test_radio_garde_le_meme_theme_et_ne_repete_pas(tmp_path: Path, monkeypatch) -> None:
+    from server.player import api as player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    seeds: list[str] = []
+
+    def fake_radio(title: str, *args, **kwargs) -> list[dict[str, Any]]:
+        seeds.append(title)
+        return [
+            {
+                "source": "deezer",
+                "title": f"Suggestion {len(seeds)}",
+                "artist": "Voisin",
+                "album": "Album",
+                "duration_sec": 180.0,
+                "deezer_id": f"66{len(seeds)}",
+                "isrc": None,
+                "cover_url": None,
+            }
+        ]
+
+    monkeypatch.setattr(player_api, "radio_tracks", fake_radio)
+    manager.add_entry(source="deezer", title="Theme", artist="Artiste", deezer_id="444")
+    entry = manager.snapshot()["queue"][0]
+    manager.play_entry(entry["id"])
+    target = manager.radio_target()
+    assert target is not None and target[0].title == "Theme"
+    manager.add_auto_entries(fake_radio("Theme"), play=False)
+    auto = manager.snapshot()["autoQueue"][0]
+    manager.play_entry(auto["id"])
+    # Le morceau auto joué ne devient pas la nouvelle graine.
+    target = manager.radio_target()
+    assert target is not None and target[0].title == "Theme" and target[1] is False
+    manager.next_entry()
+    assert manager.radio_target() is not None
+    manager.add_auto_entries(fake_radio("Theme"), play=True)
+    state = manager.snapshot()
+    assert state["current"]["title"] == "Suggestion 2"
+    # Une suggestion déjà jouée ne revient pas dans le lot suivant.
+    manager.next_entry()
+    manager.add_auto_entries(
+        [
+            {
+                "source": "deezer",
+                "title": "Suggestion 1",
+                "artist": "Voisin",
+                "deezer_id": "661",
+            }
+        ],
+        play=False,
+    )
+    assert all(item["title"] != "Suggestion 1" for item in manager.snapshot()["autoQueue"])
 
 
 def test_radio_tracks_melange_artiste_et_voisins(monkeypatch) -> None:
@@ -1078,7 +1137,10 @@ def test_radio_tracks_melange_artiste_et_voisins(monkeypatch) -> None:
                         "id": 10,
                         "title": "Titre artiste",
                         "artist": {"name": "Artiste"},
-                        "album": {"title": "Album", "cover_medium": "https://cdn-images.dzcdn.net/images/cover/a/250.jpg"},
+                        "album": {
+                            "title": "Album",
+                            "cover_medium": "https://cdn-images.dzcdn.net/images/cover/a/250.jpg",
+                        },
                         "duration": 180,
                     }
                 ]
@@ -1105,6 +1167,65 @@ def test_radio_tracks_melange_artiste_et_voisins(monkeypatch) -> None:
     assert "Titre voisin" in titles
     assert "Titre artiste" not in titles
     assert tracks[0]["source"] == "deezer"
+
+
+def test_radio_filtre_les_versions_hors_theme(monkeypatch) -> None:
+    from server.player import radio
+
+    def fake_get(url: str, timeout: float = 6.0) -> dict[str, Any]:
+        if "/track/" in url:
+            return {"artist": {"id": 1}, "duration": 200, "explicit_lyrics": False}
+        if "/artist/1/top" in url:
+            return {
+                "data": [
+                    {
+                        "id": 11,
+                        "title": "Bon titre",
+                        "artist": {"name": "Artiste"},
+                        "duration": 190,
+                    },
+                    {
+                        "id": 12,
+                        "title": "Bon titre (Live)",
+                        "artist": {"name": "Artiste"},
+                        "duration": 190,
+                    },
+                    {
+                        "id": 13,
+                        "title": "Bon titre (Karaoké)",
+                        "artist": {"name": "Artiste"},
+                        "duration": 190,
+                    },
+                    {"id": 14, "title": "Court", "artist": {"name": "Artiste"}, "duration": 30},
+                    {
+                        "id": 15,
+                        "title": "Explicite",
+                        "artist": {"name": "Artiste"},
+                        "duration": 190,
+                        "explicit_lyrics": True,
+                    },
+                    {"id": 16, "title": "Deuxième", "artist": {"name": "Artiste"}, "duration": 190},
+                    {
+                        "id": 17,
+                        "title": "Troisième",
+                        "artist": {"name": "Artiste"},
+                        "duration": 190,
+                    },
+                    {
+                        "id": 18,
+                        "title": "Quatrième",
+                        "artist": {"name": "Artiste"},
+                        "duration": 190,
+                    },
+                ]
+            }
+        if "/artist/1/related" in url:
+            return {"data": []}
+        return {"data": []}
+
+    monkeypatch.setattr(radio, "_get_json", fake_get)
+    titles = [track["title"] for track in radio.radio_tracks("Seed", "Artiste", "10")]
+    assert titles == ["Bon titre", "Deuxième", "Troisième"]
 
 
 def test_route_decouverte_suggestions(tmp_path: Path, monkeypatch) -> None:

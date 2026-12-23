@@ -155,6 +155,8 @@ class QueueState:
     auto_play: bool = True
     playback: QueuePlayback = field(default_factory=QueuePlayback)
     updated_at: float = 0.0
+    radio_seed: QueueEntry | None = None
+    recent_played: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -167,6 +169,8 @@ class QueueState:
             "autoPlay": self.auto_play,
             "playback": self.playback.to_dict(),
             "updatedAt": float(self.updated_at),
+            "radioSeed": self.radio_seed.to_dict() if self.radio_seed is not None else None,
+            "recentPlayed": list(self.recent_played),
         }
 
     @classmethod
@@ -207,6 +211,16 @@ class QueueState:
         auto_play = payload.get("autoPlay", True)
         if not isinstance(auto_play, bool):
             return None
+        raw_seed = payload.get("radioSeed")
+        radio_seed = None if raw_seed is None else QueueEntry.from_dict(raw_seed)
+        if raw_seed is not None and radio_seed is None:
+            return None
+        raw_recent = payload.get("recentPlayed", [])
+        recent_played = (
+            [item for item in raw_recent if isinstance(item, str)]
+            if isinstance(raw_recent, list)
+            else []
+        )
         return cls(
             revision=revision,
             queue=queue,
@@ -216,4 +230,6 @@ class QueueState:
             auto_play=auto_play,
             playback=playback,
             updated_at=_finite_number(payload.get("updatedAt")),
+            radio_seed=radio_seed,
+            recent_played=recent_played,
         )
