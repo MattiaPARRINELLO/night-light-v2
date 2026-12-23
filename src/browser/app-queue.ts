@@ -37,11 +37,19 @@ declare module "./app" {
     queuePlaybackIntent: boolean;
     /** Vrai dès que le WebSocket se rouvre après une coupure. */
     queueReconnectResume: boolean;
+    queuePrefetch: {
+      entryId: string;
+      controller: AbortController;
+      jobId: string | null;
+      analysis: Analysis | null;
+      timings?: JobTimings;
+    } | null;
     /** Minuteur du rapport de progression (une seconde). */
     queueProgressTimer: number | null;
     bindPlayerQueue(): void;
     applyPlayerState(state: QueueState): void;
     startQueueEntry(entry: QueueEntry, resumeAt?: number): void;
+    scheduleQueuePrefetch(state: QueueState): void;
     reportPlayback(status: PlaybackReport["status"], positionSec: number): void;
   }
 }
@@ -82,6 +90,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     this.queueReady = false;
     this.queuePlaybackIntent = false;
     this.queueReconnectResume = false;
+    this.queuePrefetch = null;
     const token = this.queueToken;
     const link = new QueueLink({ ...(token === undefined ? {} : { token }), stageFrames: true });
     this.queueLink = link;
@@ -119,6 +128,49 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     }, 1000);
   };
 
+  Target.prototype.scheduleQueuePrefetch = function (this: App, state: QueueState): void {
+    const next = state.queue[0] ?? state.autoQueue[0] ?? null;
+    if (next === null || next.id === state.current?.id) {
+      this.queuePrefetch?.controller.abort();
+      this.queuePrefetch = null;
+      return;
+    }
+    if (next.preparation === "error") return;
+    if (this.queuePrefetch !== null && this.queuePrefetch.entryId === next.id) return;
+    this.queuePrefetch?.controller.abort();
+    const prefetch = {
+      entryId: next.id,
+      controller: new AbortController(),
+      jobId: null as string | null,
+      analysis: null as Analysis | null,
+      timings: undefined as JobTimings | undefined,
+    };
+    this.queuePrefetch = prefetch;
+    const handlers = { signal: prefetch.controller.signal };
+    const request =
+      next.source === "library"
+        ? playLibraryTrack(next.path ?? "", handlers)
+        : resolveAndAnalyze(
+            next.title,
+            next.artist,
+            next.durationSec || undefined,
+            handlers,
+            undefined,
+            next.deezerId ?? undefined,
+          );
+    void request
+      .then(({ jobId, analysis, timings }) => {
+        if (this.queuePrefetch !== prefetch) return;
+        prefetch.jobId = jobId;
+        prefetch.analysis = analysis;
+        prefetch.timings = timings;
+        void this.audio.prepare(audioUrl(jobId));
+      })
+      .catch(() => {
+        if (this.queuePrefetch === prefetch) this.queuePrefetch = null;
+      });
+  };
+
   Target.prototype.applyPlayerState = function (this: App, state: QueueState): void {
     const known = this.queueEntryId ?? null;
     const current = state.current;
@@ -134,6 +186,8 @@ export function installPlayerQueue(Target: { prototype: App }): void {
       this.queueEntryId = null;
       this.queueEndedReported = false;
       this.queueReady = false;
+      this.queuePrefetch?.controller.abort();
+      this.queuePrefetch = null;
       return;
     }
     if (transition === "load") {
@@ -194,6 +248,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     if (action === "play") {
       void this.audio.play().catch(() => undefined);
     }
+    this.scheduleQueuePrefetch(state);
   };
 
   Target.prototype.startQueueEntry = function (
@@ -201,6 +256,25 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     entry: QueueEntry,
     resumeAt = 0,
   ): void {
+    const prefetched = this.queuePrefetch;
+    if (prefetched !== null && prefetched.entryId === entry.id && prefetched.analysis !== null) {
+      this.queueLoadController?.abort();
+      this.queueLoadController = null;
+      this.queuePrefetch = null;
+      this.queueReady = true;
+      this.queueEndedReported = false;
+      this.receiveAnalysis({
+        type: "analysis-ready",
+        jobId: prefetched.jobId ?? this.jobId,
+        title: entry.title,
+        artist: entry.artist,
+        analysis: prefetched.analysis,
+        timings: prefetched.timings,
+        local: true,
+        ...(resumeAt > 0.5 ? { startAtSec: resumeAt } : {}),
+      });
+      return;
+    }
     const controller = new AbortController();
     this.queueLoadController = controller;
     this.queueEndedReported = false;

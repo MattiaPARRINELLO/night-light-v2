@@ -479,6 +479,8 @@ export class App {
     this.queueLoadController?.abort();
     this.queueLoadController = null;
     this.queueEntryId = null;
+    this.queuePrefetch?.controller.abort();
+    this.queuePrefetch = null;
     this.stopNowPlayingPolling();
     this.cancelScheduledAutoResolve();
     this.nowPlayingStream?.close();

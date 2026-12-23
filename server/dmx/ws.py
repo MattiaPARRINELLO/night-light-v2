@@ -49,6 +49,10 @@ HOTPLUG_RETRY_SEC = 0.3
 # l'œil et divisent par deux le trafic quand plusieurs pages observent le show.
 PREVIEW_FPS = 20
 PREVIEW_INTERVAL_SEC = 1 / PREVIEW_FPS
+# Si plus aucune trame n'arrive (show gelé ou déconnecté), la sortie ne reste
+# pas bloquée sur le dernier univers : elle s'éteint progressivement.
+STALE_FADE_AFTER_SEC = 2.0
+STALE_FADE_FACTOR = 0.86
 
 # Instance partagée par toutes les sessions : c'est le point de jonction entre
 # celui qui pilote le show et ceux qui le regardent. Les tests la remplacent.
@@ -414,6 +418,14 @@ class DmxSession:
         if output is not None:
             frame = self._universe.snapshot()
             if frame is not None:
+                age = self._universe.age_seconds(time.monotonic())
+                if age is not None and age > STALE_FADE_AFTER_SEC:
+                    previous = getattr(self, "_fade_from", frame)
+                    faded = bytes(int(value * STALE_FADE_FACTOR) for value in previous)
+                    self._fade_from = faded
+                    frame = faded
+                else:
+                    self._fade_from = frame
                 try:
                     await asyncio.to_thread(output.send, frame)
                 except Exception as exc:  # noqa: BLE001 - sortie factice ou pilote cassé
