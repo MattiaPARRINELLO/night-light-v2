@@ -358,6 +358,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   const searchSpinner = el<HTMLElement>("rm-search-spinner");
   const searchClear = el<HTMLButtonElement>("rm-search-clear");
   const searchMessage = el<HTMLElement>("rm-search-msg");
+  const librarySection = el<HTMLElement>("rm-lib-section");
   const libraryResults = el<HTMLUListElement>("rm-lib-results");
   const libraryEmpty = el<HTMLElement>("rm-lib-empty");
   const deezerSection = el<HTMLElement>("rm-deezer-section");
@@ -887,7 +888,10 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     if (entry.preparation === "error" && entry.preparationError !== "") {
       badge.title = entry.preparationError;
     }
-    info.append(title, artist, waitLine, badge);
+    const metaRow = document.createElement("span");
+    metaRow.className = "rm-row-metameta";
+    metaRow.append(waitLine, badge);
+    info.append(title, artist, metaRow);
 
     const actions = document.createElement("div");
     actions.className = "rm-row-actions";
@@ -917,6 +921,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     if (!isGuest) {
       actions.append(playButton, removeButton, handle);
       row.append(actions);
+    }
+    shell.append(row);
+    if (!isGuest) {
       attachSwipe(shell, row, {
         rightLabel: "Lire maintenant",
         leftLabel: "Retirer",
@@ -928,7 +935,6 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       });
       attachReorder(handle, row, entry, index, total);
     }
-    shell.append(row);
     return shell;
   }
 
@@ -1231,23 +1237,17 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     if (!isGuest) {
       actions.append(addButton, playButton);
       row.append(art, info, actions);
-      attachSwipe(shell, row, {
-        rightLabel: "Ajouter",
-        leftLabel: "Lire maintenant",
-        onRight: () => void addResult(item, false, shell),
-        onLeft: () => void addResult(item, true, shell),
-      });
     } else {
       actions.append(addButton);
       row.append(art, info, actions);
-      attachSwipe(shell, row, {
-        rightLabel: "Ajouter",
-        leftLabel: "Ajouter",
-        onRight: () => void addResult(item, false, shell),
-        onLeft: () => void addResult(item, false, shell),
-      });
     }
     shell.append(row);
+    attachSwipe(shell, row, {
+      rightLabel: "Ajouter",
+      leftLabel: isGuest ? "Ajouter" : "Lire maintenant",
+      onRight: () => void addResult(item, false, shell),
+      onLeft: () => void addResult(item, isGuest ? false : true, shell),
+    });
     if (isGuest) {
       row.classList.add("is-clickable");
       row.addEventListener("click", (event) => {
@@ -1655,7 +1655,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   }
 
   function paintSearchEmpty(): void {
-    libraryEmpty.hidden = searchLibraryItems.length > 0;
+    librarySection.hidden = searchLibraryItems.length === 0;
+    libraryEmpty.hidden = true;
     libraryEmpty.textContent =
       searchQueryText === ""
         ? "Aucun morceau dans la bibliothèque."
@@ -2262,6 +2263,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   } catch {
     nicknameInput.value = "";
   }
+  if (isGuest && nickname() !== "") onboard.classList.add("is-compact");
   nicknameInput.addEventListener("input", () => {
     try {
       localStorage.setItem(NICKNAME_KEY, nickname());

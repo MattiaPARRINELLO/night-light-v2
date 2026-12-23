@@ -2408,3 +2408,80 @@ body[data-tab="listen"] .rm-mini {
     transform: none;
   }
 }
+
+/* Corrections issues des captures réelles : grande pochette, lignes de file
+   compactes, recherche sans double contour, accueil invité replié. */
+
+.rm-art.rm-art-large {
+  width: min(68vw, 244px);
+  height: min(68vw, 244px);
+  aspect-ratio: auto;
+  border-radius: 16px;
+  font-size: 2.9rem;
+}
+
+.rm-row-metameta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 2px;
+}
+
+.rm-row-metameta .rm-badge {
+  margin-top: 0;
+}
+
+.rm-guest-note {
+  display: none;
+  margin-top: 14px;
+  color: var(--rm-faint);
+  font-size: 0.8rem;
+}
+
+body.is-guest .rm-guest-note {
+  display: block;
+}
+
+.rm-search-input:focus,
+.rm-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.rm-onboard.is-compact {
+  padding: 10px 12px;
+  border-color: var(--rm-line);
+  background: var(--rm-surface);
+}
+
+.rm-onboard.is-compact .rm-onboard-title,
+.rm-onboard.is-compact .rm-onboard-text {
+  display: none;
+}
+
+.rm-onboard.is-compact .rm-nick-label {
+  margin-top: 0;
+}
+
+.rm-onboard.is-compact .rm-nick-input {
+  min-height: 38px;
+}
+
+.rm-art.rm-art-large {
+  width: min(calc(100vw - 36px), 300px);
+  height: min(calc(100vw - 36px), 300px);
+}
+
+.rm-search-tools {
+  justify-content: flex-start;
+}
+
+.rm-search-tools .rm-chip {
+  min-height: 30px;
+  font-size: 0.72rem;
+}
+
+.rm-lib-section[hidden] {
+  display: none;
+}
