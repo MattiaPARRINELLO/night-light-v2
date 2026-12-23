@@ -1977,7 +1977,7 @@ async def deezer_queue(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="JSON invalide.") from error
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Objet JSON attendu.")
-    snapshot = state.queue.update_deezer(payload)
+    snapshot = await asyncio.to_thread(state.queue.update_deezer, payload)
     return snapshot.to_dict()
 
 

@@ -486,6 +486,10 @@ export class App {
     if (this.crossfade?.timer != null) window.clearTimeout(this.crossfade.timer);
     this.crossfade = null;
     this.stopLoop();
+    this.stopLiveMode();
+    this.closeExternalCapture();
+    this.stopLyricsAlignment();
+    this.cancelAutoRetry();
     this.dmx?.stop();
     this.audio.dispose();
   }
@@ -527,6 +531,12 @@ export class App {
     // Copie de l'image AVANT tout arrêt : c'est elle qui portera le fondu.
     const sortie = options.fade === true && this.syncedMode ? this.snapshot() : null;
     this.gapHold = null;
+    this.cancelAutoRetry();
+    this.cancelScheduledAutoResolve();
+    this.queueLoadController?.abort();
+    this.queueLoadController = null;
+    this.queueEntryId = null;
+    this.stopNowPlayingPolling();
     this.stopSyncedMode();
     this.stopLoop();
     this.audio.pause();

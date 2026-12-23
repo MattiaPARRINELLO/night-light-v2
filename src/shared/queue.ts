@@ -101,14 +101,27 @@ export function takeQueueToken(): string | undefined {
   const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
   const params = new URLSearchParams(hash);
   const fromHash = params.get("t")?.trim() || params.get("g")?.trim() || undefined;
-  const stored =
-    localStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() ||
-    sessionStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() ||
-    undefined;
+  let stored: string | undefined;
+  try {
+    stored =
+      localStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() ||
+      sessionStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() ||
+      undefined;
+  } catch {
+    stored = undefined;
+  }
   const token = fromHash ?? stored;
   if (token !== undefined) {
-    localStorage.setItem(QUEUE_TOKEN_STORAGE, token);
-    sessionStorage.setItem(QUEUE_TOKEN_STORAGE, token);
+    try {
+      localStorage.setItem(QUEUE_TOKEN_STORAGE, token);
+    } catch {
+      // Stockage indisponible : le jeton reste valable pour la page.
+    }
+    try {
+      sessionStorage.setItem(QUEUE_TOKEN_STORAGE, token);
+    } catch {
+      // idem
+    }
   }
   if (fromHash !== undefined) {
     history.replaceState(null, "", `${location.pathname}${location.search}`);
@@ -472,10 +485,15 @@ export class QueueLink {
         if (typeof event.data !== "string") return;
         this.receive(event.data);
       });
-      const drop = (): void => {
+      const drop = (event: CloseEvent): void => {
         if (this.socket !== socket) return;
         this.socket = null;
         this.setStatus("offline");
+        if (event.code === 1008) {
+          // Jeton refusé : inutile de marteler le serveur, il faut rescanner.
+          this.closed = true;
+          return;
+        }
         this.scheduleReconnect();
       };
       socket.addEventListener("close", drop);
@@ -527,6 +545,8 @@ export interface DeezerPlaylistTrack {
   durationSec: number;
   coverUrl: string | null;
   isrc: string | null;
+  previewUrl?: string | null;
+  explicit?: boolean;
 }
 
 async function requestPage<T>(

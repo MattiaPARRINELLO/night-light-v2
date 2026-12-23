@@ -77,6 +77,11 @@ export function installSync(Target: { prototype: App }): void {
     // Une analyse qui arrive pendant un show doit d'abord l'arrêter. Sans ça, le
     // deuxième morceau restait bloqué par la garde ci-dessous (`syncedMode` du
     // show précédent) et l'écran continuait d'afficher l'ancien.
+    // Un show local forcé pendant la résolution reste prioritaire : on ne
+    // coupe pas sa vue, son audio ni sa boucle avant de vérifier.
+    if (this.view !== null || !this.pendingAnalysis) {
+      return finish("show local prioritaire");
+    }
     this.stopSyncedMode();
     this.stopLoop();
     this.audio.pause();
@@ -631,6 +636,8 @@ export function installSync(Target: { prototype: App }): void {
       // s'arrêter.
       const showTitle = this.syncedTitle;
       const state = await fetchPlaybackPosition(showTitle, "", duration);
+      // Réponse périmée : le show a changé ou s'est arrêté pendant l'attente.
+      if (!this.syncedMode || this.syncedTitle !== showTitle) return;
       this.debugSync.resyncAt = nowMs;
       this.debugSync.source = state.source;
       this.debugSync.playerTitle = state.title;

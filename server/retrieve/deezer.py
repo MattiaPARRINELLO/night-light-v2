@@ -405,8 +405,9 @@ def _downloaded_file(destination: Path, before: set[Path]) -> Path:
     if not files:
         raise DeezerProviderError("aucun fichier audio téléchargé")
     fresh = [path for path in files if path not in before]
-    candidates = fresh or files
-    return max(candidates, key=lambda path: (path.stat().st_mtime, str(path)))
+    if not fresh:
+        raise DeezerProviderError("aucun fichier audio téléchargé")
+    return max(fresh, key=lambda path: (path.stat().st_mtime, str(path)))
 
 
 def _validate_downloaded_audio(
@@ -420,7 +421,8 @@ def _validate_downloaded_audio(
         raise DeezerProviderError("fichier audio vide ou absent")
     if path.stat().st_size > max_bytes:
         raise DeezerProviderError("fichier audio trop volumineux")
-    head = path.read_bytes()[:64]
+    with path.open("rb") as handle:
+        head = handle.read(64)
     sniff_result = sniff(head)
     if not sniff_result.supported:
         raise DeezerProviderError(f"format non audio détecté: {sniff_result.format_name}")

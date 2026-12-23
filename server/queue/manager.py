@@ -188,7 +188,7 @@ class PreloadManager:
                     return
                 with self._lock:
                     status = self._status.get(track.key, {})
-                if status.get("state") in {"ready", "analyzing", "resolving"}:
+                if status.get("state") in {"ready", "analyzing", "resolving", "error"}:
                     continue
                 if track.key == self._active_key:
                     continue
@@ -201,7 +201,16 @@ class PreloadManager:
                     self._stop.wait(0.2)
                 if self._stop.is_set():
                     return
-                self._preload(track)
+                try:
+                    self._preload(track)
+                except Exception as error:  # noqa: BLE001 - le thread doit survivre
+                    self._set(
+                        track.key,
+                        state="error",
+                        error=str(error)[:200],
+                        finishedAt=time.time(),
+                    )
+                    self._active_key = ""
 
     def _preload(self, track: QueueTrack) -> None:
         key = track.key

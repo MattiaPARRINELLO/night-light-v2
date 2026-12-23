@@ -196,3 +196,20 @@ def test_ticket_invite_refuse_le_tunnel_public() -> None:
         response = client.get("/api/remote/guest-ticket", headers={"x-nightlight-public": "1"})
         assert response.status_code == 403
         assert "invite" not in response.text
+
+
+def test_ticket_refuse_x_forwarded_for_usurpe() -> None:
+    # Un client LAN peut envoyer son propre X-Forwarded-For ; le proxy en ajoute
+    # un second avec l'adresse réelle. Seul le dernier maillon compte.
+    client = make_client()
+    response = client.get(
+        "/api/remote/ticket",
+        headers={"x-forwarded-for": "127.0.0.1, 192.168.1.20"},
+    )
+    assert response.status_code == 403
+    assert TOKEN not in response.text
+    ok = client.get(
+        "/api/remote/ticket",
+        headers={"x-forwarded-for": "192.168.1.20, 127.0.0.1"},
+    )
+    assert ok.status_code == 200

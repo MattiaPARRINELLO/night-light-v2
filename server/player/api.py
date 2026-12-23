@@ -40,7 +40,7 @@ REMOTE_CLOSE_CODE = 1008
 AUTH_TIMEOUT_SEC = 5.0
 # Garde-fous des invités : la soirée reste fluide et chacun a sa place.
 GUEST_MAX_PENDING = 5
-GUEST_MAX_BULK = 10
+GUEST_MAX_BULK = 5
 GUEST_QUEUE_CAP = 30
 GUEST_ADD_INTERVAL_SEC = 15.0
 GUEST_MAX_TRACK_DURATION_SEC = 600.0
@@ -75,14 +75,18 @@ def _frame_authorized(text: str, expected: str) -> bool:
     provided = _frame_token(text)
     if provided is None:
         return False
-    return secrets.compare_digest(provided, expected)
+    return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _frame_authorized_any(text: str, expected: tuple[str, ...]) -> bool:
     provided = _frame_token(text)
     if provided is None:
         return False
-    return any(secrets.compare_digest(provided, value) for value in expected if value)
+    return any(
+        secrets.compare_digest(provided.encode("utf-8"), value.encode("utf-8"))
+        for value in expected
+        if value
+    )
 
 
 def _request_host(request: Request) -> str | None:
@@ -208,9 +212,11 @@ def attach_player_api(
         provided = _bearer_token(request.headers.get("authorization"))
         if provided is None:
             return None
-        if secret and secrets.compare_digest(provided, secret):
+        if secret and secrets.compare_digest(provided.encode("utf-8"), secret.encode("utf-8")):
             return "operator"
-        if guest_secret and secrets.compare_digest(provided, guest_secret):
+        if guest_secret and secrets.compare_digest(
+            provided.encode("utf-8"), guest_secret.encode("utf-8")
+        ):
             return "guest"
         return None
 
@@ -343,10 +349,17 @@ def attach_player_api(
 
     async def fill_radio(entry: Any, play: bool) -> None:
         try:
+            context = manager.recommendation_context()
             tracks = await asyncio.to_thread(
-                radio_tracks, entry.title, entry.artist, entry.deezer_id
+                radio_tracks,
+                entry.title,
+                entry.artist,
+                entry.deezer_id,
+                seeds=context["seeds"],
+                exclude_artists=context["excluded_artists"],
+                familiar_artists=context["familiar_artists"],
             )
-            if tracks:
+            if tracks and manager.snapshot()["autoPlay"]:
                 manager.add_auto_entries(tracks, play=play)
         except Exception:  # noqa: BLE001 - la radio ne doit jamais casser une route
             pass
@@ -450,11 +463,14 @@ def attach_player_api(
             raise HTTPException(status_code=400, detail="Type de recherche inconnu.")
         if len(q.strip()) < 2:
             return {"items": [], "total": 0, "offset": offset, "limit": limit}
+        effective_limit = limit if kind == "track" else min(limit, 50)
         if kind == "track":
-            page = await asyncio.to_thread(search_deezer_tracks, q, limit, offset)
+            page = await asyncio.to_thread(search_deezer_tracks, q, effective_limit, offset)
         else:
-            page = await asyncio.to_thread(search_deezer_collection, kind, q, limit, offset)
-        return {**page, "offset": offset, "limit": limit}
+            page = await asyncio.to_thread(
+                search_deezer_collection, kind, q, effective_limit, offset
+            )
+        return {**page, "offset": offset, "limit": effective_limit}
 
     @app.get("/api/player/discover")
     async def player_discover(_: None = Depends(require_access)) -> dict[str, Any]:
@@ -491,11 +507,13 @@ def attach_player_api(
 
     @app.delete("/api/player/guests/{owner}/queue")
     async def clear_guest_queue(owner: str, _: None = Depends(require_operator)) -> dict[str, Any]:
-        return manager.remove_owner_entries(owner)
+        state = manager.remove_owner_entries(owner)
+        schedule_radio()
+        return state
 
     @app.post("/api/player/feedback")
     async def player_feedback(
-        request: Request, _: None = Depends(require_access)
+        request: Request, _: None = Depends(require_operator)
     ) -> dict[str, Any]:
         payload = await _read_body(request)
         artist = payload.get("artist")
@@ -528,7 +546,7 @@ def attach_player_api(
         return HTTPException(status_code=502, detail="Deezer injoignable.")
 
     @app.get("/api/player/playlists")
-    async def player_playlists(_: None = Depends(require_access)) -> dict[str, Any]:
+    async def player_playlists(_: None = Depends(require_operator)) -> dict[str, Any]:
         arl = getattr(manager.settings, "deezer_arl", "")
         try:
             items = await asyncio.to_thread(list_playlists, arl)
@@ -541,7 +559,7 @@ def attach_player_api(
         playlist_id: str,
         limit: int = Query(100, ge=1, le=500),
         offset: int = Query(0, ge=0),
-        _: None = Depends(require_access),
+        _: None = Depends(require_operator),
     ) -> dict[str, Any]:
         arl = getattr(manager.settings, "deezer_arl", "")
         try:
@@ -564,6 +582,7 @@ def attach_player_api(
             raise HTTPException(status_code=403, detail=str(error)) from None
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
+        schedule_radio()
         return state
 
     @app.delete("/api/player/queue/entries/{entry_id}")
@@ -572,7 +591,8 @@ def attach_player_api(
             state = manager.remove_entry(entry_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="Entrée inconnue.") from None
-        schedule_radio()
+        if state["current"] is not None:
+            schedule_radio()
         return state
 
     @app.post("/api/player/queue/entries/{entry_id}/move")
@@ -615,11 +635,15 @@ def attach_player_api(
 
     @app.post("/api/player/queue/clear")
     async def clear_queue(_: None = Depends(require_operator)) -> dict[str, Any]:
-        return manager.clear()
+        state = manager.clear()
+        schedule_radio()
+        return state
 
     @app.post("/api/player/queue/auto/clear")
     async def clear_auto_queue(_: None = Depends(require_operator)) -> dict[str, Any]:
-        return manager.clear_auto()
+        state = manager.clear_auto()
+        schedule_radio()
+        return state
 
     @app.post("/api/player/queue/auto")
     async def set_auto_queue(

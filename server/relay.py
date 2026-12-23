@@ -63,7 +63,7 @@ def _authorized(header: str | None, expected: str) -> bool:
     provided = _bearer_token(header)
     if provided is None:
         return False
-    return secrets.compare_digest(provided, expected)
+    return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _frame_token(text: str) -> str | None:
@@ -82,7 +82,7 @@ def _authorized_frame(text: str, expected: str) -> bool:
     provided = _frame_token(text)
     if provided is None:
         return False
-    return secrets.compare_digest(provided, expected)
+    return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 class ControlRelay:

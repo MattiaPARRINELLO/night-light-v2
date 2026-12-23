@@ -56,6 +56,9 @@ class LyricsService:
         if not allow_network:
             return None
         payload = self._build(track)
+        if payload is None:
+            # Erreur réseau ou absence : ne pas figer un échec pour la soirée.
+            return None
         with self._lock:
             if len(self._memo) >= _MEMO_LIMIT:
                 self._memo.clear()

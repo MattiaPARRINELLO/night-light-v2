@@ -2485,3 +2485,17 @@ body.is-guest .rm-guest-note {
 .rm-lib-section[hidden] {
   display: none;
 }
+
+
+body.is-guest #rm-add-tab-playlists {
+  display: none;
+}
+
+body.is-guest .rm-switch {
+  grid-template-columns: 1fr;
+}
+
+
+body.is-guest #rm-playlist-add-all {
+  display: none;
+}

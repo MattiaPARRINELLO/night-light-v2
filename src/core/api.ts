@@ -788,7 +788,7 @@ export async function fetchPlaybackPosition(
     capturedAtMs: Math.round(Number(result.captured_at ?? 0) * 1000),
     error: typeof result.error === "string" ? result.error : undefined,
     match:
-      match === undefined
+      match === undefined || match === null
         ? null
         : {
             accepted: Boolean(match.accepted),

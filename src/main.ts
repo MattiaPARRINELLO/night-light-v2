@@ -62,7 +62,6 @@ async function boot(): Promise<void> {
     // gestionnaires soient posés avant de manipuler la page.
     document.body.dataset.appReady = "true";
     mountRemoteTicket();
-    mountRemoteTicket();
   } catch (error) {
     console.error("Impossible de démarrer Night Light", error);
     const live = document.getElementById("live");

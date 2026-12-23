@@ -137,9 +137,13 @@ export class AppDmx {
   /** Vrai dès qu'un show calé a été vu : le prochain retour au live marque la coupure. */
   private sawSyncedShow = false;
   private readonly onStorage = (event: StorageEvent): void => {
-    // Un autre onglet (ou la page de setup) a changé le patch : on le relit au
-    // prochain calcul, sans toucher à l'univers en cours.
-    if (event.key === PATCH_STORAGE_KEY || event.key === null) this.patch = null;
+    if (event.key !== PATCH_STORAGE_KEY && event.key !== null) return;
+    this.patch = null;
+    this.smoothed.clear();
+    this.lastTarget.clear();
+    const patch = this.load();
+    this.patch = patch;
+    this.transport.connect(patch.transport);
   };
 
   constructor(render: AppDmxRender, options: AppDmxOptions = {}) {
@@ -470,7 +474,7 @@ export class AppDmx {
       axis === "pan" ? TUNING.panMaxSpeedDegPerSec : TUNING.tiltMaxSpeedDegPerSec;
 
     const index = coarse.address - 1;
-    const targetDeg =
+    let targetDeg =
       fine === undefined
         ? dmxToDegrees(univers[index] ?? 0, zeroDeg, rangeDeg, invert)
         : dmxToDegrees16(
@@ -484,6 +488,10 @@ export class AppDmx {
     const key = `${fixture.id}:${axis}`;
     const previous = this.smoothed.get(key);
     const previousTarget = this.lastTarget.get(key);
+    if (Math.abs(rangeDeg - 360) < 1e-6 && Number.isFinite(previous) && previous !== undefined) {
+      const shortest = ((targetDeg - previous + 540) % 360) - 180;
+      targetDeg = previous + shortest;
+    }
     this.lastTarget.set(key, targetDeg);
 
     if (previous === undefined) {
