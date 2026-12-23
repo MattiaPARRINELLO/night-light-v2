@@ -1393,6 +1393,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     albums: CollectionCard[];
     artists: CollectionCard[];
     playlists: CollectionCard[];
+    theme: { label: string } | null;
   }
 
   async function fetchDiscover(signal: AbortSignal): Promise<DiscoverPayload> {
@@ -1401,8 +1402,17 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       headers: authHeaders(token),
       signal,
     });
-    if (!response.ok) return { tracks: [], albums: [], artists: [], playlists: [] };
+    if (!response.ok) {
+      return { tracks: [], albums: [], artists: [], playlists: [], theme: null };
+    }
     const payload = (await response.json()) as Record<string, unknown>;
+    const rawTheme = payload.theme;
+    const theme =
+      rawTheme !== null &&
+      typeof rawTheme === "object" &&
+      typeof (rawTheme as { label?: unknown }).label === "string"
+        ? { label: (rawTheme as { label: string }).label }
+        : null;
     const tracksRaw = Array.isArray(payload.tracks) ? payload.tracks : [];
     const tracks = tracksRaw
       .filter(isDeezerTrack)
@@ -1425,6 +1435,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       albums: pick("albums", "album"),
       artists: pick("artists", "artist"),
       playlists: pick("playlists", "playlist"),
+      theme,
     };
   }
 
@@ -1605,6 +1616,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         albums = discoverOutcome.value.albums;
         artists = discoverOutcome.value.artists;
         playlists = discoverOutcome.value.playlists;
+        deezerLabel.textContent = discoverOutcome.value.theme?.label ?? "Suggestions";
       }
     } else {
       deezerLabel.textContent = "Deezer";

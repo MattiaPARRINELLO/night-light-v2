@@ -464,6 +464,39 @@ class PlayerQueueManager:
             self._state.playback = QueuePlayback(status="idle", position_sec=0.0, updated_at=now)
         self._commit_locked()
 
+    def recommendation_seed(self) -> dict[str, str | None] | None:
+        """Morceau de référence pour les suggestions (thème de la soirée)."""
+        with self._lock:
+            seed = self._state.radio_seed
+            if seed is None and self._state.current is not None and not self._state.current_auto:
+                seed = self._state.current
+            if seed is None:
+                seed = self._last_played
+            if seed is None:
+                return None
+            return {
+                "title": seed.title,
+                "artist": seed.artist,
+                "deezer_id": seed.deezer_id,
+            }
+
+    def recommendation_exclusions(self) -> set[str]:
+        """Identifiants Deezer déjà dans la file ou joués récemment."""
+        with self._lock:
+            excluded: set[str] = set()
+            entries = list(self._state.queue) + list(self._state.auto_queue)
+            if self._state.current is not None:
+                entries.append(self._state.current)
+            for entry in entries:
+                if entry.deezer_id:
+                    excluded.add(entry.deezer_id)
+            for identity in self._state.recent_played:
+                if identity.startswith("deezer:"):
+                    value = identity[len("deezer:") :]
+                    if value:
+                        excluded.add(value)
+            return excluded
+
     def radio_target(self) -> tuple[QueueEntry, bool] | None:
         """Morceau de départ de la radio et s'il faut le lancer tout de suite.
 

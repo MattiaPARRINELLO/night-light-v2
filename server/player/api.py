@@ -452,7 +452,9 @@ def attach_player_api(
 
     @app.get("/api/player/discover")
     async def player_discover(_: None = Depends(require_access)) -> dict[str, Any]:
-        return await asyncio.to_thread(discover_items)
+        seed = manager.recommendation_seed()
+        exclusions = manager.recommendation_exclusions()
+        return await asyncio.to_thread(discover_items, seed, exclusions)
 
     @app.get("/api/player/deezer/tracks")
     async def player_deezer_tracks(

@@ -1236,7 +1236,7 @@ def test_route_decouverte_suggestions(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(
         player_api,
         "discover_items",
-        lambda: {
+        lambda *args, **kwargs: {
             "tracks": [{"deezerId": "1", "title": "Tendance", "artist": "A"}],
             "albums": [],
             "artists": [],
@@ -1486,3 +1486,56 @@ def test_annulation_invite_expire_apres_60_secondes(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         manager.remove_own_entry(entry_id, "appareil", now=entry_id and 1e12)
     assert manager.remove_own_entry(entry_id, "appareil")["queue"] == []
+
+
+def test_decouverte_ancree_sur_le_theme_et_sans_doublons(tmp_path: Path, monkeypatch) -> None:
+    from fastapi import FastAPI
+
+    from server.player import radio, search
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    manager.add_entry(
+        source="deezer",
+        title="Theme",
+        artist="Artiste",
+        deezer_id="500",
+        duration_sec=200,
+    )
+    entry_id = manager.snapshot()["queue"][0]["id"]
+    manager.play_entry(entry_id)
+    manager.add_entry(
+        source="deezer", title="Déjà là", artist="Voisin", deezer_id="77", duration_sec=180
+    )
+    monkeypatch.setattr(
+        radio,
+        "radio_tracks",
+        lambda *args, **kwargs: [
+            {
+                "source": "deezer",
+                "title": "Déjà là",
+                "artist": "Voisin",
+                "album": "Album",
+                "duration_sec": 180.0,
+                "deezer_id": "77",
+                "cover_url": None,
+            },
+            {
+                "source": "deezer",
+                "title": "Nouveau",
+                "artist": "Voisin",
+                "album": "Album",
+                "duration_sec": 180.0,
+                "deezer_id": "88",
+                "cover_url": None,
+            },
+        ],
+    )
+    search._DISCOVER_CACHE.clear()
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        payload = client.get("/api/player/discover").json()
+        assert payload["theme"]["label"] == "Dans l'esprit de Artiste"
+        titles = [track["title"] for track in payload["tracks"]]
+        assert titles == ["Nouveau"]
