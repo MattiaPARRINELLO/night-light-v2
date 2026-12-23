@@ -240,6 +240,27 @@ def guest_ticket_payload(
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 
+def _forwarded_web_port(request: Request) -> int | None:
+    """Port de l'interface Vite/Portless, même quand l'URL n'a pas de port visible.
+
+    Derrière Portless, le dashboard vit sur https://nightlight.localhost sans
+    port : `location.port` est vide et le port LAN réel (celui que Vite écoute)
+    est transmis par le proxy dans cet en-tête.
+    """
+    raw = request.headers.get("x-nightlight-web-port", "").strip()
+    if raw.isdigit():
+        value = int(raw)
+        if 1 <= value <= 65535:
+            return value
+    return None
+
+
+def _requested_port(request: Request, query_port: int | None) -> int | None:
+    if query_port is not None and 1 <= query_port <= 65535:
+        return query_port
+    return _forwarded_web_port(request)
+
+
 def _is_loopback_owner(request: Request) -> bool:
     """Réservé à la machine du show, jamais à une requête du tunnel public."""
     if is_public_request(request.headers):
@@ -269,7 +290,7 @@ def attach_remote_access(
         if not _is_loopback_owner(request):
             return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
         address = requested_address()
-        payload = ticket_payload(token, port, address, port_query)
+        payload = ticket_payload(token, port, address, _requested_port(request, port_query))
         return JSONResponse(content=payload, headers=_NO_STORE)
 
     @app.get("/api/remote/qr.svg")
@@ -277,7 +298,7 @@ def attach_remote_access(
         if not _is_loopback_owner(request):
             return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
         address = requested_address()
-        payload = ticket_payload(token, port, address, port_query)
+        payload = ticket_payload(token, port, address, _requested_port(request, port_query))
         url = payload.get("url")
         if url is None:
             return JSONResponse(status_code=404, content={"ok": False}, headers=_NO_STORE)
@@ -292,7 +313,11 @@ def attach_remote_access(
             if not _is_loopback_owner(request):
                 return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
             payload = guest_ticket_payload(
-                guest_token, port, requested_address(), public_url, port_query
+                guest_token,
+                port,
+                requested_address(),
+                public_url,
+                _requested_port(request, port_query),
             )
             return JSONResponse(content=payload, headers=_NO_STORE)
 
@@ -303,7 +328,11 @@ def attach_remote_access(
             if not _is_loopback_owner(request):
                 return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
             payload = guest_ticket_payload(
-                guest_token, port, requested_address(), public_url, port_query
+                guest_token,
+                port,
+                requested_address(),
+                public_url,
+                _requested_port(request, port_query),
             )
             url = payload.get("url")
             if url is None:

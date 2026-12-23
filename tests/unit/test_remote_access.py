@@ -213,3 +213,28 @@ def test_ticket_refuse_x_forwarded_for_usurpe() -> None:
         headers={"x-forwarded-for": "192.168.1.20, 127.0.0.1"},
     )
     assert ok.status_code == 200
+
+
+def test_ticket_utilise_le_port_web_du_proxy() -> None:
+    app = FastAPI()
+    attach_remote_access(
+        app, TOKEN, PORT, address_probe=lambda: "192.168.1.51", guest_token="invite"
+    )
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        ticket = client.get(
+            "/api/remote/guest-ticket",
+            headers={"x-nightlight-web-port": "4029"},
+        )
+        assert ticket.json()["url"] == "http://192.168.1.51:4029/remote#g=invite"
+        qr = client.get(
+            "/api/remote/guest-qr.svg",
+            headers={"x-nightlight-web-port": "4029"},
+        )
+        assert qr.status_code == 200
+        # Le port explicite de la page reste prioritaire.
+        explicit = client.get(
+            "/api/remote/guest-ticket",
+            headers={"x-nightlight-web-port": "4029"},
+            params={"port": 5173},
+        )
+        assert explicit.json()["url"] == "http://192.168.1.51:5173/remote#g=invite"
