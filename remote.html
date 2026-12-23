@@ -14,11 +14,16 @@
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/styles/base.css" />
     <link rel="stylesheet" href="/src/remote/remote.css" />
+    <style>
+      body.is-guest .rm-brand {
+        display: none;
+      }
+    </style>
   </head>
   <body class="remote" data-tab="listen">
     <div class="rm-shell">
       <header class="rm-head">
-        <a class="rm-brand" href="/dashboard" aria-label="Night Light, tableau de bord">
+        <a class="rm-brand" href="./dashboard" aria-label="Night Light, tableau de bord">
           <span class="brand-mark" aria-hidden="true"></span>
           <span>
             <b>Night Light</b>

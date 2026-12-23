@@ -1,18 +1,36 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import type { App } from "../../src/browser/app";
 import {
+  endedRetryDelay,
   installPlayerQueue,
   queuePlaybackAction,
   queueTransition,
+  scheduleEndedReport,
   shouldReportEnded,
 } from "../../src/browser/app-queue";
 import type { QueueEntry, QueueState } from "../../src/shared/queue";
 
 const originalFetch = globalThis.fetch;
+const originalLocation = globalThis.location;
+const originalSetTimeout = globalThis.setTimeout;
+
+beforeEach(() => {
+  Object.defineProperty(globalThis, "location", {
+    value: { pathname: "/", protocol: "http:", host: "127.0.0.1:8787", hash: "" },
+    configurable: true,
+    writable: true,
+  });
+});
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  globalThis.setTimeout = originalSetTimeout;
+  Object.defineProperty(globalThis, "location", {
+    value: originalLocation,
+    configurable: true,
+    writable: true,
+  });
 });
 
 function entry(id: string, overrides: Partial<QueueEntry> = {}): QueueEntry {
@@ -52,7 +70,11 @@ interface QueueProto {
   bindPlayerQueue(): void;
   applyPlayerState(state: QueueState): void;
   startQueueEntry(entry: QueueEntry): void;
-  reportPlayback(status: "playing" | "paused" | "ended", positionSec: number): void;
+  reportPlayback(
+    status: "playing" | "paused" | "ended",
+    positionSec: number,
+    entryId?: string | null,
+  ): Promise<boolean>;
 }
 
 function installProto(): QueueProto {
@@ -62,7 +84,7 @@ function installProto(): QueueProto {
 }
 
 async function flush(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => originalSetTimeout(resolve, 0));
 }
 
 describe("décisions pures de l'écran lecteur", () => {
@@ -88,6 +110,13 @@ describe("décisions pures de l'écran lecteur", () => {
     expect(shouldReportEnded("q_1", false)).toBe(true);
     expect(shouldReportEnded("q_1", true)).toBe(false);
   });
+
+  test("le délai de nouvelle tentative du rapport de fin est exponentiel et plafonné", () => {
+    expect(endedRetryDelay(1)).toBe(1000);
+    expect(endedRetryDelay(2)).toBe(2000);
+    expect(endedRetryDelay(3)).toBe(4000);
+    expect(endedRetryDelay(50)).toBe(30_000);
+  });
 });
 
 describe("reportPlayback", () => {
@@ -105,8 +134,7 @@ describe("reportPlayback", () => {
       debug: () => undefined,
       reportPlayback: proto.reportPlayback,
     };
-    app.reportPlayback.call(app, "playing", 12.5);
-    await flush();
+    await app.reportPlayback.call(app, "playing", 12.5);
 
     expect(calls.length).toBe(1);
     const call = calls[0]!;
@@ -135,8 +163,7 @@ describe("reportPlayback", () => {
       debug: () => undefined,
       reportPlayback: proto.reportPlayback,
     };
-    app.reportPlayback.call(app, "playing", 3);
-    await flush();
+    await app.reportPlayback.call(app, "playing", 3);
     expect(called).toBe(0);
   });
 
@@ -153,8 +180,8 @@ describe("reportPlayback", () => {
       debug: (_category: string, message: string) => logs.push(message),
       reportPlayback: proto.reportPlayback,
     };
-    app.reportPlayback.call(app, "playing", 3);
-    await flush();
+    const sent = await app.reportPlayback.call(app, "playing", 3);
+    expect(sent).toBe(false);
     expect(logs).toEqual(["rapport de lecture non transmis"]);
   });
 });
@@ -166,11 +193,17 @@ describe("applyPlayerState", () => {
       queueEntryId: null as string | null,
       queueLoadController: null as AbortController | null,
       queueEndedReported: false,
+      queuePendingEndReport: null as { entryId: string; positionSec: number } | null,
+      queueEndedRetryTimer: null as ReturnType<typeof setTimeout> | null,
+      queueEndedRetryAttempt: 0,
+      queuePrefetch: null,
       queueReady: true,
       queueToken: undefined,
+      jobId: "",
       view: null as object | null,
       audio: {
         paused: false,
+        sourceUrl: null,
         element: { currentTime: 4 },
         pause: () => calls.push("pause"),
         play: () => {
@@ -180,6 +213,7 @@ describe("applyPlayerState", () => {
       },
       backToDrop: () => calls.push("drop"),
       startQueueEntry: (item: QueueEntry) => calls.push(`start:${item.id}`),
+      scheduleQueuePrefetch: () => undefined,
       debug: () => undefined,
       applyPlayerState: proto.applyPlayerState,
     };
@@ -214,7 +248,7 @@ describe("applyPlayerState", () => {
     expect(app.queueEntryId).toBeNull();
   });
 
-  test("un nouvel identifiant annule l'ancien chargement et démarre la nouvelle entrée", () => {
+  test("un nouvel identifiant coupe l'ancien audio et démarre la nouvelle entrée", () => {
     const proto = installProto();
     const { app, calls } = fakeApp(proto);
     const controller = new AbortController();
@@ -228,7 +262,7 @@ describe("applyPlayerState", () => {
     expect(controller.signal.aborted).toBe(true);
     expect(app.queueEntryId).toBe("q_new");
     expect(app.queueEndedReported).toBe(false);
-    expect(calls).toEqual(["start:q_new"]);
+    expect(calls).toEqual(["pause", "start:q_new"]);
   });
 
   test("le même identifiant synchronise pause et reprise", () => {
@@ -269,6 +303,12 @@ describe("startQueueEntry", () => {
       queueToken: undefined,
       queueLoadController: null as AbortController | null,
       queueEndedReported: false,
+      queuePendingEndReport: null as { entryId: string; positionSec: number } | null,
+      queueEndedRetryTimer: null as ReturnType<typeof setTimeout> | null,
+      queueEndedRetryAttempt: 0,
+      queuePrefetch: null,
+      jobId: "",
+      audio: { sourceUrl: null, element: { currentTime: 0 } },
       debug: (category: string, message: string) => logs.push({ category, message }),
       receiveAnalysis: () => undefined,
       reportPlayback: proto.reportPlayback,
@@ -287,5 +327,132 @@ describe("startQueueEntry", () => {
       positionSec: 0,
       status: "ended",
     });
+  });
+});
+
+describe("nouvelle tentative du rapport de fin", () => {
+  test("un échec réseau garde la fin en attente puis la transmet au nouvel essai", async () => {
+    const proto = installProto();
+    const reports: unknown[] = [];
+    let fail = true;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url === "/api/player/playback") {
+        if (fail) throw new Error("réseau coupé");
+        reports.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify(state(null, "idle")), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const scheduled: Array<{ callback: () => void; delay: number }> = [];
+    globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+      scheduled.push({ callback, delay: delay ?? 0 });
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout;
+
+    const app = {
+      queueEntryId: "q_1",
+      queueToken: undefined,
+      queueEndedReported: false,
+      queuePendingEndReport: null as { entryId: string; positionSec: number } | null,
+      queueEndedRetryTimer: null as ReturnType<typeof setTimeout> | null,
+      queueEndedRetryAttempt: 0,
+      debug: () => undefined,
+      reportPlayback: proto.reportPlayback,
+    };
+    scheduleEndedReport(app as unknown as App, "q_1", 42);
+    await flush();
+
+    expect(app.queueEndedReported).toBe(false);
+    expect(app.queuePendingEndReport).not.toBeNull();
+    expect(scheduled.length).toBe(1);
+    expect(scheduled[0]!.delay).toBe(1000);
+    expect(reports.length).toBe(0);
+
+    fail = false;
+    scheduled[0]!.callback();
+    await flush();
+
+    expect(app.queueEndedReported).toBe(true);
+    expect(app.queuePendingEndReport).toBeNull();
+    expect(reports).toEqual([{ entryId: "q_1", positionSec: 42, status: "ended" }]);
+  });
+
+  test("un rapport de fin pour une autre entrée n'est jamais rejoué", async () => {
+    const proto = installProto();
+    let called = 0;
+    globalThis.fetch = (async () => {
+      called += 1;
+      return new Response(JSON.stringify(state(null, "idle")), { status: 200 });
+    }) as unknown as typeof fetch;
+    const app = {
+      queueEntryId: "q_new",
+      queueToken: undefined,
+      queueEndedReported: false,
+      queuePendingEndReport: { entryId: "q_old", positionSec: 10 },
+      queueEndedRetryTimer: null as ReturnType<typeof setTimeout> | null,
+      queueEndedRetryAttempt: 0,
+      debug: () => undefined,
+      reportPlayback: proto.reportPlayback,
+    };
+    scheduleEndedReport(app as unknown as App, "q_old", 10);
+    await flush();
+    expect(called).toBe(0);
+    expect(app.queuePendingEndReport).toBeNull();
+  });
+});
+
+describe("QueueLink fermeture 1008", () => {
+  test("un jeton refusé ne programme aucune reconnexion", async () => {
+    const { QueueLink } = await import("../../src/shared/queue");
+    const originalWebSocket = globalThis.WebSocket;
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const timeouts: Array<() => void> = [];
+    class FakeSocket {
+      listeners = new Map<string, Array<(event: unknown) => void>>();
+      addEventListener(type: string, listener: (event: unknown) => void): void {
+        const list = this.listeners.get(type) ?? [];
+        list.push(listener);
+        this.listeners.set(type, list);
+      }
+      send(): void {}
+      close(): void {}
+      emit(type: string, event: unknown = {}): void {
+        for (const listener of this.listeners.get(type) ?? []) listener(event);
+      }
+    }
+    Object.defineProperty(globalThis, "WebSocket", {
+      value: FakeSocket,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        setTimeout: (callback: () => void) => timeouts.push(callback),
+        clearTimeout: () => undefined,
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const link = new QueueLink();
+      link.onStatus(() => undefined);
+      // Récupère le socket créé par le constructeur via l'instance privée.
+      const socket = (link as unknown as { socket: FakeSocket }).socket;
+      socket.emit("close", { code: 1008 });
+      expect(timeouts.length).toBe(0);
+      link.close();
+    } finally {
+      Object.defineProperty(globalThis, "WebSocket", {
+        value: originalWebSocket,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

@@ -269,20 +269,26 @@ function errorMessage(payload: unknown, status: number): string {
 }
 
 const OWNER_STORAGE = "night-light-owner-id";
+let memoryOwnerId: string | undefined;
+
+function newOwnerId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `owner-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 /** Identifiant anonyme de ce navigateur, pour annuler ses propres ajouts. */
 export function queueOwnerId(): string {
   try {
     const stored = localStorage.getItem(OWNER_STORAGE)?.trim();
     if (stored !== undefined && stored !== "") return stored;
-    const fresh =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `owner-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    const fresh = newOwnerId();
     localStorage.setItem(OWNER_STORAGE, fresh);
     return fresh;
   } catch {
-    return "owner-session";
+    // Stockage bloqué : un identifiant par page, jamais partagé entre invités.
+    memoryOwnerId ??= newOwnerId();
+    return memoryOwnerId;
   }
 }
 
@@ -501,7 +507,10 @@ export class QueueLink {
         this.setStatus("offline");
         if (event.code === 1008) {
           // Jeton refusé : inutile de marteler le serveur, il faut rescanner.
+          // On annule aussi toute reconnexion déjà armée pour ne jamais boucler.
           this.closed = true;
+          if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+          this.retryTimer = null;
           return;
         }
         this.scheduleReconnect();

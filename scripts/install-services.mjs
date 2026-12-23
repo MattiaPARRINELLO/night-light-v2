@@ -36,16 +36,17 @@ const apiUnit = `[Unit]
 Description=Night Light API (soirée)
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=0
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
 WorkingDirectory=${root}
 EnvironmentFile=-${root}/.env
-ExecStartPre=-"${bun}" run build
+ExecStartPre="${bun}" run build
 ExecStart=${apiCommand}
-Restart=always
-RestartSec=1
+Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=default.target
@@ -53,9 +54,10 @@ WantedBy=default.target
 
 const webUnit = `[Unit]
 Description=Night Light interface (soirée)
-After=nightlight-api.service
-Wants=nightlight-api.service
-StartLimitIntervalSec=0
+After=network-online.target nightlight-api.service
+Wants=network-online.target nightlight-api.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -63,8 +65,8 @@ WorkingDirectory=${root}
 Environment=API_URL=http://127.0.0.1:8787
 ExecStartPost=-${portless} alias nightlight 5173
 ExecStart=${webCommand}
-Restart=always
-RestartSec=1
+Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=default.target

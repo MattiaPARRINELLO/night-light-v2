@@ -10,6 +10,7 @@ suggestion.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import urllib.error
@@ -20,12 +21,18 @@ from typing import Any
 from .deezer_account import proxy_cover_url
 from .search import DEEZER_API, _get_json
 
+_LOGGER = logging.getLogger("night-light.player")
+
 RADIO_TRACK_LIMIT = 18
 SEED_ARTIST_TRACKS = 3
 RELATED_ARTIST_TRACKS = 2
 RELATED_ARTISTS = 8
 MIN_TRACK_DURATION_SEC = 75.0
 MAX_TRACK_DURATION_SEC = 600.0
+# Appels Deezer de la radio : budget global court pour ne jamais bloquer le
+# remplissage automatique de la file ni laisser la découverte en attente.
+DEEZER_CALL_TIMEOUT_SEC = 3.5
+RADIO_BUDGET_SEC = 8.0
 
 # Versions qui trahissent le thème ou la qualité : mieux vaut moins de
 # morceaux que des lives, des karaokés ou des remixes hors sujet.
@@ -47,7 +54,9 @@ def _track_payload(raw: dict[str, Any]) -> dict[str, Any] | None:
     cover = None
     if isinstance(album_payload, dict):
         album = str(album_payload.get("title") or "").strip()
-        cover = proxy_cover_url(album_payload.get("cover_medium") or album_payload.get("cover_big"))
+        raw_cover = album_payload.get("cover_medium") or album_payload.get("cover_big")
+        if isinstance(raw_cover, str) and raw_cover.strip() != "":
+            cover = proxy_cover_url(raw_cover)
     duration = raw.get("duration")
     try:
         duration_sec = max(0.0, float(duration)) if duration is not None else 0.0
@@ -67,15 +76,48 @@ def _track_payload(raw: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _safe_get(url: str) -> dict[str, Any]:
-    try:
-        payload = _get_json(url)
-    except (OSError, urllib.error.URLError, ValueError):
+def _remaining_timeout(deadline: float | None, default: float) -> float | None:
+    if deadline is None:
+        return default
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    return max(0.1, min(default, remaining))
+
+
+def _safe_get(
+    url: str, *, timeout: float = DEEZER_CALL_TIMEOUT_SEC, deadline: float | None = None
+) -> dict[str, Any]:
+    effective = _remaining_timeout(deadline, timeout)
+    if effective is None:
+        _LOGGER.warning("Radio Deezer : délai global dépassé, appel ignoré · %s", url)
         return {}
-    return payload if isinstance(payload, dict) and not payload.get("error") else {}
+    # Le timeout urllib ne suffit pas si un appel bloque ailleurs (DNS, faux
+    # serveur) : on borne aussi l'attente côté thread pour tenir le budget.
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        future = pool.submit(_get_json, url, timeout=effective)
+        payload = future.result(timeout=effective + 0.05)
+    except TimeoutError:
+        _LOGGER.warning("Radio Deezer : appel expiré après %.1f s · %s", effective, url)
+        return {}
+    except Exception as error:  # noqa: BLE001 - un appel Deezer ne casse jamais la radio
+        _LOGGER.warning("Radio Deezer : échec de l'appel · %s · %s", url, error)
+        return {}
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    if not isinstance(payload, dict):
+        _LOGGER.warning("Radio Deezer : réponse illisible · %s", url)
+        return {}
+    if payload.get("error"):
+        _LOGGER.warning("Radio Deezer : réponse en erreur · %s · %s", url, payload.get("error"))
+        return {}
+    return payload
 
 
-def _seed_profile(title: str, artist: str, deezer_id: str | None) -> dict[str, Any]:
+def _seed_profile(
+    title: str, artist: str, deezer_id: str | None, *, deadline: float | None = None
+) -> dict[str, Any]:
     """Artiste et métadonnées du morceau de départ, pour filtrer les suggestions."""
     profile: dict[str, Any] = {
         "artist_id": None,
@@ -85,7 +127,7 @@ def _seed_profile(title: str, artist: str, deezer_id: str | None) -> dict[str, A
     }
     cleaned_id = (deezer_id or "").strip()
     if cleaned_id.isdigit():
-        track = _safe_get(f"{DEEZER_API}/track/{cleaned_id}")
+        track = _safe_get(f"{DEEZER_API}/track/{cleaned_id}", deadline=deadline)
         artist_payload = track.get("artist")
         if isinstance(artist_payload, dict) and artist_payload.get("id"):
             profile["artist_id"] = str(artist_payload["id"])
@@ -101,23 +143,31 @@ def _seed_profile(title: str, artist: str, deezer_id: str | None) -> dict[str, A
     if profile["artist_id"] is None:
         query = (artist or title).strip()
         if query != "":
-            payload = _safe_get(f"{DEEZER_API}/search/artist?q={urllib.parse.quote(query)}&limit=1")
+            payload = _safe_get(
+                f"{DEEZER_API}/search/artist?q={urllib.parse.quote(query)}&limit=1",
+                deadline=deadline,
+            )
             data = payload.get("data")
             if isinstance(data, list) and data and isinstance(data[0], dict) and data[0].get("id"):
                 profile["artist_id"] = str(data[0]["id"])
     return profile
 
 
-def _artist_top_raw(artist_id: str, limit: int) -> list[dict[str, Any]]:
-    payload = _safe_get(f"{DEEZER_API}/artist/{artist_id}/top?limit={limit}")
+def _artist_top_raw(
+    artist_id: str, limit: int, *, deadline: float | None = None
+) -> list[dict[str, Any]]:
+    payload = _safe_get(f"{DEEZER_API}/artist/{artist_id}/top?limit={limit}", deadline=deadline)
     data = payload.get("data")
     if not isinstance(data, list):
         return []
     return [raw for raw in data if isinstance(raw, dict)]
 
 
-def _related_artist_ids(artist_id: str) -> list[str]:
-    payload = _safe_get(f"{DEEZER_API}/artist/{artist_id}/related?limit={RELATED_ARTISTS}")
+def _related_artist_ids(artist_id: str, *, deadline: float | None = None) -> list[str]:
+    payload = _safe_get(
+        f"{DEEZER_API}/artist/{artist_id}/related?limit={RELATED_ARTISTS}",
+        deadline=deadline,
+    )
     data = payload.get("data")
     if not isinstance(data, list):
         return []
@@ -163,7 +213,7 @@ _BPM_CACHE: dict[str, tuple[float, float]] = {}
 _BPM_TTL_SEC = 7 * 24 * 3600.0
 
 
-def _candidate_bpms(track_ids: list[str]) -> dict[str, float]:
+def _candidate_bpms(track_ids: list[str], *, deadline: float | None = None) -> dict[str, float]:
     """BPM des candidats, mis en cache une semaine pour limiter les appels Deezer."""
     now = time.time()
     values: dict[str, float] = {}
@@ -176,20 +226,35 @@ def _candidate_bpms(track_ids: list[str]) -> dict[str, float]:
         else:
             missing.append(track_id)
 
-    def fetch_one(track_id: str) -> tuple[str, float]:
-        payload = _safe_get(f"{DEEZER_API}/track/{track_id}")
+    def fetch_one(track_id: str) -> tuple[str, float, bool]:
+        payload = _safe_get(f"{DEEZER_API}/track/{track_id}", deadline=deadline)
+        if not payload:
+            return track_id, 0.0, False
         try:
             bpm = max(0.0, float(payload.get("bpm") or 0.0))
         except (TypeError, ValueError):
             bpm = 0.0
-        return track_id, bpm
+        return track_id, bpm, True
 
-    if missing:
-        with ThreadPoolExecutor(max_workers=min(8, len(missing))) as pool:
-            for track_id, bpm in pool.map(fetch_one, missing):
+    if missing and (deadline is None or time.monotonic() < deadline):
+        pool = ThreadPoolExecutor(max_workers=min(8, len(missing)))
+        try:
+            futures = [pool.submit(fetch_one, track_id) for track_id in missing]
+            for future in futures:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    break
+                try:
+                    track_id, bpm, ok = future.result(timeout=remaining)
+                except Exception:  # noqa: BLE001 - un BPM manquant n'est pas bloquant
+                    continue
+                if not ok:
+                    continue
                 _BPM_CACHE[track_id] = (bpm, now)
                 if bpm > 0:
                     values[track_id] = bpm
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     return values
 
 
@@ -202,6 +267,7 @@ def radio_tracks(
     seeds: list[dict[str, Any]] | None = None,
     exclude_artists: set[str] | None = None,
     familiar_artists: set[str] | None = None,
+    deadline: float | None = None,
 ) -> list[dict[str, Any]]:
     """Suggestions dans l'esprit des graines : elles puis leurs proches, filtrées.
 
@@ -210,6 +276,9 @@ def radio_tracks(
     sept derniers jours sont pénalisés, et les titres proches du tempo de la
     graine remontent quand Deezer expose leur BPM.
     """
+    started = time.monotonic()
+    if deadline is None or deadline > started + RADIO_BUDGET_SEC:
+        deadline = started + RADIO_BUDGET_SEC
     raw_seeds = seeds if seeds else [{"title": title, "artist": artist, "deezer_id": deezer_id}]
     rejected = {item.strip().lower() for item in (exclude_artists or set()) if item.strip()}
     familiar = {item.strip().lower() for item in (familiar_artists or set()) if item.strip()}
@@ -219,12 +288,15 @@ def radio_tracks(
     seed_bpm = 0.0
     seen_seed_artists: set[str] = set()
     for seed_index, seed in enumerate(raw_seeds[:3]):
+        if time.monotonic() >= deadline:
+            _LOGGER.warning("Radio Deezer : budget épuisé avant la fin des graines")
+            break
         seed_title = str(seed.get("title") or "").strip()
         seed_artist = str(seed.get("artist") or "").strip()
         seed_id = str(seed.get("deezer_id") or "").strip() or None
         if seed_title == "" and seed_artist == "":
             continue
-        profile = _seed_profile(seed_title, seed_artist, seed_id)
+        profile = _seed_profile(seed_title, seed_artist, seed_id, deadline=deadline)
         artist_id = profile["artist_id"]
         if not artist_id or artist_id in seen_seed_artists:
             continue
@@ -235,7 +307,7 @@ def radio_tracks(
         seed_explicit = bool(profile["explicit"])
         seed_duration = float(profile["duration"] or 0.0)
         primary_artist = seed_artist.lower()
-        for index, raw in enumerate(_artist_top_raw(artist_id, 10)):
+        for index, raw in enumerate(_artist_top_raw(artist_id, 10, deadline=deadline)):
             candidate_artist = _track_artist(raw).lower()
             if candidate_artist in rejected:
                 continue
@@ -244,8 +316,28 @@ def radio_tracks(
                 if candidate_artist in familiar and candidate_artist != primary_artist:
                     score -= 60 * weight
                 ranked.append((score, raw, seed_index == 0))
-        for rank, related_id in enumerate(_related_artist_ids(artist_id)):
-            for index, raw in enumerate(_artist_top_raw(related_id, 6)):
+        related_ids = _related_artist_ids(artist_id, deadline=deadline)
+        related_tops: list[list[dict[str, Any]]] = []
+        if related_ids:
+            pool = ThreadPoolExecutor(max_workers=min(4, len(related_ids)))
+            try:
+                futures = [
+                    pool.submit(_artist_top_raw, related_id, 6, deadline=deadline)
+                    for related_id in related_ids
+                ]
+                for future in futures:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        related_tops.append([])
+                        continue
+                    try:
+                        related_tops.append(future.result(timeout=remaining))
+                    except Exception:  # noqa: BLE001 - un voisin manquant n'est pas bloquant
+                        related_tops.append([])
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+        for rank, raws in enumerate(related_tops):
+            for index, raw in enumerate(raws):
                 candidate_artist = _track_artist(raw).lower()
                 if candidate_artist in rejected:
                     continue
@@ -262,7 +354,7 @@ def radio_tracks(
         ranked.sort(key=lambda item: item[0], reverse=True)
         top_raws = [raw for _, raw, _ in ranked[:24]]
         top_ids = [str(raw.get("id")) for raw in top_raws if raw.get("id") is not None]
-        bpms = _candidate_bpms(top_ids)
+        bpms = _candidate_bpms(top_ids, deadline=deadline)
         rescored: list[tuple[float, dict[str, Any], bool]] = []
         for score, raw, is_seed_artist in ranked:
             track_id = str(raw.get("id") or "")

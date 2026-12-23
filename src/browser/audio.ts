@@ -3,6 +3,8 @@
  * C'est `audio.currentTime` qui pilote le spectacle, ce qui garantit une
  * synchronisation exacte après une pause, une reprise ou un retour en arrière.
  */
+export type PrepareResult = "ok" | "expired" | "failed";
+
 export class AudioEngine {
   readonly element: HTMLAudioElement;
   private endedHandlers: Array<() => void> = [];
@@ -16,6 +18,10 @@ export class AudioEngine {
   private muted = false;
   private objectUrl: string | null = null;
   private readonly prepared = new Map<string, string>();
+  /** URL logique de la piste chargée, pour rattacher les événements à la bonne entrée. */
+  private loadedUrl: string | null = null;
+  /** Incrémenté à chaque chargement ou arrêt pour ignorer les fetch obsolètes. */
+  private loadGeneration = 0;
 
   constructor() {
     this.element = document.createElement("audio");
@@ -31,6 +37,17 @@ export class AudioEngine {
     this.element.load();
   }
 
+  /** URL logique de la piste actuellement chargée dans l'élément audio. */
+  get sourceUrl(): string | null {
+    return this.loadedUrl;
+  }
+
+  /** Vide le cache de préchargement (jobs potentiellement expirés après reconnexion). */
+  clearPrepared(): void {
+    for (const objectUrl of this.prepared.values()) URL.revokeObjectURL(objectUrl);
+    this.prepared.clear();
+  }
+
   /**
    * Charge le morceau en mémoire locale avant lecture.
    *
@@ -39,11 +56,14 @@ export class AudioEngine {
    * serveur disparaît pendant la soirée.
    */
   /** Précharge un morceau en blob local pour un changement de piste instantané. */
-  async prepare(url: string): Promise<void> {
-    if (this.prepared.has(url)) return;
+  async prepare(url: string): Promise<PrepareResult> {
+    if (this.prepared.has(url)) return "ok";
     try {
       const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok) return;
+      if (!response.ok) {
+        if (response.status === 404 || response.status === 410) return "expired";
+        return "failed";
+      }
       const blob = await response.blob();
       if (this.prepared.size >= 3) {
         const oldest = this.prepared.keys().next().value;
@@ -54,17 +74,21 @@ export class AudioEngine {
         }
       }
       this.prepared.set(url, URL.createObjectURL(blob));
+      return "ok";
     } catch {
       // Le préchargement est facultatif : loadResilient refera le travail.
+      return "failed";
     }
   }
 
   async loadResilient(url: string): Promise<void> {
+    const generation = ++this.loadGeneration;
     const ready = this.prepared.get(url);
     if (ready !== undefined) {
       this.prepared.delete(url);
       if (this.objectUrl !== null) URL.revokeObjectURL(this.objectUrl);
       this.objectUrl = ready;
+      this.loadedUrl = url;
       this.load(ready);
       return;
     }
@@ -72,20 +96,39 @@ export class AudioEngine {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const response = await fetch(url, { cache: "no-store" });
+        if (generation !== this.loadGeneration) return;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const blob = await response.blob();
+        if (generation !== this.loadGeneration) return;
         if (this.objectUrl !== null) URL.revokeObjectURL(this.objectUrl);
         this.objectUrl = URL.createObjectURL(blob);
+        this.loadedUrl = url;
         this.load(this.objectUrl);
         return;
       } catch (error) {
+        if (generation !== this.loadGeneration) return;
         lastError = error;
         await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+        if (generation !== this.loadGeneration) return;
       }
     }
     void lastError;
     // Dernier recours : flux direct si le téléchargement échoue.
+    this.loadedUrl = url;
     this.load(url);
+  }
+
+  /** Coupe la piste en cours et invalide les chargements encore en vol. */
+  stop(): void {
+    this.loadGeneration += 1;
+    this.element.pause();
+    this.element.removeAttribute("src");
+    this.element.load();
+    this.loadedUrl = null;
+    if (this.objectUrl !== null) {
+      URL.revokeObjectURL(this.objectUrl);
+      this.objectUrl = null;
+    }
   }
 
   async play(): Promise<void> {
@@ -148,9 +191,11 @@ export class AudioEngine {
   dispose(): void {
     for (const handler of this.endedHandlers) this.element.removeEventListener("ended", handler);
     this.endedHandlers = [];
+    this.clearPrepared();
     this.element.pause();
     this.element.removeAttribute("src");
     this.element.load();
+    this.loadedUrl = null;
     if (this.objectUrl !== null) {
       URL.revokeObjectURL(this.objectUrl);
       this.objectUrl = null;

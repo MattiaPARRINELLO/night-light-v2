@@ -79,22 +79,29 @@ def _durations_compatible(query_duration: float, cached_duration: float | None) 
     return abs(query_duration - cached_duration) <= max(2.0, query_duration * 0.005)
 
 
+# Verrous partagés par toutes les instances AudioCache d'un même processus :
+# PreparationWorker et le prefetch créent chacun leur AudioCache sur la même
+# racine, un verrou d'instance ne les empêcherait pas d'écrire en même temps.
+_GLOBAL_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+_GLOBAL_LOCKS_GUARD = threading.Lock()
+
+
 class AudioCache:
-    """Cache disque à clé, avec verrou par entrée et sidecar JSON."""
+    """Cache disque à clé, avec verrou global par racine et clé et sidecar JSON."""
 
     def __init__(self, root: Path | str, *, version: int = 1) -> None:
         self.root = Path(root).expanduser().resolve()
         self.version = version
         self.root.mkdir(parents=True, exist_ok=True)
-        self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
-    def lock_for(self, key: str) -> threading.Lock:
-        with self._locks_guard:
-            lock = self._locks.get(key)
+    def lock_for(self, key: str) -> threading.RLock:
+        composite = (str(self.root), key)
+        with _GLOBAL_LOCKS_GUARD:
+            lock = _GLOBAL_LOCKS.get(composite)
             if lock is None:
                 lock = threading.RLock()
-                self._locks[key] = lock
+                _GLOBAL_LOCKS[composite] = lock
             return lock
 
     def _entry_dir(self, key: str) -> Path:
@@ -120,37 +127,38 @@ class AudioCache:
         return digest.hexdigest()
 
     def get(self, key: str, *, validate_hash: bool = False) -> CacheEntry | None:
-        entry_dir = self._entry_dir(key)
-        metadata_path = entry_dir / "metadata.json"
-        if not metadata_path.is_file():
-            return None
-        try:
-            payload = json.loads(metadata_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            self.remove(key)
-            return None
-        if payload.get("version", 1) != self.version:
-            self.remove(key)
-            return None
-        audio_path = self._find_audio_path(entry_dir)
-        if audio_path is None or not audio_path.is_file():
-            self.remove(key)
-            return None
-        entry = CacheEntry.from_dict({**payload, "key": key, "path": str(audio_path)})
-        expected_size = entry.size_bytes
-        actual_size = audio_path.stat().st_size
-        if expected_size and actual_size != expected_size:
-            self.remove(key)
-            return None
-        if validate_hash:
+        with self.lock_for(key):
+            entry_dir = self._entry_dir(key)
+            metadata_path = entry_dir / "metadata.json"
+            if not metadata_path.is_file():
+                return None
             try:
-                if self._hash_file(audio_path) != entry.content_hash:
-                    self.remove(key)
-                    return None
-            except OSError:
+                payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
                 self.remove(key)
                 return None
-        return entry
+            if payload.get("version", 1) != self.version:
+                self.remove(key)
+                return None
+            audio_path = self._find_audio_path(entry_dir)
+            if audio_path is None or not audio_path.is_file():
+                self.remove(key)
+                return None
+            entry = CacheEntry.from_dict({**payload, "key": key, "path": str(audio_path)})
+            expected_size = entry.size_bytes
+            actual_size = audio_path.stat().st_size
+            if expected_size and actual_size != expected_size:
+                self.remove(key)
+                return None
+            if validate_hash:
+                try:
+                    if self._hash_file(audio_path) != entry.content_hash:
+                        self.remove(key)
+                        return None
+                except OSError:
+                    self.remove(key)
+                    return None
+            return entry
 
     def put(
         self,

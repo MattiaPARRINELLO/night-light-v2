@@ -177,6 +177,9 @@ export function installShow(Target: { prototype: App }): void {
     });
 
     this.audio.on("error", () => {
+      if (this.queueEntryId !== null && this.queueEntryId !== undefined) {
+        this.queueAudioFailed();
+      }
       const code = this.audio.element.error?.code ?? 0;
       setShowError(
         "Lecture impossible",
@@ -247,6 +250,7 @@ export function installShow(Target: { prototype: App }): void {
       this.audio.element.removeEventListener("loadedmetadata", this.pendingSeekHandler);
       this.pendingSeekHandler = null;
     }
+    this.audio.stop();
     await this.audio.loadResilient(audioUrl(this.jobId));
     const resumeAt = startAtSec ?? 0;
     if (resumeAt > 0.5) {

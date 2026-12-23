@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import random
 import tempfile
@@ -32,9 +33,11 @@ from .preload import PreparationWorker
 
 _LOGGER = logging.getLogger("night-light.player")
 QUEUE_FILE_NAME = "player-queue.json"
+GUESTS_FILE_NAME = "player-guests.json"
 # Mémoire de la radio : assez pour éviter qu'un thème ne se répète en boucle
 # pendant une soirée, assez court pour ne pas peser dans le fichier d'état.
 RECENT_PLAYED_LIMIT = 120
+GUEST_MAX_TRACK_DURATION_SEC = 600.0
 
 
 def _safe_position(value: Any) -> float:
@@ -58,12 +61,13 @@ class PlayerQueueManager:
         self.settings = settings
         self.state = state
         self.path = Path(settings.data_dir) / QUEUE_FILE_NAME
+        self._guests_path = Path(settings.data_dir) / GUESTS_FILE_NAME
         self._lock = threading.RLock()
         self._state = self._load()
         self._last_played: QueueEntry | None = None
-        # Propriétaire et heure d'ajout des entrées manuelles, en mémoire :
-        # sert uniquement à la fenêtre d'annulation de 60 s et au quota invité.
-        self._owners: dict[str, tuple[str, float]] = {}
+        # Propriétaire et heure d'ajout des entrées manuelles, persistés à
+        # côté de la file pour que le quota invité survive à un redémarrage.
+        self._owners: dict[str, tuple[str, float]] = self._load_owners()
         self.preload = PreparationWorker(settings, state, self)
 
     def start(self) -> None:
@@ -111,6 +115,30 @@ class PlayerQueueManager:
     def _empty_state(now: float) -> QueueState:
         return QueueState(playback=QueuePlayback(updated_at=now), updated_at=now)
 
+    def _load_owners(self) -> dict[str, tuple[str, float]]:
+        try:
+            payload = json.loads(self._guests_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return {}
+        raw = payload.get("owners") if isinstance(payload, dict) else None
+        if not isinstance(raw, dict):
+            return {}
+        queued = {entry.id for entry in self._state.queue}
+        owners: dict[str, tuple[str, float]] = {}
+        for entry_id, value in raw.items():
+            if not isinstance(entry_id, str) or entry_id not in queued:
+                continue
+            if not isinstance(value, dict):
+                continue
+            owner = value.get("owner")
+            added_at = value.get("addedAt")
+            if not isinstance(owner, str) or owner == "":
+                continue
+            if isinstance(added_at, bool) or not isinstance(added_at, (int, float)):
+                continue
+            owners[entry_id] = (owner, float(added_at))
+        return owners
+
     def _persist_locked(self) -> None:
         payload = self._state.to_dict()
         try:
@@ -129,6 +157,29 @@ class PlayerQueueManager:
                 raise
         except OSError as error:
             _LOGGER.warning("File d'attente non persistée · %s", error)
+        payload_owners = {
+            "version": 1,
+            "owners": {
+                entry_id: {"owner": owner, "addedAt": added_at}
+                for entry_id, (owner, added_at) in self._owners.items()
+            },
+        }
+        try:
+            self._guests_path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(
+                dir=str(self._guests_path.parent), prefix=".player-guests-", suffix=".json"
+            )
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    json.dump(payload_owners, handle, ensure_ascii=False, indent=2)
+                    handle.write("\n")
+                os.replace(temporary, self._guests_path)
+            except BaseException:
+                with suppress(OSError):
+                    os.unlink(temporary)
+                raise
+        except OSError as error:
+            _LOGGER.warning("Propriétaires invités non persistés · %s", error)
 
     def _commit_locked(self) -> None:
         self._state.revision += 1
@@ -674,6 +725,32 @@ class PlayerQueueManager:
             self._state.playback.updated_at = time.time()
             self._commit_locked()
             return self._state.to_dict()
+
+    def record_probed_duration(self, entry_id: str, actual_duration_sec: Any) -> bool:
+        """Confronte la durée annoncée à la durée réelle sondée du fichier."""
+        if isinstance(actual_duration_sec, bool) or not isinstance(
+            actual_duration_sec, (int, float)
+        ):
+            return False
+        actual = float(actual_duration_sec)
+        if not math.isfinite(actual) or actual <= 0:
+            return False
+        with self._lock:
+            entry = self._find_entry_locked(entry_id)
+            if entry is None:
+                return False
+            guest_owned = entry_id in self._owners
+            declared = entry.duration_sec
+            if guest_owned and actual > GUEST_MAX_TRACK_DURATION_SEC:
+                raise ValueError("morceau_trop_long")
+            if declared <= 0:
+                entry.duration_sec = round(actual, 3)
+                self._commit_locked()
+                return True
+            tolerance = max(2.0, actual * 0.02)
+            if abs(declared - actual) > tolerance:
+                raise ValueError("duree_incoherente")
+            return False
 
     def set_cover(self, entry_id: str, cover_url: str) -> bool:
         """Renseigne la pochette d'une entrée qui n'en avait pas encore."""
