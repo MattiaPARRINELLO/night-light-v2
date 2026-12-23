@@ -118,6 +118,7 @@ def decode_with_ffmpeg(path: Path, sample_rate: int) -> np.ndarray | None:
         "wav",
         "-",
     ]
+    command = [*command[:1], "-t", "900", *command[1:]]
     try:
         completed = subprocess.run(command, capture_output=True, timeout=120, check=False)
     except (OSError, subprocess.SubprocessError):

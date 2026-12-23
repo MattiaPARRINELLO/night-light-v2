@@ -108,6 +108,9 @@ export interface DirectorInput {
 
 /** Univers complet de 512 octets. Index 0 = adresse 1. */
 export function direct(input: DirectorInput): Uint8Array {
+  if (!input.settings.reduced && input.frame.reduced === true) {
+    input = { ...input, settings: { ...input.settings, reduced: true } };
+  }
   const univers = new Uint8Array(UNIVERSE_SIZE);
 
   // Le blackout coupe les effets et remet les moteurs à zéro, mais garde une
@@ -344,7 +347,6 @@ export function direct(input: DirectorInput): Uint8Array {
       : strobe.intensity *
         (hardwareStrobe ? 1 : strobe.gate) *
         sortie *
-        strobeCap *
         strobeWeight;
     // Sans master dimmer, la couleur est la seule porte de sortie : le shutter
     // logiciel doit la découper, sinon un PAR RGBW reste blanc en continu.
