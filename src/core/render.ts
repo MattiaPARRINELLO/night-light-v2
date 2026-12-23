@@ -2119,11 +2119,6 @@ export function renderFrame(input: RenderInput): void {
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Vignette : garde la composition lisible même quand tout s'allume.
-  const vignette = vignetteFor(ctx, width, height);
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, width, height);
-
   // Blinders de face : ils regardent le public, donc ils passent après le
   // lavage d'impact, le strobe et le voile de repos. Ce voile est antérieur
   // dans le code ; comme ils sont additifs, on leur applique le même facteur
@@ -2243,30 +2238,4 @@ function etatBordureSortie(permanent: FrameState, plan: ShowPlan): FrameState {
     drop: 0,
     haze: undefined,
   };
-}
-
-/** Vignettes déjà créées, par contexte puis par dimensions. */
-const vignetteCache = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasGradient>>();
-
-function vignetteFor(ctx: CanvasRenderingContext2D, width: number, height: number): CanvasGradient {
-  let bySize = vignetteCache.get(ctx);
-  if (bySize === undefined) {
-    bySize = new Map();
-    vignetteCache.set(ctx, bySize);
-  }
-  const key = `${width}x${height}`;
-  const cached = bySize.get(key);
-  if (cached !== undefined) return cached;
-  const vignette = ctx.createRadialGradient(
-    width * 0.5,
-    height * 0.5,
-    Math.min(width, height) * 0.28,
-    width * 0.5,
-    height * 0.5,
-    Math.hypot(width, height) * 0.62,
-  );
-  vignette.addColorStop(0, "rgba(0,0,0,0)");
-  vignette.addColorStop(1, "rgba(0,0,0,0.62)");
-  bySize.set(key, vignette);
-  return vignette;
 }
