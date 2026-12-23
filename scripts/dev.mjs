@@ -127,22 +127,22 @@ function currentWebPort() {
   return match?.[1] ?? null;
 }
 
-/** Affiche le QR opérateur (accès complet) dans la console, une fois l'API prête. */
-async function printOperatorQr(attempt = 0) {
+/** Affiche un QR (invité ou opérateur) dans la console, une fois l'API prête. */
+async function printTicketQr(label, endpoint, attempt = 0) {
   const port = currentWebPort();
   if (port === null) {
-    if (attempt < 20) setTimeout(() => void printOperatorQr(attempt + 1), 500);
+    if (attempt < 20) setTimeout(() => void printTicketQr(label, endpoint, attempt + 1), 500);
     return;
   }
   try {
     const response = await fetch(
-      `http://127.0.0.1:${apiPort}/api/remote/ticket?port=${encodeURIComponent(port)}`,
+      `http://127.0.0.1:${apiPort}${endpoint}?port=${encodeURIComponent(port)}`,
       { headers: { accept: "application/json" } },
     );
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const ticket = await response.json();
     if (typeof ticket.url !== "string" || ticket.url === "") return;
-    console.log("\n[dev] QR contrôleur (opérateur, accès complet) :");
+    console.log(`\n[dev] ${label} :`);
     console.log(ticket.url);
     const python = pythonCommand(root);
     spawnSync(
@@ -156,7 +156,7 @@ async function printOperatorQr(attempt = 0) {
       { cwd: root, stdio: ["ignore", "inherit", "inherit"] },
     );
   } catch {
-    if (attempt < 20) setTimeout(() => void printOperatorQr(attempt + 1), 500);
+    if (attempt < 20) setTimeout(() => void printTicketQr(label, endpoint, attempt + 1), 500);
   }
 }
 
@@ -210,8 +210,11 @@ function announceAddresses(port) {
 if (lan) {
   setTimeout(() => announceLan(), usePortless ? 2000 : 1000);
 }
-// Le QR opérateur s'affiche dans le terminal Bun dès que l'API répond.
-setTimeout(() => void printOperatorQr(), usePortless ? 2000 : 1000);
+// Les QR invité et opérateur s'affichent dans le terminal Bun dès que l'API répond.
+setTimeout(() => {
+  void printTicketQr("QR invité (à partager pour ajouter des morceaux)", "/api/remote/guest-ticket");
+  void printTicketQr("QR contrôleur (opérateur, accès complet)", "/api/remote/ticket");
+}, usePortless ? 2000 : 1000);
 
 // Les deux processus tournent jusqu'à Ctrl-C : le gestionnaire de signaux
 // installé plus haut déclenche shutdown(). `launch()` renvoie un enfant de

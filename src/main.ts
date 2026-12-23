@@ -1,6 +1,5 @@
 import { App } from "./browser/app";
 import { isEmbedded } from "./browser/embed";
-import { mountRemoteTicket } from "./browser/remote-ticket";
 import { fetchSettings } from "./core/api";
 import { discardStaleActivePreset, hydrateDmxState, installDmxPersistence } from "./shared/dmxState";
 
@@ -61,7 +60,6 @@ async function boot(): Promise<void> {
     // Repère de démarrage : les vérifications navigateur attendent que les
     // gestionnaires soient posés avant de manipuler la page.
     document.body.dataset.appReady = "true";
-    mountRemoteTicket();
   } catch (error) {
     console.error("Impossible de démarrer Night Light", error);
     const live = document.getElementById("live");
