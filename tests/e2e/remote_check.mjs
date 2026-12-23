@@ -135,16 +135,12 @@ try {
   const show = await context.newPage();
   const showErrors = await pageErrors(show);
   await show.goto(`${API}/`, { waitUntil: "domcontentloaded" });
+  await show.waitForTimeout(1000);
   const showHidden = await show.evaluate(
     () => document.getElementById("show-remote-link")?.hidden ?? null,
   );
-  if (ticket.available === true) {
-    await show.waitForSelector("#show-remote-link:not([hidden])", {
-      state: "attached",
-      timeout: 15000,
-    });
-  } else if (showHidden !== true) {
-    failures.push("le QR de l'écran de show s'affiche sans adresse LAN");
+  if (showHidden !== true) {
+    failures.push("le QR de l'écran de show doit rester masqué pendant la projection");
   }
 
   // La télécommande lit le jeton du fragment et nettoie l'URL.
