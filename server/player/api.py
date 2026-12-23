@@ -20,7 +20,12 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 
-from ..remote_access import effective_client_host, is_local_network_address, is_loopback_address
+from ..remote_access import (
+    effective_client_host,
+    is_local_network_address,
+    is_loopback_address,
+    is_public_request,
+)
 from .deezer_account import DeezerAccountError, list_playlists, playlist_tracks
 from .radio import radio_tracks
 from .search import (
@@ -63,6 +68,13 @@ def _frame_authorized(text: str, expected: str) -> bool:
     if provided is None:
         return False
     return secrets.compare_digest(provided, expected)
+
+
+def _frame_authorized_any(text: str, expected: tuple[str, ...]) -> bool:
+    provided = _frame_token(text)
+    if provided is None:
+        return False
+    return any(secrets.compare_digest(provided, value) for value in expected if value)
 
 
 def _request_host(request: Request) -> str | None:
@@ -151,26 +163,48 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> None:
+def attach_player_api(
+    app: FastAPI,
+    manager: Any,
+    token: str | None = None,
+    guest_token: str | None = None,
+) -> None:
     secret = (token or "").strip()
+    guest_secret = (guest_token or "").strip()
     clients: set[WebSocket] = set()
     clients_lock = asyncio.Lock()
     broadcast_task: dict[str, asyncio.Task[None] | None] = {"task": None}
 
-    def authorized(request: Request) -> bool:
+    def role_for(request: Request) -> str | None:
+        """« operator », « guest » ou None selon l'origine et le porteur."""
         host = _request_host(request)
-        if is_loopback_address(host):
-            return True
-        if not is_local_network_address(host) or not secret:
-            return False
+        public = is_public_request(request.headers)
+        if not public and is_loopback_address(host):
+            return "operator"
+        if not public and not is_local_network_address(host):
+            return None
         provided = _bearer_token(request.headers.get("authorization"))
         if provided is None:
-            return False
-        return secrets.compare_digest(provided, secret)
+            return None
+        if secret and secrets.compare_digest(provided, secret):
+            return "operator"
+        if guest_secret and secrets.compare_digest(provided, guest_secret):
+            return "guest"
+        return None
 
     def require_access(request: Request) -> None:
-        if not authorized(request):
+        role = role_for(request)
+        if role is None:
             raise HTTPException(status_code=403, detail="Accès refusé.")
+        request.state.player_role = role
+
+    def require_operator(request: Request) -> None:
+        role = role_for(request)
+        if role is None:
+            raise HTTPException(status_code=403, detail="Accès refusé.")
+        if role != "operator":
+            raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
+        request.state.player_role = role
 
     async def broadcast(text: str) -> None:
         async with clients_lock:
@@ -275,6 +309,19 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
             return False
         return _frame_authorized(text, expected)
 
+    async def authenticate_socket_any(websocket: WebSocket, expected: tuple[str, ...]) -> bool:
+        try:
+            text = await asyncio.wait_for(websocket.receive_text(), timeout=AUTH_TIMEOUT_SEC)
+        except (TimeoutError, WebSocketDisconnect):
+            return False
+        except Exception:  # noqa: BLE001 - socket cassé avant authentification
+            return False
+        return _frame_authorized_any(text, expected)
+
+    @app.get("/api/player/session")
+    async def player_session(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
+        return {"role": getattr(request.state, "player_role", "operator")}
+
     @app.get("/api/player/state")
     async def player_state(_: None = Depends(require_access)) -> dict[str, Any]:
         return manager.snapshot()
@@ -294,13 +341,18 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
         raw_entries = payload.get("entries")
         if not isinstance(raw_entries, list) or len(raw_entries) == 0:
             raise HTTPException(status_code=400, detail="La liste entries est obligatoire.")
-        if len(raw_entries) > 5000:
+        max_entries = 5000 if getattr(request.state, "player_role", "") == "operator" else 300
+        if len(raw_entries) > max_entries:
             raise HTTPException(status_code=400, detail="Trop de morceaux dans un seul ajout.")
         fields = []
         for item in raw_entries:
             if not isinstance(item, dict):
                 raise HTTPException(status_code=400, detail="Chaque entrée doit être un objet.")
             fields.append(_entry_fields(item))
+        if getattr(request.state, "player_role", "") != "operator" and (
+            payload.get("play") is True or payload.get("replace") is True
+        ):
+            raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         state = manager.add_entries(
             fields,
             shuffle=payload.get("shuffle") is True,
@@ -378,7 +430,7 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
             raise deezer_failure(error) from None
 
     @app.delete("/api/player/queue/entries/{entry_id}")
-    async def delete_entry(entry_id: str, _: None = Depends(require_access)) -> dict[str, Any]:
+    async def delete_entry(entry_id: str, _: None = Depends(require_operator)) -> dict[str, Any]:
         try:
             state = manager.remove_entry(entry_id)
         except KeyError:
@@ -388,7 +440,7 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
 
     @app.post("/api/player/queue/entries/{entry_id}/move")
     async def move_entry(
-        entry_id: str, request: Request, _: None = Depends(require_access)
+        entry_id: str, request: Request, _: None = Depends(require_operator)
     ) -> dict[str, Any]:
         payload = await _read_body(request)
         index = payload.get("index")
@@ -402,7 +454,7 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
             raise HTTPException(status_code=400, detail=str(error)) from None
 
     @app.post("/api/player/queue/entries/{entry_id}/play")
-    async def play_entry(entry_id: str, _: None = Depends(require_access)) -> dict[str, Any]:
+    async def play_entry(entry_id: str, _: None = Depends(require_operator)) -> dict[str, Any]:
         try:
             state = manager.play_entry(entry_id)
         except KeyError:
@@ -411,13 +463,13 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
         return state
 
     @app.post("/api/player/queue/next")
-    async def next_entry(_: None = Depends(require_access)) -> dict[str, Any]:
+    async def next_entry(_: None = Depends(require_operator)) -> dict[str, Any]:
         state = manager.next_entry()
         schedule_radio()
         return state
 
     @app.post("/api/player/queue/pause")
-    async def pause_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
+    async def pause_entry(request: Request, _: None = Depends(require_operator)) -> dict[str, Any]:
         payload = await _read_body(request)
         paused = payload.get("paused")
         if not isinstance(paused, bool):
@@ -425,16 +477,16 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
         return manager.set_paused(paused)
 
     @app.post("/api/player/queue/clear")
-    async def clear_queue(_: None = Depends(require_access)) -> dict[str, Any]:
+    async def clear_queue(_: None = Depends(require_operator)) -> dict[str, Any]:
         return manager.clear()
 
     @app.post("/api/player/queue/auto/clear")
-    async def clear_auto_queue(_: None = Depends(require_access)) -> dict[str, Any]:
+    async def clear_auto_queue(_: None = Depends(require_operator)) -> dict[str, Any]:
         return manager.clear_auto()
 
     @app.post("/api/player/queue/auto")
     async def set_auto_queue(
-        request: Request, _: None = Depends(require_access)
+        request: Request, _: None = Depends(require_operator)
     ) -> dict[str, Any]:
         payload = await _read_body(request)
         enabled = payload.get("enabled")
@@ -447,7 +499,7 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
 
     @app.post("/api/player/playback")
     async def report_playback(
-        request: Request, _: None = Depends(require_access)
+        request: Request, _: None = Depends(require_operator)
     ) -> dict[str, Any]:
         payload = await _read_body(request)
         entry_id = payload.get("entryId")
@@ -467,14 +519,16 @@ def attach_player_api(app: FastAPI, manager: Any, token: str | None = None) -> N
     @app.websocket("/api/player/ws")
     async def player_socket(websocket: WebSocket) -> None:
         host = _websocket_host(websocket)
-        if is_loopback_address(host):
+        public = is_public_request(websocket.headers)
+        if not public and is_loopback_address(host):
             await websocket.accept()
         else:
-            if not secret or not is_local_network_address(host):
+            allowed = public or is_local_network_address(host)
+            if not allowed or not (secret or guest_secret):
                 await websocket.close(code=REMOTE_CLOSE_CODE)
                 return
             await websocket.accept()
-            if not await authenticate_socket(websocket, secret):
+            if not await authenticate_socket_any(websocket, (secret, guest_secret)):
                 await websocket.close(code=REMOTE_CLOSE_CODE)
                 return
         ensure_broadcast_task()

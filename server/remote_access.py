@@ -10,6 +10,10 @@ Règles :
   machine) reste autorisé sans jeton ;
 - un client du réseau local doit présenter le jeton pour ouvrir le canal de
   contrôle ;
+- un invité présente un jeton séparé, qui ne donne accès qu'à la file ;
+- une requête qui porte l'en-tête de proxy public (`X-Nightlight-Public`) est
+  traitée comme publique même si elle arrive de la boucle locale par le
+  tunnel : le jeton y est obligatoire ;
 - le jeton est généré au démarrage s'il n'est pas fourni par
   `NIGHTLIGHT_REMOTE_TOKEN`, vit uniquement en mémoire et n'est jamais
   journalisé ni renvoyé par `/api/health` ou `/api/diagnostic` ;
@@ -38,12 +42,35 @@ _PROBE_TIMEOUT_SEC = 0.25
 # Jeton de session : 32 octets d'entropie, adapté à un usage local.
 _TOKEN_BYTES = 32
 
+# En-tête posé par le proxy public (Caddy) avant de pousser vers le tunnel.
+# Une requête qui le porte vient d'Internet : le fait qu'elle arrive de la
+# boucle locale via le tunnel ne doit jamais la dispenser de jeton.
+PUBLIC_HEADER = "x-nightlight-public"
+_PUBLIC_MARKERS = {"1", "true", "yes"}
+
+
+def is_public_request(headers: Any) -> bool:
+    """Vrai si un proxy public a marqué la requête comme venue d'Internet."""
+    value = headers.get(PUBLIC_HEADER) if headers is not None else None
+    return isinstance(value, str) and value.strip().lower() in _PUBLIC_MARKERS
+
 
 def generate_remote_token(configured: str | None) -> str:
     """Réutilise le jeton fourni, sinon en génère un pour la session.
 
     Le jeton n'est jamais écrit sur disque : il ne survit pas au redémarrage,
     comme un mot de passe de session.
+    """
+    token = (configured or "").strip()
+    return token or secrets.token_urlsafe(_TOKEN_BYTES)
+
+
+def generate_guest_token(configured: str | None) -> str:
+    """Jeton des invités, distinct du jeton opérateur.
+
+    Un invité ne peut que lire la file, chercher et ajouter des morceaux. Le
+    jeton vit en mémoire comme celui de l'opérateur, sauf si
+    `NIGHTLIGHT_GUEST_TOKEN` est fourni pour un lien de soirée durable.
     """
     token = (configured or "").strip()
     return token or secrets.token_urlsafe(_TOKEN_BYTES)
@@ -166,6 +193,16 @@ def remote_url(address: str, port: int, token: str) -> str:
     return f"http://{address}:{port}/remote#t={token}"
 
 
+def guest_url(address: str | None, port: int, token: str, public_url: str = "") -> str | None:
+    """URL de la télécommande invité, publique si elle est configurée."""
+    base = (public_url or "").strip().rstrip("/")
+    if base != "":
+        return f"{base}/remote#g={token}"
+    if address is None:
+        return None
+    return f"http://{address}:{port}/remote#g={token}"
+
+
 def qr_svg(data: str) -> str:
     """QR code SVG autonome, sans dépendance graphique lourde."""
     qr = segno.make(data, error="m")
@@ -184,7 +221,32 @@ def ticket_payload(
     return {"ok": True, "available": True, "url": url, "token": token}
 
 
+def guest_ticket_payload(
+    token: str,
+    port: int,
+    address: str | None,
+    public_url: str = "",
+    requested_port: int | None = None,
+) -> dict[str, Any]:
+    """Contenu de `/api/remote/guest-ticket` : jeton invité, public en priorité."""
+    url = guest_url(address, _public_port(port, requested_port), token, public_url)
+    if url is None:
+        return {"ok": True, "available": False, "url": None, "token": None}
+    return {"ok": True, "available": True, "url": url, "token": token}
+
+
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+
+
+def _is_loopback_owner(request: Request) -> bool:
+    """Réservé à la machine du show, jamais à une requête du tunnel public."""
+    if is_public_request(request.headers):
+        return False
+    host = effective_client_host(
+        request.client.host if request.client else None,
+        request.headers.get("x-forwarded-for"),
+    )
+    return is_loopback_address(host)
 
 
 def attach_remote_access(
@@ -192,19 +254,17 @@ def attach_remote_access(
     token: str,
     port: int,
     address_probe=detect_lan_address,
+    guest_token: str = "",
+    public_url: str = "",
 ) -> None:
-    """Ajoute le ticket et le QR, réservés à la boucle locale."""
+    """Ajoute les tickets et QR, réservés à la boucle locale."""
 
     def requested_address() -> str | None:
         return address_probe()
 
     @app.get("/api/remote/ticket")
     async def remote_ticket(request: Request, port_query: int | None = Query(None, alias="port")):
-        host = effective_client_host(
-            request.client.host if request.client else None,
-            request.headers.get("x-forwarded-for"),
-        )
-        if not is_loopback_address(host):
+        if not _is_loopback_owner(request):
             return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
         address = requested_address()
         payload = ticket_payload(token, port, address, port_query)
@@ -212,11 +272,7 @@ def attach_remote_access(
 
     @app.get("/api/remote/qr.svg")
     async def remote_qr(request: Request, port_query: int | None = Query(None, alias="port")):
-        host = effective_client_host(
-            request.client.host if request.client else None,
-            request.headers.get("x-forwarded-for"),
-        )
-        if not is_loopback_address(host):
+        if not _is_loopback_owner(request):
             return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
         address = requested_address()
         payload = ticket_payload(token, port, address, port_query)
@@ -224,3 +280,30 @@ def attach_remote_access(
         if url is None:
             return JSONResponse(status_code=404, content={"ok": False}, headers=_NO_STORE)
         return Response(content=qr_svg(url), media_type="image/svg+xml", headers=_NO_STORE)
+
+    if guest_token:
+
+        @app.get("/api/remote/guest-ticket")
+        async def remote_guest_ticket(
+            request: Request, port_query: int | None = Query(None, alias="port")
+        ):
+            if not _is_loopback_owner(request):
+                return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
+            payload = guest_ticket_payload(
+                guest_token, port, requested_address(), public_url, port_query
+            )
+            return JSONResponse(content=payload, headers=_NO_STORE)
+
+        @app.get("/api/remote/guest-qr.svg")
+        async def remote_guest_qr(
+            request: Request, port_query: int | None = Query(None, alias="port")
+        ):
+            if not _is_loopback_owner(request):
+                return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
+            payload = guest_ticket_payload(
+                guest_token, port, requested_address(), public_url, port_query
+            )
+            url = payload.get("url")
+            if url is None:
+                return JSONResponse(status_code=404, content={"ok": False}, headers=_NO_STORE)
+            return Response(content=qr_svg(str(url)), media_type="image/svg+xml", headers=_NO_STORE)

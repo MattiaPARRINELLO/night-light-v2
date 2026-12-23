@@ -7,6 +7,9 @@
  * passent par le REST, le WebSocket ne fait que lire l'état.
  */
 
+
+import { apiUrl, socketUrl } from "./apiBase";
+
 export const QUEUE_STATE_PATH = "/api/player/state";
 export const QUEUE_WS_PATH = "/api/player/ws";
 export const QUEUE_TOKEN_STORAGE = "night-light-remote-token";
@@ -91,7 +94,7 @@ export type QueueLinkStatus = "connecting" | "open" | "offline";
 export function takeQueueToken(): string | undefined {
   const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
   const params = new URLSearchParams(hash);
-  const fromHash = params.get("t")?.trim() || undefined;
+  const fromHash = params.get("t")?.trim() || params.get("g")?.trim() || undefined;
   const stored = sessionStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() || undefined;
   const token = fromHash ?? stored;
   if (token !== undefined) sessionStorage.setItem(QUEUE_TOKEN_STORAGE, token);
@@ -105,8 +108,7 @@ export function takeQueueToken(): string | undefined {
 export function queueSocketUrl(): string {
   const configured = import.meta.env.VITE_QUEUE_WS as string | undefined;
   if (typeof configured === "string" && configured.trim() !== "") return configured.trim();
-  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${location.host}${QUEUE_WS_PATH}`;
+  return socketUrl(QUEUE_WS_PATH);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -246,7 +248,7 @@ async function requestQueue(
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = JSON.stringify(body);
-  const response = await fetch(path, init);
+  const response = await fetch(apiUrl(path), init);
   const payload = await readJson(response);
   if (!response.ok) throw new Error(errorMessage(payload, response.status));
   const state = parseQueueState(payload);
@@ -419,7 +421,7 @@ async function requestPage<T>(
   const headers: Record<string, string> = {};
   const bearer = normalizedToken(token);
   if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
-  const response = await fetch(path, { headers, cache: "no-store" });
+  const response = await fetch(apiUrl(path), { headers, cache: "no-store" });
   const payload = await readJson(response);
   if (!response.ok) throw new Error(errorMessage(payload, response.status));
   if (!isRecord(payload) || !Array.isArray(payload.items)) {

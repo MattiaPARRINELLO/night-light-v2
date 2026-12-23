@@ -6,7 +6,7 @@
  * disparaît en mode kiosque (le dashboard reprend la main).
  */
 
-import { displayRemoteUrl, fetchRemoteTicket, remoteQrSrc } from "../shared/remote-ticket";
+import { displayRemoteUrl, fetchGuestTicket, guestQrSrc } from "../shared/remote-ticket";
 
 /** Rafraîchit assez souvent pour suivre un changement de réseau, sans coût. */
 const REFRESH_MS = 30_000;
@@ -16,12 +16,12 @@ async function refresh(
   image: HTMLImageElement,
   label: HTMLElement,
 ): Promise<void> {
-  const ticket = await fetchRemoteTicket();
+  const ticket = await fetchGuestTicket();
   if (ticket === null || !ticket.available || ticket.url === null) {
     card.hidden = true;
     return;
   }
-  image.src = remoteQrSrc();
+  image.src = guestQrSrc();
   // Le fragment porte le jeton : on ne l'écrit jamais à l'écran.
   label.textContent = displayRemoteUrl(ticket.url);
   card.hidden = false;

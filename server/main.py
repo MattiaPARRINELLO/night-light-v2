@@ -93,7 +93,7 @@ from .queue.deezer import lookup_for_queue_track, track_query
 from .queue.manager import QueueManager
 from .queue.models import QueueTrack
 from .relay import attach_control_relay
-from .remote_access import attach_remote_access, generate_remote_token
+from .remote_access import attach_remote_access, generate_guest_token, generate_remote_token
 from .retrieve.cache import AudioCache
 from .retrieve.deezer import DeezerProvider
 from .retrieve.models import Candidate, TrackQuery, audio_cache_key, normalize_text
@@ -927,9 +927,16 @@ app = FastAPI(
 # démarrage s'il n'est pas fourni : le réseau local ne peut pas ouvrir le canal
 # sans lui.
 _remote_token = generate_remote_token(state.settings.remote_token)
+_guest_token = generate_guest_token(state.settings.guest_token)
 attach_control_relay(app, _remote_token)
-attach_player_api(app, state.player, _remote_token)
-attach_remote_access(app, _remote_token, state.settings.port)
+attach_player_api(app, state.player, _remote_token, _guest_token)
+attach_remote_access(
+    app,
+    _remote_token,
+    state.settings.port,
+    guest_token=_guest_token,
+    public_url=state.settings.public_url,
+)
 # Transport DMX : optionnel, sans matériel ni pyserial le routeur répond une
 # erreur de configuration et le reste du serveur vit normalement.
 app.include_router(dmx_ws.router)

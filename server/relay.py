@@ -29,7 +29,12 @@ import secrets
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
-from .remote_access import effective_client_host, is_local_network_address, is_loopback_address
+from .remote_access import (
+    effective_client_host,
+    is_local_network_address,
+    is_loopback_address,
+    is_public_request,
+)
 
 # Un message porte au plus une analyse complète (courbes comprises) : quelques
 # centaines de kilo-octets. Au-delà, c'est une anomalie, on l'ignore.
@@ -160,11 +165,12 @@ def attach_control_relay(app: FastAPI, remote_token: str | None = None) -> Contr
     @app.websocket("/api/control")
     async def control_socket(websocket: WebSocket) -> None:
         host = _client_host(websocket)
-        if is_loopback_address(host):
+        public = is_public_request(websocket.headers)
+        if not public and is_loopback_address(host):
             await websocket.accept()
             await pump(websocket)
             return
-        if token == "" or not is_local_network_address(host):
+        if token == "" or (not public and not is_local_network_address(host)):
             await websocket.close(code=REMOTE_CLOSE_CODE)
             return
         await websocket.accept()
@@ -177,6 +183,8 @@ def attach_control_relay(app: FastAPI, remote_token: str | None = None) -> Contr
 
         @app.websocket("/api/remote")
         async def remote_socket(websocket: WebSocket) -> None:
+            # Le canal de contrôle reste réservé à l'opérateur : un jeton
+            # invité ne doit jamais pouvoir changer la lumière ou le show.
             if not _authorized(websocket.headers.get("authorization"), token):
                 await websocket.close(code=REMOTE_CLOSE_CODE)
                 return

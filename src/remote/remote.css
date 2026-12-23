@@ -1,6 +1,7 @@
-/* Télécommande Night Light : inspiration Deezer.
-   Fond sombre légèrement violet, cartes arrondies, typographie blanche et
-   grasse, dégradé violet vers magenta comme unique signal d'action. */
+/* Télécommande Night Light : régie de nuit.
+   Fond encre froid, lumière chaude de scène (orange tungstène) comme seul
+   signal d'action, surfaces nettes et angles courts plutôt que des pilules.
+   L'objectif est de sentir la console de lumière, pas une app de streaming. */
 
 @font-face {
   font-family: "Instrument Sans";
@@ -1317,4 +1318,451 @@ body.remote input[type="range"]::-moz-range-thumb {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* =====================================================================
+   Direction « régie de nuit » : surcharge complète de la palette et des
+   surfaces. Garde les composants et la mise en page, change le caractère.
+   ===================================================================== */
+
+body.remote {
+  --rm-bg: #07090d;
+  --rm-surface: #10151c;
+  --rm-surface-2: #1a212b;
+  --rm-line: rgba(244, 241, 232, 0.1);
+  --rm-line-strong: rgba(244, 241, 232, 0.22);
+  --rm-ink: #f4f1e8;
+  --rm-muted: #a9aca6;
+  --rm-faint: #72776f;
+  --rm-purple: #ff7a2f;
+  --rm-pink: #ffc24d;
+  --rm-grad: linear-gradient(135deg, #ff6a2a 0%, #ffb347 100%);
+  --rm-danger: #ff5c5c;
+  --rm-ok: #5fe3a1;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  color-scheme: dark;
+  background:
+    radial-gradient(90% 55% at 12% -8%, rgba(255, 106, 42, 0.2), transparent 62%),
+    radial-gradient(70% 45% at 105% 28%, rgba(96, 165, 250, 0.08), transparent 65%),
+    var(--rm-bg);
+  background-attachment: fixed;
+}
+
+.rm-shell {
+  gap: 20px;
+  padding-left: 18px;
+  padding-right: 18px;
+}
+
+.rm-head {
+  padding: 4px 2px;
+}
+
+.rm-brand b {
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  font-size: 1.2rem;
+}
+
+.rm-brand small {
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rm-brand .brand-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px 5px 5px 14px;
+  box-shadow: 0 0 22px rgba(255, 122, 47, 0.5);
+}
+
+.rm-status {
+  padding: 6px 10px;
+  border: 1px solid var(--rm-line);
+  border-radius: 8px;
+  background: rgba(16, 21, 28, 0.7);
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+}
+
+.rm-status::before {
+  width: 6px;
+  height: 6px;
+}
+
+/* ------------------------------------------------------------- mini-lecteur */
+
+.rm-mini {
+  border-radius: 14px;
+  background: rgba(16, 21, 28, 0.92);
+  border-color: var(--rm-line);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+}
+
+.rm-mini-progress-fill {
+  background: var(--rm-grad);
+}
+
+.rm-mini-title {
+  letter-spacing: -0.01em;
+}
+
+/* --------------------------------------------------------------- vignettes */
+
+.rm-art {
+  border-radius: 9px;
+  background: linear-gradient(145deg, #232b36 0%, #3a2418 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.rm-art-mini {
+  border-radius: 8px;
+}
+
+.rm-art-large {
+  width: min(68vw, 244px);
+  height: min(68vw, 244px);
+  border-radius: 14px;
+  box-shadow:
+    0 28px 60px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.05),
+    0 0 90px -30px rgba(255, 122, 47, 0.45);
+}
+
+/* ------------------------------------------------------------------ lecture */
+
+.rm-now {
+  justify-items: start;
+  text-align: left;
+  padding: 8px 2px 2px;
+  gap: 2px;
+}
+
+.rm-now-art-wrap {
+  width: 100%;
+  place-items: start;
+  padding: 2px 0 12px;
+}
+
+.rm-kicker {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rm-pink);
+}
+
+.rm-now h1 {
+  font-size: clamp(1.9rem, 8vw, 2.5rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 0.98;
+  margin-top: 6px;
+}
+
+.rm-meta {
+  color: var(--rm-muted);
+  font-size: 0.98rem;
+}
+
+.rm-progress {
+  height: 4px;
+  margin-top: 16px;
+  background: rgba(244, 241, 232, 0.12);
+}
+
+.rm-progress-fill {
+  background: var(--rm-grad);
+}
+
+.rm-now-actions {
+  margin-top: 12px;
+}
+
+/* ------------------------------------------------------------------ boutons */
+
+.rm-btn {
+  min-height: 46px;
+  border-radius: 12px;
+  background: var(--rm-surface-2);
+  border: 1px solid var(--rm-line);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.rm-btn-primary {
+  border-color: transparent;
+  color: #1b0c03;
+  font-weight: 800;
+  box-shadow: 0 10px 26px rgba(255, 106, 42, 0.22);
+}
+
+.rm-btn-subtle {
+  border-color: transparent;
+  background: transparent;
+}
+
+.rm-btn-subtle:active:not(:disabled) {
+  background: var(--rm-surface-2);
+}
+
+.rm-icon-btn {
+  border-radius: 10px;
+}
+
+.rm-icon-btn:active:not(:disabled) {
+  background: var(--rm-surface-2);
+}
+
+.rm-btn:focus-visible,
+.rm-icon-btn:focus-visible,
+.rm-nav-btn:focus-visible,
+.rm-mini-open:focus-visible,
+.rm-search-clear:focus-visible,
+.rm-toast-action:focus-visible,
+.rm-toggle:focus-visible,
+.rm-blackout:focus-visible,
+.rm-boost:focus-visible {
+  outline: 2px solid var(--rm-pink);
+  outline-offset: 2px;
+}
+
+/* -------------------------------------------------------------------- cartes */
+
+.rm-card {
+  padding: 16px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #121820 0%, #0e1319 100%);
+  box-shadow: inset 0 1px 0 rgba(244, 241, 232, 0.04);
+}
+
+.rm-card-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--rm-muted);
+}
+
+.rm-upnext {
+  gap: 10px;
+}
+
+.rm-upnext-item {
+  gap: 10px;
+}
+
+/* ------------------------------------------------------------------ réglages */
+
+body.remote input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: rgba(244, 241, 232, 0.14);
+}
+
+body.remote input[type="range"]::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  border: 3px solid #0e1319;
+  background: var(--rm-grad);
+  box-shadow: 0 0 0 1px rgba(255, 122, 47, 0.6);
+}
+
+body.remote input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: rgba(244, 241, 232, 0.14);
+}
+
+body.remote input[type="range"]::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border: 3px solid #0e1319;
+  background: var(--rm-pink);
+}
+
+.rm-input {
+  min-height: 48px;
+  border-radius: 12px;
+  border-color: var(--rm-line);
+  background: var(--rm-surface-2);
+}
+
+.rm-input:focus {
+  border-color: var(--rm-purple);
+  box-shadow: 0 0 0 3px rgba(255, 122, 47, 0.2);
+}
+
+.rm-boost {
+  min-height: 100px;
+  border: 1px solid rgba(255, 122, 47, 0.35);
+  border-radius: 14px;
+  background:
+    radial-gradient(90% 120% at 50% 0%, rgba(255, 122, 47, 0.24), transparent 70%),
+    var(--rm-surface);
+}
+
+.rm-boost:active,
+.rm-boost.is-held {
+  background:
+    radial-gradient(90% 120% at 50% 0%, rgba(255, 106, 42, 0.62), transparent 78%),
+    var(--rm-surface-2);
+}
+
+.rm-toggle {
+  border-radius: 12px;
+  background: var(--rm-surface);
+}
+
+.rm-toggle[aria-pressed="true"] {
+  border-color: var(--rm-purple);
+  background: rgba(255, 122, 47, 0.12);
+}
+
+.rm-toggle[aria-pressed="true"]::after {
+  color: var(--rm-pink);
+}
+
+.rm-blackout {
+  min-height: 84px;
+  border: 1px solid rgba(255, 92, 92, 0.3);
+  border-radius: 14px;
+  background: rgba(255, 92, 92, 0.1);
+}
+
+.rm-blackout[aria-pressed="true"] {
+  border-color: rgba(255, 92, 92, 0.65);
+  background: rgba(255, 92, 92, 0.24);
+}
+
+/* ---------------------------------------------------------------------- file */
+
+.rm-queue-list,
+.rm-results {
+  gap: 6px;
+}
+
+.rm-swipe {
+  border-radius: 12px;
+}
+
+.rm-swipe-left {
+  color: var(--rm-danger);
+}
+
+.rm-row {
+  min-height: 64px;
+  border-radius: 12px;
+  background: var(--rm-surface);
+}
+
+.rm-row:hover {
+  border-color: var(--rm-line-strong);
+}
+
+.rm-row.is-dragging {
+  border-color: var(--rm-purple);
+  background: var(--rm-surface-2);
+}
+
+.rm-badge {
+  border-radius: 6px;
+  padding: 2px 7px;
+  letter-spacing: 0.02em;
+}
+
+.rm-badge-preparing {
+  background: rgba(255, 122, 47, 0.16);
+  color: var(--rm-pink);
+}
+
+.rm-chip {
+  border-radius: 9px;
+  border-color: var(--rm-line);
+  background: var(--rm-surface);
+}
+
+.rm-search-field {
+  border-radius: 12px;
+  background: var(--rm-surface);
+}
+
+/* --------------------------------------------------------------------- nav */
+
+.rm-nav {
+  border-radius: 16px;
+  background: rgba(13, 18, 24, 0.94);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+.rm-nav-indicator {
+  border-radius: 11px;
+  box-shadow: 0 8px 20px rgba(255, 106, 42, 0.28);
+}
+
+.rm-nav-btn {
+  font-size: 0.72rem;
+  letter-spacing: 0.01em;
+}
+
+.rm-nav-btn[aria-selected="true"] {
+  color: #1b0c03;
+}
+
+/* ------------------------------------------------------------------- toast */
+
+.rm-toast {
+  border-radius: 12px;
+  background: var(--rm-surface-2);
+  border-color: var(--rm-line-strong);
+}
+
+.rm-toast-action {
+  border-radius: 9px;
+  background: var(--rm-grad);
+  color: #1b0c03;
+  font-weight: 800;
+}
+
+/* ------------------------------------------------------------------ invité */
+
+/* Un invité ne voit que la file et l'ajout : ni réglages lumière, ni
+   commandes de lecture, ni actions destructrices. Le serveur refuse aussi
+   ces routes avec son jeton, l'interface ne fait que refléter ce droit. */
+
+body.is-guest #rm-tab-light,
+body.is-guest #rm-panel-light,
+body.is-guest .rm-now-actions,
+body.is-guest #rm-mini-actions,
+body.is-guest #rm-clear,
+body.is-guest #rm-auto-toggle,
+body.is-guest #rm-auto-clear,
+body.is-guest #rm-playlist-shuffle,
+body.is-guest .rm-swipe-hint {
+  display: none;
+}
+
+body.is-guest .rm-nav {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+body.is-guest .rm-nav-indicator {
+  width: calc((100% - 12px) / 3);
+}
+
+/* ------------------------------------------------------------- mode invité */
+
+body.is-guest #rm-tab-light,
+body.is-guest #rm-panel-light,
+body.is-guest .rm-mini-actions,
+body.is-guest .rm-now-actions,
+body.is-guest #rm-clear,
+body.is-guest .rm-auto-actions,
+body.is-guest #rm-playlist-shuffle,
+body.is-guest .rm-swipe-hint {
+  display: none;
+}
+
+body.is-guest .rm-status.is-online {
+  color: var(--rm-pink);
 }

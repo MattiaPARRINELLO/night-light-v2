@@ -109,3 +109,34 @@ def test_client_derriere_proxy_local_sans_jeton_refuse() -> None:
         phone.send_text('{"command":{"type":"hello"}}')
         phone.receive_text()
     assert closed.value.code == REMOTE_CLOSE_CODE
+
+
+def test_tunnel_public_exige_le_jeton_operateur_sur_control() -> None:
+    # Le proxy public pousse depuis la boucle locale : sans l'en-tête public,
+    # le serveur croirait à un dashboard local. Avec l'en-tête, le jeton
+    # opérateur est obligatoire et un jeton invité est refusé.
+    app = FastAPI()
+    attach_control_relay(app, "operateur")
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        with client.websocket_connect(
+            "/api/control", headers={"x-nightlight-public": "1"}
+        ) as socket_ws:
+            socket_ws.send_text('{"type":"auth","token":"invite"}')
+            with pytest.raises(WebSocketDisconnect):
+                socket_ws.receive_text()
+        with client.websocket_connect(
+            "/api/control", headers={"x-nightlight-public": "1"}
+        ) as socket_ws:
+            socket_ws.send_text('{"type":"auth","token":"operateur"}')
+            socket_ws.send_text('{"hello":1}')
+        response = client.get(
+            "/api/remote/health",
+            headers={"x-nightlight-public": "1", "Authorization": "Bearer invite"},
+        )
+        assert response.status_code == 403
+        assert (
+            client.get(
+                "/api/remote/health", headers={"Authorization": "Bearer operateur"}
+            ).status_code
+            == 200
+        )

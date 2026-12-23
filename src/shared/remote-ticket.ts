@@ -15,20 +15,34 @@ export interface RemoteTicket {
   url: string | null;
 }
 
+/** QR du lien invité : file et ajout seulement, jamais les réglages show. */
+export function remoteQrSrc(): string {
+  return `/api/remote/guest-qr.svg${portQuery()}`;
+}
+
 /** Port de la page, pour que le lien scanné atteigne la même origine. */
 function portQuery(): string {
   return location.port === "" ? "" : `?port=${encodeURIComponent(location.port)}`;
 }
 
 /** Adresse de l'image QR, utile seulement quand un ticket est disponible. */
-export function remoteQrSrc(): string {
-  return `/api/remote/qr.svg${portQuery()}`;
-}
-
 /** Demande le ticket courant, sans jamais jeter d'exception à l'appelant. */
 export async function fetchRemoteTicket(): Promise<RemoteTicket | null> {
+  return fetchTicket("/api/remote/ticket");
+}
+
+/** QR du lien invité : file et ajout seulement, jamais les réglages show. */
+export function guestQrSrc(): string {
+  return `/api/remote/guest-qr.svg${portQuery()}`;
+}
+
+export async function fetchGuestTicket(): Promise<RemoteTicket | null> {
+  return fetchTicket("/api/remote/guest-ticket");
+}
+
+async function fetchTicket(path: string): Promise<RemoteTicket | null> {
   try {
-    const response = await fetch(`/api/remote/ticket${portQuery()}`, { cache: "no-store" });
+    const response = await fetch(`${path}${portQuery()}`, { cache: "no-store" });
     if (!response.ok) return null;
     const payload = (await response.json()) as TicketResponse;
     if (payload.available !== true || typeof payload.url !== "string") {

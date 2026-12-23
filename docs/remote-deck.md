@@ -48,7 +48,30 @@ pas enregistrés : ils répondent `404`.
 Le VPS héberge Caddy dans `/opt/homarr`. La configuration ajoute un relais sous
 `main.mprnl.fr`, car `light.mprnl.fr` n'a pas d'enregistrement DNS actif.
 
-Bloc Caddyfile :
+## Invités (accès public à la file)
+
+Les invités ne doivent pouvoir que consulter la file, chercher et ajouter des
+morceaux. La lumière, les commandes show et les actions destructrices
+(vider, retirer, réordonner, lire, pause, suivant) restent réservées à
+l'opérateur.
+
+- **Jeton invité** : généré au démarrage comme le jeton opérateur, ou fixé par
+  `NIGHTLIGHT_GUEST_TOKEN` pour garder le même lien pendant une soirée.
+- **Base publique** : `NIGHTLIGHT_PUBLIC_URL=https://main.mprnl.fr/nightlight`
+  fait pointer le QR invité vers le tunnel. Sans elle, le QR pointe vers
+  l'adresse LAN.
+- **Ticket et QR invités** : `/api/remote/guest-ticket` et
+  `/api/remote/guest-qr.svg`, servis uniquement à la boucle locale. C'est ce
+  lien que le dashboard et l'écran de show affichent désormais. Le jeton
+  voyage dans le fragment `#g=…`.
+- **Rôle** : `GET /api/player/session` renvoie `operator` ou `guest`. La page
+  `/remote` masque l'onglet Lumière et les commandes de lecture pour un
+  invité.
+
+Le tunnel public ne doit exposer que la page et les routes utiles aux invités.
+Le proxy ajoute `X-Nightlight-Public: 1` (et remplace toute valeur envoyée par
+le client) : le serveur traite alors la requête comme publique même si elle
+arrive de la boucle locale par le tunnel, et le jeton devient obligatoire.
 
 ```caddyfile
 main.mprnl.fr {
@@ -56,12 +79,21 @@ main.mprnl.fr {
         reverse_proxy checkmate-stats:8099
     }
     # Télécommande Night Light : tunnel SSH vers un socket Unix.
-    handle_path /nightlight/* {
-        reverse_proxy unix//srv/nightlight/remote.sock
+    # Seules la page invité, ses assets et l'API de file sont exposés.
+    @nightlight path /nightlight/remote /nightlight/assets/* /nightlight/api/player/* /nightlight/api/library /nightlight/api/library/* /nightlight/api/remote/*
+    handle @nightlight {
+        uri strip_prefix /nightlight
+        reverse_proxy unix//srv/nightlight/remote.sock {
+            header_up X-Nightlight-Public 1
+        }
     }
     reverse_proxy homarr:7575
 }
 ```
+
+Le bloc `handle @nightlight` s'appuie sur `base: "./"` côté Vite : la page
+`/nightlight/remote` charge ses scripts en relatif et tous les appels REST ou
+WebSocket portent le préfixe `/nightlight`.
 
 Le conteneur Caddy monte le dossier du socket :
 

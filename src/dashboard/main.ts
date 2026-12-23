@@ -17,7 +17,7 @@ import {
   type Limits,
 } from "../core/api";
 import { normalizeEveningSeed } from "../core/show";
-import { displayRemoteUrl, fetchRemoteTicket, remoteQrSrc } from "../shared/remote-ticket";
+import { displayRemoteUrl, fetchGuestTicket, guestQrSrc } from "../shared/remote-ticket";
 import {
   ControlLink,
   MODE_LABELS,
@@ -472,9 +472,9 @@ class Dashboard {
     const image = document.getElementById("remote-qr");
     const url = document.getElementById("remote-url");
     if (!(image instanceof HTMLImageElement) || panel === null || url === null) return;
-    const ticket = await fetchRemoteTicket();
+    const ticket = await fetchGuestTicket();
     if (ticket === null || !ticket.available || ticket.url === null) return;
-    image.src = remoteQrSrc();
+    image.src = guestQrSrc();
     // Le fragment porte le jeton : on ne l'affiche jamais en clair.
     url.textContent = displayRemoteUrl(ticket.url);
     panel.hidden = false;
