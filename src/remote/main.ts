@@ -232,3 +232,13 @@ if (link !== null) {
 }
 
 initPlayer({ token, onStatus: setStatus, role });
+
+// PWA : la télécommande peut être ajoutée à l'écran d'accueil de l'invité.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    const url = new URL("./sw.js", location.href).pathname;
+    void navigator.serviceWorker.register(url).catch(() => {
+      // Pas de service worker : la page reste utilisable normalement.
+    });
+  });
+}

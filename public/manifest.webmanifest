@@ -1,0 +1,19 @@
+{
+  "name": "Night Light",
+  "short_name": "Night Light",
+  "description": "Télécommande de la soirée : file d'attente et ajout de morceaux.",
+  "start_url": "./remote",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#07090d",
+  "theme_color": "#07090d",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

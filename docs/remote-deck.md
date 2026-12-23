@@ -80,7 +80,7 @@ main.mprnl.fr {
     }
     # Télécommande Night Light : tunnel SSH vers un socket Unix.
     # Seules la page invité, ses assets et l'API de file sont exposés.
-    @nightlight path /nightlight/remote /nightlight/assets/* /nightlight/api/player/* /nightlight/api/library /nightlight/api/library/* /nightlight/api/remote/*
+    @nightlight path /nightlight/remote /nightlight/assets/* /nightlight/manifest.webmanifest /nightlight/sw.js /nightlight/icon.svg /nightlight/api/player/* /nightlight/api/library /nightlight/api/library/* /nightlight/api/remote/*
     handle @nightlight {
         uri strip_prefix /nightlight
         reverse_proxy unix//srv/nightlight/remote.sock {

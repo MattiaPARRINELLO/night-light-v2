@@ -1766,3 +1766,58 @@ body.is-guest .rm-swipe-hint {
 body.is-guest .rm-status.is-online {
   color: var(--rm-pink);
 }
+
+/* ------------------------------------------------------------- ajout invité */
+
+.rm-onboard {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid rgba(255, 122, 47, 0.35);
+  border-radius: 14px;
+  background: rgba(255, 122, 47, 0.08);
+}
+
+.rm-onboard[hidden] {
+  display: none;
+}
+
+.rm-onboard-title {
+  font-family: var(--rm-display);
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.rm-onboard-text {
+  color: var(--rm-muted);
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+.rm-nick-label {
+  color: var(--rm-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.rm-nick-input {
+  min-height: 42px;
+}
+
+.rm-row-wait {
+  color: var(--rm-pink);
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-row.is-clickable {
+  cursor: pointer;
+}
+
+#rm-panel-add .rm-search-form {
+  position: sticky;
+  top: calc(68px + env(safe-area-inset-top));
+  z-index: 10;
+  padding: 6px 0;
+  background: var(--rm-bg);
+}
