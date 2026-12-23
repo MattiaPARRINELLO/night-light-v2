@@ -326,3 +326,10 @@
     max-height: 46vh;
   }
 }
+
+/* Le panneau de commandes ne doit plus recouvrir l'écran de projection :
+   l'opérateur pilote depuis le dashboard ou la télécommande. Les éléments
+   restent dans le DOM pour ne pas casser les liaisons JS existantes. */
+#hud {
+  display: none !important;
+}
