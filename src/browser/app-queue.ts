@@ -83,7 +83,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     this.queuePlaybackIntent = false;
     this.queueReconnectResume = false;
     const token = this.queueToken;
-    const link = new QueueLink(token === undefined ? {} : { token });
+    const link = new QueueLink({ ...(token === undefined ? {} : { token }), stageFrames: true });
     this.queueLink = link;
     let linkOpened = false;
     link.onStatus((status) => {

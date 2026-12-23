@@ -21,7 +21,7 @@ let nextId = 1;
 let worker: Worker | null = null;
 let workerStarted = false;
 
-function firePending(timestamp: number): void {
+export function tickStageFrames(timestamp = performance.now()): void {
   if (!document.hidden) return;
   // Copie d'abord : le callback de boucle planifie l'image suivante, et une
   // Map parcourue pendant son ajout rejouerait cette image en boucle.
@@ -44,14 +44,14 @@ function ensureWorker(): void {
         "let id=setInterval(()=>postMessage(0),33);onmessage=(e)=>{if(e.data==='stop'){clearInterval(id);id=null}else if(e.data==='start'&&id===null){id=setInterval(()=>postMessage(0),33)}}";
       const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
       worker = new Worker(url);
-      worker.onmessage = () => firePending(performance.now());
+      worker.onmessage = () => tickStageFrames();
       return;
     } catch {
       worker = null;
     }
   }
   // Repli sans Worker : utile seulement pour les navigateurs très anciens.
-  window.setInterval(() => firePending(performance.now()), 33);
+  window.setInterval(() => tickStageFrames(), 33);
 }
 
 /** Demande une image, par rAF si visible ou par le ticker ouvrier si caché. */
