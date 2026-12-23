@@ -18,7 +18,7 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { venvExecutable } from "./python.mjs";
+import { pythonCommand, venvExecutable } from "./python.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const apiPort = process.env.API_PORT ?? "8787";
@@ -113,6 +113,53 @@ if (usePortless) {
   });
 }
 
+/** Port réellement écouté par Vite (Portless le fournit, sinon WEB_PORT). */
+function currentWebPort() {
+  if (!usePortless) return webPort;
+  const listed = spawnSync("npx", ["--no-install", "portless", "list"], {
+    encoding: "utf8",
+    shell: windows,
+  });
+  const line = (listed.stdout ?? "")
+    .split("\n")
+    .find((entry) => /https:\/\/nightlight\.localhost\s+->/.test(entry));
+  const match = line?.match(/->\s*localhost:(\d+)/);
+  return match?.[1] ?? null;
+}
+
+/** Affiche le QR opérateur (accès complet) dans la console, une fois l'API prête. */
+async function printOperatorQr(attempt = 0) {
+  const port = currentWebPort();
+  if (port === null) {
+    if (attempt < 20) setTimeout(() => void printOperatorQr(attempt + 1), 500);
+    return;
+  }
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${apiPort}/api/remote/ticket?port=${encodeURIComponent(port)}`,
+      { headers: { accept: "application/json" } },
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const ticket = await response.json();
+    if (typeof ticket.url !== "string" || ticket.url === "") return;
+    console.log("\n[dev] QR contrôleur (opérateur, accès complet) :");
+    console.log(ticket.url);
+    const python = pythonCommand(root);
+    spawnSync(
+      python.command,
+      [
+        ...python.args,
+        "-c",
+        "import segno, sys; segno.make(sys.argv[1], error='m').terminal(compact=True)",
+        ticket.url,
+      ],
+      { cwd: root, stdio: ["ignore", "inherit", "inherit"] },
+    );
+  } catch {
+    if (attempt < 20) setTimeout(() => void printOperatorQr(attempt + 1), 500);
+  }
+}
+
 /**
  * Annonce les URL LAN, une fois que Portless a choisi son port.
  *
@@ -163,6 +210,8 @@ function announceAddresses(port) {
 if (lan) {
   setTimeout(() => announceLan(), usePortless ? 2000 : 1000);
 }
+// Le QR opérateur s'affiche dans le terminal Bun dès que l'API répond.
+setTimeout(() => void printOperatorQr(), usePortless ? 2000 : 1000);
 
 // Les deux processus tournent jusqu'à Ctrl-C : le gestionnaire de signaux
 // installé plus haut déclenche shutdown(). `launch()` renvoie un enfant de
