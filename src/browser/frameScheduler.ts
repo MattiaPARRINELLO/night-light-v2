@@ -14,6 +14,8 @@ interface PendingFrame {
   callback: FrameCallback;
   raf: number;
   fired: boolean;
+  /** Instant de planification, pour détecter un rAF suspendu par le navigateur. */
+  createdAt: number;
 }
 
 const pending = new Map<number, PendingFrame>();
@@ -22,12 +24,17 @@ let worker: Worker | null = null;
 let workerStarted = false;
 
 export function tickStageFrames(timestamp = performance.now()): void {
-  if (!document.hidden) return;
   // Copie d'abord : le callback de boucle planifie l'image suivante, et une
   // Map parcourue pendant son ajout rejouerait cette image en boucle.
   const due = Array.from(pending.entries());
   for (const [id, entry] of due) {
     if (entry.fired || pending.get(id) !== entry) continue;
+    // Onglet caché, fenêtre sans focus ou bureau virtuel changé : rAF est
+    // suspendu ou fortement ralenti par le navigateur sans forcément passer
+    // document.hidden à true. On prend alors le relais dès qu'une image attend
+    // depuis trop longtemps.
+    const stale = timestamp - entry.createdAt >= 45;
+    if (!document.hidden && document.hasFocus() && !stale) continue;
     entry.fired = true;
     cancelAnimationFrame(entry.raf);
     pending.delete(id);
@@ -59,7 +66,12 @@ export function requestStageFrame(callback: FrameCallback): number {
   ensureWorker();
   const id = nextId;
   nextId += 1;
-  const entry: PendingFrame = { callback, raf: 0, fired: false };
+  const entry: PendingFrame = {
+    callback,
+    raf: 0,
+    fired: false,
+    createdAt: performance.now(),
+  };
   pending.set(id, entry);
   entry.raf = requestAnimationFrame((timestamp) => {
     if (entry.fired) return;
