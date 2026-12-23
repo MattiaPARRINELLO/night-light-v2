@@ -15,6 +15,7 @@ export class AudioEngine {
    */
   private muted = false;
   private objectUrl: string | null = null;
+  private readonly prepared = new Map<string, string>();
 
   constructor() {
     this.element = document.createElement("audio");
@@ -37,7 +38,36 @@ export class AudioEngine {
    * récupérant le blob d'abord, le morceau continue de jouer même si le
    * serveur disparaît pendant la soirée.
    */
+  /** Précharge un morceau en blob local pour un changement de piste instantané. */
+  async prepare(url: string): Promise<void> {
+    if (this.prepared.has(url)) return;
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) return;
+      const blob = await response.blob();
+      if (this.prepared.size >= 3) {
+        const oldest = this.prepared.keys().next().value;
+        if (oldest !== undefined) {
+          const oldUrl = this.prepared.get(oldest);
+          this.prepared.delete(oldest);
+          if (oldUrl !== undefined) URL.revokeObjectURL(oldUrl);
+        }
+      }
+      this.prepared.set(url, URL.createObjectURL(blob));
+    } catch {
+      // Le préchargement est facultatif : loadResilient refera le travail.
+    }
+  }
+
   async loadResilient(url: string): Promise<void> {
+    const ready = this.prepared.get(url);
+    if (ready !== undefined) {
+      this.prepared.delete(url);
+      if (this.objectUrl !== null) URL.revokeObjectURL(this.objectUrl);
+      this.objectUrl = ready;
+      this.load(ready);
+      return;
+    }
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {

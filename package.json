@@ -55,7 +55,8 @@
     "check:remote-ui": "bun tests/e2e/remote_ui_check.mjs",
     "smoke:binary": "bun tests/smoke/binary_smoke.mjs",
     "smoke:launcher": "bun tests/smoke/launcher_smoke.mjs",
-    "verify:safety": "bun tools/verify-safety.ts"
+    "verify:safety": "bun tools/verify-safety.ts",
+    "services:install": "bun scripts/install-services.mjs"
   },
   "devDependencies": {
     "@types/bun": "latest",
