@@ -1300,3 +1300,66 @@ def test_deux_files_manuelle_prioritaire_sur_auto(tmp_path: Path) -> None:
     state = manager.clear()
     assert state["queue"] == []
     assert [e["title"] for e in state["autoQueue"]] == ["F"]
+
+
+def test_invite_lit_et_ajoute_sans_piloter_ni_toucher_la_lumiere(tmp_path: Path) -> None:
+    from fastapi import FastAPI
+
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    public = {"x-nightlight-public": "1"}
+    guest = {**public, "Authorization": "Bearer invite"}
+    operator = {**public, "Authorization": "Bearer operateur"}
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        # Le tunnel public arrive de la boucle locale : sans jeton, tout est refusé.
+        assert client.get("/api/player/state", headers=public).status_code == 403
+        session = client.get("/api/player/session", headers=guest)
+        assert session.status_code == 200 and session.json()["role"] == "guest"
+        assert client.get("/api/player/session", headers=operator).json()["role"] == "operator"
+        assert client.get("/api/player/session").json()["role"] == "operator"
+
+        added = client.post(
+            "/api/player/queue/entries",
+            headers=guest,
+            json={"source": "deezer", "title": "Titre", "artist": "Artiste", "deezerId": "1"},
+        )
+        assert added.status_code == 200
+        assert client.get("/api/player/state", headers=guest).status_code == 200
+
+        entry_id = added.json()["queue"][0]["id"]
+        for method, path, body in (
+            ("POST", "/api/player/queue/next", None),
+            ("POST", "/api/player/queue/clear", None),
+            ("POST", "/api/player/queue/pause", {"paused": True}),
+            ("POST", "/api/player/queue/auto", {"enabled": False}),
+            ("POST", f"/api/player/queue/entries/{entry_id}/play", None),
+            ("POST", f"/api/player/queue/entries/{entry_id}/move", {"index": 0}),
+            ("DELETE", f"/api/player/queue/entries/{entry_id}", None),
+        ):
+            response = client.request(method, path, headers=guest, json=body)
+            assert response.status_code == 403, path
+        bulk = client.post(
+            "/api/player/queue/entries/bulk",
+            headers=guest,
+            json={
+                "entries": [{"source": "deezer", "title": "B", "artist": "Artiste"}],
+                "play": True,
+            },
+        )
+        assert bulk.status_code == 403
+
+        # L'opérateur garde tous les droits.
+        assert client.post("/api/player/queue/clear", headers=operator).status_code == 200
+
+    with (
+        TestClient(app, client=("127.0.0.1", 50000)) as client,
+        client.websocket_connect(
+            "/api/player/ws", headers={**public, "Authorization": "Bearer invite"}
+        ) as socket_ws,
+    ):
+        socket_ws.send_text('{"type":"auth","token":"invite"}')
+        first = socket_ws.receive_text()
+        assert '"type": "state"' in first or '"type":"state"' in first

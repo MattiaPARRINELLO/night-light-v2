@@ -172,3 +172,27 @@ def test_jeton_absent_de_health_diagnostic_et_reglages() -> None:
         response = client.get(path)
         assert response.status_code == 200, path
         assert token not in response.text, path
+
+
+def test_ticket_invite_public_prioritaire() -> None:
+    from server.remote_access import guest_ticket_payload
+
+    payload = guest_ticket_payload(
+        "invite", 8787, "192.168.1.50", public_url="https://main.mprnl.fr/nightlight/"
+    )
+    assert payload["url"] == "https://main.mprnl.fr/nightlight/remote#g=invite"
+    local = guest_ticket_payload("invite", 8787, "192.168.1.50")
+    assert local["url"] == "http://192.168.1.50:8787/remote#g=invite"
+    assert guest_ticket_payload("invite", 8787, None)["available"] is False
+
+
+def test_ticket_invite_refuse_le_tunnel_public() -> None:
+    app = FastAPI()
+    attach_remote_access(
+        app, TOKEN, PORT, address_probe=lambda: "192.168.1.50", guest_token="invite"
+    )
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert client.get("/api/remote/guest-ticket").status_code == 200
+        response = client.get("/api/remote/guest-ticket", headers={"x-nightlight-public": "1"})
+        assert response.status_code == 403
+        assert "invite" not in response.text

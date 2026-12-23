@@ -353,6 +353,10 @@ class Settings:
     reduce_flashes: bool = False
     # Secret d'accès distant : uniquement dans l'environnement, jamais écrit.
     remote_token: str = ""
+    # Jeton des invités (file uniquement) et base publique du tunnel, ex.
+    # https://main.mprnl.fr/nightlight. Jamais écrits dans settings.json.
+    guest_token: str = ""
+    public_url: str = ""
     # Origine des secrets : « env », « file » ou vide.
     deezer_arl_source: str = ""
     groq_api_key: str = ""
@@ -455,6 +459,8 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
         groq_api_key_source=groq_api_key_source,
         secrets_file=str(secrets_file),
         remote_token=(os.environ.get("NIGHTLIGHT_REMOTE_TOKEN") or "").strip(),
+        guest_token=(os.environ.get("NIGHTLIGHT_GUEST_TOKEN") or "").strip(),
+        public_url=(os.environ.get("NIGHTLIGHT_PUBLIC_URL") or "").strip().rstrip("/"),
         workers=max(
             1, _int_value(_raw_value("ANALYZE_WORKERS", file_values, "analyzeWorkers", 1), 1)
         ),
@@ -710,6 +716,7 @@ def settings_view(settings: Settings) -> dict[str, Any]:
                 "source": settings.groq_api_key_source or None,
             },
             "remoteToken": {"configured": bool(settings.remote_token)},
+            "guestToken": {"configured": bool(settings.guest_token)},
         },
         "editable": list(EDITABLE_KEYS),
         "restartRequired": [],
