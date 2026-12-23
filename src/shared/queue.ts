@@ -28,6 +28,7 @@ export interface QueueEntry {
   deezerId: string | null;
   isrc: string | null;
   coverUrl: string | null;
+  previewUrl?: string | null;
   preparation: PreparationState;
   preparationError: string;
   addedBy?: string;
@@ -65,6 +66,7 @@ export type QueueEntryInput =
       album?: string;
       durationSec?: number;
       coverUrl?: string | null;
+      previewUrl?: string | null;
       addedBy?: string;
     }
   | {
@@ -76,6 +78,7 @@ export type QueueEntryInput =
       isrc?: string | null;
       durationSec?: number;
       coverUrl?: string | null;
+      previewUrl?: string | null;
       addedBy?: string;
     };
 
@@ -147,6 +150,7 @@ function parseQueueEntry(raw: unknown): QueueEntry | null {
   if (!isNullableString(raw.deezerId)) return null;
   if (!isNullableString(raw.isrc)) return null;
   if (raw.coverUrl !== undefined && !isNullableString(raw.coverUrl)) return null;
+  if (raw.previewUrl !== undefined && !isNullableString(raw.previewUrl)) return null;
   if (raw.addedBy !== undefined && typeof raw.addedBy !== "string") return null;
   if (typeof raw.preparationError !== "string") return null;
   if (!isFiniteNumber(raw.addedAt)) return null;
@@ -161,6 +165,7 @@ function parseQueueEntry(raw: unknown): QueueEntry | null {
     deezerId: raw.deezerId,
     isrc: raw.isrc,
     coverUrl: typeof raw.coverUrl === "string" ? raw.coverUrl : null,
+    previewUrl: typeof raw.previewUrl === "string" ? raw.previewUrl : null,
     preparation: raw.preparation,
     preparationError: raw.preparationError,
     addedBy: typeof raw.addedBy === "string" ? raw.addedBy : "",
@@ -299,6 +304,73 @@ export function addQueueEntry(input: QueueEntryInput, token?: string): Promise<Q
 
 export function removeQueueEntry(id: string, token?: string): Promise<QueueState> {
   return requestQueue(`/api/player/queue/entries/${encodeURIComponent(id)}`, "DELETE", undefined, token);
+}
+
+export interface GuestSummary {
+  owner: string;
+  name: string;
+  count: number;
+  blocked: boolean;
+}
+
+export async function fetchGuests(token?: string): Promise<GuestSummary[]> {
+  const headers: Record<string, string> = { ...ownerHeaders() };
+  const bearer = normalizedToken(token);
+  if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
+  const response = await fetch(apiUrl("/api/player/guests"), { headers, cache: "no-store" });
+  if (!response.ok) return [];
+  const payload = (await response.json()) as { guests?: unknown };
+  if (!Array.isArray(payload.guests)) return [];
+  return payload.guests.filter(
+    (guest): guest is GuestSummary =>
+      typeof guest === "object" &&
+      guest !== null &&
+      typeof (guest as GuestSummary).owner === "string" &&
+      typeof (guest as GuestSummary).name === "string" &&
+      typeof (guest as GuestSummary).count === "number",
+  );
+}
+
+export function clearGuestQueue(owner: string, token?: string): Promise<QueueState> {
+  return requestQueue(
+    `/api/player/guests/${encodeURIComponent(owner)}/queue`,
+    "DELETE",
+    undefined,
+    token,
+  );
+}
+
+export async function blockGuest(
+  owner: string,
+  blocked: boolean,
+  token?: string,
+): Promise<void> {
+  await requestQueueJson(
+    `/api/player/guests/${encodeURIComponent(owner)}/block`,
+    "POST",
+    { blocked },
+    token,
+  );
+}
+
+async function requestQueueJson(
+  path: string,
+  method: string,
+  body: unknown,
+  token: string | undefined,
+): Promise<unknown> {
+  const headers: Record<string, string> = { ...ownerHeaders() };
+  const bearer = normalizedToken(token);
+  if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
+  headers["Content-Type"] = "application/json";
+  const response = await fetch(apiUrl(path), {
+    method,
+    headers,
+    body: JSON.stringify(body),
+  });
+  const payload = await readJson(response);
+  if (!response.ok) throw new Error(errorMessage(payload, response.status));
+  return payload;
 }
 
 /** Annule son propre ajout pendant la fenêtre de 60 s. */

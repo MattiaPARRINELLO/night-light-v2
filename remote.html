@@ -28,6 +28,11 @@
         <span id="rm-status" class="rm-status" role="status" aria-live="polite">connexion…</span>
       </header>
 
+      <div id="rm-owned" class="rm-owned" role="status" hidden>
+        <span aria-hidden="true">♪</span>
+        <span id="rm-owned-text"></span>
+      </div>
+
       <div id="rm-mini" class="rm-mini" role="group" aria-label="Lecture en cours">
         <button id="rm-mini-open" class="rm-mini-open" type="button" aria-label="Ouvrir la lecture en cours">
           <span id="rm-mini-art" class="rm-art rm-art-mini" aria-hidden="true"></span>
@@ -102,9 +107,14 @@
         >
           <div class="rm-panel-head">
             <p class="rm-kicker" id="rm-queue-count">0 morceau en attente</p>
-            <button id="rm-clear" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
-              Vider ma file
-            </button>
+            <span class="rm-queue-tools">
+              <button id="rm-queue-mine" class="rm-btn rm-btn-subtle rm-btn-small" type="button" aria-pressed="false">
+                Ma musique
+              </button>
+              <button id="rm-clear" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+                Vider ma file
+              </button>
+            </span>
           </div>
           <p class="rm-swipe-hint">Glisse à droite pour lire, à gauche pour retirer, ou utilise la poignée pour réordonner.</p>
           <ul id="rm-queue-list" class="rm-queue-list"></ul>
@@ -150,6 +160,9 @@
               placeholder="Ex. Léa"
               autocomplete="nickname"
             />
+            <button id="rm-copy-link" class="rm-btn rm-btn-subtle rm-btn-small" type="button">
+              Copier le lien invité
+            </button>
           </section>
 
           <div class="rm-switch" role="tablist" aria-label="Ajouter un morceau">
@@ -162,6 +175,11 @@
           </div>
 
           <div id="rm-search-view" class="rm-add-view">
+            <div class="rm-search-tools">
+              <button id="rm-explicit-toggle" class="rm-chip" type="button" aria-pressed="false">
+                Sans explicite
+              </button>
+            </div>
             <form id="rm-search-form" class="rm-search-form" role="search">
               <label class="visually-hidden" for="rm-search-query">
                 Rechercher un titre ou un artiste

@@ -1821,3 +1821,62 @@ body.is-guest .rm-status.is-online {
   padding: 6px 0;
   background: var(--rm-bg);
 }
+
+/* ------------------------------------------------------- améliorations invité */
+
+.rm-owned {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 194, 77, 0.4);
+  border-radius: 12px;
+  background: rgba(255, 194, 77, 0.1);
+  color: var(--rm-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.rm-owned[hidden] {
+  display: none;
+}
+
+.rm-owned span:first-child {
+  color: var(--rm-pink);
+}
+
+.rm-queue-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#rm-queue-mine[aria-pressed="true"] {
+  color: var(--rm-pink);
+}
+
+.rm-search-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rm-preview-btn {
+  width: 36px;
+  height: 36px;
+  font-size: 0.72rem;
+  color: var(--rm-muted);
+}
+
+.rm-preview-btn.is-playing {
+  color: var(--rm-pink);
+}
+
+body.rm-hide-explicit .rm-row-explicit {
+  display: none;
+}
+
+.rm-guests .rm-guest-row {
+  min-height: 58px;
+  padding: 8px 10px;
+}

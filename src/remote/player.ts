@@ -21,6 +21,9 @@ import {
   moveQueueEntry,
   nextQueue,
   removeOwnQueueEntry,
+  fetchGuests,
+  clearGuestQueue,
+  blockGuest,
   playQueueEntry,
   removeQueueEntry,
   setAutoPlay,
@@ -49,6 +52,7 @@ interface LibraryTrack {
   album: string;
   durationSec: number;
   coverUrl: string;
+  previewUrl?: string | null;
 }
 
 interface DeezerTrack {
@@ -58,6 +62,8 @@ interface DeezerTrack {
   album: string;
   durationSec: number;
   coverUrl: string | null;
+  previewUrl?: string | null;
+  explicit?: boolean;
 }
 
 type ResultItem =
@@ -228,6 +234,7 @@ function inputForEntry(entry: QueueEntry): QueueEntryInput {
       album: entry.album,
       durationSec: entry.durationSec,
       coverUrl,
+      previewUrl: entry.previewUrl ?? null,
     };
   }
   return {
@@ -239,6 +246,7 @@ function inputForEntry(entry: QueueEntry): QueueEntryInput {
     isrc: entry.isrc,
     durationSec: entry.durationSec,
     coverUrl,
+    previewUrl: entry.previewUrl ?? null,
   };
 }
 
@@ -252,6 +260,7 @@ function inputForResult(item: ResultItem, addedBy: string): QueueEntryInput {
       album: item.track.album,
       durationSec: item.track.durationSec,
       coverUrl: item.track.coverUrl,
+      previewUrl: item.track.previewUrl ?? null,
       ...(addedBy === "" ? {} : { addedBy }),
     };
   }
@@ -263,6 +272,7 @@ function inputForResult(item: ResultItem, addedBy: string): QueueEntryInput {
     deezerId: item.track.deezerId,
     durationSec: item.track.durationSec,
     coverUrl: item.track.coverUrl,
+    previewUrl: item.track.previewUrl ?? null,
     ...(addedBy === "" ? {} : { addedBy }),
   };
 }
@@ -329,6 +339,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   const upnextList = el<HTMLUListElement>("rm-upnext");
   const upnextEmpty = el<HTMLElement>("rm-upnext-empty");
 
+  const queuePanel = el<HTMLElement>("rm-panel-queue");
   const queueCount = el<HTMLElement>("rm-queue-count");
   const queueList = el<HTMLUListElement>("rm-queue-list");
   const queueEmpty = el<HTMLElement>("rm-queue-empty");
@@ -381,6 +392,11 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   const playlistTracksEl = el<HTMLUListElement>("rm-playlist-tracks");
 
   const navIndicator = el<HTMLElement>("rm-nav-indicator");
+  const ownedBanner = el<HTMLElement>("rm-owned");
+  const ownedText = el<HTMLElement>("rm-owned-text");
+  const queueMineButton = el<HTMLButtonElement>("rm-queue-mine");
+  const explicitToggle = el<HTMLButtonElement>("rm-explicit-toggle");
+  const copyLinkButton = el<HTMLButtonElement>("rm-copy-link");
   const onboard = el<HTMLElement>("rm-onboard");
   const nicknameInput = el<HTMLInputElement>("rm-nickname");
   const toast = el<HTMLElement>("rm-toast");
@@ -401,6 +417,60 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   let progressAt = performance.now();
   let progressPlaying = false;
   let progressDuration = 0;
+  let previewAudio: HTMLAudioElement | null = null;
+  let previewButton: HTMLButtonElement | null = null;
+  let hideExplicit = false;
+  try {
+    hideExplicit = localStorage.getItem("night-light-hide-explicit") === "1";
+  } catch {
+    hideExplicit = false;
+  }
+  let showMine = false;
+  try {
+    showMine = localStorage.getItem("night-light-show-mine") === "1";
+  } catch {
+    showMine = false;
+  }
+
+  function applyExplicitFilter(): void {
+    document.body.classList.toggle("rm-hide-explicit", hideExplicit);
+    explicitToggle.setAttribute("aria-pressed", String(hideExplicit));
+    explicitToggle.textContent = hideExplicit ? "Sans explicite ✓" : "Sans explicite";
+  }
+
+  function stopPreview(): void {
+    if (previewAudio !== null) {
+      previewAudio.pause();
+      previewAudio = null;
+    }
+    if (previewButton !== null) {
+      previewButton.classList.remove("is-playing");
+      previewButton.textContent = "▶";
+      previewButton = null;
+    }
+  }
+
+  function togglePreview(url: string, button: HTMLButtonElement): void {
+    if (previewButton === button && previewAudio !== null) {
+      stopPreview();
+      return;
+    }
+    stopPreview();
+    const audio = new Audio(url);
+    previewAudio = audio;
+    previewButton = button;
+    button.classList.add("is-playing");
+    button.textContent = "■";
+    audio.addEventListener("ended", () => {
+      if (previewAudio === audio) stopPreview();
+    });
+    audio.addEventListener("error", () => {
+      if (previewAudio === audio) stopPreview();
+    });
+    void audio.play().catch(() => {
+      if (previewAudio === audio) stopPreview();
+    });
+  }
 
   const NICKNAME_KEY = "night-light-nickname";
 
@@ -513,6 +583,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     try {
       const next = await action();
       applyState(next);
+      void refreshGuests();
       return next;
     } catch (error) {
       showToast(errorMessage(error));
@@ -570,6 +641,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   function paintNow(current: QueueState): void {
     const entry = current.current;
     if (entry === null) {
+      ownedBanner.hidden = true;
       if (lastNowSignature !== "") {
         lastNowSignature = "";
         miniTitle.textContent = "Rien en cours";
@@ -612,6 +684,10 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       paintArt(miniArt, entry.title, entry.artist, coverUrl);
       paintArt(nowArt, entry.title, entry.artist, coverUrl);
     }
+
+    const mineNow = !current.currentAuto && isMine(entry.addedBy ?? "");
+    ownedBanner.hidden = !mineNow;
+    if (mineNow) ownedText.textContent = `Ton morceau passe maintenant : ${entry.title}`;
 
     const paused = current.playback.status === "paused";
     pauseButton.textContent = paused ? "Reprendre" : "Pause";
@@ -1008,7 +1084,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         (entry) =>
           `${entry.id}|${entry.preparation}|${entry.preparationError}|${entry.addedBy ?? ""}`,
       )
-      .join("|")}#${auto
+      .join("|")}#${showMine ? "mine" : "all"}|${nickname().toLowerCase()}#${auto
       .map((entry) => `${entry.id}|${entry.preparation}|${entry.title}|${entry.artist}`)
       .join("|")}#${current.autoPlay ? "1" : "0"}`;
     if (signature === lastQueueSignature) return;
@@ -1017,21 +1093,30 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       return;
     }
     lastQueueSignature = signature;
+    const mineOnly = showMine && nickname() !== "";
+    const visibleEntries = mineOnly
+      ? entries.filter((entry) => isMine(entry.addedBy ?? ""))
+      : entries;
+    queueMineButton.setAttribute("aria-pressed", String(showMine));
     const totalWaitSec =
-      currentRemainingSec(current) + entries.reduce((sum, entry) => sum + entry.durationSec, 0);
+      currentRemainingSec(current) +
+      visibleEntries.reduce((sum, entry) => sum + entry.durationSec, 0);
     const waitTotal = totalWaitSec <= 5 ? "" : ` · ~${Math.max(1, Math.round(totalWaitSec / 60))} min`;
-    queueCount.textContent =
-      (entries.length === 1 ? "1 morceau en attente" : `${entries.length} morceaux en attente`) +
-      waitTotal;
+    const countLabel =
+      visibleEntries.length === 1 ? "1 morceau en attente" : `${visibleEntries.length} morceaux en attente`;
+    queueCount.textContent = `${mineOnly ? "Ma musique · " : ""}${countLabel}${waitTotal}`;
     clearButton.disabled = entries.length === 0;
-    queueEmpty.hidden = entries.length > 0;
-    queueEmpty.textContent = isGuest
-      ? "Ta file est vide. Ouvre l'onglet Ajouter pour lancer la soirée."
-      : "Ta file est vide.";
+    queueEmpty.hidden = visibleEntries.length > 0;
+    queueEmpty.textContent =
+      mineOnly && entries.length > 0
+        ? "Tu n'as aucun morceau en attente."
+        : isGuest
+          ? "Ta file est vide. Ouvre l'onglet Ajouter pour lancer la soirée."
+          : "Ta file est vide.";
     queueList.replaceChildren();
-    entries.forEach((entry, index) => {
+    visibleEntries.forEach((entry, index) => {
       queueList.append(
-        queueRow(entry, index, entries.length, waitLabel(current, entries, index)),
+        queueRow(entry, index, visibleEntries.length, waitLabel(current, visibleEntries, index)),
       );
     });
     autoList.replaceChildren();
@@ -1071,6 +1156,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   function buildResultRow(item: ResultItem, index: number): HTMLLIElement {
     const shell = document.createElement("li");
     shell.className = "rm-swipe";
+    if (item.kind === "deezer" && item.track.explicit === true) {
+      shell.classList.add("rm-row-explicit");
+    }
     shell.style.setProperty("--i", String(index));
 
     const row = document.createElement("div");
@@ -1097,6 +1185,22 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     const actions = document.createElement("div");
     actions.className = "rm-row-actions";
 
+    const previewUrl =
+      item.kind === "deezer" && typeof item.track.previewUrl === "string"
+        ? item.track.previewUrl
+        : "";
+    if (previewUrl !== "") {
+      const preview = document.createElement("button");
+      preview.type = "button";
+      preview.className = "rm-icon-btn rm-preview-btn";
+      preview.textContent = "▶";
+      preview.setAttribute("aria-label", `Écouter un extrait de ${item.track.title}`);
+      preview.addEventListener("click", (event) => {
+        event.stopPropagation();
+        togglePreview(previewUrl, preview);
+      });
+      actions.append(preview);
+    }
     const addButton = makeIconButton("Ajouter", `Ajouter ${item.track.title} à la file`, "add", "is-accent");
     addButton.addEventListener("click", () => void addResult(item, false, shell));
 
@@ -1176,6 +1280,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         applyState(played);
         showToast(`Lecture : ${item.track.title}`);
       } else {
+        showToast("Ajout en cours…");
         const before = state?.revision ?? 0;
         const next = await addQueueEntry(inputForResult(item, nickname()), token);
         applyState(next);
@@ -1350,6 +1455,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       album: typeof track.album === "string" ? track.album : "",
       durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
       coverUrl: typeof track.coverUrl === "string" ? track.coverUrl : null,
+      previewUrl: typeof track.previewUrl === "string" ? track.previewUrl : null,
+      explicit: track.explicit === true,
     }));
     const total =
       typeof payload.total === "number" && payload.total >= offset + items.length
@@ -1424,6 +1531,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
           album: typeof track.album === "string" ? track.album : "",
           durationSec: typeof track.durationSec === "number" ? track.durationSec : 0,
           coverUrl: typeof track.coverUrl === "string" ? track.coverUrl : null,
+          previewUrl: typeof track.previewUrl === "string" ? track.previewUrl : null,
+          explicit: track.explicit === true,
         }),
       );
     const pick = (key: string, kind: CollectionCard["kind"]): CollectionCard[] =>
@@ -2142,7 +2251,103 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     } catch {
       // Stockage indisponible : le prénom reste valable pour la session.
     }
+    if (state !== null) paintQueue(state);
   });
+
+  applyExplicitFilter();
+  explicitToggle.addEventListener("click", () => {
+    hideExplicit = !hideExplicit;
+    try {
+      localStorage.setItem("night-light-hide-explicit", hideExplicit ? "1" : "0");
+    } catch {
+      // Stockage indisponible : le filtre reste actif pour la session.
+    }
+    applyExplicitFilter();
+  });
+
+  queueMineButton.setAttribute("aria-pressed", String(showMine));
+  queueMineButton.addEventListener("click", () => {
+    if (!showMine && nickname() === "") {
+      showToast("Mets d'abord ton prénom dans l'onglet Ajouter.");
+      return;
+    }
+    showMine = !showMine;
+    try {
+      localStorage.setItem("night-light-show-mine", showMine ? "1" : "0");
+    } catch {
+      // Stockage indisponible : le filtre reste actif pour la session.
+    }
+    if (state !== null) paintQueue(state);
+  });
+
+  copyLinkButton.addEventListener("click", () => {
+    const prefix = location.pathname.startsWith("/nightlight") ? "/nightlight" : "";
+    const link = `${location.origin}${prefix}/remote${token === undefined ? "" : `#g=${encodeURIComponent(token)}`}`;
+    const done = (): void => showToast("Lien invité copié.");
+    if (navigator.clipboard !== undefined) {
+      void navigator.clipboard.writeText(link).then(done).catch(() => showToast(link));
+      return;
+    }
+    showToast(link);
+  });
+
+  let guestsList: HTMLUListElement | null = null;
+
+  async function refreshGuests(): Promise<void> {
+    if (isGuest || guestsList === null) return;
+    const guests = await fetchGuests(token);
+    guestsList.replaceChildren();
+    if (guests.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "rm-empty";
+      empty.textContent = "Aucun invité n'a de morceau en attente.";
+      guestsList.append(empty);
+      return;
+    }
+    for (const guest of guests) {
+      const item = document.createElement("li");
+      item.className = "rm-row rm-guest-row";
+      const info = document.createElement("span");
+      info.className = "rm-row-info";
+      const name = document.createElement("span");
+      name.className = "rm-row-title";
+      name.textContent = `${guest.name === "" ? "Invité anonyme" : guest.name}${guest.blocked ? " (bloqué)" : ""}`;
+      const meta = document.createElement("span");
+      meta.className = "rm-row-meta";
+      meta.textContent = `${guest.count} morceau${guest.count > 1 ? "x" : ""} en attente`;
+      info.append(name, meta);
+      const actions = document.createElement("span");
+      actions.className = "rm-row-actions";
+      const removeAll = makeIconButton("Retirer", `Retirer tous les morceaux de ${guest.name || "cet invité"}`, "remove", "is-danger");
+      removeAll.addEventListener("click", () => void mutate(() => clearGuestQueue(guest.owner, token)));
+      const block = document.createElement("button");
+      block.type = "button";
+      block.className = "rm-btn rm-btn-subtle rm-btn-small";
+      block.textContent = guest.blocked ? "Débloquer" : "Bloquer";
+      block.addEventListener("click", () => {
+        void blockGuest(guest.owner, !guest.blocked, token)
+          .then(() => showToast(guest.blocked ? "Invité débloqué." : "Invité bloqué."))
+          .catch((error) => showToast(errorMessage(error)))
+          .finally(() => void refreshGuests());
+      });
+      actions.append(removeAll, block);
+      item.append(info, actions);
+      guestsList.append(item);
+    }
+  }
+
+  if (!isGuest) {
+    const section = document.createElement("section");
+    section.className = "rm-card rm-guests";
+    const title = document.createElement("h2");
+    title.className = "rm-card-title";
+    title.textContent = "Invités";
+    guestsList = document.createElement("ul");
+    guestsList.className = "rm-results";
+    section.append(title, guestsList);
+    queuePanel.append(section);
+    void refreshGuests();
+  }
 
   // Liste initiale de la bibliothèque et suggestions, pour ne pas ouvrir un écran vide.
   renderRecentSearches();
