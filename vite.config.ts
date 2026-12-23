@@ -1,11 +1,15 @@
 import { defineConfig } from "vite";
 
 const apiTarget = process.env.API_URL ?? "http://127.0.0.1:8787";
+// Port réellement écouté par Vite : Portless le fournit dans PORT, sinon
+// WEB_PORT / 5173. Il sert à construire le QR vers l'URL LAN joignable.
+const webPort = process.env.PORT ?? process.env.WEB_PORT ?? "5173";
 
 const proxy = {
   "/api": {
     target: apiTarget,
     changeOrigin: true,
+    headers: { "X-Nightlight-Web-Port": webPort },
     // Derrière le proxy, le serveur doit voir l'adresse réelle du téléphone :
     // sinon tout le réseau paraîtrait local et le ticket comme le canal de
     // contrôle perdraient leur garde-fou.
