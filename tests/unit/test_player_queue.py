@@ -1644,3 +1644,24 @@ def test_invite_ne_peut_ni_rejeter_ni_lire_les_playlists(tmp_path: Path) -> None
         assert tracks.status_code == 403
         # L'opérateur garde la main.
         assert client.get("/api/player/playlists", headers=operator).status_code != 403
+
+
+def test_ajout_autostart_demarre_si_rien_ne_joue(tmp_path: Path) -> None:
+    manager, _, _ = build_manager(tmp_path)
+    app = make_app(manager)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        response = client.post(
+            "/api/player/queue/entries",
+            json={
+                "source": "deezer",
+                "title": "Premier",
+                "artist": "Artiste",
+                "deezerId": "1",
+                "autostart": True,
+            },
+        )
+        assert response.status_code == 200
+        state = response.json()
+        assert state["current"]["title"] == "Premier"
+        assert state["queue"] == []
+        assert state["playback"]["status"] == "playing"

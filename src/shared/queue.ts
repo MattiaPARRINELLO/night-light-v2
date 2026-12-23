@@ -59,6 +59,7 @@ export interface QueueState {
 
 export type QueueEntryInput =
   | {
+      autostart?: boolean;
       source: "library";
       path: string;
       title: string;
@@ -70,6 +71,7 @@ export type QueueEntryInput =
       addedBy?: string;
     }
   | {
+      autostart?: boolean;
       source: "deezer";
       title: string;
       artist: string;
@@ -599,6 +601,7 @@ export interface BulkQueueInput {
   shuffle?: boolean;
   play?: boolean;
   replace?: boolean;
+  autostart?: boolean;
 }
 
 /** Ajout groupé : playlist entière, éventuellement mélangée et lancée. */
