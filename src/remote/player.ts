@@ -1292,6 +1292,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   }
 
   async function addResult(item: ResultItem, playNow: boolean, shell: HTMLElement): Promise<void> {
+    // Un extrait encore en cours ne doit pas se superposer au morceau qui
+    // démarre sur l'écran de projection.
+    stopPreview();
     if (searchQueryText.trim() !== "") rememberSearch(searchQueryText);
     const identity = resultIdentity(item);
     if (pendingAdds.has(identity)) return;
