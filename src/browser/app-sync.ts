@@ -4,6 +4,7 @@
  * commentaire d'en-tête de `app.ts`).
  */
 
+import { cancelStageFrame, requestStageFrame } from "./frameScheduler";
 import type { App } from "./app";
 import { fetchPlaybackPosition, type PlaybackPositionResponse } from "../core/api";
 import { dbgThrottled, msText } from "../core/debug";
@@ -382,7 +383,7 @@ export function installSync(Target: { prototype: App }): void {
     if (this.syncedRaf !== 0) return;
     let lastTs = 0;
     const loop = (timestamp: number): void => {
-      this.syncedRaf = requestAnimationFrame(loop);
+      this.syncedRaf = requestStageFrame(loop);
       if (!this.syncedMode || this.syncedView === null || this.syncedPlan === null) return;
       // Sans ce suivi, la qualité restait au maximum pendant tout le show : une
       // scène chargée (wash complet plus une famille à faisceaux) dessinait tout
@@ -401,11 +402,11 @@ export function installSync(Target: { prototype: App }): void {
       lastTs = timestamp;
       this.renderSynced();
     };
-    this.syncedRaf = requestAnimationFrame(loop);
+    this.syncedRaf = requestStageFrame(loop);
   };
 
   Target.prototype.stopSyncedMode = function (this: App): void {
-    if (this.syncedRaf !== 0) cancelAnimationFrame(this.syncedRaf);
+    if (this.syncedRaf !== 0) cancelStageFrame(this.syncedRaf);
     this.syncedRaf = 0;
     if (this.syncedTimer !== null) {
       window.clearInterval(this.syncedTimer);

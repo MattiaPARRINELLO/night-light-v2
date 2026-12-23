@@ -4,6 +4,7 @@
  * d'en-tête de `app.ts`).
  */
 
+import { cancelStageFrame, requestStageFrame } from "./frameScheduler";
 import type { App } from "./app";
 import type { HazeLayer, HazeTarget } from "../core/families";
 import { drawTransition, renderFrame, sceneHue, variationStrength } from "../core/render";
@@ -120,7 +121,7 @@ export function installLoop(Target: { prototype: App }): void {
   Target.prototype.startLoop = function (this: App): void {    if (this.rafId !== 0) return;
     this.lastTs = 0;
     const loop = (timestamp: number) => {
-      this.rafId = requestAnimationFrame(loop);
+      this.rafId = requestStageFrame(loop);
       if (this.lastTs === 0) {
         this.lastTs = timestamp;
         return;
@@ -149,7 +150,7 @@ export function installLoop(Target: { prototype: App }): void {
       this.lastRenderAt = timestamp;
       this.tick();
     };
-    this.rafId = requestAnimationFrame(loop);
+    this.rafId = requestStageFrame(loop);
   };
 
   /**
@@ -188,7 +189,7 @@ export function installLoop(Target: { prototype: App }): void {
   };
 
   Target.prototype.stopLoop = function (this: App): void {
-    if (this.rafId !== 0) cancelAnimationFrame(this.rafId);
+    if (this.rafId !== 0) cancelStageFrame(this.rafId);
     this.rafId = 0;
   };
 
