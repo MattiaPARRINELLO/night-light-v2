@@ -9,6 +9,7 @@
 
 
 import { apiUrl, socketUrl } from "./apiBase";
+import { tickStageFrames } from "../browser/frameScheduler";
 
 export const QUEUE_STATE_PATH = "/api/player/state";
 export const QUEUE_WS_PATH = "/api/player/ws";
@@ -424,6 +425,8 @@ export function reportPlayback(report: PlaybackReport, token?: string): Promise<
 
 export interface QueueLinkOptions {
   token?: string;
+  /** Demande au serveur un tick à ~30 Hz pour garder le show actif en arrière-plan. */
+  stageFrames?: boolean;
 }
 
 /**
@@ -434,6 +437,7 @@ export interface QueueLinkOptions {
  */
 export class QueueLink {
   private readonly token: string | undefined;
+  private readonly stageFrames: boolean;
   private socket: WebSocket | null = null;
   private stateHandler: ((state: QueueState) => void) | null = null;
   private statusHandler: ((status: QueueLinkStatus) => void) | null = null;
@@ -444,6 +448,7 @@ export class QueueLink {
 
   constructor(options: QueueLinkOptions = {}) {
     this.token = normalizedToken(options.token);
+    this.stageFrames = options.stageFrames === true;
     this.connect();
   }
 
@@ -473,7 +478,10 @@ export class QueueLink {
   private connect(): void {
     if (this.closed) return;
     try {
-      const socket = new WebSocket(queueSocketUrl());
+      const baseUrl = queueSocketUrl();
+      const socket = new WebSocket(
+        this.stageFrames ? `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}frames=1` : baseUrl,
+      );
       this.socket = socket;
       socket.addEventListener("open", () => {
         if (this.socket !== socket) return;
@@ -522,7 +530,12 @@ export class QueueLink {
     } catch {
       return;
     }
-    if (!isRecord(message) || message.type !== "state") return;
+    if (!isRecord(message)) return;
+    if (message.type === "frame") {
+      tickStageFrames();
+      return;
+    }
+    if (message.type !== "state") return;
     const state = parseQueueState(message.state);
     if (state === null) return;
     this.stateHandler?.(state);

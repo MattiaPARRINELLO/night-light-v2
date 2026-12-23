@@ -47,6 +47,7 @@ GUEST_MAX_TRACK_DURATION_SEC = 600.0
 OWN_CANCEL_WINDOW_SEC = 60.0
 OWNER_HEADER = "x-nightlight-owner"
 BROADCAST_INTERVAL_SEC = 0.2
+FRAME_INTERVAL_SEC = 0.033
 PING_INTERVAL_SEC = 10.0
 
 
@@ -198,6 +199,7 @@ def attach_player_api(
     secret = (token or "").strip()
     guest_secret = (guest_token or "").strip()
     clients: set[WebSocket] = set()
+    frame_clients: set[WebSocket] = set()
     clients_lock = asyncio.Lock()
     broadcast_task: dict[str, asyncio.Task[None] | None] = {"task": None}
 
@@ -281,9 +283,9 @@ def attach_player_api(
             )
         return owner
 
-    async def broadcast(text: str) -> None:
+    async def broadcast(text: str, *, frames_only: bool = False) -> None:
         async with clients_lock:
-            targets = list(clients)
+            targets = list(frame_clients if frames_only else clients)
         dead: list[WebSocket] = []
         for client in targets:
             try:
@@ -294,12 +296,16 @@ def attach_player_api(
             async with clients_lock:
                 for client in dead:
                     clients.discard(client)
+                    frame_clients.discard(client)
 
     async def broadcast_loop() -> None:
         last_revision = manager.revision
         last_emit = time.monotonic()
         while True:
-            await asyncio.sleep(BROADCAST_INTERVAL_SEC)
+            has_frames = bool(frame_clients)
+            await asyncio.sleep(FRAME_INTERVAL_SEC if has_frames else BROADCAST_INTERVAL_SEC)
+            if has_frames:
+                await broadcast('{"type":"frame"}', frames_only=True)
             now = time.monotonic()
             revision = manager.revision
             if revision != last_revision:
@@ -697,8 +703,11 @@ def attach_player_api(
                 await websocket.close(code=REMOTE_CLOSE_CODE)
                 return
         ensure_broadcast_task()
+        wants_frames = websocket.query_params.get("frames") == "1"
         async with clients_lock:
             clients.add(websocket)
+            if wants_frames:
+                frame_clients.add(websocket)
         try:
             initial = json.dumps({"type": "state", "state": manager.snapshot()}, ensure_ascii=False)
             await websocket.send_text(initial)
@@ -711,3 +720,4 @@ def attach_player_api(
         finally:
             async with clients_lock:
                 clients.discard(websocket)
+                frame_clients.discard(websocket)
