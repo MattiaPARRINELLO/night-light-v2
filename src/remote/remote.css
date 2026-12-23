@@ -1821,3 +1821,667 @@ body.is-guest .rm-status.is-online {
   padding: 6px 0;
   background: var(--rm-bg);
 }
+
+/* ------------------------------------------------------- améliorations invité */
+
+.rm-owned {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 194, 77, 0.4);
+  border-radius: 12px;
+  background: rgba(255, 194, 77, 0.1);
+  color: var(--rm-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.rm-owned[hidden] {
+  display: none;
+}
+
+.rm-owned span:first-child {
+  color: var(--rm-pink);
+}
+
+.rm-queue-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#rm-queue-mine[aria-pressed="true"] {
+  color: var(--rm-pink);
+}
+
+.rm-search-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rm-preview-btn {
+  width: 36px;
+  height: 36px;
+  font-size: 0.72rem;
+  color: var(--rm-muted);
+}
+
+.rm-preview-btn.is-playing {
+  color: var(--rm-pink);
+}
+
+body.rm-hide-explicit .rm-row-explicit {
+  display: none;
+}
+
+.rm-guests .rm-guest-row {
+  min-height: 58px;
+  padding: 8px 10px;
+}
+
+/* =====================================================================
+   Passe UI/UX : hiérarchie, respiration, états vides et repères tactiles.
+   Le thème « régie de nuit » est conservé ; on travaille la lecture.
+   ===================================================================== */
+
+body.remote {
+  --rm-radius: 14px;
+  --rm-radius-sm: 10px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.rm-shell {
+  gap: 18px;
+  padding-top: calc(16px + env(safe-area-inset-top));
+}
+
+/* Sur l'onglet Lecture, le grand lecteur remplace le mini-lecteur : pas de
+   doublon de pochette ni de deux boutons pause à l'écran. */
+body[data-tab="listen"] .rm-mini {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ en-tête */
+
+.rm-head {
+  padding: 2px 2px 0;
+}
+
+.rm-brand {
+  gap: 11px;
+}
+
+.rm-brand b {
+  font-size: 1.22rem;
+  letter-spacing: -0.04em;
+}
+
+.rm-brand small {
+  margin-top: 1px;
+  color: var(--rm-faint);
+  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+}
+
+.rm-brand .brand-mark {
+  width: 20px;
+  height: 20px;
+}
+
+.rm-status {
+  padding: 7px 11px;
+  border-radius: 999px;
+  background: var(--rm-surface);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* ----------------------------------------------------------- mini et bannière */
+
+.rm-mini {
+  padding: 7px 8px 9px 9px;
+  border-radius: var(--rm-radius);
+  gap: 10px;
+}
+
+.rm-mini-open {
+  gap: 12px;
+}
+
+.rm-mini-info {
+  gap: 0;
+}
+
+.rm-mini-title {
+  font-size: 0.9rem;
+  letter-spacing: -0.015em;
+}
+
+.rm-mini-artist {
+  font-size: 0.75rem;
+}
+
+.rm-mini-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.rm-mini-btn:disabled {
+  background: transparent;
+}
+
+.rm-mini-track {
+  height: 2px;
+}
+
+.rm-owned {
+  padding: 9px 13px;
+  border-radius: var(--rm-radius-sm);
+  font-size: 0.8rem;
+}
+
+/* --------------------------------------------------------------- onglet lecture */
+
+.rm-now {
+  padding: 4px 2px 6px;
+  gap: 0;
+}
+
+.rm-kicker {
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+}
+
+.rm-now-art-wrap {
+  padding: 6px 0 16px;
+  width: min(100%, 320px);
+}
+
+.rm-art-large {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  max-width: 244px;
+  border-radius: 16px;
+}
+
+.rm-now h1 {
+  font-size: clamp(1.85rem, 8vw, 2.4rem);
+  line-height: 1;
+  letter-spacing: -0.045em;
+  margin-top: 4px;
+  max-width: 100%;
+}
+
+.rm-meta {
+  margin-top: 4px;
+  font-size: 0.95rem;
+  color: var(--rm-muted);
+}
+
+.rm-progress {
+  height: 3px;
+  margin-top: 18px;
+}
+
+.rm-times {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  color: var(--rm-faint);
+}
+
+.rm-now-actions {
+  grid-template-columns: 1.5fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.rm-now-actions .rm-btn-big {
+  min-height: 52px;
+  border-radius: 12px;
+}
+
+/* --------------------------------------------------------------- cartes et titres */
+
+.rm-main {
+  gap: 18px;
+}
+
+.rm-panel {
+  gap: 16px;
+}
+
+.rm-card {
+  padding: 16px;
+  border-radius: var(--rm-radius);
+  border-color: var(--rm-line);
+}
+
+.rm-card-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--rm-muted);
+}
+
+.rm-panel-head {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.rm-upnext {
+  counter-reset: upnext;
+  gap: 2px;
+}
+
+.rm-upnext-item {
+  counter-increment: upnext;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(244, 241, 232, 0.05);
+}
+
+.rm-upnext-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.rm-upnext-item::before {
+  content: counter(upnext);
+  flex: none;
+  width: 18px;
+  color: var(--rm-faint);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.rm-upnext-title {
+  font-size: 0.9rem;
+}
+
+/* --------------------------------------------------------------- onglet ajouter */
+
+.rm-onboard {
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--rm-radius);
+}
+
+.rm-onboard-title {
+  font-size: 1.05rem;
+}
+
+.rm-onboard-text {
+  font-size: 0.82rem;
+}
+
+.rm-nick-label {
+  margin-top: 2px;
+}
+
+.rm-nick-input {
+  min-height: 44px;
+}
+
+#rm-copy-link {
+  justify-self: start;
+  padding: 0;
+  min-height: 30px;
+  color: var(--rm-muted);
+  font-size: 0.78rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rm-switch {
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--rm-surface);
+  border: 1px solid var(--rm-line);
+}
+
+.rm-switch-btn {
+  min-height: 38px;
+  border-radius: 9px;
+  font-size: 0.82rem;
+  color: var(--rm-muted);
+}
+
+.rm-switch-btn[aria-selected="true"] {
+  background: var(--rm-surface-2);
+  color: var(--rm-ink);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05);
+  border-color: var(--rm-line);
+}
+
+.rm-add-view {
+  gap: 14px;
+}
+
+.rm-search-tools {
+  margin-bottom: -4px;
+}
+
+.rm-chip {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--rm-muted);
+}
+
+.rm-chip[aria-pressed="true"] {
+  border-color: rgba(255, 122, 47, 0.45);
+  background: rgba(255, 122, 47, 0.12);
+  color: var(--rm-pink);
+}
+
+#rm-panel-add .rm-search-form {
+  top: calc(62px + env(safe-area-inset-top));
+  margin: 0 -18px;
+  padding: 8px 18px;
+  background: rgba(7, 9, 13, 0.92);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid transparent;
+}
+
+#rm-panel-add .rm-search-field {
+  min-height: 48px;
+  border-radius: 12px;
+  background: var(--rm-surface);
+  border: 1px solid var(--rm-line);
+}
+
+#rm-panel-add .rm-search-field:focus-within {
+  border-color: rgba(255, 122, 47, 0.5);
+  box-shadow: 0 0 0 3px rgba(255, 122, 47, 0.12);
+}
+
+.rm-search-input {
+  font-size: 0.98rem;
+}
+
+.rm-swipe-hint {
+  font-size: 0.72rem;
+  color: var(--rm-faint);
+}
+
+.rm-result-section {
+  gap: 8px;
+}
+
+.rm-results {
+  gap: 5px;
+}
+
+.rm-playlist-more {
+  min-height: 44px;
+}
+
+/* Lignes de résultat et de file plus denses, plus lisibles au pouce. */
+.rm-row {
+  gap: 10px;
+  min-height: 62px;
+  padding: 8px 8px 8px 9px;
+  border-radius: 12px;
+  background: var(--rm-surface);
+}
+
+.rm-row:active {
+  transform: scale(0.995);
+}
+
+.rm-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+}
+
+.rm-art-mini {
+  width: 40px;
+  height: 40px;
+}
+
+.rm-row-info {
+  gap: 1px;
+}
+
+.rm-row-title {
+  font-size: 0.9rem;
+  letter-spacing: -0.01em;
+}
+
+.rm-row-artist,
+.rm-row-meta {
+  font-size: 0.75rem;
+}
+
+.rm-row-actions {
+  gap: 0;
+}
+
+.rm-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+}
+
+.rm-badge {
+  margin-top: 2px;
+  font-size: 0.64rem;
+  letter-spacing: 0.03em;
+}
+
+.rm-row-wait {
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------- file */
+
+.rm-queue-tools {
+  gap: 2px;
+}
+
+.rm-queue-tools .rm-btn-small {
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 0.74rem;
+}
+
+#rm-queue-mine[aria-pressed="true"] {
+  background: rgba(255, 122, 47, 0.12);
+}
+
+.rm-row-pos {
+  flex: none;
+  width: 20px;
+  color: var(--rm-faint);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.rm-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 26px 16px;
+  border: 1px dashed var(--rm-line-strong);
+  border-radius: var(--rm-radius);
+  text-align: center;
+}
+
+.rm-empty-state[hidden] {
+  display: none;
+}
+
+.rm-empty-state .rm-empty {
+  padding: 0;
+  max-width: 260px;
+  line-height: 1.45;
+}
+
+.rm-auto {
+  padding-top: 14px;
+  border-top: 1px solid var(--rm-line);
+}
+
+.rm-auto .rm-results {
+  gap: 4px;
+}
+
+/* --------------------------------------------------------------- navigation */
+
+.rm-nav {
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  padding: 6px;
+  border-radius: 18px;
+  background: rgba(11, 15, 20, 0.94);
+  box-shadow:
+    0 20px 44px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(244, 241, 232, 0.05);
+}
+
+.rm-nav-indicator {
+  top: 6px;
+  bottom: 6px;
+  border-radius: 12px;
+}
+
+.rm-nav-btn {
+  min-height: 52px;
+  gap: 2px;
+  font-size: 0.68rem;
+}
+
+.rm-nav-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+.rm-nav-btn[aria-selected="true"] {
+  font-weight: 800;
+}
+
+/* ------------------------------------------------------------------- toast */
+
+.rm-toast {
+  bottom: calc(88px + env(safe-area-inset-bottom));
+  padding: 11px 12px 11px 16px;
+  border-radius: 12px;
+  background: #1d2530;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  font-size: 0.84rem;
+}
+
+.rm-toast-action {
+  min-height: 34px;
+  padding: 0 12px;
+}
+
+/* --------------------------------------------------------------- accessibilité */
+
+.rm-chip:focus-visible,
+.rm-preview-btn:focus-visible,
+.rm-btn:focus-visible,
+.rm-icon-btn:focus-visible {
+  outline: 2px solid var(--rm-pink);
+  outline-offset: 2px;
+}
+
+@media (max-height: 680px) {
+  .rm-now-art-wrap {
+    width: min(100%, 220px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rm-row:active {
+    transform: none;
+  }
+}
+
+/* Corrections issues des captures réelles : grande pochette, lignes de file
+   compactes, recherche sans double contour, accueil invité replié. */
+
+.rm-art.rm-art-large {
+  width: min(68vw, 244px);
+  height: min(68vw, 244px);
+  aspect-ratio: auto;
+  border-radius: 16px;
+  font-size: 2.9rem;
+}
+
+.rm-row-metameta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 2px;
+}
+
+.rm-row-metameta .rm-badge {
+  margin-top: 0;
+}
+
+.rm-guest-note {
+  display: none;
+  margin-top: 14px;
+  color: var(--rm-faint);
+  font-size: 0.8rem;
+}
+
+body.is-guest .rm-guest-note {
+  display: block;
+}
+
+.rm-search-input:focus,
+.rm-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.rm-onboard.is-compact {
+  padding: 10px 12px;
+  border-color: var(--rm-line);
+  background: var(--rm-surface);
+}
+
+.rm-onboard.is-compact .rm-onboard-title,
+.rm-onboard.is-compact .rm-onboard-text {
+  display: none;
+}
+
+.rm-onboard.is-compact .rm-nick-label {
+  margin-top: 0;
+}
+
+.rm-onboard.is-compact .rm-nick-input {
+  min-height: 38px;
+}
+
+.rm-art.rm-art-large {
+  width: min(calc(100vw - 36px), 300px);
+  height: min(calc(100vw - 36px), 300px);
+}
+
+.rm-search-tools {
+  justify-content: flex-start;
+}
+
+.rm-search-tools .rm-chip {
+  min-height: 30px;
+  font-size: 0.72rem;
+}
+
+.rm-lib-section[hidden] {
+  display: none;
+}
