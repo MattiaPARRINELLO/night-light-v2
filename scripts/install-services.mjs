@@ -23,6 +23,7 @@ function which(name, fallback) {
 }
 
 const bun = which("bun", process.execPath);
+const portless = which("portless", "/usr/bin/portless");
 const uvicorn = existsSync(join(root, ".venv/bin/uvicorn"))
   ? join(root, ".venv/bin/uvicorn")
   : null;
@@ -60,6 +61,7 @@ StartLimitIntervalSec=0
 Type=simple
 WorkingDirectory=${root}
 Environment=API_URL=http://127.0.0.1:8787
+ExecStartPost=-${portless} alias nightlight 5173
 ExecStart=${webCommand}
 Restart=always
 RestartSec=1
