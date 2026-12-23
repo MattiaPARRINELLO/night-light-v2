@@ -54,8 +54,10 @@ class QueueEntry:
     deezer_id: str | None = None
     isrc: str | None = None
     cover_url: str | None = None
+    preview_url: str | None = None
     preparation: str = "pending"
     preparation_error: str = ""
+    added_by: str = ""
     added_at: float = 0.0
 
     @property
@@ -79,8 +81,10 @@ class QueueEntry:
             "deezerId": self.deezer_id,
             "isrc": self.isrc,
             "coverUrl": self.cover_url,
+            "previewUrl": self.preview_url,
             "preparation": self.preparation,
             "preparationError": self.preparation_error,
+            "addedBy": self.added_by,
             "addedAt": float(self.added_at),
         }
 
@@ -111,8 +115,10 @@ class QueueEntry:
             deezer_id=_optional_text(payload.get("deezerId")),
             isrc=_optional_text(payload.get("isrc")),
             cover_url=_optional_text(payload.get("coverUrl")),
+            preview_url=_optional_text(payload.get("previewUrl")),
             preparation=preparation,
             preparation_error=_text(payload.get("preparationError")),
+            added_by=_text(payload.get("addedBy"))[:40],
             added_at=_finite_number(payload.get("addedAt")),
         )
 
@@ -156,7 +162,10 @@ class QueueState:
     playback: QueuePlayback = field(default_factory=QueuePlayback)
     updated_at: float = 0.0
     radio_seed: QueueEntry | None = None
+    radio_seeds: list[QueueEntry] = field(default_factory=list)
     recent_played: list[str] = field(default_factory=list)
+    rejected_artists: list[str] = field(default_factory=list)
+    recent_artists: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -170,7 +179,10 @@ class QueueState:
             "playback": self.playback.to_dict(),
             "updatedAt": float(self.updated_at),
             "radioSeed": self.radio_seed.to_dict() if self.radio_seed is not None else None,
+            "radioSeeds": [entry.to_dict() for entry in self.radio_seeds],
             "recentPlayed": list(self.recent_played),
+            "rejectedArtists": list(self.rejected_artists),
+            "recentArtists": dict(self.recent_artists),
         }
 
     @classmethod
@@ -221,6 +233,25 @@ class QueueState:
             if isinstance(raw_recent, list)
             else []
         )
+        raw_seeds = payload.get("radioSeeds", [])
+        radio_seeds: list[QueueEntry] = []
+        if isinstance(raw_seeds, list):
+            for item in raw_seeds:
+                entry = QueueEntry.from_dict(item)
+                if entry is not None:
+                    radio_seeds.append(entry)
+        raw_rejected = payload.get("rejectedArtists", [])
+        rejected_artists = (
+            [item for item in raw_rejected if isinstance(item, str)]
+            if isinstance(raw_rejected, list)
+            else []
+        )
+        raw_recent_artists = payload.get("recentArtists", {})
+        recent_artists: dict[str, float] = {}
+        if isinstance(raw_recent_artists, dict):
+            for key, value in raw_recent_artists.items():
+                if isinstance(key, str) and isinstance(value, (int, float)):
+                    recent_artists[key] = float(value)
         return cls(
             revision=revision,
             queue=queue,
@@ -231,5 +262,8 @@ class QueueState:
             playback=playback,
             updated_at=_finite_number(payload.get("updatedAt")),
             radio_seed=radio_seed,
+            radio_seeds=radio_seeds,
             recent_played=recent_played,
+            rejected_artists=rejected_artists,
+            recent_artists=recent_artists,
         )

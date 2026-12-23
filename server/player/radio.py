@@ -11,8 +11,10 @@ suggestion.
 from __future__ import annotations
 
 import re
+import time
 import urllib.error
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from .deezer_account import proxy_cover_url
@@ -60,6 +62,8 @@ def _track_payload(raw: dict[str, Any]) -> dict[str, Any] | None:
         "deezer_id": str(track_id),
         "isrc": str(raw.get("isrc") or "").strip() or None,
         "cover_url": cover,
+        "preview_url": str(raw.get("preview") or "").strip() or None,
+        "explicit": bool(raw.get("explicit_lyrics")),
     }
 
 
@@ -73,7 +77,12 @@ def _safe_get(url: str) -> dict[str, Any]:
 
 def _seed_profile(title: str, artist: str, deezer_id: str | None) -> dict[str, Any]:
     """Artiste et métadonnées du morceau de départ, pour filtrer les suggestions."""
-    profile: dict[str, Any] = {"artist_id": None, "explicit": False, "duration": 0.0}
+    profile: dict[str, Any] = {
+        "artist_id": None,
+        "explicit": False,
+        "duration": 0.0,
+        "bpm": 0.0,
+    }
     cleaned_id = (deezer_id or "").strip()
     if cleaned_id.isdigit():
         track = _safe_get(f"{DEEZER_API}/track/{cleaned_id}")
@@ -85,6 +94,10 @@ def _seed_profile(title: str, artist: str, deezer_id: str | None) -> dict[str, A
             profile["duration"] = max(0.0, float(track.get("duration") or 0.0))
         except (TypeError, ValueError):
             profile["duration"] = 0.0
+        try:
+            profile["bpm"] = max(0.0, float(track.get("bpm") or 0.0))
+        except (TypeError, ValueError):
+            profile["bpm"] = 0.0
     if profile["artist_id"] is None:
         query = (artist or title).strip()
         if query != "":
@@ -146,28 +159,127 @@ def _acceptable(
     return seed_duration * 0.4 <= duration <= seed_duration * 2.2
 
 
+_BPM_CACHE: dict[str, tuple[float, float]] = {}
+_BPM_TTL_SEC = 7 * 24 * 3600.0
+
+
+def _candidate_bpms(track_ids: list[str]) -> dict[str, float]:
+    """BPM des candidats, mis en cache une semaine pour limiter les appels Deezer."""
+    now = time.time()
+    values: dict[str, float] = {}
+    missing: list[str] = []
+    for track_id in track_ids:
+        cached = _BPM_CACHE.get(track_id)
+        if cached is not None and now - cached[1] < _BPM_TTL_SEC:
+            if cached[0] > 0:
+                values[track_id] = cached[0]
+        else:
+            missing.append(track_id)
+
+    def fetch_one(track_id: str) -> tuple[str, float]:
+        payload = _safe_get(f"{DEEZER_API}/track/{track_id}")
+        try:
+            bpm = max(0.0, float(payload.get("bpm") or 0.0))
+        except (TypeError, ValueError):
+            bpm = 0.0
+        return track_id, bpm
+
+    if missing:
+        with ThreadPoolExecutor(max_workers=min(8, len(missing))) as pool:
+            for track_id, bpm in pool.map(fetch_one, missing):
+                _BPM_CACHE[track_id] = (bpm, now)
+                if bpm > 0:
+                    values[track_id] = bpm
+    return values
+
+
 def radio_tracks(
     title: str,
     artist: str,
     deezer_id: str | None = None,
     limit: int = RADIO_TRACK_LIMIT,
+    *,
+    seeds: list[dict[str, Any]] | None = None,
+    exclude_artists: set[str] | None = None,
+    familiar_artists: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Suggestions dans l'esprit de l'artiste : lui puis ses proches, filtrées."""
-    profile = _seed_profile(title, artist, deezer_id)
-    artist_id = profile["artist_id"]
-    if not artist_id:
-        return []
-    seed_explicit = bool(profile["explicit"])
-    seed_duration = float(profile["duration"] or 0.0)
+    """Suggestions dans l'esprit des graines : elles puis leurs proches, filtrées.
 
-    ranked: list[tuple[int, dict[str, Any], bool]] = []
-    for index, raw in enumerate(_artist_top_raw(artist_id, 10)):
-        if _acceptable(raw, seed_explicit=seed_explicit, seed_duration=seed_duration):
-            ranked.append((1000 - index * 5, raw, True))
-    for rank, related_id in enumerate(_related_artist_ids(artist_id)):
-        for index, raw in enumerate(_artist_top_raw(related_id, 6)):
+    Plusieurs graines (les derniers morceaux ajoutés à la main) composent un
+    thème plus stable. Les artistes rejetés sont écartés, ceux déjà joués ces
+    sept derniers jours sont pénalisés, et les titres proches du tempo de la
+    graine remontent quand Deezer expose leur BPM.
+    """
+    raw_seeds = seeds if seeds else [{"title": title, "artist": artist, "deezer_id": deezer_id}]
+    rejected = {item.strip().lower() for item in (exclude_artists or set()) if item.strip()}
+    familiar = {item.strip().lower() for item in (familiar_artists or set()) if item.strip()}
+    skip_title = title.strip().lower()
+    skip_artist = artist.strip().lower()
+    ranked: list[tuple[float, dict[str, Any], bool]] = []
+    seed_bpm = 0.0
+    seen_seed_artists: set[str] = set()
+    for seed_index, seed in enumerate(raw_seeds[:3]):
+        seed_title = str(seed.get("title") or "").strip()
+        seed_artist = str(seed.get("artist") or "").strip()
+        seed_id = str(seed.get("deezer_id") or "").strip() or None
+        if seed_title == "" and seed_artist == "":
+            continue
+        profile = _seed_profile(seed_title, seed_artist, seed_id)
+        artist_id = profile["artist_id"]
+        if not artist_id or artist_id in seen_seed_artists:
+            continue
+        seen_seed_artists.add(artist_id)
+        weight = 1.0 if seed_index == 0 else (0.6 if seed_index == 1 else 0.4)
+        if seed_index == 0:
+            seed_bpm = float(profile.get("bpm") or 0.0)
+        seed_explicit = bool(profile["explicit"])
+        seed_duration = float(profile["duration"] or 0.0)
+        primary_artist = seed_artist.lower()
+        for index, raw in enumerate(_artist_top_raw(artist_id, 10)):
+            candidate_artist = _track_artist(raw).lower()
+            if candidate_artist in rejected:
+                continue
             if _acceptable(raw, seed_explicit=seed_explicit, seed_duration=seed_duration):
-                ranked.append(((RELATED_ARTISTS - rank) * 20 - index * 3, raw, False))
+                score = (1000 - index * 5) * weight
+                if candidate_artist in familiar and candidate_artist != primary_artist:
+                    score -= 60 * weight
+                ranked.append((score, raw, seed_index == 0))
+        for rank, related_id in enumerate(_related_artist_ids(artist_id)):
+            for index, raw in enumerate(_artist_top_raw(related_id, 6)):
+                candidate_artist = _track_artist(raw).lower()
+                if candidate_artist in rejected:
+                    continue
+                if _acceptable(raw, seed_explicit=seed_explicit, seed_duration=seed_duration):
+                    score = ((RELATED_ARTISTS - rank) * 20 - index * 3) * weight
+                    if candidate_artist in familiar:
+                        score -= 40 * weight
+                    ranked.append((score, raw, False))
+    if not ranked:
+        return []
+
+    # Bonus de tempo : on ne paie les appels détaillés que si la graine a un BPM.
+    if seed_bpm > 0:
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        top_raws = [raw for _, raw, _ in ranked[:24]]
+        top_ids = [str(raw.get("id")) for raw in top_raws if raw.get("id") is not None]
+        bpms = _candidate_bpms(top_ids)
+        rescored: list[tuple[float, dict[str, Any], bool]] = []
+        for score, raw, is_seed_artist in ranked:
+            track_id = str(raw.get("id") or "")
+            bpm = bpms.get(track_id, 0.0)
+            if bpm > 0:
+                diff = abs(bpm - seed_bpm)
+                if diff <= 8:
+                    score += 25
+                elif diff <= 15:
+                    score += 15
+                elif diff <= 25:
+                    score += 5
+                elif diff > 40:
+                    score -= 25
+            rescored.append((score, raw, is_seed_artist))
+        ranked = rescored
+
     ranked.sort(key=lambda item: item[0], reverse=True)
 
     collected: list[dict[str, Any]] = []
@@ -175,8 +287,6 @@ def radio_tracks(
     seen_text: set[str] = set()
     artist_counts: dict[str, int] = {}
     album_counts: dict[str, int] = {}
-    skip_title = title.strip().lower()
-    skip_artist = artist.strip().lower()
     for _, raw, is_seed_artist in ranked:
         track = _track_payload(raw)
         if track is None:

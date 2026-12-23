@@ -30,6 +30,7 @@ export interface QueueEntry {
   coverUrl: string | null;
   preparation: PreparationState;
   preparationError: string;
+  addedBy?: string;
   addedAt: number;
 }
 
@@ -64,6 +65,7 @@ export type QueueEntryInput =
       album?: string;
       durationSec?: number;
       coverUrl?: string | null;
+      addedBy?: string;
     }
   | {
       source: "deezer";
@@ -74,6 +76,7 @@ export type QueueEntryInput =
       isrc?: string | null;
       durationSec?: number;
       coverUrl?: string | null;
+      addedBy?: string;
     };
 
 export interface PlaybackReport {
@@ -95,9 +98,15 @@ export function takeQueueToken(): string | undefined {
   const hash = location.hash.startsWith("#") ? location.hash.slice(1) : "";
   const params = new URLSearchParams(hash);
   const fromHash = params.get("t")?.trim() || params.get("g")?.trim() || undefined;
-  const stored = sessionStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() || undefined;
+  const stored =
+    localStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() ||
+    sessionStorage.getItem(QUEUE_TOKEN_STORAGE)?.trim() ||
+    undefined;
   const token = fromHash ?? stored;
-  if (token !== undefined) sessionStorage.setItem(QUEUE_TOKEN_STORAGE, token);
+  if (token !== undefined) {
+    localStorage.setItem(QUEUE_TOKEN_STORAGE, token);
+    sessionStorage.setItem(QUEUE_TOKEN_STORAGE, token);
+  }
   if (fromHash !== undefined) {
     history.replaceState(null, "", `${location.pathname}${location.search}`);
   }
@@ -138,6 +147,7 @@ function parseQueueEntry(raw: unknown): QueueEntry | null {
   if (!isNullableString(raw.deezerId)) return null;
   if (!isNullableString(raw.isrc)) return null;
   if (raw.coverUrl !== undefined && !isNullableString(raw.coverUrl)) return null;
+  if (raw.addedBy !== undefined && typeof raw.addedBy !== "string") return null;
   if (typeof raw.preparationError !== "string") return null;
   if (!isFiniteNumber(raw.addedAt)) return null;
   return {
@@ -153,6 +163,7 @@ function parseQueueEntry(raw: unknown): QueueEntry | null {
     coverUrl: typeof raw.coverUrl === "string" ? raw.coverUrl : null,
     preparation: raw.preparation,
     preparationError: raw.preparationError,
+    addedBy: typeof raw.addedBy === "string" ? raw.addedBy : "",
     addedAt: raw.addedAt,
   };
 }
@@ -236,13 +247,35 @@ function errorMessage(payload: unknown, status: number): string {
   return `Le serveur a refusé la requête (${status}).`;
 }
 
+const OWNER_STORAGE = "night-light-owner-id";
+
+/** Identifiant anonyme de ce navigateur, pour annuler ses propres ajouts. */
+export function queueOwnerId(): string {
+  try {
+    const stored = localStorage.getItem(OWNER_STORAGE)?.trim();
+    if (stored !== undefined && stored !== "") return stored;
+    const fresh =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `owner-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem(OWNER_STORAGE, fresh);
+    return fresh;
+  } catch {
+    return "owner-session";
+  }
+}
+
+function ownerHeaders(): Record<string, string> {
+  return { "X-Nightlight-Owner": queueOwnerId() };
+}
+
 async function requestQueue(
   path: string,
   method: string,
   body: unknown,
   token: string | undefined,
 ): Promise<QueueState> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...ownerHeaders() };
   const bearer = normalizedToken(token);
   if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -266,6 +299,16 @@ export function addQueueEntry(input: QueueEntryInput, token?: string): Promise<Q
 
 export function removeQueueEntry(id: string, token?: string): Promise<QueueState> {
   return requestQueue(`/api/player/queue/entries/${encodeURIComponent(id)}`, "DELETE", undefined, token);
+}
+
+/** Annule son propre ajout pendant la fenêtre de 60 s. */
+export function removeOwnQueueEntry(id: string, token?: string): Promise<QueueState> {
+  return requestQueue(
+    `/api/player/queue/entries/${encodeURIComponent(id)}/mine`,
+    "DELETE",
+    undefined,
+    token,
+  );
 }
 
 export function moveQueueEntry(id: string, index: number, token?: string): Promise<QueueState> {
@@ -418,7 +461,7 @@ async function requestPage<T>(
   path: string,
   token: string | undefined,
 ): Promise<{ items: T[]; total: number }> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...ownerHeaders() };
   const bearer = normalizedToken(token);
   if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
   const response = await fetch(apiUrl(path), { headers, cache: "no-store" });

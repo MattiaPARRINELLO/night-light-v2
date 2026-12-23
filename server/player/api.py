@@ -38,6 +38,14 @@ from .search import (
 
 REMOTE_CLOSE_CODE = 1008
 AUTH_TIMEOUT_SEC = 5.0
+# Garde-fous des invités : la soirée reste fluide et chacun a sa place.
+GUEST_MAX_PENDING = 5
+GUEST_MAX_BULK = 10
+GUEST_QUEUE_CAP = 30
+GUEST_ADD_INTERVAL_SEC = 15.0
+GUEST_MAX_TRACK_DURATION_SEC = 600.0
+OWN_CANCEL_WINDOW_SEC = 60.0
+OWNER_HEADER = "x-nightlight-owner"
 BROADCAST_INTERVAL_SEC = 0.2
 PING_INTERVAL_SEC = 10.0
 
@@ -131,6 +139,14 @@ async def _read_body(request: Request) -> dict[str, Any]:
     return payload
 
 
+def _added_by_field(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise HTTPException(status_code=400, detail="Le champ addedBy doit être un texte.")
+    return value.strip()[:40]
+
+
 def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
     source = payload.get("source")
     if source not in ("library", "deezer"):
@@ -140,6 +156,8 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
     album = _optional_text_field(payload.get("album"), "album")
     duration = _duration_field(payload.get("durationSec"))
     cover_url = _optional_identifier(payload.get("coverUrl"), "coverUrl")
+    preview_url = _optional_identifier(payload.get("previewUrl"), "previewUrl")
+    added_by = _added_by_field(payload.get("addedBy"))
     if source == "library":
         path = _required_text(payload.get("path"), "Le chemin est obligatoire.")
         return {
@@ -150,6 +168,8 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
             "album": album,
             "duration_sec": duration,
             "cover_url": cover_url,
+            "preview_url": preview_url,
+            "added_by": added_by,
         }
     return {
         "source": "deezer",
@@ -160,6 +180,8 @@ def _entry_fields(payload: dict[str, Any]) -> dict[str, Any]:
         "deezer_id": _optional_identifier(payload.get("deezerId"), "deezerId"),
         "isrc": _optional_identifier(payload.get("isrc"), "isrc"),
         "cover_url": cover_url,
+        "preview_url": preview_url,
+        "added_by": added_by,
     }
 
 
@@ -205,6 +227,53 @@ def attach_player_api(
         if role != "operator":
             raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         request.state.player_role = role
+
+    guest_last_add: dict[str, float] = {}
+    blocked_owners: set[str] = set()
+
+    def owner_id(request: Request) -> str | None:
+        value = request.headers.get(OWNER_HEADER, "").strip()
+        if value == "" or len(value) > 80:
+            return None
+        return value
+
+    def check_guest_add(request: Request, entries: list[dict[str, Any]]) -> str | None:
+        """Vérifie rate limit, quota, plafond de file et durée pour un invité."""
+        if getattr(request.state, "player_role", "") != "guest":
+            return None
+        owner = owner_id(request)
+        if owner is None:
+            raise HTTPException(status_code=400, detail="Identifiant d'appareil manquant.")
+        if owner in blocked_owners:
+            raise HTTPException(status_code=403, detail="Cet appareil a été bloqué.")
+        now = time.monotonic()
+        last = guest_last_add.get(owner)
+        if last is not None and now - last < GUEST_ADD_INTERVAL_SEC:
+            wait = max(1, int(GUEST_ADD_INTERVAL_SEC - (now - last)))
+            raise HTTPException(status_code=429, detail=f"Doucement : réessaie dans {wait} s.")
+        if any(
+            entry["duration_sec"] > GUEST_MAX_TRACK_DURATION_SEC and entry["duration_sec"] > 0
+            for entry in entries
+        ):
+            raise HTTPException(
+                status_code=400, detail="Morceau trop long pour un ajout invité (10 min max)."
+            )
+        if len(entries) > GUEST_MAX_BULK:
+            raise HTTPException(
+                status_code=400, detail=f"{GUEST_MAX_BULK} morceaux maximum par ajout."
+            )
+        pending = manager.owner_queue_count(owner)
+        if pending + len(entries) > GUEST_MAX_PENDING:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Tu as déjà {pending} morceau(x) en attente (maximum {GUEST_MAX_PENDING}).",
+            )
+        if len(manager.snapshot()["queue"]) + len(entries) > GUEST_QUEUE_CAP:
+            raise HTTPException(
+                status_code=429,
+                detail="La file est pleine, réessaie quand quelques morceaux seront passés.",
+            )
+        return owner
 
     async def broadcast(text: str) -> None:
         async with clients_lock:
@@ -329,7 +398,11 @@ def attach_player_api(
     @app.post("/api/player/queue/entries")
     async def add_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
         payload = await _read_body(request)
-        state = manager.add_entry(**_entry_fields(payload))
+        fields = _entry_fields(payload)
+        owner = check_guest_add(request, [fields])
+        state = manager.add_entry(owner_id=owner, **fields)
+        if owner is not None:
+            guest_last_add[owner] = time.monotonic()
         schedule_radio()
         return state
 
@@ -341,8 +414,7 @@ def attach_player_api(
         raw_entries = payload.get("entries")
         if not isinstance(raw_entries, list) or len(raw_entries) == 0:
             raise HTTPException(status_code=400, detail="La liste entries est obligatoire.")
-        max_entries = 5000 if getattr(request.state, "player_role", "") == "operator" else 300
-        if len(raw_entries) > max_entries:
+        if len(raw_entries) > 5000:
             raise HTTPException(status_code=400, detail="Trop de morceaux dans un seul ajout.")
         fields = []
         for item in raw_entries:
@@ -353,12 +425,16 @@ def attach_player_api(
             payload.get("play") is True or payload.get("replace") is True
         ):
             raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
+        owner = check_guest_add(request, fields)
         state = manager.add_entries(
             fields,
             shuffle=payload.get("shuffle") is True,
             play=payload.get("play") is True,
             replace=payload.get("replace") is True,
+            owner_id=owner,
         )
+        if owner is not None:
+            guest_last_add[owner] = time.monotonic()
         schedule_radio()
         return state
 
@@ -382,7 +458,51 @@ def attach_player_api(
 
     @app.get("/api/player/discover")
     async def player_discover(_: None = Depends(require_access)) -> dict[str, Any]:
-        return await asyncio.to_thread(discover_items)
+        context = manager.recommendation_context()
+        return await asyncio.to_thread(
+            discover_items,
+            context["seed"],
+            context["excluded"],
+            seeds=context["seeds"],
+            exclude_artists=context["excluded_artists"],
+            familiar_artists=context["familiar_artists"],
+        )
+
+    @app.get("/api/player/guests")
+    async def player_guests(_: None = Depends(require_operator)) -> dict[str, Any]:
+        guests = manager.guest_summary()
+        for guest in guests:
+            guest["blocked"] = guest["owner"] in blocked_owners
+        return {"guests": guests}
+
+    @app.post("/api/player/guests/{owner}/block")
+    async def block_guest(
+        owner: str, request: Request, _: None = Depends(require_operator)
+    ) -> dict[str, Any]:
+        payload = await _read_body(request)
+        blocked = payload.get("blocked")
+        if not isinstance(blocked, bool):
+            raise HTTPException(status_code=400, detail="blocked doit être un booléen.")
+        if blocked:
+            blocked_owners.add(owner)
+        else:
+            blocked_owners.discard(owner)
+        return {"ok": True, "blocked": blocked}
+
+    @app.delete("/api/player/guests/{owner}/queue")
+    async def clear_guest_queue(owner: str, _: None = Depends(require_operator)) -> dict[str, Any]:
+        return manager.remove_owner_entries(owner)
+
+    @app.post("/api/player/feedback")
+    async def player_feedback(
+        request: Request, _: None = Depends(require_access)
+    ) -> dict[str, Any]:
+        payload = await _read_body(request)
+        artist = payload.get("artist")
+        if not isinstance(artist, str) or artist.strip() == "":
+            raise HTTPException(status_code=400, detail="Artiste obligatoire.")
+        manager.reject_artist(artist)
+        return {"ok": True}
 
     @app.get("/api/player/deezer/tracks")
     async def player_deezer_tracks(
@@ -428,6 +548,23 @@ def attach_player_api(
             return await asyncio.to_thread(playlist_tracks, arl, playlist_id, limit, offset)
         except DeezerAccountError as error:
             raise deezer_failure(error) from None
+
+    @app.delete("/api/player/queue/entries/{entry_id}/mine")
+    async def delete_own_entry(
+        entry_id: str, request: Request, _: None = Depends(require_access)
+    ) -> dict[str, Any]:
+        owner = owner_id(request)
+        if owner is None:
+            raise HTTPException(status_code=400, detail="Identifiant d'appareil manquant.")
+        try:
+            state = manager.remove_own_entry(entry_id, owner, window_sec=OWN_CANCEL_WINDOW_SEC)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Entrée inconnue.") from None
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from None
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        return state
 
     @app.delete("/api/player/queue/entries/{entry_id}")
     async def delete_entry(entry_id: str, _: None = Depends(require_operator)) -> dict[str, Any]:

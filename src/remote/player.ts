@@ -20,6 +20,7 @@ import {
   fetchQueueState,
   moveQueueEntry,
   nextQueue,
+  removeOwnQueueEntry,
   playQueueEntry,
   removeQueueEntry,
   setAutoPlay,
@@ -241,7 +242,7 @@ function inputForEntry(entry: QueueEntry): QueueEntryInput {
   };
 }
 
-function inputForResult(item: ResultItem): QueueEntryInput {
+function inputForResult(item: ResultItem, addedBy: string): QueueEntryInput {
   if (item.kind === "library") {
     return {
       source: "library",
@@ -251,6 +252,7 @@ function inputForResult(item: ResultItem): QueueEntryInput {
       album: item.track.album,
       durationSec: item.track.durationSec,
       coverUrl: item.track.coverUrl,
+      ...(addedBy === "" ? {} : { addedBy }),
     };
   }
   return {
@@ -261,6 +263,7 @@ function inputForResult(item: ResultItem): QueueEntryInput {
     deezerId: item.track.deezerId,
     durationSec: item.track.durationSec,
     coverUrl: item.track.coverUrl,
+    ...(addedBy === "" ? {} : { addedBy }),
   };
 }
 
@@ -378,6 +381,8 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   const playlistTracksEl = el<HTMLUListElement>("rm-playlist-tracks");
 
   const navIndicator = el<HTMLElement>("rm-nav-indicator");
+  const onboard = el<HTMLElement>("rm-onboard");
+  const nicknameInput = el<HTMLInputElement>("rm-nickname");
   const toast = el<HTMLElement>("rm-toast");
   const toastText = el<HTMLElement>("rm-toast-text");
   const toastAction = el<HTMLButtonElement>("rm-toast-action");
@@ -396,6 +401,40 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   let progressAt = performance.now();
   let progressPlaying = false;
   let progressDuration = 0;
+
+  const NICKNAME_KEY = "night-light-nickname";
+
+  function nickname(): string {
+    return nicknameInput.value.trim().slice(0, 24);
+  }
+
+  function isMine(addedBy: string): boolean {
+    const name = nickname().toLowerCase();
+    return name !== "" && addedBy.trim().toLowerCase() === name;
+  }
+
+  function currentRemainingSec(current: QueueState): number {
+    if (current.current === null) return 0;
+    return Math.max(0, current.current.durationSec - current.playback.positionSec);
+  }
+
+  function waitLabel(current: QueueState, entries: QueueEntry[], index: number): string {
+    let seconds = currentRemainingSec(current);
+    for (let i = 0; i < index; i += 1) seconds += entries[i]?.durationSec ?? 0;
+    if (seconds <= 5) return "maintenant";
+    return `~${Math.max(1, Math.round(seconds / 60))} min`;
+  }
+
+  function placementLabel(current: QueueState, identity: string): string {
+    const index = current.queue.findIndex((entry) => entryIdentity(entry) === identity);
+    if (index >= 0) {
+      return `position ${index + 1}, dans ${waitLabel(current, current.queue, index)}`;
+    }
+    if (current.current !== null && entryIdentity(current.current) === identity) {
+      return "en cours de lecture";
+    }
+    return "";
+  }
 
   /* ----------------------------------------------------------------- onglets */
   type TabName = "listen" | "queue" | "add" | "light";
@@ -556,6 +595,15 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     const signature = `${entry.id}|${entry.title}|${entry.artist}|${coverUrl ?? ""}|${current.currentAuto}`;
     if (signature !== lastNowSignature) {
       lastNowSignature = signature;
+      if (
+        lastCurrentId !== null &&
+        entry.id !== lastCurrentId &&
+        !current.currentAuto &&
+        isMine(entry.addedBy ?? "")
+      ) {
+        vibrate(14);
+        showToast(`C'est ton morceau : ${entry.title}`);
+      }
       const artist = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
       miniTitle.textContent = entry.title;
       miniArtist.textContent = current.currentAuto ? `${artist} · radio auto` : artist;
@@ -710,7 +758,12 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
   }
 
   /* ------------------------------------------------------------- file */
-  function queueRow(entry: QueueEntry, index: number, total: number): HTMLLIElement {
+  function queueRow(
+    entry: QueueEntry,
+    index: number,
+    total: number,
+    wait: string,
+  ): HTMLLIElement {
     const shell = document.createElement("li");
     shell.className = "rm-swipe";
     shell.style.setProperty("--i", String(index));
@@ -730,14 +783,20 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     title.textContent = entry.title;
     const artist = document.createElement("span");
     artist.className = "rm-row-artist";
-    artist.textContent = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
+    const artistName = entry.artist.trim() === "" ? "Artiste inconnu" : entry.artist;
+    const addedBy = (entry.addedBy ?? "").trim();
+    const owner = addedBy === "" ? "" : ` · ajouté par ${addedBy}${isMine(addedBy) ? " (toi)" : ""}`;
+    artist.textContent = `${artistName}${owner}`;
+    const waitLine = document.createElement("span");
+    waitLine.className = "rm-row-meta rm-row-wait";
+    waitLine.textContent = `dans ${wait}`;
     const badge = document.createElement("span");
     badge.className = `rm-badge rm-badge-${entry.preparation}`;
     badge.textContent = PREPARATION_LABELS[entry.preparation];
     if (entry.preparation === "error" && entry.preparationError !== "") {
       badge.title = entry.preparationError;
     }
-    info.append(title, artist, badge);
+    info.append(title, artist, waitLine, badge);
 
     const actions = document.createElement("div");
     actions.className = "rm-row-actions";
@@ -945,7 +1004,10 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     const entries = current.queue;
     const auto = current.autoQueue;
     const signature = `${entries
-      .map((entry) => `${entry.id}|${entry.preparation}|${entry.preparationError}`)
+      .map(
+        (entry) =>
+          `${entry.id}|${entry.preparation}|${entry.preparationError}|${entry.addedBy ?? ""}`,
+      )
       .join("|")}#${auto
       .map((entry) => `${entry.id}|${entry.preparation}|${entry.title}|${entry.artist}`)
       .join("|")}#${current.autoPlay ? "1" : "0"}`;
@@ -955,13 +1017,22 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       return;
     }
     lastQueueSignature = signature;
+    const totalWaitSec =
+      currentRemainingSec(current) + entries.reduce((sum, entry) => sum + entry.durationSec, 0);
+    const waitTotal = totalWaitSec <= 5 ? "" : ` · ~${Math.max(1, Math.round(totalWaitSec / 60))} min`;
     queueCount.textContent =
-      entries.length === 1 ? "1 morceau en attente" : `${entries.length} morceaux en attente`;
+      (entries.length === 1 ? "1 morceau en attente" : `${entries.length} morceaux en attente`) +
+      waitTotal;
     clearButton.disabled = entries.length === 0;
     queueEmpty.hidden = entries.length > 0;
+    queueEmpty.textContent = isGuest
+      ? "Ta file est vide. Ouvre l'onglet Ajouter pour lancer la soirée."
+      : "Ta file est vide.";
     queueList.replaceChildren();
     entries.forEach((entry, index) => {
-      queueList.append(queueRow(entry, index, entries.length));
+      queueList.append(
+        queueRow(entry, index, entries.length, waitLabel(current, entries, index)),
+      );
     });
     autoList.replaceChildren();
     autoEmpty.hidden = auto.length > 0;
@@ -1056,6 +1127,13 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       });
     }
     shell.append(row);
+    if (isGuest) {
+      row.classList.add("is-clickable");
+      row.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest("button") !== null) return;
+        void addResult(item, false, shell);
+      });
+    }
     return shell;
   }
 
@@ -1069,13 +1147,24 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     return current.queue.find((entry) => entryIdentity(entry) === identity);
   }
 
+  async function undoAdd(entryId: string): Promise<void> {
+    try {
+      const next = await removeOwnQueueEntry(entryId, token);
+      applyState(next);
+      showToast("Ajout annulé.");
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
+  }
+
   async function addResult(item: ResultItem, playNow: boolean, shell: HTMLElement): Promise<void> {
     if (searchQueryText.trim() !== "") rememberSearch(searchQueryText);
     const identity = resultIdentity(item);
     if (pendingAdds.has(identity)) return;
     const existing = state === null ? undefined : findEntryInState(state, identity);
     if (existing !== undefined && !playNow) {
-      showToast("Déjà dans la file.");
+      const placement = state === null ? "" : placementLabel(state, identity);
+      showToast(placement === "" ? "Déjà dans la file." : `Déjà dans la file, ${placement}.`);
       return;
     }
     pendingAdds.add(identity);
@@ -1088,7 +1177,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         showToast(`Lecture : ${item.track.title}`);
       } else {
         const before = state?.revision ?? 0;
-        const next = await addQueueEntry(inputForResult(item), token);
+        const next = await addQueueEntry(inputForResult(item, nickname()), token);
         applyState(next);
         const entry = findEntryInState(next, identity);
         const added = next.revision !== before;
@@ -1098,7 +1187,16 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
           applyState(played);
           showToast(`Lecture : ${item.track.title}`);
         } else if (!added) {
-          showToast("Déjà dans la file.");
+          const placement = placementLabel(next, identity);
+          showToast(placement === "" ? "Déjà dans la file." : `Déjà dans la file, ${placement}.`);
+        } else if (entry !== undefined) {
+          const placement = placementLabel(next, identity);
+          vibrate(8);
+          showToast(
+            placement === "" ? "Ajouté à la file." : `Ajouté en ${placement}.`,
+            "Annuler",
+            () => void undoAdd(entry.id),
+          );
         } else {
           vibrate(8);
           showToast("Ajouté à la file.");
@@ -1295,6 +1393,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
     albums: CollectionCard[];
     artists: CollectionCard[];
     playlists: CollectionCard[];
+    theme: { label: string } | null;
   }
 
   async function fetchDiscover(signal: AbortSignal): Promise<DiscoverPayload> {
@@ -1303,8 +1402,17 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       headers: authHeaders(token),
       signal,
     });
-    if (!response.ok) return { tracks: [], albums: [], artists: [], playlists: [] };
+    if (!response.ok) {
+      return { tracks: [], albums: [], artists: [], playlists: [], theme: null };
+    }
     const payload = (await response.json()) as Record<string, unknown>;
+    const rawTheme = payload.theme;
+    const theme =
+      rawTheme !== null &&
+      typeof rawTheme === "object" &&
+      typeof (rawTheme as { label?: unknown }).label === "string"
+        ? { label: (rawTheme as { label: string }).label }
+        : null;
     const tracksRaw = Array.isArray(payload.tracks) ? payload.tracks : [];
     const tracks = tracksRaw
       .filter(isDeezerTrack)
@@ -1327,6 +1435,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       albums: pick("albums", "album"),
       artists: pick("artists", "artist"),
       playlists: pick("playlists", "playlist"),
+      theme,
     };
   }
 
@@ -1507,6 +1616,7 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         albums = discoverOutcome.value.albums;
         artists = discoverOutcome.value.artists;
         playlists = discoverOutcome.value.playlists;
+        deezerLabel.textContent = discoverOutcome.value.theme?.label ?? "Suggestions";
       }
     } else {
       deezerLabel.textContent = "Deezer";
@@ -1938,7 +2048,9 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
         : `Ajout de ${tracks.length} morceaux…`;
       const next = await addQueueEntriesBulk(
         {
-          entries: tracks.map((track) => inputForResult(playlistTrackResult(track))),
+          entries: tracks.map((track) =>
+            inputForResult(playlistTrackResult(track), nickname()),
+          ),
           shuffle,
           play: shuffle,
           replace: shuffle,
@@ -2016,7 +2128,27 @@ export function initPlayer({ token, onStatus, role }: PlayerOptions): void {
       // Le WebSocket prendra le relais dès qu'une connexion aboutit.
     });
 
+  // Invité : atterrit directement sur l'ajout, avec le prénom facultatif pour
+  // signer ses morceaux et savoir quand ils passent.
+  onboard.hidden = !isGuest;
+  try {
+    nicknameInput.value = localStorage.getItem(NICKNAME_KEY) ?? "";
+  } catch {
+    nicknameInput.value = "";
+  }
+  nicknameInput.addEventListener("input", () => {
+    try {
+      localStorage.setItem(NICKNAME_KEY, nickname());
+    } catch {
+      // Stockage indisponible : le prénom reste valable pour la session.
+    }
+  });
+
   // Liste initiale de la bibliothèque et suggestions, pour ne pas ouvrir un écran vide.
   renderRecentSearches();
   void runSearch("");
+  if (isGuest) {
+    activateTab("add");
+    window.setTimeout(() => searchQuery.focus(), 60);
+  }
 }

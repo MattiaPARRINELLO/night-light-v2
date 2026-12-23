@@ -61,6 +61,9 @@ class PlayerQueueManager:
         self._lock = threading.RLock()
         self._state = self._load()
         self._last_played: QueueEntry | None = None
+        # Propriétaire et heure d'ajout des entrées manuelles, en mémoire :
+        # sert uniquement à la fenêtre d'annulation de 60 s et au quota invité.
+        self._owners: dict[str, tuple[str, float]] = {}
         self.preload = PreparationWorker(settings, state, self)
 
     def start(self) -> None:
@@ -137,6 +140,16 @@ class PlayerQueueManager:
         recent = [item for item in self._state.recent_played if item != identity]
         recent.append(identity)
         self._state.recent_played = recent[-RECENT_PLAYED_LIMIT:]
+        artist_key = current.artist.strip().lower()
+        if artist_key != "":
+            now = time.time()
+            recent_artists = {
+                key: at
+                for key, at in self._state.recent_artists.items()
+                if now - at < 7 * 24 * 3600
+            }
+            recent_artists[artist_key] = now
+            self._state.recent_artists = recent_artists
         # Seul un morceau lancé à la main définit le thème de la radio. Un
         # morceau suggéré ne devient jamais la nouvelle graine : sinon le thème
         # dérive de proche en proche jusqu'à n'avoir plus de rapport.
@@ -148,6 +161,10 @@ class PlayerQueueManager:
         if seed is not None and seed.identity == entry.identity:
             return
         self._state.radio_seed = replace(entry)
+        seeds = [replace(entry)] + [
+            item for item in self._state.radio_seeds if item.identity != entry.identity
+        ]
+        self._state.radio_seeds = seeds[:3]
         self._state.recent_played = []
 
     def _all_entries_locked(self) -> list[QueueEntry]:
@@ -189,6 +206,9 @@ class PlayerQueueManager:
         deezer_id: str | None = None,
         isrc: str | None = None,
         cover_url: str | None = None,
+        preview_url: str | None = None,
+        explicit: Any = None,
+        added_by: str = "",
     ) -> QueueEntry:
         clean_title = (title or "").strip()
         if not clean_title:
@@ -217,18 +237,22 @@ class PlayerQueueManager:
             deezer_id=entry_deezer_id,
             isrc=entry_isrc,
             cover_url=_clean_optional(cover_url),
+            preview_url=_clean_optional(preview_url),
             preparation="pending",
             preparation_error="",
+            added_by=(added_by or "").strip()[:40],
             added_at=time.time(),
         )
 
-    def add_entry(self, **fields: Any) -> dict[str, Any]:
+    def add_entry(self, *, owner_id: str | None = None, **fields: Any) -> dict[str, Any]:
         candidate = self._candidate_entry(**fields)
         with self._lock:
             if any(entry.identity == candidate.identity for entry in self._all_entries_locked()):
                 return self._state.to_dict()
             candidate.id = self._new_id_locked()
             self._state.queue.append(candidate)
+            if owner_id:
+                self._owners[candidate.id] = (owner_id, candidate.added_at)
             self._commit_locked()
             return self._state.to_dict()
 
@@ -239,11 +263,14 @@ class PlayerQueueManager:
         shuffle: bool = False,
         play: bool = False,
         replace: bool = False,
+        owner_id: str | None = None,
     ) -> dict[str, Any]:
         """Ajout groupé : playlist entière, éventuellement mélangée et lancée."""
         candidates = [self._candidate_entry(**payload) for payload in payloads]
         with self._lock:
             if replace:
+                for removed in self._state.queue:
+                    self._owners.pop(removed.id, None)
                 self._state.queue = []
                 if play:
                     self._remember_current_locked()
@@ -265,6 +292,9 @@ class PlayerQueueManager:
             if shuffle:
                 random.shuffle(fresh)
             self._state.queue.extend(fresh)
+            if owner_id:
+                for entry in fresh:
+                    self._owners[entry.id] = (owner_id, entry.added_at)
             if play:
                 now = time.time()
                 if fresh:
@@ -319,11 +349,69 @@ class PlayerQueueManager:
             self._commit_locked()
             return self._state.to_dict()
 
+    def guest_summary(self) -> list[dict[str, Any]]:
+        """Liste des invités ayant des morceaux en attente, pour l'opérateur."""
+        with self._lock:
+            found: dict[str, dict[str, Any]] = {}
+            for entry in self._state.queue:
+                owner_info = self._owners.get(entry.id)
+                if owner_info is None:
+                    continue
+                owner = owner_info[0]
+                slot = found.setdefault(owner, {"owner": owner, "name": entry.added_by, "count": 0})
+                if slot["name"] == "" and entry.added_by:
+                    slot["name"] = entry.added_by
+                slot["count"] += 1
+            return sorted(found.values(), key=lambda item: item["name"].lower())
+
+    def remove_owner_entries(self, owner_id: str) -> dict[str, Any]:
+        with self._lock:
+            kept = []
+            for entry in self._state.queue:
+                owner_info = self._owners.get(entry.id)
+                if owner_info is not None and owner_info[0] == owner_id:
+                    self._owners.pop(entry.id, None)
+                    continue
+                kept.append(entry)
+            self._state.queue = kept
+            self._commit_locked()
+            return self._state.to_dict()
+
+    def owner_queue_count(self, owner_id: str) -> int:
+        """Nombre de morceaux encore en attente ajoutés par cet invité."""
+        with self._lock:
+            return sum(
+                1
+                for entry in self._state.queue
+                if self._owners.get(entry.id, ("", 0.0))[0] == owner_id
+            )
+
+    def remove_own_entry(
+        self, entry_id: str, owner_id: str, *, window_sec: float = 60.0, now: float | None = None
+    ) -> dict[str, Any]:
+        """Retire une entrée ajoutée par cet invité pendant sa fenêtre d'annulation."""
+        with self._lock:
+            current_time = time.time() if now is None else now
+            for index, entry in enumerate(self._state.queue):
+                if entry.id != entry_id:
+                    continue
+                owner, added_at = self._owners.get(entry_id, ("", 0.0))
+                if owner != owner_id:
+                    raise PermissionError("Cette entrée n'est pas la tienne.")
+                if current_time - added_at > window_sec:
+                    raise ValueError("Trop tard pour annuler ce morceau.")
+                del self._state.queue[index]
+                self._owners.pop(entry_id, None)
+                self._commit_locked()
+                return self._state.to_dict()
+            raise KeyError(entry_id)
+
     def remove_entry(self, entry_id: str) -> dict[str, Any]:
         with self._lock:
             for index, entry in enumerate(self._state.queue):
                 if entry.id == entry_id:
                     del self._state.queue[index]
+                    self._owners.pop(entry_id, None)
                     self._commit_locked()
                     return self._state.to_dict()
             for index, entry in enumerate(self._state.auto_queue):
@@ -400,11 +488,22 @@ class PlayerQueueManager:
 
     def next_entry(self) -> dict[str, Any]:
         with self._lock:
-            self._advance_locked()
+            self._advance_locked(skipped=True)
             return self._state.to_dict()
 
-    def _advance_locked(self) -> None:
+    def _advance_locked(self, *, skipped: bool = False) -> None:
         now = time.time()
+        if (
+            skipped
+            and self._state.current is not None
+            and self._state.current_auto
+            and self._state.playback.position_sec < 30
+        ):
+            artist = self._state.current.artist.strip().lower()
+            if artist != "":
+                rejected = [item for item in self._state.rejected_artists if item != artist]
+                rejected.append(artist)
+                self._state.rejected_artists = rejected[-30:]
         self._remember_current_locked()
         if self._state.queue:
             self._state.current = self._state.queue.pop(0)
@@ -420,6 +519,71 @@ class PlayerQueueManager:
             self._state.current_auto = False
             self._state.playback = QueuePlayback(status="idle", position_sec=0.0, updated_at=now)
         self._commit_locked()
+
+    def reject_artist(self, artist: str) -> dict[str, Any]:
+        key = artist.strip().lower()
+        if key != "":
+            with self._lock:
+                rejected = [item for item in self._state.rejected_artists if item != key]
+                rejected.append(key)
+                self._state.rejected_artists = rejected[-30:]
+                self._commit_locked()
+        return self._state.to_dict()
+
+    def recommendation_context(self) -> dict[str, Any]:
+        """Tout ce dont la découverte a besoin : graines, exclusions, goût."""
+        with self._lock:
+            seeds = [
+                {"title": item.title, "artist": item.artist, "deezer_id": item.deezer_id}
+                for item in self._state.radio_seeds
+            ]
+            seed = self.recommendation_seed()
+            if not seeds and seed is not None:
+                seeds = [seed]
+            now = time.time()
+            familiar = {
+                key for key, at in self._state.recent_artists.items() if now - at < 7 * 24 * 3600
+            }
+            return {
+                "seed": seed,
+                "seeds": seeds,
+                "excluded": self.recommendation_exclusions(),
+                "excluded_artists": set(self._state.rejected_artists),
+                "familiar_artists": familiar,
+            }
+
+    def recommendation_seed(self) -> dict[str, str | None] | None:
+        """Morceau de référence pour les suggestions (thème de la soirée)."""
+        with self._lock:
+            seed = self._state.radio_seed
+            if seed is None and self._state.current is not None and not self._state.current_auto:
+                seed = self._state.current
+            if seed is None:
+                seed = self._last_played
+            if seed is None:
+                return None
+            return {
+                "title": seed.title,
+                "artist": seed.artist,
+                "deezer_id": seed.deezer_id,
+            }
+
+    def recommendation_exclusions(self) -> set[str]:
+        """Identifiants Deezer déjà dans la file ou joués récemment."""
+        with self._lock:
+            excluded: set[str] = set()
+            entries = list(self._state.queue) + list(self._state.auto_queue)
+            if self._state.current is not None:
+                entries.append(self._state.current)
+            for entry in entries:
+                if entry.deezer_id:
+                    excluded.add(entry.deezer_id)
+            for identity in self._state.recent_played:
+                if identity.startswith("deezer:"):
+                    value = identity[len("deezer:") :]
+                    if value:
+                        excluded.add(value)
+            return excluded
 
     def radio_target(self) -> tuple[QueueEntry, bool] | None:
         """Morceau de départ de la radio et s'il faut le lancer tout de suite.
@@ -462,6 +626,8 @@ class PlayerQueueManager:
 
     def clear(self) -> dict[str, Any]:
         with self._lock:
+            for entry in self._state.queue:
+                self._owners.pop(entry.id, None)
             self._state.queue = []
             self._commit_locked()
             return self._state.to_dict()

@@ -8,6 +8,7 @@ le téléchargement reste fait par le worker de préparation.
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -18,6 +19,13 @@ from ..tls import ssl_context
 from .deezer_account import cover_url, proxy_cover_url
 
 DEEZER_API = "https://api.deezer.com"
+
+# Variantes qui polluent la recherche quand l'utilisateur ne les demande pas.
+_SEARCH_NOISE = re.compile(
+    r"\b(live|remix|karaok[eé]|cover|tribute|instrumental|sped up|slowed|"
+    r"nightcore|demo|bootleg|mashup)\b",
+    re.IGNORECASE,
+)
 SEARCH_LIMIT = 8
 
 
@@ -54,22 +62,19 @@ def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
         "album": album,
         "durationSec": duration_sec,
         "coverUrl": cover,
+        "previewUrl": str(payload.get("preview") or "").strip() or None,
+        "explicit": bool(payload.get("explicit_lyrics")),
     }
 
 
-def search_deezer_tracks(
-    query: str, limit: int = SEARCH_LIMIT, offset: int = 0
-) -> dict[str, Any]:
+def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT, offset: int = 0) -> dict[str, Any]:
     """Page de titres Deezer : liste vide et total nul si Deezer est injoignable."""
     cleaned = query.strip()
     start = max(0, offset)
     if cleaned == "":
         return {"items": [], "total": 0}
     bounded = max(1, min(limit, 100))
-    url = (
-        f"{DEEZER_API}/search/track?q={urllib.parse.quote(cleaned)}"
-        f"&limit={bounded}&index={start}"
-    )
+    url = f"{DEEZER_API}/search/track?q={urllib.parse.quote(cleaned)}&limit={bounded}&index={start}"
     try:
         payload = _get_json(url)
     except (OSError, urllib.error.URLError, ValueError):
@@ -80,12 +85,22 @@ def search_deezer_tracks(
     if not isinstance(data, list):
         return {"items": [], "total": start}
     items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    filter_noise = _SEARCH_NOISE.search(cleaned) is None
     for raw in data:
         if not isinstance(raw, dict):
             continue
         item = _item_from_payload(raw)
-        if item is not None:
-            items.append(item)
+        if item is None:
+            continue
+        title = str(item.get("title") or "")
+        if filter_noise and _SEARCH_NOISE.search(title) is not None:
+            continue
+        key = f"{title.strip().lower()}|{str(item.get('artist') or '').strip().lower()}"
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(item)
     try:
         total = int(payload.get("total"))
     except (TypeError, ValueError):
@@ -176,8 +191,7 @@ def search_deezer_collection(
         return {"items": [], "total": 0}
     bounded = max(1, min(limit, 50))
     url = (
-        f"{DEEZER_API}/search/{kind}?q={urllib.parse.quote(cleaned)}"
-        f"&limit={bounded}&index={start}"
+        f"{DEEZER_API}/search/{kind}?q={urllib.parse.quote(cleaned)}&limit={bounded}&index={start}"
     )
     try:
         payload = _get_json(url)
@@ -273,41 +287,162 @@ def deezer_collection_tracks(
     }
 
 
-_DISCOVER_CACHE: dict[str, Any] = {"at": 0.0, "payload": None}
+_DISCOVER_CACHE: dict[str, dict[str, Any]] = {}
 _DISCOVER_TTL_SEC = 600.0
 
 
-def discover_items() -> dict[str, Any]:
-    """Suggestions du moment : charts Deezer titres, albums, artistes, playlists."""
+def _radio_track_item(track: dict[str, Any]) -> dict[str, Any] | None:
+    track_id = str(track.get("deezer_id") or "").strip()
+    title = str(track.get("title") or "").strip()
+    if track_id == "" or title == "":
+        return None
+    cover = track.get("cover_url")
+    return {
+        "deezerId": track_id,
+        "title": title,
+        "artist": str(track.get("artist") or "").strip(),
+        "album": str(track.get("album") or "").strip(),
+        "durationSec": float(track.get("duration_sec") or 0.0),
+        "coverUrl": cover if isinstance(cover, str) and cover != "" else None,
+        "previewUrl": str(track.get("preview_url") or "").strip() or None,
+        "explicit": bool(track.get("explicit")),
+    }
+
+
+def discover_items(
+    seed: dict[str, Any] | None = None,
+    exclude_ids: set[str] | None = None,
+    *,
+    seeds: list[dict[str, Any]] | None = None,
+    exclude_artists: set[str] | None = None,
+    familiar_artists: set[str] | None = None,
+) -> dict[str, Any]:
+    """Suggestions du moment, ancrées sur le thème de la soirée si disponible.
+
+    Avec une graine (dernier morceau lancé à la main), les titres viennent de
+    la radio personnalisée au lieu des charts génériques. Les morceaux déjà
+    dans la file ou joués récemment sont retirés. Sans graine ou si la radio
+    ne trouve rien, on retombe sur les charts Deezer.
+    """
     now = time.time()
-    cached = _DISCOVER_CACHE.get("payload")
-    age = now - float(_DISCOVER_CACHE.get("at") or 0.0)
-    if isinstance(cached, dict) and age < _DISCOVER_TTL_SEC:
-        return cached
-    payload: dict[str, Any] = {"tracks": [], "albums": [], "artists": [], "playlists": []}
-    try:
-        chart = _get_json(f"{DEEZER_API}/chart/0/tracks?limit=10")
-        tracks = [_track_item(raw) for raw in chart.get("data", []) if isinstance(raw, dict)]
-        payload["tracks"] = [item for item in tracks if item is not None]
-    except (OSError, urllib.error.URLError, ValueError):
-        pass
-    for kind, key, limit in (
-        ("album", "albums", 6),
-        ("artist", "artists", 6),
-        ("playlist", "playlists", 6),
-    ):
-        try:
-            chart = _get_json(f"{DEEZER_API}/chart/0/{key}?limit={limit}")
-        except (OSError, urllib.error.URLError, ValueError):
-            continue
-        items: list[dict[str, Any]] = []
-        for raw in chart.get("data", []):
-            if not isinstance(raw, dict):
+    theme_title = str((seed or {}).get("title") or "").strip()
+    theme_artist = str((seed or {}).get("artist") or "").strip()
+    seed_sig = "|".join(
+        f"{item.get('title', '')}:{item.get('artist', '')}:{item.get('deezer_id') or ''}"
+        for item in (seeds or ([seed] if seed is not None else []))
+    )
+    excluded_sig = ",".join(sorted(exclude_artists or set()))
+    cache_key = f"{seed_sig}|{excluded_sig}" if seed is not None or seeds else "charts"
+    entry = _DISCOVER_CACHE.get(cache_key)
+    cached = entry.get("payload") if isinstance(entry, dict) else None
+    age = now - float(entry.get("at") or 0.0) if isinstance(entry, dict) else 0.0
+    if not (isinstance(cached, dict) and age < _DISCOVER_TTL_SEC):
+        payload: dict[str, Any] = {
+            "tracks": [],
+            "albums": [],
+            "artists": [],
+            "playlists": [],
+            "theme": None,
+        }
+        if seed is not None:
+            try:
+                from .radio import radio_tracks
+
+                radio_items = [
+                    item
+                    for raw in radio_tracks(
+                        theme_title,
+                        theme_artist,
+                        str(seed.get("deezer_id") or "") or None,
+                        limit=16,
+                        seeds=seeds,
+                        exclude_artists=exclude_artists,
+                        familiar_artists=familiar_artists,
+                    )
+                    if (item := _radio_track_item(raw)) is not None
+                ]
+            except Exception:  # noqa: BLE001 - la découverte ne doit jamais casser la page
+                radio_items = []
+            if radio_items:
+                payload["tracks"] = radio_items
+                label = f"Dans l'esprit de {theme_artist or theme_title}"
+                payload["theme"] = {
+                    "label": label,
+                    "title": theme_title,
+                    "artist": theme_artist,
+                }
+                try:
+                    from .radio import _safe_get, _seed_profile
+
+                    profile = _seed_profile(
+                        theme_title, theme_artist, str(seed.get("deezer_id") or "") or None
+                    )
+                    artist_id = profile.get("artist_id")
+                    if artist_id:
+                        albums_payload = _safe_get(
+                            f"{DEEZER_API}/artist/{artist_id}/albums?limit=6"
+                        )
+                        albums = [
+                            item
+                            for raw_album in albums_payload.get("data", [])
+                            if isinstance(raw_album, dict)
+                            if (item := _collection_item("album", raw_album)) is not None
+                        ]
+                        related_payload = _safe_get(
+                            f"{DEEZER_API}/artist/{artist_id}/related?limit=6"
+                        )
+                        artists = [
+                            item
+                            for raw_artist in related_payload.get("data", [])
+                            if isinstance(raw_artist, dict)
+                            if (item := _collection_item("artist", raw_artist)) is not None
+                        ]
+                        payload["albums"] = albums
+                        payload["artists"] = artists
+                except Exception:  # noqa: BLE001 - collections facultatives
+                    pass
+        if not payload["tracks"]:
+            try:
+                chart = _get_json(f"{DEEZER_API}/chart/0/tracks?limit=10")
+                tracks = [
+                    _track_item(raw) for raw in chart.get("data", []) if isinstance(raw, dict)
+                ]
+                payload["tracks"] = [item for item in tracks if item is not None]
+            except (OSError, urllib.error.URLError, ValueError):
+                pass
+        for kind, key, limit in (
+            ("album", "albums", 6),
+            ("artist", "artists", 6),
+            ("playlist", "playlists", 6),
+        ):
+            if payload.get(key):
                 continue
-            item = _collection_item(kind, raw)
-            if item is not None:
-                items.append(item)
-        payload[key] = items
-    _DISCOVER_CACHE["at"] = now
-    _DISCOVER_CACHE["payload"] = payload
-    return payload
+            try:
+                chart = _get_json(f"{DEEZER_API}/chart/0/{key}?limit={limit}")
+            except (OSError, urllib.error.URLError, ValueError):
+                continue
+            items: list[dict[str, Any]] = []
+            for raw in chart.get("data", []):
+                if not isinstance(raw, dict):
+                    continue
+                item = _collection_item(kind, raw)
+                if item is not None:
+                    items.append(item)
+            payload[key] = items
+        entry = {"at": now, "payload": payload}
+        if len(_DISCOVER_CACHE) > 12:
+            _DISCOVER_CACHE.clear()
+        _DISCOVER_CACHE[cache_key] = entry
+        cached = payload
+    result = {
+        **cached,
+        "tracks": list(cached.get("tracks") or []),
+        "albums": list(cached.get("albums") or []),
+        "artists": list(cached.get("artists") or []),
+        "playlists": list(cached.get("playlists") or []),
+    }
+    if exclude_ids:
+        result["tracks"] = [
+            track for track in result["tracks"] if str(track.get("deezerId")) not in exclude_ids
+        ]
+    return result
