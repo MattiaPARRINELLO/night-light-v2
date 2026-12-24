@@ -47,6 +47,7 @@ import {
   snapPosition,
 } from "../core/dmx/placement";
 import { aimTarget } from "../core/dmx/aim";
+import { zoneCenterPoint } from "../core/dmx/zone";
 import { hitFixture, screenToPlane } from "../core/dmx/scene";
 import { DmxTransport } from "../core/dmx/transport";
 import {
@@ -1152,12 +1153,15 @@ fixtureDuplicate.addEventListener("click", () => {
 
 bindPlacement(fixtureX, (fixture, value) => {
   fixture.placement.position.x = value;
+  resetCalibrationAfterMechanics(fixture);
 });
 bindPlacement(fixtureY, (fixture, value) => {
   fixture.placement.position.y = value;
+  resetCalibrationAfterMechanics(fixture);
 });
 bindPlacement(fixtureZ, (fixture, value) => {
   fixture.placement.position.z = value;
+  resetCalibrationAfterMechanics(fixture);
 });
 bindPlacement(panZero, (fixture, value) => {
   fixture.placement.orientation.panZeroDeg = value;
@@ -1167,10 +1171,31 @@ bindPlacement(tiltZero, (fixture, value) => {
 });
 bindPlacement(panRange, (fixture, value) => {
   fixture.placement.orientation.panRangeDeg = value;
+  resetCalibrationAfterMechanics(fixture);
 });
 bindPlacement(tiltRange, (fixture, value) => {
   fixture.placement.orientation.tiltRangeDeg = value;
+  resetCalibrationAfterMechanics(fixture);
 });
+
+/**
+ * Oublie le calibrage quand la mécanique change.
+ *
+ * Les relevés décrivent un couple position/courses/inversions précis ; les
+ * garder après avoir changé la course ou le sens d'un axe fausse le zéro et
+ * fait partir le faisceau à l'opposé. On repart du zéro géométrique vers la
+ * zone utile : un premier relever suffit ensuite à recaler.
+ */
+function resetCalibrationAfterMechanics(fixture: Fixture): void {
+  fixture.calibrationSamples = undefined;
+  const { panRangeDeg, tiltRangeDeg } = fixture.placement.orientation;
+  fixture.placement.orientation = orientationTowards(
+    fixture.placement.position,
+    zoneCenterPoint(patch.zone),
+    panRangeDeg,
+    tiltRangeDeg,
+  );
+}
 
 function bindPlacement(input: HTMLInputElement, write: (fixture: Fixture, value: number) => void): void {
   input.addEventListener("input", () => {
@@ -1206,6 +1231,7 @@ fixtureMount.addEventListener("change", () => {
   commit(() => {
     fixture.placement.mount = mount;
     fixture.placement.position = position;
+    resetCalibrationAfterMechanics(fixture);
   });
   renderFixtureDetail();
 });
@@ -1488,7 +1514,9 @@ panInvert.addEventListener("change", () => {
   if (fixture === null) return;
   commit(() => {
     fixture.placement.invert.pan = panInvert.checked;
+    resetCalibrationAfterMechanics(fixture);
   });
+  renderFixtureDetail();
 });
 
 tiltInvert.addEventListener("change", () => {
@@ -1496,7 +1524,9 @@ tiltInvert.addEventListener("change", () => {
   if (fixture === null) return;
   commit(() => {
     fixture.placement.invert.tilt = tiltInvert.checked;
+    resetCalibrationAfterMechanics(fixture);
   });
+  renderFixtureDetail();
 });
 
 for (const [input, axis] of [
@@ -2518,6 +2548,7 @@ simulator.addEventListener("pointermove", (event) => {
   );
   commit(() => {
     fixture.placement.position = position;
+    resetCalibrationAfterMechanics(fixture);
   });
   renderPositionInputs(fixture);
   paintSimulator();
