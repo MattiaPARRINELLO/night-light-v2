@@ -198,6 +198,39 @@ def test_ticket_invite_refuse_le_tunnel_public() -> None:
         assert "invite" not in response.text
 
 
+def test_invitation_lisible_par_l_operateur_sur_le_reseau() -> None:
+    app = FastAPI()
+    attach_remote_access(
+        app, TOKEN, PORT, address_probe=lambda: "192.168.1.50", guest_token="invite"
+    )
+    operator = {"Authorization": f"Bearer {TOKEN}"}
+    guest = {"Authorization": "Bearer invite"}
+    with TestClient(app, client=("192.168.1.20", 50000)) as client:
+        ticket = client.get("/api/remote/guest-ticket", headers=operator)
+        assert ticket.status_code == 200
+        assert ticket.json()["url"] == f"http://192.168.1.50:{PORT}/remote#g=invite"
+        qr = client.get("/api/remote/guest-qr.svg", headers=operator)
+        assert qr.status_code == 200
+        assert "image/svg+xml" in qr.headers["content-type"]
+        assert client.get("/api/remote/guest-ticket", headers=guest).status_code == 403
+        assert client.get("/api/remote/guest-qr.svg", headers=guest).status_code == 403
+        assert client.get("/api/remote/guest-ticket").status_code == 403
+        assert client.get("/api/remote/guest-qr.svg").status_code == 403
+
+
+def test_invitation_lisible_par_l_operateur_sur_le_tunnel_public() -> None:
+    app = FastAPI()
+    attach_remote_access(
+        app, TOKEN, PORT, address_probe=lambda: "192.168.1.50", guest_token="invite"
+    )
+    public = {"x-nightlight-public": "1"}
+    operator = {**public, "Authorization": f"Bearer {TOKEN}"}
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert client.get("/api/remote/guest-ticket", headers=operator).status_code == 200
+        assert client.get("/api/remote/guest-qr.svg", headers=operator).status_code == 200
+        assert client.get("/api/remote/guest-ticket", headers=public).status_code == 403
+
+
 def test_ticket_refuse_x_forwarded_for_usurpe() -> None:
     # Un client LAN peut envoyer son propre X-Forwarded-For ; le proxy en ajoute
     # un second avec l'adresse réelle. Seul le dernier maillon compte.
