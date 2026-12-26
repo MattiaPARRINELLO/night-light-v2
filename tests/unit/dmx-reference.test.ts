@@ -102,7 +102,7 @@ describe("univers de référence", () => {
     // solo bascule. Le niveau reste celui du plancher rééquilibré de la lampe
     // seule ; le wash fixe déclare maintenant son canal strobe, alimenté par la
     // table calibrée et la vitesse tenue de la phrase.
-    expect(Array.from(univers.slice(0, 6))).toEqual([29, 64, 99, 12, 127, 199]);
+    expect(Array.from(univers.slice(0, 6))).toEqual([29, 64, 99, 12, 127, 224]);
     expect(univers.slice(6).every((value) => value === 0)).toBe(true);
   });
 

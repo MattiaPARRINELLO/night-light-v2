@@ -441,9 +441,9 @@ describe("couple fixe + mobile : témoins des autres salles inchangés", () => {
     // Empreintes mises à jour le 2026-12-21 avec la figure plafond et le
     // mouvement continu autour de l'écran et pendant le retrait.
     const expected: Record<string, string> = {
-      mono: "8f75ad3248f6437199ebe0f67e129a4d5ec06fbd69961acd62f765278dc2d8a6",
-      duo: "db60dab5fcdf5ca557591441ed30c2703ff3563500deef07932c648b79004e01",
-      troupe: "02f79e3ccd5bb56ca19befbbc392b92536004bd52832076d39c44c7045ab8b96",
+      mono: "ca9d2061a7ff0384e6606bc70997d8661738e713814cee0d785d6cf3806f54e6",
+      duo: "ebaee0e77d55243a65113d0bebc39f612f9217b5a4a44f312d310cceca42ddfe",
+      troupe: "6bae4d37277a1b014794d219a9f0d41b25ced9c8ba7cca7efe5152cfc6dc3b07",
     };
     for (const [name, patch] of Object.entries(witnessPatches())) {
       const hash = new Bun.CryptoHasher("sha256");

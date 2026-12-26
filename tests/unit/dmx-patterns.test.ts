@@ -221,7 +221,7 @@ describe("stration rythmique des cues", () => {
     expect(rhythmHitAt({ ...offbeat, beatPhase: 0 })?.active).toBe(false);
   });
 
-  test("le groove de drop suit le motif de la partition, reproductible", () => {
+  test("le groove de drop tient le temps entier malgré le motif de la partition", () => {
     const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
     const base = dropFrame({
       t: 5,
@@ -256,13 +256,39 @@ describe("stration rythmique des cues", () => {
     const kickOn = strobeFor(kick, settings({ flashes: 1.5 }));
     const kickOff = strobeFor({ ...kick, beatPhase: 0.75 }, settings({ flashes: 1.5 }));
     expect(kickOn.active).toBe(true);
-    expect(kickOff.active).toBe(false);
+    // Le groove ne coupe plus entre deux demi-temps : une salve franc tient le
+    // temps entier, sinon le strobe semble hésiter et s'arrêter sans cesse.
+    expect(kickOff.active).toBe(true);
     expect(strobeFor(kick, settings({ flashes: 1.5 }))).toEqual(kickOn);
 
     const offbeatOn = strobeFor({ ...contretemps, beatPhase: 0.75 }, settings({ flashes: 1.5 }));
     const offbeatOff = strobeFor(contretemps, settings({ flashes: 1.5 }));
     expect(offbeatOn.active).toBe(true);
-    expect(offbeatOff.active).toBe(false);
+    expect(offbeatOff.active).toBe(true);
+
+    // Sur deux secondes de drop, aucune frame ne tombe entre deux salves :
+    // le groove démarre à la fin de l'éclat blanc et tient tout le temps.
+    for (let step = 0; step < 80; step += 1) {
+      const dropAge = 0.45 + step * 0.025;
+      const beatInBar = Math.floor(dropAge / 0.5) % 4;
+      const beatPhase = (dropAge / 0.5) % 1;
+      const state = strobeFor(
+        { ...kick, dropAge, beatInBar, beatPhase },
+        settings({ flashes: 1.5 }),
+      );
+      expect(state.active).toBe(true);
+    }
+
+    const silence = dropFrame({
+      ...base,
+      cue: cue({
+        role: "drop",
+        reason: "drop",
+        mood: "explosif",
+        rhythm: rhythm("drop", ["silence"]),
+      }),
+    });
+    expect(strobeFor(silence, settings({ flashes: 1.5 })).active).toBe(false);
   });
 
   test("une montée planifiée ne claque que sur les pas de son motif", () => {

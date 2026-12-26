@@ -301,9 +301,17 @@ function dropStrobe(
     frame.scene.index,
     dropTime * 31 + 17 + profile.rank * 101,
   );
-  const duration =
+  const rawDuration =
     (TUNING.dropStrobeMinSec + variant * TUNING.dropStrobeSecSpan) *
     (0.75 + 0.25 * profile.strength);
+  // Fin d'éclat calée sur le temps fort suivant : le groove reprend sur une
+  // frontière de temps au lieu de laisser un trou entre deux salves.
+  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
+  const beatSec =
+    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
+      ? rawBeatSec
+      : TUNING.strobeDefaultBeatSec;
+  const duration = Math.ceil(rawDuration / beatSec - 1e-6) * beatSec;
   if (frame.dropAge > duration) return null;
 
   const drop = clamp01(frame.drop);
@@ -338,9 +346,11 @@ function dropGrooveStrobe(
 ): StrobeState | null {
   const inDrop = frame.scene.role === "drop" || frame.scene.reason === "drop";
   if (!inDrop) return null;
-  // Il faut un vrai impact déjà tombé, puis l'éclat initial garde la main
-  // pendant sa durée minimale.
-  if (!Number.isFinite(frame.dropAge) || frame.dropAge < TUNING.dropStrobeMinSec) return null;
+  // Le groove prend le relais dès la fin de l'éclat blanc, sans attendre la
+  // durée minimale de l'éclat initial : sinon un trou noir s'ouvre entre les
+  // deux et le strobe semble hésiter avant de repartir.
+  const grooveStart = profile.blackoutSec + profile.whiteSec;
+  if (!Number.isFinite(frame.dropAge) || frame.dropAge < grooveStart) return null;
 
   const beats = frame.meterBeats === 3 ? 3 : 4;
   const rawBeat =
@@ -353,9 +363,14 @@ function dropGrooveStrobe(
       ? Math.max(0, Math.floor(frame.barIndex))
       : Math.max(0, Math.floor(frame.beatIndex / beats));
   const rankSalt = profile.rank * 131;
+  // Le motif de la partition décide du silence complet, jamais d'un pas sur
+  // deux : couper le strobe entre deux demi-temps donnait des salves trop
+  // courtes qui semblaient hésiter. Sans partition, la figure de mesure est
+  // toujours une plage continue de fin de mesure, elle non plus découpée en
+  // temps isolés.
   let active: boolean;
   if (rhythm !== null) {
-    active = rhythm.active;
+    active = rhythm.motif !== "silence";
   } else {
     const roll = hash01(frame.seed, frame.scene.index, barIndex + 701 + rankSalt);
     const bias = (profile.strength - 0.5) * 0.18;

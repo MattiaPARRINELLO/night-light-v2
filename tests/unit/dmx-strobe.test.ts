@@ -252,6 +252,23 @@ describe("strobeGate et canal strobe", () => {
     expect(strobeHoldBlock({ ...court, phraseIndex: 5 })).toBe(1);
   });
 
+  test("la fréquence tenue reste dans la plage franche [10, 19,7] Hz", () => {
+    for (let seed = 1; seed <= 30; seed += 1) {
+      for (let block = 0; block < 6; block += 1) {
+        const frameState = frame({
+          seed,
+          beatGap: 0.5,
+          beatGapAverage: 0.5,
+          phraseBeats: 16,
+          phraseIndex: block * 16,
+        });
+        const frequency = heldStrobeFrequency(frameState);
+        expect(frequency).toBeGreaterThanOrEqual(TUNING.strobeHoldMinHz);
+        expect(frequency).toBeLessThanOrEqual(TUNING.strobeMaxDmxHz);
+      }
+    }
+  });
+
   test("le hachage reste stable et borné", () => {
     expect(hash01(1, 2, 3)).toBe(hash01(1, 2, 3));
     expect(hash01(1, 2, 3)).not.toBe(hash01(1, 2, 4));
