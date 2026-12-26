@@ -148,8 +148,8 @@ try {
   if (started.missing) {
     failures.push("élément audio introuvable");
   } else if (started.paused) {
-    // Un seul clic, puis on attend que le navigateur accepte la lecture.
-    await page.click("#btn-play");
+    // Le HUD de l'écran de projection est masqué : on pilote au clavier.
+    await page.keyboard.press(" ");
     started = await waitAudio((state) => !state.paused && state.time > 0.3);
   }
   if (started.paused) failures.push("l'audio est en pause juste après le lancement");
@@ -160,13 +160,13 @@ try {
   console.log(`canvas ${canvas.width}x${canvas.height} — ${canvas.lit}/${canvas.total} pixels allumés, max ${canvas.brightest}`);
 
   // ---- pause / reprise
-  // On part d'un état connu (lecture active) : le premier clic doit mettre en
+  // On part d'un état connu (lecture active) : la touche Espace doit mettre en
   // pause, et on attend que l'élément audio le confirme avant de mesurer.
   if (started.paused) {
-    await page.click("#btn-play");
+    await page.keyboard.press(" ");
     started = await waitAudio((state) => !state.paused);
   }
-  await page.click("#btn-play");
+  await page.keyboard.press(" ");
   const paused = await waitAudio((state) => state.paused, 5000);
   if (!paused.paused) failures.push("la pause ne s'applique pas");
   const pausedTime = paused.time;
@@ -175,7 +175,7 @@ try {
   if (!stillPaused.paused || Math.abs(stillPaused.time - pausedTime) > 0.05) {
     failures.push(`la pause ne fige pas la lecture (${pausedTime} -> ${stillPaused.time})`);
   }
-  await page.click("#btn-play");
+  await page.keyboard.press(" ");
   const resumed = await waitAudio((state) => !state.paused && state.time > pausedTime + 0.2, 8000);
   if (resumed.paused || resumed.time < pausedTime + 0.2) {
     failures.push(`la reprise n'avance pas (${pausedTime} -> ${resumed.time})`);
@@ -183,26 +183,40 @@ try {
   console.log(`pause/reprise OK (${pausedTime.toFixed(2)}s -> ${resumed.time.toFixed(2)}s)`);
 
   // ---- confort visuel
-  await page.check("#chk-reduced");
-  await page.check("#chk-noflash");
+  // Les cases du HUD restent dans le DOM mais sont masquées avec lui : on les
+  // actionne directement pour vérifier que leurs liaisons sont toujours actives.
+  const checked = await page.evaluate(() => {
+    const reduced = document.getElementById("chk-reduced");
+    const noflash = document.getElementById("chk-noflash");
+    if (!(reduced instanceof HTMLInputElement) || !(noflash instanceof HTMLInputElement)) {
+      return false;
+    }
+    if (!reduced.checked) reduced.click();
+    if (!noflash.checked) noflash.click();
+    return reduced.checked && noflash.checked;
+  });
+  if (!checked) failures.push("cases mode réduit ou sans flashs introuvables");
   await page.waitForTimeout(1200);
   const reducedTime = (await audioState(page)).time;
   if (reducedTime < resumed.time) failures.push("la lecture s'est arrêtée en mode réduit");
   console.log(`mode réduit : ${(await litPixels(page)).lit} pixels allumés, lecture à ${reducedTime.toFixed(2)}s`);
 
   // ---- retour au début
-  await page.click("#btn-restart");
+  await page.keyboard.press("r");
   await page.waitForTimeout(700);
   const restarted = (await audioState(page)).time;
   if (restarted > 4) failures.push(`le redémarrage ne revient pas au début (${restarted.toFixed(2)}s)`);
 
   // ---- volume
-  await page.locator("#volume").fill("30");
+  for (let step = 0; step < 10; step += 1) await page.keyboard.press("ArrowDown");
   const volume = (await audioState(page)).volume;
   if (Math.abs(volume - 0.3) > 0.01) failures.push(`volume non appliqué (${volume})`);
 
   // ---- retour à l'écran de dépôt
-  await page.click("#btn-change-track");
+  await page.evaluate(() => {
+    const button = document.getElementById("btn-change-track");
+    if (button instanceof HTMLButtonElement) button.click();
+  });
   await page.waitForSelector("#screen-drop.is-active", { timeout: 8000 });
   if (!(await page.locator("#dropzone").isVisible())) failures.push("retour au dépôt impossible");
 
