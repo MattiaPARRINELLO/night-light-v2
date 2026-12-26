@@ -1881,6 +1881,58 @@ body.rm-hide-explicit .rm-row-explicit {
   padding: 8px 10px;
 }
 
+/* Carte d'invitation de l'hôte : QR à gauche, lien et copie à droite. */
+.rm-invite {
+  display: grid;
+  gap: 10px;
+}
+
+.rm-invite[hidden] {
+  display: none;
+}
+
+.rm-invite-note {
+  margin: 0;
+  color: var(--rm-muted);
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.rm-invite-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.rm-invite-qr {
+  flex: none;
+  width: 144px;
+  height: 144px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.rm-invite-copy {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rm-invite-url {
+  margin: 0;
+  color: var(--rm-muted);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 360px) {
+  .rm-invite-body {
+    flex-direction: column;
+    align-items: start;
+  }
+}
+
 /* =====================================================================
    Passe UI/UX : hiérarchie, respiration, états vides et repères tactiles.
    Le thème « régie de nuit » est conservé ; on travaille la lecture.

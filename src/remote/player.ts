@@ -9,6 +9,7 @@
  */
 
 import { apiBase, apiUrl } from "../shared/apiBase";
+import { displayRemoteUrl, fetchGuestQrUrl, fetchGuestTicket } from "../shared/remote-ticket";
 import {
   QueueLink,
   QueueRequestError,
@@ -2724,6 +2725,44 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     }
     finish(legacyCopy(shareLink));
   });
+
+  /** Carte d'invitation de l'hôte : QR et lien invité copiable. */
+  function setupInviteCard(): void {
+    const card = document.getElementById("rm-invite");
+    const image = document.getElementById("rm-invite-qr");
+    const label = document.getElementById("rm-invite-url");
+    const button = document.getElementById("rm-invite-copy");
+    if (
+      card === null ||
+      !(image instanceof HTMLImageElement) ||
+      label === null ||
+      !(button instanceof HTMLButtonElement)
+    ) {
+      return;
+    }
+    void fetchGuestTicket(token).then(async (ticket) => {
+      if (ticket === null || !ticket.available || ticket.url === null) return;
+      const inviteUrl = ticket.url;
+      label.textContent = displayRemoteUrl(inviteUrl);
+      card.hidden = false;
+      const qrUrl = await fetchGuestQrUrl(token);
+      if (qrUrl !== null) image.src = qrUrl;
+      button.addEventListener("click", () => {
+        const finish = (ok: boolean): void => {
+          showToast(ok ? "Lien invité copié." : "Copie impossible.");
+        };
+        if (window.isSecureContext && navigator.clipboard !== undefined) {
+          void navigator.clipboard
+            .writeText(inviteUrl)
+            .then(() => finish(true))
+            .catch(() => finish(legacyCopy(inviteUrl)));
+          return;
+        }
+        finish(legacyCopy(inviteUrl));
+      });
+    });
+  }
+  if (!isGuest) setupInviteCard();
 
   let guestsList: HTMLUListElement | null = null;
 

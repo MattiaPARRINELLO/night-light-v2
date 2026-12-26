@@ -184,6 +184,38 @@
             <ul id="rm-auto-list" class="rm-results"></ul>
             <p id="rm-auto-empty" class="rm-empty">Aucune suggestion en attente.</p>
           </section>
+
+          <section
+            id="rm-invite"
+            class="rm-card rm-invite"
+            aria-labelledby="rm-invite-title"
+            hidden
+          >
+            <h2 class="rm-card-title" id="rm-invite-title">Inviter des amis</h2>
+            <p class="rm-invite-note">
+              Scanne ce QR ou copie le lien : tes invités voient la file et ajoutent des morceaux,
+              sans accès aux réglages.
+            </p>
+            <div class="rm-invite-body">
+              <img
+                id="rm-invite-qr"
+                class="rm-invite-qr"
+                alt="QR code du lien invité"
+                width="168"
+                height="168"
+              />
+              <div class="rm-invite-copy">
+                <p id="rm-invite-url" class="rm-invite-url"></p>
+                <button
+                  id="rm-invite-copy"
+                  class="rm-btn rm-btn-primary rm-btn-small"
+                  type="button"
+                >
+                  Copier le lien
+                </button>
+              </div>
+            </div>
+          </section>
         </section>
 
         <section
