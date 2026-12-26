@@ -367,6 +367,21 @@ function resultIdentity(item: ResultItem): string {
   return `deezer:${item.track.deezerId}`;
 }
 
+/**
+ * Propriété d'un morceau : l'identifiant serveur `ownerTag` quand les deux
+ * côtés en ont un, sinon le repli historique sur le pseudo `addedBy`.
+ */
+export function isOwnQueueEntry(
+  entry: Pick<QueueEntry, "ownerTag" | "addedBy">,
+  ownerTag: string,
+  nickname: string,
+): boolean {
+  const tag = (entry.ownerTag ?? "").trim();
+  if (ownerTag !== "" && tag !== "") return tag === ownerTag;
+  const name = nickname.trim().toLowerCase();
+  return name !== "" && (entry.addedBy ?? "").trim().toLowerCase() === name;
+}
+
 function icon(kind: "play" | "pause" | "add" | "remove" | "handle"): string {
   if (kind === "play") {
     return '<svg class="rm-play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="rm-pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
@@ -654,9 +669,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
 
   /** Propriété réelle d'un morceau : identifiant serveur, jamais le prénom. */
   function isOwnEntry(entry: QueueEntry): boolean {
-    const tag = (entry.ownerTag ?? "").trim();
-    if (ownerTag !== "" && tag !== "") return tag === ownerTag;
-    return isOwnEntry(entry);
+    return isOwnQueueEntry(entry, ownerTag, nickname());
   }
 
   function currentRemainingSec(current: QueueState): number {
