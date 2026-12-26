@@ -414,7 +414,7 @@ export const TUNING = {
    * luminosité : il lui faut une séquence lisible. Le noir bref coupe la salle,
    * l'éclat blanc marque l'impact, puis le strobe repart sur la teinte d'accent.
    */
-  dropBlackoutSec: 0.16,
+  dropBlackoutSec: 0.08,
   /** Durée de l'éclat blanc qui suit le noir de drop, en secondes. */
   dropWhiteSec: 0.32,
   /** Durée du retour sur la teinte d'accent, en secondes (hors scène de drop). */
@@ -507,9 +507,9 @@ export const TUNING = {
   /** Durée minimale de tenue d'une même fréquence de strobe, en secondes. */
   strobeHoldSec: 5,
   /** Fréquence basse du tirage tenu du strobe, en hertz. */
-  strobeHoldMinHz: 4,
+  strobeHoldMinHz: 10,
   /** Plage de fréquence disponible pour le tirage tenu, en hertz. */
-  strobeHoldSpanHz: 15.7,
+  strobeHoldSpanHz: 9.7,
   /** Durée d'un temps supposée quand la frame n'en fournit pas, en secondes. */
   strobeDefaultBeatSec: 0.5,
   /** Durée minimale d'un strobe de drop, en secondes. */
@@ -521,8 +521,8 @@ export const TUNING = {
    *
    * Un drop dure plusieurs mesures : s'arrêter au bout d'une seconde laisse
    * retomber la salle alors que le morceau reste au sommet. Le groove reprend
-   * donc par salves sur une partie des temps de chaque mesure, jusqu'à la fin
-   * de la scène, sans devenir un strobe continu.
+   * dès la fin de l'éclat blanc, en salves tenues sur des temps entiers
+   * (jamais coupées entre deux demi-temps), jusqu'à la fin de la scène.
    */
   dropGrooveLevel: 0.8,
   /**
