@@ -83,6 +83,9 @@ async function waitForState(predicate, label, timeout = 8000) {
 }
 
 async function swipe(page, locator, deltaX) {
+  await locator.evaluate((node) => {
+    node.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+  });
   const box = await locator.boundingBox();
   if (box === null) throw new Error("ligne de glissement introuvable");
   const y = box.y + box.height / 2;
@@ -178,16 +181,23 @@ try {
     { timeout: 8000 },
   );
 
-  // Glissement à droite sur le résultat : ajout à la file.
+  // Glissement à droite sur le résultat : premier ajout, lancé immédiatement
+  // puisque rien ne joue encore.
   const resultRow = page.locator("#rm-lib-results .rm-row").first();
   await swipe(page, resultRow, 120);
   await page.waitForFunction(
-    () => document.getElementById("rm-toast-text")?.textContent === "Ajouté à la file.",
+    () => document.getElementById("rm-toast-text")?.textContent === "Lecture : One More Time",
     { timeout: 5000 },
   );
-  let current = await waitForState((value) => value.queue.length === 1, "ajout par glissement");
-  if (current.queue[0]?.title !== "One More Time") {
-    failures.push(`mauvais morceau ajouté : ${JSON.stringify(current.queue[0])}`);
+  let current = await waitForState(
+    (value) => value.current !== null && value.current.title === "One More Time",
+    "ajout par glissement",
+  );
+  if (current.playback.status !== "playing") {
+    failures.push(`statut de lecture après premier ajout : ${current.playback.status}`);
+  }
+  if (current.queue.length !== 0) {
+    failures.push(`file après premier ajout lancé : ${current.queue.length} entrée(s)`);
   }
 
   // Deuxième morceau via le bouton + de l'autre résultat.
@@ -200,13 +210,16 @@ try {
     { timeout: 8000 },
   );
   await page.click("#rm-lib-results .rm-row-actions button[aria-label^='Ajouter']");
-  current = await waitForState((value) => value.queue.length === 2, "ajout par bouton");
+  current = await waitForState((value) => value.queue.length === 1, "ajout par bouton");
+  if (current.queue[0]?.title !== "D.A.N.C.E") {
+    failures.push(`mauvais morceau ajouté : ${JSON.stringify(current.queue[0])}`);
+  }
 
-  // Onglet File : deux lignes, badge de préparation, animation en cascade.
+  // Onglet File : une ligne, badge de préparation, animation en cascade.
   await page.click("#rm-tab-queue");
   await page.waitForSelector("#rm-queue-list .rm-swipe", { timeout: 5000 });
   const queueRows = await page.locator("#rm-queue-list .rm-swipe").count();
-  if (queueRows !== 2) failures.push(`file affichée : ${queueRows} lignes au lieu de 2`);
+  if (queueRows !== 1) failures.push(`file affichée : ${queueRows} lignes au lieu de 1`);
   const rowAnimation = await page.evaluate(() => {
     const row = document.querySelector("#rm-queue-list .rm-swipe");
     return row === null ? "" : getComputedStyle(row).animationName;
@@ -223,7 +236,7 @@ try {
     () => document.getElementById("rm-toast-text")?.textContent === "Retiré de la file",
     { timeout: 5000 },
   );
-  await waitForState((value) => value.queue.length === 1, "retrait par glissement");
+  await waitForState((value) => value.queue.length === 0, "retrait par glissement");
   const undoVisible = await page.evaluate(
     () => document.getElementById("rm-toast-action")?.hidden === false,
   );
@@ -231,7 +244,7 @@ try {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SCREENSHOT_DIR, "remote-04-toast.png") });
   await page.click("#rm-toast-action");
-  await waitForState((value) => value.queue.length === 2, "annulation du retrait");
+  await waitForState((value) => value.queue.length === 1, "annulation du retrait");
 
   // Lecture immédiate : glissement à gauche sur un résultat de recherche.
   await page.click("#rm-tab-add");
