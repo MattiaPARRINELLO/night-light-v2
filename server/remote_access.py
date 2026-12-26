@@ -404,6 +404,21 @@ def _is_loopback_owner(request: Request) -> bool:
     return is_loopback_address(host)
 
 
+def is_operator_request(request: Request, operator_token: str, guest_token: str) -> bool:
+    """Requête opérateur : boucle locale ou jeton opérateur valide.
+
+    Les invitations (ticket et QR invité) restent ainsi lisibles depuis la
+    télécommande de l'hôte sur le réseau, jamais depuis un invité ni un anonyme.
+    """
+    role = client_role(
+        request.headers,
+        request.client.host if request.client else None,
+        operator_token,
+        guest_token,
+    )
+    return role == "operator"
+
+
 def attach_remote_access(
     app: FastAPI,
     token: str,
@@ -412,7 +427,8 @@ def attach_remote_access(
     guest_token: str = "",
     public_url: str = "",
 ) -> None:
-    """Ajoute les tickets et QR, réservés à la boucle locale."""
+    """Ajoute les tickets et QR : ticket opérateur en boucle locale, invitation
+    lisible par l'hôte (boucle locale ou jeton opérateur)."""
 
     def requested_address() -> str | None:
         return address_probe()
@@ -446,7 +462,7 @@ def attach_remote_access(
         async def remote_guest_ticket(
             request: Request, port_query: int | None = Query(None, alias="port")
         ):
-            if not _is_loopback_owner(request):
+            if not is_operator_request(request, token, guest_token):
                 return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
             payload = guest_ticket_payload(
                 guest_token,
@@ -461,7 +477,7 @@ def attach_remote_access(
         async def remote_guest_qr(
             request: Request, port_query: int | None = Query(None, alias="port")
         ):
-            if not _is_loopback_owner(request):
+            if not is_operator_request(request, token, guest_token):
                 return JSONResponse(status_code=403, content={"ok": False}, headers=_NO_STORE)
             payload = guest_ticket_payload(
                 guest_token,

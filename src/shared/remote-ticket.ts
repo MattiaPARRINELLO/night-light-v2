@@ -1,8 +1,9 @@
 /**
  * Ticket de la télécommande : URL locale et QR, servis par le même serveur.
  *
- * Le ticket n'est délivré qu'à la boucle locale (dashboard et show). Depuis un
- * téléphone, on ne demande jamais ce ticket : on utilise le lien du QR.
+ * Le ticket opérateur n'est délivré qu'à la boucle locale (dashboard et show).
+ * Le ticket invité l'est aussi à l'opérateur authentifié depuis sa télécommande,
+ * avec son jeton en en-tête. Un invité n'utilise que le lien du QR.
  */
 
 import { apiUrl } from "./apiBase";
@@ -38,13 +39,35 @@ export function guestQrSrc(): string {
   return apiUrl(`/api/remote/guest-qr.svg${portQuery()}`);
 }
 
-export async function fetchGuestTicket(): Promise<RemoteTicket | null> {
-  return fetchTicket("/api/remote/guest-ticket");
+/** Ticket invité ; le jeton opérateur est requis hors boucle locale. */
+export async function fetchGuestTicket(token?: string): Promise<RemoteTicket | null> {
+  return fetchTicket("/api/remote/guest-ticket", token);
 }
 
-async function fetchTicket(path: string): Promise<RemoteTicket | null> {
+/** QR invité chargé avec le jeton : une balise `<img>` n'envoie pas d'en-tête. */
+export async function fetchGuestQrUrl(token?: string): Promise<string | null> {
   try {
-    const response = await fetch(apiUrl(`${path}${portQuery()}`), { cache: "no-store" });
+    const response = await fetch(apiUrl(`/api/remote/guest-qr.svg${portQuery()}`), {
+      cache: "no-store",
+      headers: authHeaders(token),
+    });
+    if (!response.ok) return null;
+    return URL.createObjectURL(await response.blob());
+  } catch {
+    return null;
+  }
+}
+
+function authHeaders(token?: string): Record<string, string> {
+  return token === undefined ? {} : { Authorization: `Bearer ${token}` };
+}
+
+async function fetchTicket(path: string, token?: string): Promise<RemoteTicket | null> {
+  try {
+    const response = await fetch(apiUrl(`${path}${portQuery()}`), {
+      cache: "no-store",
+      headers: authHeaders(token),
+    });
     if (!response.ok) return null;
     const payload = (await response.json()) as TicketResponse;
     if (payload.available !== true || typeof payload.url !== "string") {
