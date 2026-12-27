@@ -20,7 +20,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.dmx import protocols, ws
+from server.dmx import protocols, universe, ws
 from server.dmx.universe import UNIVERSE_SIZE, PreviewHub, UniverseBuffer
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -588,9 +588,11 @@ def _prepare_session(
 ) -> tuple[ws.DmxSession, FakeOutput, RecordingSocket]:
     output = FakeOutput()
     monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
-    # Fake module isolé : `universe.py` garde sa propre horloge, seule la boucle
-    # d'envoi et le statut de session lisent celle-ci.
+    # Les deux modules partagent la même horloge : le tampon horodate les
+    # trames et la boucle lit leur âge, un décalage entre les deux rendrait le
+    # test dépendant de l'uptime de la machine.
     monkeypatch.setattr(ws, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(universe, "time", SimpleNamespace(monotonic=clock.monotonic))
     socket = RecordingSocket()
     return ws.DmxSession(socket), output, socket
 
@@ -687,13 +689,35 @@ def test_first_periodic_status_waits_for_a_full_interval(
     asyncio.run(scenario())
 
 
-def test_hold_keeps_sending_the_last_frame_past_five_seconds(
+def test_hold_repeats_the_last_frame_before_the_fade_delay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sans nouvelle trame, la sortie continue d'écrire la dernière pendant 5 s."""
+    """Moins de deux secondes sans trame : la sortie réémet la dernière à l'identique."""
     clock = FakeClock()
     session, output, _socket = _prepare_session(monkeypatch, clock)
     frame = bytes([33]) * UNIVERSE_SIZE
+
+    async def scenario() -> None:
+        await session.configure("open-dmx", "/dev/ttyUSB0")
+        await session.ingest(frame)
+        for _ in range(40 * 2 - 1):
+            clock.value += ws.SEND_INTERVAL_SEC
+            await session._tick()
+
+    asyncio.run(scenario())
+
+    assert len(output.frames) == 40 * 2 - 1
+    assert all(sent == frame for sent in output.frames)
+    assert output.closed is False
+
+
+def test_stale_frame_fades_progressively_after_the_delay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Au-delà du délai, l'univers s'éteint progressivement jusqu'au noir."""
+    clock = FakeClock()
+    session, output, _socket = _prepare_session(monkeypatch, clock)
+    frame = bytes([200]) * UNIVERSE_SIZE
 
     async def scenario() -> None:
         await session.configure("open-dmx", "/dev/ttyUSB0")
@@ -704,9 +728,38 @@ def test_hold_keeps_sending_the_last_frame_past_five_seconds(
 
     asyncio.run(scenario())
 
-    assert len(output.frames) >= 40 * 6
-    assert all(sent == frame for sent in output.frames)
+    assert output.frames[0] == frame
+    stale = [sent[0] for sent in output.frames if sent != frame]
+    assert len(stale) > 0
+    assert all(later <= earlier for earlier, later in zip(stale, stale[1:], strict=False))
+    assert stale[0] < 200
+    assert stale[-1] == 0
+    assert all(len(set(sent)) == 1 for sent in output.frames)
     assert output.closed is False
+
+
+def test_fresh_frame_restores_full_values_after_fade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Une nouvelle trame reçue après le fondu repart en pleine valeur."""
+    clock = FakeClock()
+    session, output, _socket = _prepare_session(monkeypatch, clock)
+    frame = bytes([200]) * UNIVERSE_SIZE
+    fresh = bytes([120]) * UNIVERSE_SIZE
+
+    async def scenario() -> None:
+        await session.configure("open-dmx", "/dev/ttyUSB0")
+        await session.ingest(frame)
+        for _ in range(40 * 4):
+            clock.value += ws.SEND_INTERVAL_SEC
+            await session._tick()
+        await session.ingest(fresh)
+        clock.value += ws.SEND_INTERVAL_SEC
+        await session._tick()
+
+    asyncio.run(scenario())
+
+    assert output.frames[-1] == fresh
 
 
 class BinaryRecordingSocket:

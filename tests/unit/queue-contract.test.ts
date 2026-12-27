@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   QUEUE_STATE_PATH,
   QUEUE_TOKEN_STORAGE,
@@ -38,6 +38,9 @@ function entry(overrides: Partial<QueueEntry> = {}): QueueEntry {
     coverUrl: null,
     preparation: "ready",
     preparationError: "",
+    previewUrl: null,
+    addedBy: "",
+    ownerTag: "",
     addedAt: 1000,
     ...overrides,
   };
@@ -52,7 +55,7 @@ function state(overrides: Partial<QueueState> = {}): QueueState {
     current: null,
     currentAuto: false,
     autoPlay: true,
-    playback: { status: "paused", positionSec: 12.3, updatedAt: 2000 },
+    playback: { status: "paused", positionSec: 12.3, updatedAt: 2000, pausedByUser: false },
     updatedAt: 2000,
     ...overrides,
   };
@@ -61,9 +64,14 @@ function state(overrides: Partial<QueueState> = {}): QueueState {
 const originals = {
   location: globalThis.location,
   history: globalThis.history,
+  localStorage: globalThis.localStorage,
   sessionStorage: globalThis.sessionStorage,
   fetch: globalThis.fetch,
 };
+
+beforeEach(() => {
+  installBrowser();
+});
 
 function installBrowser(options: { href?: string } = {}): {
   setHash: (hash: string) => void;
@@ -71,6 +79,7 @@ function installBrowser(options: { href?: string } = {}): {
   replaced: string[];
 } {
   const stored = new Map<string, string>();
+  const local = new Map<string, string>();
   const replaced: string[] = [];
   const location = {
     hash: options.href ?? "",
@@ -85,6 +94,26 @@ function installBrowser(options: { href?: string } = {}): {
       replaceState: (_data: unknown, _title: string, url: string) => {
         replaced.push(url);
         location.hash = "";
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    value: {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        local.set(key, value);
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    value: {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        local.set(key, value);
       },
     },
     configurable: true,
@@ -112,6 +141,11 @@ function installBrowser(options: { href?: string } = {}): {
 afterEach(() => {
   Object.defineProperty(globalThis, "location", { value: originals.location, configurable: true, writable: true });
   Object.defineProperty(globalThis, "history", { value: originals.history, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "localStorage", {
+    value: originals.localStorage,
+    configurable: true,
+    writable: true,
+  });
   Object.defineProperty(globalThis, "sessionStorage", {
     value: originals.sessionStorage,
     configurable: true,
@@ -130,7 +164,7 @@ describe("parseQueueState", () => {
     const raw = state({
       queue: [],
       current: entry({ id: "q_aaaaaaaaaaaa", source: "deezer", path: null, deezerId: "3135556" }),
-      playback: { status: "idle", positionSec: 0, updatedAt: 3000 },
+      playback: { status: "idle", positionSec: 0, updatedAt: 3000, pausedByUser: false },
     });
     expect(parseQueueState(raw)).toEqual(raw);
   });
