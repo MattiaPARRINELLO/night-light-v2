@@ -9,9 +9,12 @@
 
 import type { FrameState } from "../families/types";
 import { angularDeltaDeg, type Point3 } from "./aim";
+import type { LightArc } from "./arc";
+import type { CueMovementLayer } from "./compiler";
 import { hash01 } from "./hash";
 import type { MovementKind } from "./movements";
 import { allAimPoints } from "./points";
+import { spatialTargetPoint } from "./primitives";
 import { aimReach, solveAimPose } from "./reach";
 import type { AimPoint, AimPointKind, Fixture, Patch } from "./types";
 import { TUNING } from "./tuning";
@@ -43,6 +46,10 @@ export interface MobileAimInput {
   deviceCount: number;
   /** Position latérale réelle dans la salle, -1 à gauche, 1 à droite. */
   lateral?: number;
+  /** Couche de mouvement compilée du cue : cibles, phase, poids, équipe. */
+  layer?: CueMovementLayer | null;
+  /** Arc dramatique de la frame : focus et amplitude de mouvement. */
+  arc?: LightArc | null;
 }
 
 /** Pose moteur résolue d'une tête mobile, en coordonnées absolues du moteur. */
@@ -78,8 +85,8 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
   const { frame } = input;
   const accent = input.fixture.role === "accent";
   const beats = frame.beatIndex + clamp01(frame.beatPhase);
-  const phraseBeats = Math.max(1, TUNING.movementPhraseBeats);
-  const phrase = Math.max(0, Math.floor(beats / phraseBeats));
+  const phraseBeats = phraseBeatsOf(frame);
+  const phrase = phraseIndexOf(frame, beats, phraseBeats);
   const figure = mobileFigure(input.figure, frame, accent);
   const pool = reachablePoints(input);
   let target = figureAim(input, pool, figure, beats, phrase, false);
@@ -111,7 +118,11 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
     figure !== "saut"
   ) {
     const screen = figureAim(input, pool, figure, beats, phrase, true);
-    target = lerpPoint(target, screen, chorus);
+    const blend = chorus * TUNING.chorusShowBlend;
+    const anchor = anchorPoint(input);
+    const motionScale = 1 - (1 - TUNING.chorusMotionScale) * blend;
+    const kept = lerpPoint(anchor, target, motionScale);
+    target = lerpPoint(kept, screen, blend);
   }
 
   if (input.deviceCount === 2 && !accent && figure !== "saut") {
@@ -119,7 +130,146 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
     const responder = duoResponderTarget(input, pool, phrase);
     target = lerpPoint(responder, target, lead);
   }
-  return shapeTarget(target, input, figure);
+  if (
+    patchHasScreen(input) &&
+    figure !== "saut" &&
+    (prefersScreen(input) || chorus >= 0.999)
+  ) {
+    target = clampToScreen(target, input.patch);
+  }
+  target = applyLayer(target, input);
+  target = shapeTarget(target, input, figure);
+  return applyArc(target, input, figure);
+}
+
+/** Ramène un point visé sur le plan de la toile, dans ses bords. */
+function clampToScreen(point: Point3, patch: Patch): Point3 {
+  const screen = patch.screen;
+  const yaw = (screen.yawDeg * Math.PI) / 180;
+  const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+  const dx = point.x - screen.center.x;
+  const dz = point.z - screen.center.z;
+  const lateral = dx * right.x + dz * right.z;
+  const halfWidth = Math.max(0, screen.width / 2);
+  const clamped = clamp(lateral, -halfWidth, halfWidth);
+  return {
+    x: screen.center.x + right.x * clamped,
+    y: screen.center.y,
+    z: screen.center.z + right.z * clamped,
+  };
+}
+
+/** Longueur de phrase lue dans la grille musicale réelle quand elle existe. */
+function phraseBeatsOf(frame: FrameState): number {
+  const value = frame.phraseBeats;
+  if (value !== undefined && Number.isFinite(value) && value > 0) return value;
+  return Math.max(1, TUNING.movementPhraseBeats);
+}
+
+/** Rang de phrase lu dans la grille musicale réelle quand elle existe. */
+function phraseIndexOf(frame: FrameState, beats: number, phraseBeats: number): number {
+  const value = frame.phraseIndex;
+  if (value !== undefined && Number.isFinite(value)) return Math.max(0, Math.floor(value));
+  return Math.max(0, Math.floor(beats / phraseBeats));
+}
+
+/**
+ * Durée d'un cycle de la figure, lue dans la couche compilée si elle existe.
+ *
+ * La phase de la couche replace la figure à l'instant courant dans le cycle
+ * spatial ; l'étirement planifié ralentit ensuite la reprise du mouvement.
+ */
+function cycleFor(input: MobileAimInput, figure: MobileFigure, beats: number): number {
+  const layer = activeLayer(input);
+  if (layer !== null && Number.isFinite(layer.phase)) {
+    const stretch = Math.max(1, finiteOr(layer.cycleStretch, 1));
+    return layer.phase / stretch;
+  }
+  return beats / cycleBeatsFor(input.frame, figure);
+}
+
+/** Couche de mouvement réellement applicable : un accent garde ses sauts. */
+function activeLayer(input: MobileAimInput): CueMovementLayer | null {
+  const layer = input.layer ?? null;
+  if (layer === null || layer.active === false) return null;
+  if (input.fixture.role === "accent") return null;
+  return layer;
+}
+
+/**
+ * Modulations de la couche compilée : amplitude, cible, poids, meneur.
+ *
+ * Le parcours de la bibliothèque de points reste la base ; la couche le replie
+ * à son amplitude planifiée puis le mélange à sa cible normalisée. Le meneur
+ * suit davantage la cible du groupe que son répondant.
+ */
+function applyLayer(target: Point3, input: MobileAimInput): Point3 {
+  const layer = activeLayer(input);
+  if (layer === null) return target;
+  const anchor = anchorPoint(input);
+  const fitted = Number.isFinite(layer.amplitudeScale)
+    ? clamp01(layer.amplitudeScale)
+    : 1;
+  // Un plan dégénéré (tilt calé exactement sur le zéro) annule l'amplitude
+  // compilée : la figure de base garde un plancher de parcours au lieu de se
+  // figer sur l'ancre.
+  const amplitude =
+    TUNING.mobileLayerAmplitudeFloor +
+    (1 - TUNING.mobileLayerAmplitudeFloor) * fitted;
+  const scaled = lerpPoint(anchor, target, amplitude);
+  const layerPoint = spatialTargetPoint(
+    zoneCenterPoint(input.patch.zone),
+    layer.target,
+    input.patch.zone.area.radius,
+    input.patch.room.height,
+  );
+  const weight = Number.isFinite(layer.weight) ? clamp01(layer.weight) : 1;
+  const leaderScale = layer.leader ? 1 : 0.7;
+  const mix = clamp01(0.55 * weight * leaderScale);
+  return lerpPoint(scaled, layerPoint, mix);
+}
+
+/**
+ * Arc dramatique : le focus décide où regarder, le mouvement dose l'écart.
+ *
+ * Le focus sol ramène les faisceaux vers le sol de la zone et resserre le
+ * parcours ; le focus écran ancre une part du geste sur la toile ; le focus
+ * salle garde le parcours complet dans la zone.
+ */
+function applyArc(point: Point3, input: MobileAimInput, figure: MobileFigure): Point3 {
+  const arc = input.arc ?? null;
+  if (arc === null) return point;
+  const { patch } = input;
+  const motion = Number.isFinite(arc.motion) ? clamp01(arc.motion) : 1;
+  const toFloor = arc.focus === "sol";
+  const toScreen = arc.focus === "ecran" && patchHasScreen(input);
+  let motionScale = TUNING.arcMotionFloor + (1 - TUNING.arcMotionFloor) * motion;
+  if (toFloor) motionScale *= TUNING.arcFocusSolMotionScale;
+  if (toScreen) motionScale *= TUNING.arcFocusScreenMotionScale;
+  if (figure === "saut") motionScale = 1;
+  const anchor = toScreen ? screenFocusPoint(input) : zoneCenterPoint(patch.zone);
+  let shaped = lerpPoint(anchor, point, motionScale);
+  if (toScreen) {
+    shaped = lerpPoint(shaped, screenFocusPoint(input), TUNING.arcFocusScreenBlend);
+  } else if (toFloor) {
+    const floorY = Math.min(patch.room.height, patch.zone.height);
+    shaped = { x: shaped.x, y: floorY + (shaped.y - floorY) * 0.25, z: shaped.z };
+  }
+  return shaped;
+}
+
+/** Point de toile visé par une tête au focus écran, réparti sur sa largeur. */
+function screenFocusPoint(input: MobileAimInput): Point3 {
+  const screen = input.patch.screen;
+  const count = Math.max(1, input.deviceCount);
+  const lane = count === 1 ? 0 : (input.deviceIndex / (count - 1)) * 2 - 1;
+  const yaw = (screen.yawDeg * Math.PI) / 180;
+  const offset = (lane * screen.width * TUNING.showSpreadRatio) / 2;
+  return {
+    x: screen.center.x + Math.cos(yaw) * offset,
+    y: screen.center.y,
+    z: screen.center.z - Math.sin(yaw) * offset,
+  };
 }
 
 function figureAim(
@@ -139,7 +289,8 @@ function figureAim(
     ]);
     return lerpPoint(low, high, 0.15 + 0.85 * clamp01(input.frame.build));
   }
-  return pathTarget(input, pool, figure, beats, phrase, forceScreen);
+  const point = pathTarget(input, pool, figure, beats, phrase, forceScreen);
+  return forceScreen ? clampToScreen(point, input.patch) : point;
 }
 
 /**
@@ -249,8 +400,7 @@ function pathTarget(
   if (pool.length === 0) return zoneCenterPoint(input.patch.zone);
   const kinds = overrideKinds ?? preferredKinds(input, figure, forceScreen);
   const group = pickGroup(pool, kinds);
-  const cycleBeats = cycleBeatsFor(input.frame, figure);
-  const cycle = beats / cycleBeats;
+  const cycle = cycleFor(input, figure, beats);
   switch (figure) {
     case "traversee":
       return traversePoint(input, group, cycle, phrase);
@@ -308,7 +458,9 @@ function traversePoint(
   const row = rows[Math.min(rows.length - 1, rowIndex)] ?? group;
   const pair = widestPair(row);
   const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * cycle);
-  const direction = input.deviceCount > 1 && input.deviceIndex % 2 === 1 ? 1 - wave : wave;
+  const layer = activeLayer(input);
+  const oddSide = layer !== null ? layer.team === 1 : input.deviceIndex % 2 === 1;
+  const direction = input.deviceCount > 1 && oddSide ? 1 - wave : wave;
   const path = lerpPoint(pair.first.point.position, pair.second.point.position, direction);
   return liftLane(path, input, group);
 }
@@ -402,13 +554,24 @@ function shapeTarget(point: Point3, input: MobileAimInput, figure: MobileFigure)
   const room = patch.room;
   const build = clamp01(frame.build);
   const drop = clamp01(frame.drop);
-  const rest = clamp01(Math.max(frame.rest ?? 0, frame.withdrawal ?? 0));
+  const rest = clamp01(frame.rest ?? 0);
+  const withdrawal = clamp01(frame.withdrawal ?? 0);
   const lift = build * room.height * (frame.scene.role === "montee" ? 0.04 : 0.16);
   const anchor = anchorPoint(input);
-  let x = point.x;
-  let y = clamp(point.y + lift, 0.15, room.height - 0.1);
-  let z = point.z;
+  const motionScale = 1 - (1 - TUNING.withdrawalMotionScale) * withdrawal;
+  let x = anchor.x + (point.x - anchor.x) * motionScale;
+  let y = anchor.y + (point.y + lift - anchor.y) * motionScale;
+  let z = anchor.z + (point.z - anchor.z) * motionScale;
   if (drop > 0 && figure !== "saut") {
+    const horizontal = Math.hypot(
+      point.x - input.fixture.placement.position.x,
+      point.z - input.fixture.placement.position.z,
+    );
+    const dive = Math.min(
+      room.height,
+      horizontal * Math.tan((TUNING.tiltDropDeg * Math.PI) / 180),
+    );
+    y = Math.max(0.15, y - drop * dive);
     const pulled = lerpPoint({ x, y, z }, anchor, drop * 0.45);
     x = pulled.x;
     y = pulled.y;
@@ -416,6 +579,13 @@ function shapeTarget(point: Point3, input: MobileAimInput, figure: MobileFigure)
   }
   if (rest > 0) {
     const pulled = lerpPoint({ x, y, z }, anchor, rest * 0.5);
+    x = pulled.x;
+    y = pulled.y;
+    z = pulled.z;
+  }
+  if (withdrawal > 0 && patchHasScreen(input)) {
+    const screen = input.patch.screen.center;
+    const pulled = lerpPoint({ x, y, z }, screen, withdrawal * 0.8);
     x = pulled.x;
     y = pulled.y;
     z = pulled.z;
@@ -527,8 +697,9 @@ function boundsOf(group: readonly ReachablePoint[]): Box {
 }
 
 function sideOf(input: MobileAimInput): -1 | 1 {
-  if (input.lateral !== undefined && Number.isFinite(input.lateral) && Math.abs(input.lateral) > 0.1) {
-    return input.lateral < 0 ? -1 : 1;
+  const lateral = effectiveLateral(input);
+  if (lateral !== undefined && Number.isFinite(lateral) && Math.abs(lateral) > 0.1) {
+    return lateral < 0 ? -1 : 1;
   }
   if (input.deviceCount > 1) return input.deviceIndex % 2 === 0 ? -1 : 1;
   return -1;
@@ -536,8 +707,31 @@ function sideOf(input: MobileAimInput): -1 | 1 {
 
 function spreadPhase(input: MobileAimInput): number {
   if (input.deviceCount <= 1) return 0;
-  if (input.lateral !== undefined && Number.isFinite(input.lateral)) return input.lateral * 0.7;
-  return (input.deviceIndex / input.deviceCount) * Math.PI * 2;
+  const lateral = effectiveLateral(input);
+  const layer = activeLayer(input);
+  const teamShift = layer === null ? 0 : layer.team === 1 ? Math.PI * 0.25 : -Math.PI * 0.25;
+  if (lateral !== undefined && Number.isFinite(lateral)) {
+    return lateral * 0.7 + teamShift;
+  }
+  return (input.deviceIndex / input.deviceCount) * Math.PI * 2 + teamShift;
+}
+
+/**
+ * Côté effectif de l'appareil : le miroir de la couche et son équipe ne
+ * changent pas la salle, seulement le côté par lequel la figure est jouée.
+ */
+function effectiveLateral(input: MobileAimInput): number | undefined {
+  const layer = activeLayer(input);
+  if (layer === null) return input.lateral;
+  const side = input.lateral;
+  if (side !== undefined && Number.isFinite(side)) {
+    return layer.mirrored ? -side : side;
+  }
+  return layer.team === 1 ? 1 : -1;
+}
+
+function finiteOr(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback;
 }
 
 function lerpPoint(a: Point3, b: Point3, t: number): Point3 {

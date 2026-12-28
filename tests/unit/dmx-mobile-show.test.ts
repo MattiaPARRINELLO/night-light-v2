@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
+import type { CueMovementLayer } from "../../src/core/dmx/compiler";
+import type { LightArc } from "../../src/core/dmx/arc";
 import {
   duoLeadWeight,
   mobileAim,
@@ -358,6 +360,69 @@ describe("transitions et duo progressif", () => {
   });
 });
 
+
+describe("couche compilée et arc dans mobileAim", () => {
+  function layer(overrides: Partial<CueMovementLayer> = {}): CueMovementLayer {
+    return {
+      active: true,
+      kind: "balayage",
+      primitive: "vague",
+      phase: 0.3,
+      weight: 1,
+      direction: 0,
+      leader: true,
+      mirrored: false,
+      team: 0,
+      target: { x: 0.4, z: -0.2 },
+      amplitudeScale: 1,
+      cycleStretch: 1,
+      cycleBeats: 4,
+      ...overrides,
+    };
+  }
+
+  test("la cible, la phase et l'amplitude de la couche déplacent la visée", () => {
+    const { patch, fixture } = sideWash();
+    const base = {
+      patch,
+      fixture,
+      frame: frameOf({ beatIndex: 3, beatPhase: 0.25 }),
+      figure: "balayage" as const,
+      deviceIndex: 0,
+      deviceCount: 1,
+    };
+    const without = mobileAim(base);
+    const withLayer = mobileAim({ ...base, layer: layer() });
+    expect(withLayer.target).not.toEqual(without.target);
+    const shifted = mobileAim({ ...base, layer: layer({ target: { x: -0.5, z: 0.4 } }) });
+    expect(shifted.target).not.toEqual(withLayer.target);
+    const stretched = mobileAim({ ...base, layer: layer({ cycleStretch: 3 }) });
+    expect(stretched.target).not.toEqual(withLayer.target);
+  });
+
+  test("le focus et l'amplitude de l'arc changent les angles moteur", () => {
+    const { patch, fixture } = sideWash();
+    const base = {
+      patch,
+      fixture,
+      frame: frameOf({ beatIndex: 3, beatPhase: 0.25 }),
+      figure: "balayage" as const,
+      deviceIndex: 0,
+      deviceCount: 1,
+      lateral: 1,
+    };
+    const arc = (focus: LightArc["focus"], motion: number) =>
+      mobileAim({ ...base, arc: { excitement: 0.5, motion, focus } });
+    const sol = arc("sol", 0.8);
+    const salle = arc("salle", 0.8);
+    const ecran = arc("ecran", 0.8);
+    const faible = arc("salle", 0.1);
+    const fort = arc("salle", 1);
+    expect(sol.target).not.toEqual(salle.target);
+    expect(ecran.target).not.toEqual(salle.target);
+    expect(faible.target).not.toEqual(fort.target);
+  });
+});
 
 describe("chorégraphie sans écran", () => {
   test("le refrain et le chorus ne visent plus de toile absent", () => {

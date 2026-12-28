@@ -350,12 +350,22 @@ export const TUNING = {
   chorusShowBlend: 1,
   /** Part de la largeur d'écran couverte par les têtes réparties, 0..1. */
   showSpreadRatio: 0.8,
+  /** Part minimale du parcours conservée quand l'arc de mouvement est au repos. */
+  arcMotionFloor: 0.45,
+  /** Part minimale du parcours conservée quand l'amplitude compilée est nulle. */
+  mobileLayerAmplitudeFloor: 0.4,
   /** Part du chemin vers l'écran que garde une tête seule au focus écran. */
   soloFocusScreenAnchor: 0.55,
   /** Part du parcours conservée autour de l'écran au focus écran solo. */
   soloFocusScreenMotionScale: 0.85,
   /** Part du parcours conservée quand le focus calme ramène la tête au centre. */
   soloFocusSolMotionScale: 0.25,
+  /** Part du chemin vers l'écran prise par une tête au focus écran. */
+  arcFocusScreenBlend: 0.55,
+  /** Part du parcours conservée autour de l'écran au focus écran. */
+  arcFocusScreenMotionScale: 0.85,
+  /** Part du parcours conservée quand le focus sol ramène la tête au centre. */
+  arcFocusSolMotionScale: 0.25,
   /** Part du parcours conservée quand le refrain ancre la tête sur l'écran. */
   chorusMotionScale: 0.65,
   /** Part du parcours horizontal projetée sur la largeur de l'écran, 0..1. */
