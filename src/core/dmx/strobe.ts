@@ -220,6 +220,22 @@ export function strobeChannelDmx(frequencyHz: number): number {
 }
 
 /**
+ * Durée d'un temps en secondes, robuste à un tempo absent ou à une moyenne nulle.
+ *
+ * La moyenne écarte les temps aberrants mais peut valoir 0 tant que le tempo
+ * n'est pas établi : on retombe alors sur le dernier écart valide, puis sur la
+ * valeur de repli de tuning.
+ */
+function beatSecOf(frame: FrameState): number {
+  for (const candidate of [frame.beatGapAverage, frame.beatGap]) {
+    if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
+      return candidate;
+    }
+  }
+  return TUNING.strobeDefaultBeatSec;
+}
+
+/**
  * Bloc de tenue du strobe : une fréquence reste fixe pendant au moins cinq
  * secondes, calée sur les phrases musicales (une phrase fait huit secondes à
  * 120 BPM). Si une phrase est plus courte que la tenue, plusieurs phrases
@@ -228,12 +244,7 @@ export function strobeChannelDmx(frequencyHz: number): number {
 export function strobeHoldBlock(frame: FrameState): number {
   const phraseBeats =
     frame.phraseBeats !== undefined && frame.phraseBeats > 0 ? frame.phraseBeats : 16;
-  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
-  const beatSec =
-    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
-      ? rawBeatSec
-      : TUNING.strobeDefaultBeatSec;
-  const phraseSec = phraseBeats * beatSec;
+  const phraseSec = phraseBeats * beatSecOf(frame);
   const phrasesPerHold = Math.max(
     1,
     Math.ceil(TUNING.strobeHoldSec / Math.max(phraseSec, 0.001)),
@@ -353,11 +364,7 @@ function dropStrobe(
     (0.75 + 0.25 * profile.strength);
   // Fin d'éclat calée sur le temps fort suivant : le groove reprend sur une
   // frontière de temps au lieu de laisser un trou entre deux salves.
-  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
-  const beatSec =
-    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
-      ? rawBeatSec
-      : TUNING.strobeDefaultBeatSec;
+  const beatSec = beatSecOf(frame);
   const duration = Math.ceil(rawDuration / beatSec - 1e-6) * beatSec;
   if (frame.dropAge > duration) return null;
 
@@ -410,14 +417,18 @@ function dropGrooveStrobe(
       ? Math.max(0, Math.floor(frame.barIndex))
       : Math.max(0, Math.floor(frame.beatIndex / beats));
   const rankSalt = profile.rank * 131;
-  // Le motif de la partition décide du silence complet, jamais d'un pas sur
-  // deux : couper le strobe entre deux demi-temps donnait des salves trop
-  // courtes qui semblaient hésiter. Sans partition, la figure de mesure est
-  // toujours une plage continue de fin de mesure, elle non plus découpée en
-  // temps isolés.
+  const localBar = dropGrooveLocalBar(frame, beats);
+  // Une respiration planifiée coupe une mesure entière, jamais un demi-temps,
+  // et seulement après les premières mesures du drop. La première mesure reste
+  // sans coupure pour ne pas ralentir l'impact.
+  if (dropGrooveResting(frame, profile, localBar)) return null;
+  // La première mesure garde la continuité du motif (silence seulement s'il
+  // est entièrement silencieux) ; ensuite le motif planifié décide des pas
+  // actifs. Sans partition, la figure de mesure reste une plage continue de
+  // fin de mesure, jamais découpée en temps isolés.
   let active: boolean;
   if (rhythm !== null) {
-    active = rhythm.motif !== "silence";
+    active = localBar === 0 ? rhythm.motif !== "silence" : rhythm.active;
   } else {
     const roll = hash01(frame.seed, frame.scene.index, barIndex + 701 + rankSalt);
     const bias = (profile.strength - 0.5) * 0.18;
@@ -459,6 +470,58 @@ function dropGrooveStrobe(
       ? "couleur"
       : profile.strobeStyle;
   return stateOf(frame, style, level * force);
+}
+
+/** Mesure locale du drop, alignée sur les frontières de mesure entières. */
+function dropGrooveLocalBar(frame: FrameState, beats: number): number {
+  if (!Number.isFinite(frame.dropAge)) return 0;
+  const beatSec = beatSecOf(frame);
+  return Math.max(0, Math.floor(frame.dropAge / Math.max(beatSec * beats, 0.001)));
+}
+
+/**
+ * Décalage de la mesure de repos dans un bloc, tiré par la graine.
+ *
+ * Un même décalage ne se répète jamais d'un bloc au suivant : sans ce garde,
+ * une graine qui tombe deux fois de suite sur la même position produirait un
+ * repos à intervalle fixe, donc un cycle prévisible.
+ */
+function dropGrooveRestDraw(
+  frame: FrameState,
+  profile: DropProfile,
+  period: number,
+  block: number,
+): number {
+  let previous = -1;
+  let draw = 0;
+  for (let index = 0; index <= block; index += 1) {
+    const salt = index * 97 + profile.rank * 131 + 953;
+    draw = Math.floor(hash01(frame.seed, frame.scene.index, salt) * period);
+    if (period > 1 && draw === previous) {
+      const alt = Math.floor(hash01(frame.seed, frame.scene.index, salt + 17) * (period - 1));
+      draw = alt >= previous ? alt + 1 : alt;
+    }
+    previous = draw;
+  }
+  return draw;
+}
+
+/**
+ * Vrai si la mesure locale du drop est la mesure de repos tirée par la graine.
+ *
+ * Chaque bloc de `dropGrooveRestPeriodBars` mesures après les premières
+ * mesures contient exactement une mesure de repos, alignée sur la frontière de
+ * mesure. La fonction reste pure de la frame et de la graine.
+ */
+function dropGrooveResting(frame: FrameState, profile: DropProfile, localBar: number): boolean {
+  const startBar = Math.max(0, Math.floor(TUNING.dropGrooveRestStartBars));
+  if (localBar < startBar) return false;
+  const period = Math.max(1, Math.floor(TUNING.dropGrooveRestPeriodBars));
+  const offset = localBar - startBar;
+  const block = Math.floor(offset / period);
+  const position = offset - block * period;
+  const draw = dropGrooveRestDraw(frame, profile, period, block);
+  return position === draw;
 }
 
 /** Strobe de montée : il frappe par vagues, à vitesse tenue par la phrase. */
