@@ -202,6 +202,13 @@ describe("usableSpanDeg", () => {
   test("hors course, aucune marge", () => {
     expect(usableSpanDeg(120, -90, 180)).toBe(0);
   });
+
+  test("une plage de tilt centrée s'étend des deux côtés du zéro", () => {
+    expect(usableSpanDeg(0, 0, 180, true)).toBe(180);
+    expect(usableSpanDeg(-40, 0, 180, true)).toBe(100);
+    expect(usableSpanDeg(50, 0, 180, true)).toBe(80);
+    expect(usableSpanDeg(100, 0, 180, true)).toBe(0);
+  });
 });
 
 describe("offsetAngleDeg et tiltOffsetAngleDeg", () => {

@@ -1051,7 +1051,7 @@ function movementLimitsFor(
     distanceM: Math.hypot(center.x - position.x, center.z - position.z),
     verticalM: center.y - position.y,
     panSpanDeg: usableSpanDeg(centerAngles.panDeg, panZeroDeg, panRangeDeg),
-    tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg),
+    tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg, true),
     ceilingTiltDeg: Math.abs(ceilingAngles.tiltDeg - centerAngles.tiltDeg),
     panMaxSpeedDegPerSec: TUNING.panMaxSpeedDegPerSec,
     tiltMaxSpeedDegPerSec: TUNING.tiltMaxSpeedDegPerSec,

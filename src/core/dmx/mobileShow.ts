@@ -58,7 +58,7 @@ export interface MobilePose {
   target: Point3;
   /** Coordonnée pan dans `[panZeroDeg, panZeroDeg + panRangeDeg]`. */
   panMotorDeg: number;
-  /** Coordonnée tilt dans `[tiltZeroDeg, tiltZeroDeg + tiltRangeDeg]`. */
+  /** Coordonnée tilt dans `[tiltZeroDeg - tiltRangeDeg/2, tiltZeroDeg + tiltRangeDeg/2]`. */
   tiltMotorDeg: number;
 }
 

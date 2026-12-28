@@ -6,8 +6,9 @@
  * SHA-256 de l'univers complet (512 octets) ont été relevées sur e87de79,
  * avant les règles du couple, sur six instants couvrant intro, couplet,
  * montée, drop et refrain, puis mises à jour le 2026-12-16 pour la
- * calibration et la tenue globales du strobe, et le 2026-12-21 pour la figure
- * plafond et le mouvement continu autour de l'écran.
+ * calibration et la tenue globales du strobe, le 2026-12-21 pour la figure
+ * plafond et le mouvement continu autour de l'écran, puis le 2026-12-28 pour
+ * la plage de tilt signée.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -59,24 +60,24 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     name: "duo de 2 mobiles",
     patch: DUO,
     hashes: [
-      "cbdd3412446e372afbd3f7cb3a7c84b53b7803e72d62d72c6b2f351787540e81",
-      "d747b24f4f697584d6cceaa4033aace5f37c9ea0f636331479527b6ac3fd22d6",
-      "76b65b86de6c4616ebae45b94260d67c4ffc20ab8b74865ec63d388c5bbc1b78",
-      "9a6c53e71b9ee7d674674d7fbc36f9437d6535335535b49339cb33da21581fd0",
-      "d4f134abb637bb0c460e98d383b7565abdd6a23bc1803d8bb0f7544d35036b9e",
-      "55d7e799e3d7f406b8d98a8935f7fdd17d7c77a80f4f73821d8c9a92aba7bbb2",
+      "6090ca882b38cd198dd8ddc719325d768aa689b0829b0c5a0b6c60dfc26407a3",
+      "4812b1474f45e95517540845f91096ade5b26d480452c50aa11a8cc9de25ff40",
+      "44ea3961993623f248d8ac68c3aae66dc39832ce306934b5c8e448c4d316626b",
+      "2fb21a9ddc039bc0c9c5593fdce5d7a56b5977dba8eeb5da90c94f24119f6d85",
+      "f11e27a5a95952bbfc3a3e90729788aa135e219a143a783698812657ef7addfe",
+      "5083c779ac0c9164db5dc4ff3ec1cd93d3f66ff53896a9e80140ff8f1eefdc73",
     ],
   },
   {
     name: "troupe 4 fixtures",
     patch: TROUPE,
     hashes: [
-      "201d8f9e527587874f867531a96f620eea5723e3f1ef6fcd26270f16fdf32d4e",
-      "5439c04483c7cbd3bc2ee41572d72ccb59899ab8ea0839c6f8a791b4402eab35",
-      "a3ca78fdf784686a6fbe31e24bef00ae3e7f61bfffe8417a110143e7b70f207e",
-      "3d76b129aac9a97d31fb5920e79db678a700f26d14727ad1406185213fb3ad85",
-      "e095cf93cc92c891e6103aa1abf94de681441068002319b85ecb42e339b24279",
-      "35469381b2a5538cb70fd85fb390f6a4ab96f8f2351b71709efff0f87957b7bc",
+      "51ce48b1097e93ab404bedfd5cc6509f075f03cc0bc420c8e05bf4873137659d",
+      "59ed7806be905e1d755ae03323b70f2b05c158e57c423075daf87667aeabc9d9",
+      "3e06d51ca05edee4ab9bc817b6a30f7a1e42b42bfd150401f8dda3be71970aac",
+      "03e6e618f35196b74b8f9e1e96f9d4af70c625e5fdda72969a9280b6fe2b99db",
+      "3d8400be433123e611b49943c2d3bc9db689f98ec3873e0dabe1d1f94111e7ce",
+      "a6028aa17f3d4e3e8a1bcf33db88c2638c542c266da6bcd12e5530cf44c104a5",
     ],
   },
 ];

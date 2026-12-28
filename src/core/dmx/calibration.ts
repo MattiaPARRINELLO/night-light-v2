@@ -7,7 +7,14 @@
  * pouvoir y renvoyer la tête directement. Tout est une fonction pure du patch.
  */
 
-import { aimAngles, angularDeltaDeg, degreesToDmx, degreesToDmx16, type Point3 } from "./aim";
+import {
+  aimAngles,
+  angularDeltaDeg,
+  axisMotorBounds,
+  degreesToDmx,
+  degreesToDmx16,
+  type Point3,
+} from "./aim";
 import { isMobile } from "./rig";
 import type {
   CalibrationSample,
@@ -38,11 +45,9 @@ export function axisDmxForAngle(fixture: Fixture, axis: Axis, angleDeg: number):
   const slot = findChannel(fixture, axis);
   if (slot === undefined) return 0;
 
-  const orientation = fixture.placement.orientation;
-  const zeroDeg = axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg;
-  const rangeDeg = axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
+  const bounds = axisMotorBounds(fixture.placement.orientation, axis);
   const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
-  const raw = degreesToDmx(angleDeg, zeroDeg, rangeDeg, invert);
+  const raw = degreesToDmx(angleDeg, bounds.minDeg, bounds.spanDeg, invert);
 
   const min = slot.min ?? 0;
   const max = slot.max ?? 255;
@@ -57,14 +62,12 @@ export function axisDmxPairForAngle(
   angleDeg: number,
 ): { coarse: number; fine?: number } {
   const fineSlot = findChannel(fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
-  const orientation = fixture.placement.orientation;
-  const zeroDeg = axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg;
-  const rangeDeg = axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
+  const bounds = axisMotorBounds(fixture.placement.orientation, axis);
   const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
   if (fineSlot === undefined) {
     return { coarse: axisDmxForAngle(fixture, axis, angleDeg) };
   }
-  const pair = degreesToDmx16(angleDeg, zeroDeg, rangeDeg, invert);
+  const pair = degreesToDmx16(angleDeg, bounds.minDeg, bounds.spanDeg, invert);
   return { coarse: pair.coarse, fine: pair.fine };
 }
 
@@ -276,7 +279,7 @@ function impliedZeroFromDmx(
   const slot = findChannel(fixture, axis);
   const fineSlot = findChannel(fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
   const orientation = fixture.placement.orientation;
-  const rangeDeg = axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
+  const bounds = axisMotorBounds(orientation, axis);
   if (slot === undefined) {
     return axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg;
   }
@@ -285,7 +288,7 @@ function impliedZeroFromDmx(
     const raw = clampByte(outputDmx) * 256 + clampByte(outputFine ?? 0);
     const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
     const k = invert ? 65535 - raw : raw;
-    relative = (k / 65535) * rangeDeg;
+    relative = (k / 65535) * bounds.spanDeg;
   } else {
     const min = slot.min ?? 0;
     const max = slot.max ?? 255;
@@ -294,10 +297,13 @@ function impliedZeroFromDmx(
     const raw = span === 0 ? 0 : clamp(((scaled - min) / span) * 255, 0, 255);
     const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
     const k = invert ? 255 - raw : raw;
-    relative = (k / 255) * rangeDeg;
+    relative = (k / 255) * bounds.spanDeg;
   }
-  const zero = targetDeg - relative;
-  return roundAngle(rangeDeg >= 360 ? normalizeDeg(zero) : zero);
+  const physicalZero = targetDeg - relative;
+  const storedZero = axis === "tilt" ? physicalZero + bounds.spanDeg / 2 : physicalZero;
+  return roundAngle(
+    axis === "pan" && bounds.spanDeg >= 360 ? normalizeDeg(storedZero) : storedZero,
+  );
 }
 
 function averageAngleDeg(angles: readonly number[]): number {

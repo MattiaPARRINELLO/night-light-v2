@@ -23,6 +23,48 @@ export interface AimAngles {
   tiltDeg: number;
 }
 
+/** Orientation mécanique minimale d'un appareil, lue dans le patch. */
+export interface AxisOrientation {
+  panZeroDeg: number;
+  panRangeDeg: number;
+  tiltZeroDeg: number;
+  tiltRangeDeg: number;
+}
+
+/** Bornes angulaires d'un axe moteur dans le repère de la salle. */
+export interface AxisBounds {
+  /** Angle correspondant à la valeur DMX 0. */
+  minDeg: number;
+  /** Angle correspondant à la valeur DMX 255. */
+  maxDeg: number;
+  /** Course totale entre les deux butées, en degrés. */
+  spanDeg: number;
+}
+
+/**
+ * Bornes physiques d'un axe mécanique.
+ *
+ * Le pan part de son zéro vers le positif, comme avant. Le tilt est une plage
+ * signée centrée sur son zéro : `tiltZeroDeg` est la visée médiane et la course
+ * s'étend de `-range/2` à `+range/2` autour d'elle. Le DMX 0 tombe donc sur la
+ * butée basse et le milieu de canal sur le zéro, ce qui utilise toute la
+ * course d'un côté comme de l'autre de la ligne de visée.
+ */
+export function axisMotorBounds(orientation: AxisOrientation, axis: "pan" | "tilt"): AxisBounds {
+  if (axis === "pan") {
+    const minDeg = orientation.panZeroDeg;
+    const spanDeg = orientation.panRangeDeg;
+    return { minDeg, maxDeg: minDeg + spanDeg, spanDeg };
+  }
+  const spanDeg = orientation.tiltRangeDeg;
+  const half = spanDeg / 2;
+  return {
+    minDeg: orientation.tiltZeroDeg - half,
+    maxDeg: orientation.tiltZeroDeg + half,
+    spanDeg,
+  };
+}
+
 /** Direction du regard depuis `from` vers `target`. */
 export function aimAngles(from: Point3, target: Point3): AimAngles {
   const dx = target.x - from.x;
@@ -203,9 +245,21 @@ export function motorDegreesToDmx(
  * butées : c'est cette marge symétrique que la figure peut utiliser sans se
  * coller en butée.
  */
-export function usableSpanDeg(angleDeg: number, zeroDeg: number, rangeDeg: number): number {
+export function usableSpanDeg(
+  angleDeg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  centered = false,
+): number {
   if (!(rangeDeg > 0)) return 0;
   if (rangeDeg >= 360) return 360;
+
+  if (centered) {
+    const half = rangeDeg / 2;
+    const relative = angleDeg - zeroDeg;
+    if (Math.abs(relative) > half) return 0;
+    return 2 * Math.min(half + relative, half - relative);
+  }
 
   const relative = wrapPositive(angleDeg - zeroDeg, 360);
   if (relative > rangeDeg) return 0;

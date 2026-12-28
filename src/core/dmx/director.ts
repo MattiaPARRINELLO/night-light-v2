@@ -13,6 +13,7 @@
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import {
+  axisMotorBounds,
   degreesToDmx,
   degreesToDmx16,
   motorDegreesToDmx,
@@ -109,10 +110,28 @@ export function direct(input: DirectorInput): Uint8Array {
     const fixtures = [...input.patch.fixtures].sort((a, b) => compareIds(a.id, b.id));
     checkAddresses(fixtures);
     for (const fixture of fixtures) {
-      const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
+      const orientation = fixture.placement.orientation;
+      const panBounds = axisMotorBounds(orientation, "pan");
+      const tiltBounds = axisMotorBounds(orientation, "tilt");
       const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
-      writeAxis(univers, fixture, "pan", panZeroDeg, panZeroDeg, panRangeDeg, invertPan);
-      writeAxis(univers, fixture, "tilt", tiltZeroDeg, tiltZeroDeg, tiltRangeDeg, invertTilt);
+      writeAxis(
+        univers,
+        fixture,
+        "pan",
+        orientation.panZeroDeg,
+        panBounds.minDeg,
+        panBounds.spanDeg,
+        invertPan,
+      );
+      writeAxis(
+        univers,
+        fixture,
+        "tilt",
+        orientation.tiltZeroDeg,
+        tiltBounds.minDeg,
+        tiltBounds.spanDeg,
+        invertTilt,
+      );
       if (canApply(fixture, "couleur")) {
         writeColor(univers, fixture, 0, 0, 1, LEVEL);
       }
@@ -1431,10 +1450,28 @@ function writeMotorMovement(
   panMotorDeg: number,
   tiltMotorDeg: number,
 ): void {
-  const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
+  const orientation = fixture.placement.orientation;
+  const panBounds = axisMotorBounds(orientation, "pan");
+  const tiltBounds = axisMotorBounds(orientation, "tilt");
   const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
-  writeMotorAxis(univers, fixture, "pan", panMotorDeg, panZeroDeg, panRangeDeg, invertPan);
-  writeMotorAxis(univers, fixture, "tilt", tiltMotorDeg, tiltZeroDeg, tiltRangeDeg, invertTilt);
+  writeMotorAxis(
+    univers,
+    fixture,
+    "pan",
+    panMotorDeg,
+    panBounds.minDeg,
+    panBounds.spanDeg,
+    invertPan,
+  );
+  writeMotorAxis(
+    univers,
+    fixture,
+    "tilt",
+    tiltMotorDeg,
+    tiltBounds.minDeg,
+    tiltBounds.spanDeg,
+    invertTilt,
+  );
 }
 
 function writeMotorAxis(

@@ -145,6 +145,18 @@ describe("calibrage multi-points", () => {
   });
 });
 
+describe("plage de tilt centrée dans le calibrage", () => {
+  test("le tilt au zéro tombe au milieu du canal et le bas reste atteignable", () => {
+    const fixture = washFixture();
+    const center = calibrationDmxForTarget(fixture, { x: 0, y: 1.5, z: 0 });
+    const low = calibrationDmxForTarget(fixture, { x: 0, y: 0.7, z: 0 });
+
+    expect(center.tilt).toBeGreaterThanOrEqual(127);
+    expect(center.tilt).toBeLessThanOrEqual(128);
+    expect(low.tilt).toBeLessThan(center.tilt);
+  });
+});
+
 describe("calibrage 16 bits et trame de test", () => {
   test("les valeurs DMX attendues d'une lyre incluent les octets fins", () => {
     const lyre = lyreFixture();

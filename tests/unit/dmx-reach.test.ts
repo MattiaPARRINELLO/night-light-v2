@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { angularDeltaDeg, motorDegreesToDmx, motorDegreesToDmx16 } from "../../src/core/dmx/aim";
-import { aimReach, panRelativeDeg, solveAimPose } from "../../src/core/dmx/reach";
+import { aimReach, panRelativeDeg, solveAimPose, tiltRelativeDeg } from "../../src/core/dmx/reach";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { AimPoint, Fixture } from "../../src/core/dmx/types";
 
@@ -33,12 +33,29 @@ describe("diagnostic d'atteignabilité", () => {
     expect(reach.panMotorDeg).toBeGreaterThanOrEqual(fixture.placement.orientation.panZeroDeg);
   });
 
-  test("un point sous le zéro de tilt est refusé", () => {
+  test("un point sous le zéro de tilt reste atteignable dans la plage signée", () => {
     const fixture = sideWash();
     const reach = aimReach(fixture, point(4.5, 0, 0));
 
-    expect(reach.reachable).toBe(false);
+    expect(reach.reachable).toBe(true);
     expect(reach.tiltRelDeg).toBeLessThan(0);
+    expect(reach.tiltMotorDeg).toBeLessThan(fixture.placement.orientation.tiltZeroDeg);
+  });
+
+  test("un point sous la butée basse du tilt est refusé et borné", () => {
+    const fixture = sideWash();
+    fixture.placement.orientation.tiltZeroDeg = 80;
+    fixture.placement.orientation.tiltRangeDeg = 90;
+    const reach = aimReach(fixture, point(4.5, 0, 0));
+
+    expect(reach.reachable).toBe(false);
+    expect(reach.tiltRelDeg).toBeLessThan(-45);
+    expect(reach.tiltMotorDeg).toBeCloseTo(35, 6);
+  });
+
+  test("la plage de tilt est signée des deux côtés du zéro", () => {
+    expect(tiltRelativeDeg(30, 16.7, 180)).toBeCloseTo(13.3, 6);
+    expect(tiltRelativeDeg(0, 16.7, 180)).toBeCloseTo(-16.7, 6);
   });
 
   test("une course de pan courte borne vraiment les points latéraux", () => {
@@ -60,6 +77,28 @@ describe("diagnostic d'atteignabilité", () => {
     expect(full.reachable).toBe(true);
     expect(tight.reachable).toBe(false);
     expect(tight.panMarginDeg).toBeLessThan(200);
+  });
+
+  test("le zéro du pan n'est pas une butée sur une course de 360 ou 540", () => {
+    const radians = (73.8 * Math.PI) / 180;
+    const aligned = point(5 + 5 * Math.sin(radians), 1.5, 5 * Math.cos(radians));
+    for (const range of [360, 540]) {
+      const fixture = sideWash(range);
+      const reach = aimReach(fixture, aligned, 2);
+      expect(reach.panRelDeg % 360).toBeCloseTo(0, 3);
+      expect(reach.reachable).toBe(true);
+      expect(reach.panMarginDeg).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  test("une course finie sous 360 garde une marge de butée réelle au zéro", () => {
+    const radians = (73.8 * Math.PI) / 180;
+    const aligned = point(5 + 5 * Math.sin(radians), 1.5, 5 * Math.cos(radians));
+    const fixture = sideWash(120);
+    const reach = aimReach(fixture, aligned, 2);
+
+    expect(reach.panRelDeg).toBeCloseTo(0, 3);
+    expect(reach.reachable).toBe(false);
   });
 
   test("le zéro de pan est circulaire sur une course de 360 degrés", () => {
@@ -129,14 +168,23 @@ describe("diagnostic d'atteignabilité", () => {
     }
   });
 
-  test("la pose moteur reste bornée à la course", () => {
+  test("la pose moteur reste bornée à la course, tilt signé compris", () => {
     const fixture = sideWash(120);
-    const pose = solveAimPose(fixture, { x: -4, y: 3, z: 3 });
     const orientation = fixture.placement.orientation;
+    const pose = solveAimPose(fixture, { x: -4, y: 3, z: 3 });
 
     expect(pose.panMotorDeg).toBeGreaterThanOrEqual(orientation.panZeroDeg);
     expect(pose.panMotorDeg).toBeLessThanOrEqual(orientation.panZeroDeg + orientation.panRangeDeg);
-    expect(pose.tiltMotorDeg).toBeGreaterThanOrEqual(orientation.tiltZeroDeg);
-    expect(pose.tiltMotorDeg).toBeLessThanOrEqual(orientation.tiltZeroDeg + orientation.tiltRangeDeg);
+    expect(pose.tiltMotorDeg).toBeGreaterThanOrEqual(
+      orientation.tiltZeroDeg - orientation.tiltRangeDeg / 2,
+    );
+    expect(pose.tiltMotorDeg).toBeLessThanOrEqual(
+      orientation.tiltZeroDeg + orientation.tiltRangeDeg / 2,
+    );
+
+    const low = solveAimPose(fixture, { x: 4.5, y: 0, z: 0 });
+    expect(low.tiltMotorDeg).toBeGreaterThanOrEqual(
+      orientation.tiltZeroDeg - orientation.tiltRangeDeg / 2,
+    );
   });
 });

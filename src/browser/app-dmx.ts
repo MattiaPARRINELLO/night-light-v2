@@ -10,6 +10,7 @@ import type { FrameState } from "../core/families/types";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../types";
 import { direct } from "../core/dmx/director";
 import {
+  axisMotorBounds,
   dmxToDegrees,
   dmxToDegrees16,
   motorDegreesToDmx,
@@ -463,10 +464,9 @@ export class AppDmx {
       (channel) => channel.fn === (axis === "pan" ? "pan-fin" : "tilt-fin"),
     );
 
-    const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } =
-      fixture.placement.orientation;
-    const rangeDeg = axis === "pan" ? panRangeDeg : tiltRangeDeg;
-    const zeroDeg = axis === "pan" ? panZeroDeg : tiltZeroDeg;
+    const bounds = axisMotorBounds(fixture.placement.orientation, axis);
+    const rangeDeg = bounds.spanDeg;
+    const zeroDeg = bounds.minDeg;
     const invert = axis === "pan" ? fixture.placement.invert.pan : fixture.placement.invert.tilt;
     const maxSpeed =
       axis === "pan" ? TUNING.panMaxSpeedDegPerSec : TUNING.tiltMaxSpeedDegPerSec;

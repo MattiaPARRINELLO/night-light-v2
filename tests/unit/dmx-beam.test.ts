@@ -36,7 +36,7 @@ function fixtureWith(overrides: Partial<Fixture> = {}): Fixture {
     ],
     placement: {
       position: { x: 0, y: 3, z: 0 },
-      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 90, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
     ...overrides,
@@ -82,7 +82,7 @@ describe("direction", () => {
     const fixed = fixtureWith({
       placement: {
         position: { x: 0, y: 3, z: -4 },
-        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 90, panRangeDeg: 180, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -119,7 +119,7 @@ describe("géométrie", () => {
     const down = fixtureWith({
       placement: {
         position: { x: 0, y: 3, z: 0 },
-        orientation: { panZeroDeg: 0, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -136,7 +136,7 @@ describe("géométrie", () => {
     patchWall.room = { width: 10, depth: 8, height: 4, trussHeight: 3.5 };    const flat = fixtureWith({
       placement: {
         position: { x: 0, y: 2, z: -3 },
-        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 90, panRangeDeg: 360, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -156,7 +156,7 @@ describe("géométrie", () => {
         position: { x: 5, y: 2, z: 0 },
         orientation: {
           panZeroDeg: 90,
-          tiltZeroDeg: 0,
+          tiltZeroDeg: 90,
           panRangeDeg: 360,
           tiltRangeDeg: 180,
         },
@@ -172,7 +172,7 @@ describe("géométrie", () => {
     const down = fixtureWith({
       placement: {
         position: { x: 0, y: 3, z: 0 },
-        orientation: { panZeroDeg: 0, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -211,7 +211,7 @@ describe("interpolation", () => {
     const fixture = fixtureWith({
       placement: {
         position: { x: 0, y: 3, z: 0 },
-        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 540, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 90, panRangeDeg: 540, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });

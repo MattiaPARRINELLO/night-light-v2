@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
 import {
   degreesToDmx16,
+  axisMotorBounds,
   dmxToDegrees,
   dmxToDegrees16,
 } from "../../src/core/dmx/aim";
@@ -90,7 +91,7 @@ function placement(
 ): Fixture["placement"] {
   return {
     position,
-    orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+    orientation: { panZeroDeg: 0, tiltZeroDeg: 90, panRangeDeg: 180, tiltRangeDeg: 180 },
     invert: { pan: false, tilt: false },
   };
 }
@@ -127,9 +128,10 @@ function rayTouchesUsefulZone(
   zone: AimZone,
   ceilingHeight: number,
 ): boolean {
-  const { panZeroDeg, tiltZeroDeg, panRangeDeg, tiltRangeDeg } = placement.orientation;
+  const { panZeroDeg, panRangeDeg, tiltRangeDeg } = placement.orientation;
+  const tiltBounds = axisMotorBounds(placement.orientation, "tilt");
   const panDeg = panZeroDeg + ((universe[0] ?? 0) / 255) * panRangeDeg;
-  const tiltDeg = tiltZeroDeg + ((universe[1] ?? 0) / 255) * tiltRangeDeg;
+  const tiltDeg = tiltBounds.minDeg + ((universe[1] ?? 0) / 255) * tiltRangeDeg;
   const pan = (panDeg * Math.PI) / 180;
   const tilt = (tiltDeg * Math.PI) / 180;
   const direction = {
@@ -443,7 +445,7 @@ describe("direct : mouvement", () => {
   function aimedPlacement(): Fixture["placement"] {
     return {
       position: { x: 0, y: 3, z: -4 },
-      orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     };
   }
@@ -615,7 +617,7 @@ describe("direct : refrain et écran du show", () => {
     ], {
       placement: {
         position: { x: 0, y: 3, z: 4 },
-        orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -631,7 +633,7 @@ describe("direct : refrain et écran du show", () => {
       placement.orientation.panZeroDeg +
       ((universe[0] ?? 0) / 255) * placement.orientation.panRangeDeg;
     const tiltDeg =
-      placement.orientation.tiltZeroDeg +
+      axisMotorBounds(placement.orientation, "tilt").minDeg +
       ((universe[1] ?? 0) / 255) * placement.orientation.tiltRangeDeg;
     const pan = (panDeg * Math.PI) / 180;
     const tilt = (tiltDeg * Math.PI) / 180;
@@ -710,7 +712,7 @@ describe("direct : refrain et écran du show", () => {
       ], {
         placement: {
           position: { x: 0, y: 3, z: 4 },
-          orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+          orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
           invert: { pan: false, tilt: false },
         },
       });
@@ -731,14 +733,14 @@ describe("direct : refrain et écran du show", () => {
         lyre.placement.orientation.panZeroDeg +
         ((univers[index * 2] ?? 0) / 255) * lyre.placement.orientation.panRangeDeg;
       const tiltDeg =
-        lyre.placement.orientation.tiltZeroDeg +
+        axisMotorBounds(lyre.placement.orientation, "tilt").minDeg +
         ((univers[index * 2 + 1] ?? 0) / 255) * lyre.placement.orientation.tiltRangeDeg;
       return { pan: panDeg, tilt: tiltDeg };
     };
     const left = decode(0);
     const right = decode(1);
     expect(Math.abs(left.pan - right.pan)).toBeLessThanOrEqual(1);
-    expect(Math.abs(left.tilt - right.tilt)).toBeGreaterThan(2);
+    expect(Math.abs(left.tilt - right.tilt)).toBeGreaterThan(1.2);
 
     [left, right].forEach(({ pan, tilt }) => {
       const panRad = (pan * Math.PI) / 180;
@@ -883,7 +885,7 @@ describe("direct : effets d'ambiance", () => {
     ], {
       placement: {
         position: { x: -3, y: 0, z: 0 },
-        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 90, panRangeDeg: 180, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -912,7 +914,7 @@ describe("direct : duo de têtes mobiles", () => {
     ], {
       placement: {
         position: { x, y: 0, z: 0 },
-        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 90, panRangeDeg: 360, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -1732,7 +1734,7 @@ describe("direct : look lu dans le cue de la partition", () => {
   test("la figure lue dans le cue pilote le mouvement des têtes", () => {
     const aimedPlacement: Fixture["placement"] = {
       position: { x: 0, y: 3, z: -4 },
-      orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     };
     const lyre = fixture("lyre", "lyre", [

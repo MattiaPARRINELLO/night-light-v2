@@ -10,7 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { aimAngles, degreesToDmx, dmxToDegrees } from "../../src/core/dmx/aim";
+import { aimAngles, axisMotorBounds, degreesToDmx, dmxToDegrees } from "../../src/core/dmx/aim";
 import { canApply } from "../../src/core/dmx/capabilities";
 import {
   COMPILED_PLAN_VERSION,
@@ -74,7 +74,7 @@ function lyre(id: string, x: number, base: number, role?: Fixture["role"]): Fixt
     placement: {
       position: { x, y: 3.5, z: -2 },
       mount: "pont",
-      orientation: { panZeroDeg: 0, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -96,7 +96,7 @@ function fixedWash(id: string, x: number, base: number, role?: Fixture["role"]):
     placement: {
       position: { x, y: 0, z: -3.5 },
       mount: "sol",
-      orientation: { panZeroDeg: 0, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -624,7 +624,7 @@ function readingOf(patch: Patch, fixture: Fixture, universe: Uint8Array): DmxFix
     ),
     tiltDeg: dmxToDegrees(
       value("tilt"),
-      orientation.tiltZeroDeg,
+      axisMotorBounds(orientation, "tilt").minDeg,
       orientation.tiltRangeDeg,
       fixture.placement.invert.tilt,
     ),
@@ -774,7 +774,7 @@ describe("compilateur d'intentions : simulation et métriques sur 1, 2, 4 et 6 a
       );
       const expectedTilt = degreesToDmx(
         expected.tiltDeg,
-        orientation.tiltZeroDeg,
+        axisMotorBounds(orientation, "tilt").minDeg,
         orientation.tiltRangeDeg,
         fixture.placement.invert.tilt,
       );
@@ -887,7 +887,7 @@ describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", 
     expect(immobileUnivers[tilt.address - 1]).toBe(
       degreesToDmx(
         center.tiltDeg,
-        orientation.tiltZeroDeg,
+        axisMotorBounds(orientation, "tilt").minDeg,
         orientation.tiltRangeDeg,
         fixture.placement.invert.tilt,
       ),

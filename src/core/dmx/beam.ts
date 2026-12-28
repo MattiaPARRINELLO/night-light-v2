@@ -12,7 +12,13 @@
  * public, origine au sol au centre de la salle, tout en mètres.
  */
 
-import { aimAngles, angularDeltaDeg, dmxToDegrees, dmxToDegrees16 } from "./aim";
+import {
+  aimAngles,
+  angularDeltaDeg,
+  axisMotorBounds,
+  dmxToDegrees,
+  dmxToDegrees16,
+} from "./aim";
 import { strobeDmxFrequencyHz } from "./strobe";
 import type { ChannelFunction, Fixture, Patch, Room } from "./types";
 import { TUNING } from "./tuning";
@@ -154,23 +160,14 @@ function axisDegrees(
   if (coarse === null) return null;
 
   const { orientation, invert } = fixture.placement;
+  const bounds = axisMotorBounds(orientation, axis);
   const fine = channelValue(universe, fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
+  const inverted = axis === "pan" ? invert.pan : invert.tilt;
   if (fine !== null) {
-    return dmxToDegrees16(
-      coarse,
-      fine,
-      axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg,
-      axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg,
-      axis === "pan" ? invert.pan : invert.tilt,
-    );
+    return dmxToDegrees16(coarse, fine, bounds.minDeg, bounds.spanDeg, inverted);
   }
 
-  return dmxToDegrees(
-    coarse,
-    axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg,
-    axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg,
-    axis === "pan" ? invert.pan : invert.tilt,
-  );
+  return dmxToDegrees(coarse, bounds.minDeg, bounds.spanDeg, inverted);
 }
 
 /**
