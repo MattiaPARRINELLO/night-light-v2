@@ -726,8 +726,24 @@ function aggregateFor(values: readonly DmxMetrics[]): Record<string, number> {
     meanStrobeHardwareFrequencyChangesPerMinute: round6(
       mean(values.map((value) => value.strobeHardware.frequencyChangesPerMinute)),
     ),
+    maxStrobeHardwareContinuousSec: round6(
+      values.length === 0
+        ? 0
+        : Math.max(...values.map((value) => value.strobeHardware.maxContinuousSec)),
+    ),
+    minStrobeHardwareHoldSec: round6(
+      minPositive(values.map((value) => value.strobeHardware.minHoldSec)),
+    ),
     meanStrobeSoftwareFrequencyChangesPerMinute: round6(
       mean(values.map((value) => value.strobeSoftware.frequencyChangesPerMinute)),
+    ),
+    maxStrobeSoftwareContinuousSec: round6(
+      values.length === 0
+        ? 0
+        : Math.max(...values.map((value) => value.strobeSoftware.maxContinuousSec)),
+    ),
+    minStrobeSoftwareHoldSec: round6(
+      minPositive(values.map((value) => value.strobeSoftware.minHoldSec)),
     ),
     meanHueStdDevDeg: round6(mean(values.map((value) => value.hueStdDevDeg ?? 0))),
     meanAngularSpeedDegPerSec: round6(mean(values.map((value) => value.angularSpeedMeanDegPerSec))),
