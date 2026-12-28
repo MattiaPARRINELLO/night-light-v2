@@ -5,8 +5,9 @@
  * cinq instants répartis sur les sections (intro, couplet, montée, drop,
  * refrain). Elles ont été relevées sur HEAD e87de79 avant le chantier du
  * couple, puis mises à jour le 2026-12-16 pour la calibration et la tenue
- * globales du strobe (changement voulu des canaux strobe et du hachage), puis
- * le 2026-12-28 pour la fréquence tenue indépendante de la scène.
+ * globales du strobe (changement voulu des canaux strobe et du hachage), et le
+ * 2026-12-28 pour la bascule gauche-droite du strobe latéral calée sur la
+ * mesure (seules les empreintes duo et troupe à 35 s changent).
  * Tout autre écart sur le mono, le duo de mobiles ou la troupe fait échouer
  * ce test.
  */
@@ -68,9 +69,9 @@ function troupePatch(): Patch {
   return { ...createEmptyPatch(), fixtures };
 }
 
-// Empreintes mises à jour le 2026-12-16 pour la calibration et la tenue du
-// strobe, puis le 2026-12-28 pour la fréquence tenue indépendante de la scène.
-// Le reste de chaque univers demeure figé.
+// Empreintes mises à jour le 2026-12-16 (calibration et tenue du strobe) puis
+// le 2026-12-28 pour la bascule gauche-droite du strobe latéral calée sur la
+// mesure, qui déplace les seules empreintes duo et troupe à 35 s.
 const MONO = new Map<number, string>([
   [2, "7cc246f7b32e75d5bbbd92f37e88f5077f221fc4a5ea41dfe9b778eaf176425c"],
   [10, "51ac8fc711e661cf4125a8b017abdbe2f7687a9d4416b99d86d6e8dcfab9df3c"],
@@ -79,18 +80,20 @@ const MONO = new Map<number, string>([
   [44, "9b8179fd8ab7f2bd01a55fc01665a0b3b6c42b947b8f6607e625c729c2a4204c"],
 ]);
 const DUO = new Map<number, string>([
-  [2, "1ad28e55aed1d6070948e0cd2ec7fe979c0808d2d505e3b5f96f12b61d773382"],
-  [10, "65c1e45e8ab56bd00393ed101b86be13bb42503104068302f3d98412d528d0c0"],
-  [28, "bfa61a08500c62b378330d05a8bb5e8372428df30c522ad52624a4adb0ad0c92"],
-  [35, "369d72b34641e8a966a75a16ee176b051f1f90e325a296366c5224d5f7039107"],
-  [44, "8200b6c744e89140ff590f5aabfb9e2e1101c10e9fd04f04d2690fc9cef1acaf"],
+
+  [2, "eef363a4488bfe9c229583383b4ebbd6f16a8f01946caf3e3ce5471116f57951"],
+  [10, "fda46c4efd14aabd1ec5034bac82bb9be89edac9e18c74f2e3b06ef655228eeb"],
+  [28, "13b6e4ff03f936657321e10ae9f0469390b291a184001e1598c77f01d3e20a21"],
+  [35, "e623cb0639490ac20e73e2a612b00701ea5bb6653c84edffccfba2f5c77a609b"],
+  [44, "6817012fd6aef40bf726a2a1ba3d79f8026688371a832b826e9ba417a9b403a6"],
 ]);
 const TROUPE = new Map<number, string>([
-  [2, "e971a2e0a378cb01332fe10e8f52e981a910fc7b4307966fc74ab35deee23fe1"],
-  [10, "92acc59f68ef89a99efe4521fecafac23e4ad59338a517e7802dd5f8c08778b6"],
-  [28, "0aada43cb009ac3081a2a2c3c0d775e5ce178f936cd5424148eab75a23977faf"],
-  [35, "b1b8469293711759a37ca8abc3a61e5cce5181e1016e6da36366cec860c3c596"],
-  [44, "3fb23fec986decd99cdadab85dc45517c433358a58d580aa5493792a509ceb8c"],
+
+  [2, "dc14c1fdad44d586dd54503999aa2ccaa7c9dcb84d5c141791def29ed5192d38"],
+  [10, "24f932f1bee2b3b15c7951f05ed511f46ce1ffc66d377ca64bb57d109497a66d"],
+  [28, "b818b74982aec1c122315c775f78e2a6febc5088ea1ddb0b85d12a95315de06f"],
+  [35, "c6371a63be354c493d4d39aa5d990359a2d2f1662a62678265a4b6fe1570a9ca"],
+  [44, "4b399ad1c38ffee511a903e018e0df86587625a90a440185dab61d23fdd075a1"],
 ]);
 
 function verifyWitness(patch: Patch, expected: Map<number, string>): void {

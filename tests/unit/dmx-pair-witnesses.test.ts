@@ -7,8 +7,8 @@
  * avant les règles du couple, sur six instants couvrant intro, couplet,
  * montée, drop et refrain, puis mises à jour le 2026-12-16 pour la
  * calibration et la tenue globales du strobe, le 2026-12-21 pour la figure
- * plafond et le mouvement continu autour de l'écran, puis le 2026-12-28 pour
- * la fréquence tenue indépendante de la scène.
+ * plafond et le mouvement continu autour de l'écran, et le 2026-12-28 pour la
+ * bascule gauche-droite du strobe latéral calée sur la mesure (34,5 s).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -60,11 +60,11 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     name: "duo de 2 mobiles",
     patch: DUO,
     hashes: [
-      "04d20892c37bd17c186ac6c796cc63e80723acc046028982eac77c1b8779650f",
-      "51306ae18654ee371884d4a9b10eab3f5ea04452c7d5b79e5ba062a7f352ed31",
-      "7eb09cc0805f7509178aa3c0e3d1831c832d2e52c8b7a43aa99053416974fe37",
-      "90e3bb09b9843eb68bab899d4d3abcc936035a95682ee16c9afe8c43abc342a2",
-      "a02df3797a0bcf8628e017000de14a70d1a71095cee7d4319fbf1efca7278182",
+      "7d7aaf7ed549484d69c9f6ab5f1dd6c1fe6106026bfed57352bd68d64217a89f",
+      "2724e356328f813a8bd0d705e7fc5cf0fdb583654e98bef3e942a91f67c01239",
+      "4eb5f6f1d9fb4dc155d3505d82e6a15016aef6393f1caa3ee167b6bea804275c",
+      "c9a24c9699b3d3ca3298788edb83c41a4cc18847d69f0e4187756188991a7d74",
+      "ddf7890d61926bc5f470d6e49b352ceba00407d49bd7513d640b085a900087cc",
       "1af84daaa34658a55a6267a49a80d93423f3858bb060131dbc1d09aea795bcac",
     ],
   },
@@ -72,11 +72,11 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     name: "troupe 4 fixtures",
     patch: TROUPE,
     hashes: [
-      "cf34db2dfdddc3231c2787ffee7b2d8272f45b4a06ac82ac005801749891ed55",
-      "a117d3fcbb5e484765effc16bb09a3aa47d857bd38ef6ff731196c05d351baec",
-      "634e9db558df52b92cff9c9870908144d13275e7a345be6725f3283d087baf7a",
-      "3f7eb78ab726fbeedd6ae10912ef4c1ad96a2cb452d28a65a500511d03ba31fb",
-      "0a2a962388ebb8bc4d3a004590871835f5cf877af38b3dbe011322bcd8847796",
+      "8f2032dcb35d0f874b1ea48ddf8c952046f7cd0954a0d45c0f10a8e88ea21d95",
+      "58182498b518b4a546dba6f60c0602f4013ade4052d489217f0145edac47053b",
+      "b9a200b17e36296afa3e11673cb0267ae683d85b0f85e95606993cd5f12784eb",
+      "26e9b5221d407856d8e8bef4e528e4f8d095e3e58b7008e133cb4fa8ff1d528d",
+      "698bd966cadf0a79a11d5c8b5a0b9d47ebe5a432a845b081d604f7f51b65949f",
       "28e39e643a321d70e89d32851ba441348e4204dc83f989d32e948735b93dd46e",
     ],
   },

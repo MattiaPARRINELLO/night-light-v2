@@ -11,7 +11,6 @@ import { describe, expect, test } from "bun:test";
 import { hash01 } from "../../src/core/dmx/hash";
 import { planRhythm } from "../../src/core/dmx/patterns";
 import { TUNING } from "../../src/core/dmx/tuning";
-import type { ScoreCue } from "../../src/core/score";
 import {
   heldStrobeFrequency,
   quantizeSoftwareFrequency,
