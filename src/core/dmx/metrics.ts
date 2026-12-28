@@ -10,6 +10,8 @@
  * pour qu'une mesure aberrante ne contamine jamais le reste du rapport.
  */
 
+import { strobeDmxFrequencyHz } from "./strobe";
+
 export type DmxSide = "gauche" | "centre" | "droite";
 
 /** Une lecture d'appareil à un instant donné. */
@@ -22,6 +24,16 @@ export interface DmxFixtureReading {
   dimmer: number;
   /** Activité strobe, 0..1. Zéro quand l'appareil ne strobe pas. */
   strobe: number;
+  /**
+   * Valeur brute du canal strobe matériel, 0..255, ou `null` si l'appareil
+   * n'a pas de canal strobe. Sert à mesurer la fréquence réellement émise.
+   */
+  strobeChannel?: number | null;
+  /**
+   * Fréquence demandée par le gate strobe logiciel, en hertz, ou `null` quand
+   * le gate est fermé. Absente pour un appareil piloté par canal matériel.
+   */
+  strobeSoftwareHz?: number | null;
   /** Teinte effective en degrés, `null` si la lumière est blanche ou inconnue. */
   hueDeg?: number | null;
   /** Pan mécanique en degrés, `null` pour un appareil fixe. */
@@ -53,6 +65,16 @@ export interface DmxMetricsOptions {
   windowSec?: number;
 }
 
+/** Stabilité d'un signal strobe : fréquence, continuité et tenue. */
+export interface DmxStrobeTimingMetrics {
+  /** Nombre de changements de fréquence active par minute. */
+  frequencyChangesPerMinute: number;
+  /** Plus longue plage de strobe actif continu, en secondes. */
+  maxContinuousSec: number;
+  /** Plus courte tenue d'une fréquence active avant changement, en secondes. */
+  minHoldSec: number;
+}
+
 export interface DmxFixtureMetrics {
   fixtureId: string;
   side: DmxSide;
@@ -68,6 +90,16 @@ export interface DmxFixtureMetrics {
   /** Nombre d'événements de strobe par minute. */
   strobeEventsPerMinute: number;
   strobeEventCount: number;
+  /** Changements de fréquence strobe par minute, sur le canal émis. */
+  strobeFrequencyChangesPerMinute: number;
+  /** Plus longue plage de strobe continu, en secondes. */
+  strobeMaxContinuousSec: number;
+  /** Plus courte tenue de fréquence strobe avant changement, en secondes. */
+  strobeMinHoldSec: number;
+  /** Même mesure sur le canal strobe matériel. */
+  strobeHardware: DmxStrobeTimingMetrics;
+  /** Même mesure sur le gate strobe logiciel. */
+  strobeSoftware: DmxStrobeTimingMetrics;
   /** Écart-type circulaire de la teinte, en degrés. `null` sans teinte mesurée. */
   hueStdDevDeg: number | null;
   /** Vitesse angulaire moyenne, en degrés par seconde. */
@@ -137,6 +169,16 @@ export interface DmxMetrics {
   strobeShare: number;
   strobeEventsPerMinute: number;
   strobeEventCount: number;
+  /** Changements de fréquence strobe par minute, sur le canal émis. */
+  strobeFrequencyChangesPerMinute: number;
+  /** Plus longue plage de strobe continu, en secondes. */
+  strobeMaxContinuousSec: number;
+  /** Plus courte tenue de fréquence strobe avant changement, en secondes. */
+  strobeMinHoldSec: number;
+  /** Mêmes mesures lues sur le canal strobe matériel des appareils qui en ont un. */
+  strobeHardware: DmxStrobeTimingMetrics;
+  /** Mêmes mesures lues sur le gate strobe logiciel des appareils sans canal. */
+  strobeSoftware: DmxStrobeTimingMetrics;
   /** Écart-type circulaire de toutes les teintes mesurées, en degrés. */
   hueStdDevDeg: number | null;
   /** Moyenne des vitesses moyennes des appareils, en degrés par seconde. */
@@ -149,11 +191,18 @@ export interface DmxMetrics {
   windows: DmxWindowMetrics[];
 }
 
+interface StrobePoint {
+  time: number;
+  frequencyHz: number;
+}
+
 interface FixtureAccumulator {
   fixtureId: string;
   side: DmxSide;
   role: "ambiance" | "accent";
   dimmers: number[];
+  hardwareStrobe: StrobePoint[];
+  softwareStrobe: StrobePoint[];
   strobeShareSum: number;
   strobeEventCount: number;
   lastStrobeTime: number | null;
@@ -197,6 +246,9 @@ export function computeDmxMetrics(
   const roomStrobe: boolean[] = [];
   const sideDimmers: Record<DmxSide, number[]> = { gauche: [], centre: [], droite: [] };
   const sideStrobe: Record<DmxSide, boolean[]> = { gauche: [], centre: [], droite: [] };
+  const roomHardwareStrobe: StrobePoint[] = [];
+  const roomSoftwareStrobe: StrobePoint[] = [];
+  const roomSelectedStrobe: StrobePoint[] = [];
   const restDimmers: number[] = [];
   const restStrobe: boolean[] = [];
   const windows = new Map<number, WindowAccumulator>();
@@ -223,6 +275,11 @@ export function computeDmxMetrics(
     if (resting) restDimmers.push(roomDimmer);
 
     let anyStrobe = false;
+    let sampleHardwareHz = 0;
+    let hasHardwareSample = false;
+    let sampleSoftwareHz = 0;
+    let hasSoftwareSample = false;
+    let sampleSelectedHz = 0;
     const sideValues: Record<DmxSide, number[]> = { gauche: [], centre: [], droite: [] };
     const sideActive: Record<DmxSide, boolean> = { gauche: false, centre: false, droite: false };
 
@@ -231,6 +288,14 @@ export function computeDmxMetrics(
       const dimmer = unit(reading.dimmer);
       const strobe = unit(reading.strobe);
       const active = strobe >= strobeThreshold;
+      const hasHardwareChannel =
+        reading.strobeChannel !== undefined && reading.strobeChannel !== null;
+      const hardwareChannel = hasHardwareChannel
+        ? clampByte(reading.strobeChannel as number)
+        : null;
+      const hardwareHz =
+        hardwareChannel === null ? null : strobeDmxFrequencyHz(hardwareChannel);
+      const softwareHz = softwareFrequencyFor(reading, strobeThreshold, hasHardwareChannel);
       const hue = normalizeHue(reading.hueDeg);
       const pan = finiteAngle(reading.panDeg);
       const tilt = finiteAngle(reading.tiltDeg);
@@ -255,6 +320,8 @@ export function computeDmxMetrics(
           side,
           role: reading.role,
           dimmers: [],
+          hardwareStrobe: [],
+          softwareStrobe: [],
           strobeShareSum: 0,
           strobeEventCount: 0,
           lastStrobeTime: null,
@@ -272,6 +339,20 @@ export function computeDmxMetrics(
       }
 
       fixture.dimmers.push(dimmer);
+      if (hardwareHz !== null) {
+        fixture.hardwareStrobe.push({ time, frequencyHz: hardwareHz });
+        sampleHardwareHz = Math.max(sampleHardwareHz, hardwareHz);
+        hasHardwareSample = true;
+      }
+      if (softwareHz !== null) {
+        fixture.softwareStrobe.push({ time, frequencyHz: softwareHz });
+        sampleSoftwareHz = Math.max(sampleSoftwareHz, softwareHz);
+        hasSoftwareSample = true;
+      }
+      sampleSelectedHz = Math.max(
+        sampleSelectedHz,
+        hardwareHz ?? softwareHz ?? 0,
+      );
       fixture.strobeShareSum += active ? 1 : 0;
       if (active) {
         if (fixture.lastStrobeTime === null || time - fixture.lastStrobeTime > eventGapSec) {
@@ -298,6 +379,13 @@ export function computeDmxMetrics(
     }
     roomStrobe.push(anyStrobe);
     if (resting) restStrobe.push(anyStrobe);
+    if (hasHardwareSample) {
+      roomHardwareStrobe.push({ time, frequencyHz: sampleHardwareHz });
+    }
+    if (hasSoftwareSample) {
+      roomSoftwareStrobe.push({ time, frequencyHz: sampleSoftwareHz });
+    }
+    roomSelectedStrobe.push({ time, frequencyHz: sampleSelectedHz });
 
     for (const side of SIDES) {
       if (sideValues[side].length === 0) continue;
@@ -322,7 +410,8 @@ export function computeDmxMetrics(
 
   const fixtureMetrics = [...fixtures.values()]
     .sort((left, right) => compareIds(left.fixtureId, right.fixtureId))
-    .map((fixture) => fixtureMetricsFor(fixture, minutes, blackThreshold));
+    .map((fixture) => fixtureMetricsFor(fixture, minutes, durationSec, blackThreshold));
+  const selectedTiming = strobeTimingFor(roomSelectedStrobe, durationSec);
 
   const angularMean =
     fixtureMetrics.length === 0
@@ -344,6 +433,11 @@ export function computeDmxMetrics(
     strobeShare: share(roomStrobe.filter(Boolean).length, frames),
     strobeEventsPerMinute: rate(roomStrobeEventCount, minutes),
     strobeEventCount: roomStrobeEventCount,
+    strobeFrequencyChangesPerMinute: selectedTiming.frequencyChangesPerMinute,
+    strobeMaxContinuousSec: selectedTiming.maxContinuousSec,
+    strobeMinHoldSec: selectedTiming.minHoldSec,
+    strobeHardware: strobeTimingFor(roomHardwareStrobe, durationSec),
+    strobeSoftware: strobeTimingFor(roomSoftwareStrobe, durationSec),
     hueStdDevDeg: circularStdDevDeg(roomCos, roomSin, roomHueCount),
     angularSpeedMeanDegPerSec: angularMean,
     angularSpeedMaxDegPerSec: angularMax,
@@ -445,9 +539,13 @@ function accumulateSpeed(
 function fixtureMetricsFor(
   fixture: FixtureAccumulator,
   minutes: number,
+  durationSec: number,
   blackThreshold: number,
 ): DmxFixtureMetrics {
   const frames = fixture.dimmers.length;
+  const hardware = strobeTimingFor(fixture.hardwareStrobe, durationSec);
+  const software = strobeTimingFor(fixture.softwareStrobe, durationSec);
+  const selected = fixture.hardwareStrobe.length > 0 ? hardware : software;
   return {
     fixtureId: fixture.fixtureId,
     side: fixture.side,
@@ -460,6 +558,11 @@ function fixtureMetricsFor(
     strobeShare: share(fixture.strobeShareSum, frames),
     strobeEventsPerMinute: rate(fixture.strobeEventCount, minutes),
     strobeEventCount: fixture.strobeEventCount,
+    strobeFrequencyChangesPerMinute: selected.frequencyChangesPerMinute,
+    strobeMaxContinuousSec: selected.maxContinuousSec,
+    strobeMinHoldSec: selected.minHoldSec,
+    strobeHardware: hardware,
+    strobeSoftware: software,
     hueStdDevDeg: circularStdDevDeg(fixture.hueCos, fixture.hueSin, fixture.hueCount),
     angularSpeedMeanDegPerSec:
       fixture.speedTimeSec > 0 ? fixture.speedTotalDeg / fixture.speedTimeSec : 0,
@@ -514,6 +617,82 @@ function restingDuration(samples: readonly DmxSample[]): number {
     if (dt > 0 && Number.isFinite(dt)) total += dt;
   }
   return total;
+}
+
+function clampByte(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(255, Math.max(0, Math.round(value)));
+}
+
+function softwareFrequencyFor(
+  reading: DmxFixtureReading,
+  strobeThreshold: number,
+  hasHardwareChannel: boolean,
+): number | null {
+  const explicit = reading.strobeSoftwareHz;
+  if (explicit !== undefined && explicit !== null) {
+    return Number.isFinite(explicit) && explicit > 0 ? explicit : 0;
+  }
+  if (hasHardwareChannel) return null;
+  if (unit(reading.strobe) >= strobeThreshold) return 1;
+  return 0;
+}
+
+function strobeTimingFor(
+  points: readonly StrobePoint[],
+  durationSec: number,
+): DmxStrobeTimingMetrics {
+  const minutes = durationSec > 0 ? durationSec / 60 : 0;
+  let changes = 0;
+  let lastFrequency: number | null = null;
+  let holdStart = 0;
+  let lastActiveTime: number | null = null;
+  let minHold: number | null = null;
+  let runStart: number | null = null;
+  let runEnd = 0;
+  let maxContinuous = 0;
+
+  for (const point of points) {
+    if (!(point.frequencyHz > 0)) {
+      if (runStart !== null) {
+        maxContinuous = Math.max(maxContinuous, runEnd - runStart);
+        runStart = null;
+      }
+      continue;
+    }
+    if (runStart === null) {
+      runStart = point.time;
+      runEnd = point.time;
+    } else {
+      runEnd = point.time;
+    }
+    lastActiveTime = point.time;
+    if (lastFrequency === null) {
+      lastFrequency = point.frequencyHz;
+      holdStart = point.time;
+      continue;
+    }
+    if (point.frequencyHz !== lastFrequency) {
+      const hold = point.time - holdStart;
+      minHold = minHold === null ? hold : Math.min(minHold, hold);
+      changes += 1;
+      lastFrequency = point.frequencyHz;
+      holdStart = point.time;
+    }
+  }
+  if (runStart !== null) maxContinuous = Math.max(maxContinuous, runEnd - runStart);
+  // La dernière fréquence tenue avant la fin du morceau compte aussi comme
+  // tenue : un changement juste avant la fin ne doit pas passer sous silence.
+  if (lastFrequency !== null && lastActiveTime !== null) {
+    const finalHold = lastActiveTime - holdStart;
+    minHold = minHold === null ? finalHold : Math.min(minHold, finalHold);
+  }
+
+  return {
+    frequencyChangesPerMinute: rate(changes, minutes),
+    maxContinuousSec: maxContinuous,
+    minHoldSec: minHold ?? 0,
+  };
 }
 
 function unit(value: number): number {

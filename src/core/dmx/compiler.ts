@@ -153,6 +153,7 @@ export interface CueStrobeLayer {
   intensity: number;
   /** Expression normalisée, 0..1, sans le plafond du cue. */
   weight: number;
+  /** Fréquence indicative du plan, pour le débogage : le canal réel suit le tirage tenu de la frame. */
   frequencyHz: number;
   hardware: boolean;
   leader: boolean;

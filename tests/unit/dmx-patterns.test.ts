@@ -221,7 +221,7 @@ describe("stration rythmique des cues", () => {
     expect(rhythmHitAt({ ...offbeat, beatPhase: 0 })?.active).toBe(false);
   });
 
-  test("le groove de drop tient le temps entier malgré le motif de la partition", () => {
+  test("le groove de drop suit les pas actifs du motif de la partition", () => {
     const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
     const base = dropFrame({
       t: 5,
@@ -256,20 +256,19 @@ describe("stration rythmique des cues", () => {
     const kickOn = strobeFor(kick, settings({ flashes: 1.5 }));
     const kickOff = strobeFor({ ...kick, beatPhase: 0.75 }, settings({ flashes: 1.5 }));
     expect(kickOn.active).toBe(true);
-    // Le groove ne coupe plus entre deux demi-temps : une salve franc tient le
-    // temps entier, sinon le strobe semble hésiter et s'arrêter sans cesse.
-    expect(kickOff.active).toBe(true);
+    // Le motif kick frappe sur le temps : la phase 0.75 est un pas inactif et
+    // ne doit pas produire de salve décalée.
+    expect(kickOff.active).toBe(false);
     expect(strobeFor(kick, settings({ flashes: 1.5 }))).toEqual(kickOn);
 
     const offbeatOn = strobeFor({ ...contretemps, beatPhase: 0.75 }, settings({ flashes: 1.5 }));
     const offbeatOff = strobeFor(contretemps, settings({ flashes: 1.5 }));
     expect(offbeatOn.active).toBe(true);
-    expect(offbeatOff.active).toBe(true);
+    expect(offbeatOff.active).toBe(false);
 
-    // Sur deux secondes de drop, aucune frame ne tombe entre deux salves :
-    // le groove démarre à la fin de l'éclat blanc et tient tout le temps.
-    for (let step = 0; step < 80; step += 1) {
-      const dropAge = 0.45 + step * 0.025;
+    // La première mesure reste sans coupure, même sur un pas inactif du motif.
+    for (let step = 0; step < 16; step += 1) {
+      const dropAge = 0.3 + step * 0.05;
       const beatInBar = Math.floor(dropAge / 0.5) % 4;
       const beatPhase = (dropAge / 0.5) % 1;
       const state = strobeFor(
@@ -289,6 +288,52 @@ describe("stration rythmique des cues", () => {
       }),
     });
     expect(strobeFor(silence, settings({ flashes: 1.5 })).active).toBe(false);
+  });
+
+  test("un drop long contient une mesure de repos entière tirée par la graine", () => {
+    for (const seed of [1, 7, 11, 23, 42]) {
+      const planCue = cue({
+        role: "drop",
+        reason: "drop",
+        mood: "explosif",
+        rhythm: rhythm("drop", ["croches"]),
+      });
+      const statesByBar: boolean[][] = [];
+      for (let bar = 0; bar < 12; bar += 1) {
+        const actives: boolean[] = [];
+        for (let beatInBar = 0; beatInBar < 4; beatInBar += 1) {
+          for (const beatPhase of [0, 0.75]) {
+            const dropAge = bar * 2 + beatInBar * 0.5 + beatPhase * 0.5;
+            const state = strobeFor(
+              dropFrame({
+                t: dropAge + 1,
+                seed,
+                beat: 0,
+                beatAge: Infinity,
+                high: 0.5,
+                drop: 0,
+                dropAge,
+                scene: scene({ role: "drop", reason: "drop", mood: "explosif" }),
+                barIndex: bar,
+                beatInBar,
+                beatPhase,
+                cue: planCue,
+              }),
+              settings({ flashes: 1.5 }),
+            );
+            actives.push(state.active);
+          }
+        }
+        statesByBar.push(actives);
+      }
+      // La première mesure du drop reste pleine, sans repos ni coupure.
+      expect(statesByBar[0]!.every(Boolean)).toBe(true);
+      // Au moins une mesure entière plus loin est une respiration complète.
+      const restBars = statesByBar
+        .slice(TUNING.dropGrooveRestStartBars)
+        .filter((actives) => actives.every((active) => !active));
+      expect(restBars.length).toBeGreaterThanOrEqual(1);
+    }
   });
 
   test("une montée planifiée ne claque que sur les pas de son motif", () => {

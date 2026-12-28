@@ -617,6 +617,80 @@ def test_send_loop_runs_at_forty_frames_per_second(monkeypatch: pytest.MonkeyPat
     assert len(output.frames) == 40
 
 
+class SlowOutput(FakeOutput):
+    """Sortie factice dont chaque écriture consomme une durée d'horloge."""
+
+    def __init__(self, clock: FakeClock, duration_sec: float) -> None:
+        super().__init__()
+        self.clock = clock
+        self.duration_sec = duration_sec
+        self.starts: list[float] = []
+
+    def send(self, frame: bytes) -> None:
+        self.starts.append(self.clock.value)
+        super().send(frame)
+        self.clock.value += self.duration_sec
+
+
+def _run_send_loop(
+    monkeypatch: pytest.MonkeyPatch,
+    duration_sec: float,
+    frames: int = 40,
+) -> tuple[ws.DmxSession, SlowOutput]:
+    """Exécute la boucle d'envoi sur une horloge simulée jusqu'à N écritures."""
+    clock = FakeClock()
+    output = SlowOutput(clock, duration_sec)
+    monkeypatch.setattr(ws, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(universe, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(protocols, "make_output", lambda _protocol, _device: output)
+    socket = RecordingSocket()
+    session = ws.DmxSession(socket)
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay: float) -> None:
+        clock.value += max(0.0, delay)
+        if len(output.starts) >= frames:
+            session._closed = True
+        await real_sleep(0)
+
+    monkeypatch.setattr(ws.asyncio, "sleep", fake_sleep)
+
+    async def scenario() -> None:
+        await session.configure("open-dmx", "/dev/ttyUSB0")
+        await session.ingest(bytes([6]) * UNIVERSE_SIZE)
+        await session._send_loop()
+
+    asyncio.run(scenario())
+    return session, output
+
+
+def test_send_loop_keeps_period_with_a_slow_writer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La durée d'écriture ne s'ajoute pas à la période de 25 ms."""
+    session, output = _run_send_loop(monkeypatch, duration_sec=0.008)
+    starts = output.starts
+    assert len(starts) == 40
+
+    gaps = [later - earlier for earlier, later in zip(starts, starts[1:], strict=False)]
+    assert all(gap == pytest.approx(ws.SEND_INTERVAL_SEC, abs=1e-6) for gap in gaps)
+    # La cadence exposée dans le statut reflète la mesure réelle, pas la cible.
+    assert session._status()["fps"] == pytest.approx(40.0, abs=0.5)
+
+
+def test_send_loop_resyncs_without_burst_after_an_overrun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Une écriture plus longue qu'une période repart propres, sans rattrapage."""
+    session, output = _run_send_loop(monkeypatch, duration_sec=0.04)
+    starts = output.starts
+    assert len(starts) == 40
+
+    gaps = [later - earlier for earlier, later in zip(starts, starts[1:], strict=False)]
+    # 40 ms d'écriture : l'échéance est recalée sur la fin d'écriture et aucune
+    # trame ne part en rafale pour rattraper les 25 ms manqués.
+    assert all(gap == pytest.approx(0.040, abs=1e-6) for gap in gaps)
+    assert session._status()["fps"] == pytest.approx(25.0, abs=1.0)
+
+
 def test_no_status_is_published_while_a_command_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Une commande en cours ne laisse jamais filtrer un statut intermédiaire."""
     clock = FakeClock()

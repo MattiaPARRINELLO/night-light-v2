@@ -33,6 +33,7 @@ import {
 } from "../../src/core/dmx/metrics";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { spatialRoom } from "../../src/core/dmx/spatial";
+import { heldStrobeFrequency, strobeChannelDmx } from "../../src/core/dmx/strobe";
 import { zoneCenterPoint } from "../../src/core/dmx/zone";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { Fixture, Patch, Room } from "../../src/core/dmx/types";
@@ -894,7 +895,7 @@ describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", 
     expect([...amberUnivers]).not.toEqual([...baseUnivers]);
   });
 
-  test("changer le strobe du plan change la fréquence ou éteint le canal dédié", () => {
+  test("la fréquence du plan ne pilote plus le canal strobe, seul le tirage tenu décide", () => {
     const patch = patchOf(2);
     const source = cue({
       rhythm: { theme: "drop", motifs: ["kick"], startBar: 0 },
@@ -938,10 +939,10 @@ describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", 
       patch,
       cuePlan: fast,
     });
-    expect(baseUnivers[strobe.address - 1]).toBeGreaterThan(0);
-    expect(fastUnivers[strobe.address - 1]).not.toBe(
-      baseUnivers[strobe.address - 1],
+    expect(baseUnivers[strobe.address - 1]).toBe(
+      strobeChannelDmx(heldStrobeFrequency(strobeFrame(2))),
     );
+    expect(fastUnivers[strobe.address - 1]).toBe(baseUnivers[strobe.address - 1]);
 
     const off = structuredClone(base);
     for (const device of off.devices) device.layers.strobe.active = false;

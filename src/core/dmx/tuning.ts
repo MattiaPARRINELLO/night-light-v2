@@ -443,10 +443,13 @@ export const TUNING = {
   accentDropGain: 1.35,
   /** Gain du blanc d'accent sur un temps fort. */
   accentBeatGain: 0.55,
-  /** Fenêtre du micro-strobe d'accent après un impact, en secondes. */
+  /**
+   * Tenue du micro-strobe d'accent après un impact, en secondes.
+   *
+   * Le canal ne s'ouvre que sur un impact majeur et reste sur la même valeur
+   * tenue pendant toute la salve, jamais sur un temps ordinaire.
+   */
   accentPulseDropWindowSec: 0.5,
-  /** Fenêtre du micro-strobe d'accent après un temps fort, en secondes. */
-  accentPulseBeatWindowSec: 0.12,
   /** Enveloppe minimale pour allumer le micro-strobe d'accent, 0..1. */
   accentPulseFloor: 0.01,
   /** Durée du flash de kick doublé après l'attaque, en secondes. */
@@ -496,7 +499,7 @@ export const TUNING = {
   doubleKickWhiteGain: 0.4,
   /** Demi-largeur du centre considérée comme neutre, en mètres. */
   doubleKickSideMarginM: 0.35,
-  /** Part du cycle où le shutter est ouvert dans un strobe logiciel. */
+  /** Part du cycle où le shutter est ouvert dans le simulateur de strobe matériel. */
   strobeDutyCycle: 0.5,
   /** Fréquence minimale d'un strobe matériel mesurée, en hertz (DMX 8). */
   strobeMinHz: 2.2933,
@@ -521,8 +524,10 @@ export const TUNING = {
    *
    * Un drop dure plusieurs mesures : s'arrêter au bout d'une seconde laisse
    * retomber la salle alors que le morceau reste au sommet. Le groove reprend
-   * dès la fin de l'éclat blanc, en salves tenues sur des temps entiers
-   * (jamais coupées entre deux demi-temps), jusqu'à la fin de la scène.
+   * dès la fin de l'éclat blanc, suit le motif planifié de la partition quand
+   * elle existe, et garde une respiration d'une mesure entière tirée par la
+   * graine sur les drops longs (voir `dropGrooveRestStartBars` et
+   * `dropGrooveRestPeriodBars`).
    */
   dropGrooveLevel: 0.8,
   /**
@@ -534,6 +539,22 @@ export const TUNING = {
   dropGrooveWhiteShare: 0.1,
   /** Plancher de niveau du groove pour un drop faible, 0..1. */
   dropGrooveStrengthFloor: 0.62,
+  /**
+   * Mesures de drop tenues sans respiration avant le premier repos tiré.
+   *
+   * L'impact et le début du groove restent continus : la salle ne doit pas
+   * hésiter dans les deux premières mesures. Le repos planifié ne commence
+   * qu'à partir de la mesure locale suivante.
+   */
+  dropGrooveRestStartBars: 2,
+  /**
+   * Période du cycle de respiration du groove de drop, en mesures.
+   *
+   * Une mesure de repos entière est tirée par la graine dans chaque bloc de
+   * mesures après le début, pour que la salle respire même sur un drop long
+   * sans jamais couper au milieu d'une mesure.
+   */
+  dropGrooveRestPeriodBars: 4,
   /** Part de montée à partir de laquelle le riser strobe. */
   buildStrobeStart: 0.4,
   /** Abaissement du seuil de montée quand le signal monte fort. */
@@ -600,8 +621,8 @@ export const TUNING = {
   strobeRestSec: 1.4,
   /** Cadence du transport DMX, en hertz. */
   dmxRefreshHz: 40,
-  /** Alternance des côtés dans un strobe latéral, en hertz. */
-  strobeSideSwitchHz: 4,
+  /** Nombre de mesures tenues par côté dans un strobe latéral. */
+  strobeSideSwitchBars: 1,
   /** Part du budget de flashs toujours accordée au strobe, 0..1. */
   strobeBudgetFloor: 0.55,
   /** Valeur DMX d'un canal d'appareil absent. */

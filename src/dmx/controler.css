@@ -396,6 +396,15 @@
   letter-spacing: 0;
 }
 
+.fader-note {
+  display: block;
+  color: #f5a524;
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
 /* Piste verticale dessinée par le CSS, curseur natif tourné à la verticale. */
 .fader-body {
   position: relative;
@@ -481,10 +490,13 @@
 
 .fader output {
   min-width: 3ch;
+  max-width: 9ch;
   color: var(--text);
   font-family: var(--mono);
   font-size: 11px;
+  line-height: 1.15;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* Étiquette « MASTER » sous le grand fader : même corps que les canaux. */

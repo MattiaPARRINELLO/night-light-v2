@@ -38,7 +38,13 @@ export interface StrobeState {
   active: boolean;
   /** Intensité du strobe, 0..1. */
   intensity: number;
-  /** Fréquence du strobe, en hertz. */
+  /**
+   * Fréquence demandée du strobe, en hertz.
+   *
+   * Un appareil à canal strobe matériel l'émet telle quelle par la table
+   * calibrée ; un appareil sans canal matériel la projette sur la table 40 Hz
+   * de `SOFTWARE_STROBE_SPEEDS` pour calculer son `gate`.
+   */
   frequencyHz: number;
   style: StrobeStyle;
   color: StrobeColor;
@@ -214,6 +220,22 @@ export function strobeChannelDmx(frequencyHz: number): number {
 }
 
 /**
+ * Durée d'un temps en secondes, robuste à un tempo absent ou à une moyenne nulle.
+ *
+ * La moyenne écarte les temps aberrants mais peut valoir 0 tant que le tempo
+ * n'est pas établi : on retombe alors sur le dernier écart valide, puis sur la
+ * valeur de repli de tuning.
+ */
+function beatSecOf(frame: FrameState): number {
+  for (const candidate of [frame.beatGapAverage, frame.beatGap]) {
+    if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
+      return candidate;
+    }
+  }
+  return TUNING.strobeDefaultBeatSec;
+}
+
+/**
  * Bloc de tenue du strobe : une fréquence reste fixe pendant au moins cinq
  * secondes, calée sur les phrases musicales (une phrase fait huit secondes à
  * 120 BPM). Si une phrase est plus courte que la tenue, plusieurs phrases
@@ -222,12 +244,7 @@ export function strobeChannelDmx(frequencyHz: number): number {
 export function strobeHoldBlock(frame: FrameState): number {
   const phraseBeats =
     frame.phraseBeats !== undefined && frame.phraseBeats > 0 ? frame.phraseBeats : 16;
-  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
-  const beatSec =
-    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
-      ? rawBeatSec
-      : TUNING.strobeDefaultBeatSec;
-  const phraseSec = phraseBeats * beatSec;
+  const phraseSec = phraseBeats * beatSecOf(frame);
   const phrasesPerHold = Math.max(
     1,
     Math.ceil(TUNING.strobeHoldSec / Math.max(phraseSec, 0.001)),
@@ -239,12 +256,59 @@ export function strobeHoldBlock(frame: FrameState): number {
   return Math.floor(rawPhrase / phrasesPerHold);
 }
 
-/** Fréquence tenue du strobe : tirée une fois par bloc, jamais d'une frame à l'autre. */
+/**
+ * Fréquence tenue du strobe : tirée une fois par bloc, jamais d'une frame à
+ * l'autre. Le hachage ne lit ni la scène ni le temps : un changement de scène
+ * au milieu d'un bloc garde la même fréquence jusqu'à la fin de la tenue.
+ */
 export function heldStrobeFrequency(frame: FrameState): number {
   const block = strobeHoldBlock(frame);
-  const draw = hash01(frame.seed, frame.scene.index, block + 977);
+  const draw = hash01(frame.seed, block + 977);
   const frequency = TUNING.strobeHoldMinHz + draw * TUNING.strobeHoldSpanHz;
   return clamp(frequency, TUNING.strobeMinHz, TUNING.strobeMaxDmxHz);
+}
+
+/** Motif d'un strobe logiciel sur la grille entière des trames DMX. */
+export interface SoftwareStrobeSpeed {
+  /** Durée d'un cycle en trames, diviseur entier de la cadence DMX. */
+  framesPerCycle: number;
+  /** Nombre de trames ouvertes en début de cycle, fixé par la table. */
+  openFrames: number;
+  /** Fréquence résultante, en hertz. */
+  frequencyHz: number;
+}
+
+/**
+ * Table explicite des vitesses du strobe logiciel sur la grille 40 Hz.
+ *
+ * Le rapport cyclique est fixé par la table (trames ouvertes / trames par
+ * cycle) au lieu d'un flottant global : chaque vitesse garde ainsi un motif
+ * net et distinct, sans aliasing entre deux trames.
+ */
+export const SOFTWARE_STROBE_SPEEDS: readonly SoftwareStrobeSpeed[] = [
+  { framesPerCycle: 5, openFrames: 2, frequencyHz: TUNING.dmxRefreshHz / 5 },
+  { framesPerCycle: 4, openFrames: 2, frequencyHz: TUNING.dmxRefreshHz / 4 },
+  { framesPerCycle: 3, openFrames: 2, frequencyHz: TUNING.dmxRefreshHz / 3 },
+];
+
+/**
+ * Vitesse de table la plus proche d'une fréquence demandée.
+ *
+ * Le choix est déterministe : à égalité entre deux vitesses, la plus lente
+ * l'emporte. Renvoie `null` pour une fréquence non finie ou nulle.
+ */
+export function softwareStrobeSpeed(frequencyHz: number): SoftwareStrobeSpeed | null {
+  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) return null;
+  let best: SoftwareStrobeSpeed | null = null;
+  let bestDistance = Infinity;
+  for (const speed of SOFTWARE_STROBE_SPEEDS) {
+    const distance = Math.abs(frequencyHz - speed.frequencyHz);
+    if (distance < bestDistance) {
+      best = speed;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 /**
@@ -253,18 +317,12 @@ export function heldStrobeFrequency(frame: FrameState): number {
  * Le strobe logiciel est échantillonné à la cadence du transport (40 Hz). Une
  * fréquence quelconque tombe entre deux trames et bat irrégulièrement, ce qui
  * s'entend comme un aliasing : la salle claque par paquets au lieu de suivre le
- * tempo. On arrondit donc à un diviseur entier de la cadence, pour qu'un cycle
- * dure un nombre entier de trames.
+ * tempo. On projette donc la demande sur la table explicite des vitesses, dont
+ * chaque cycle dure un nombre entier de trames.
  */
 export function quantizeSoftwareFrequency(frequencyHz: number): number {
-  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) return 0;
-  const capped = Math.min(frequencyHz, TUNING.strobeSoftwareMaxHz);
-  const rawFrames = Math.max(3, Math.round(TUNING.dmxRefreshHz / capped));
-  // Un nombre impair de trames par cycle garde la même énergie que l'ancien
-  // hachage (deux trames ouvertes sur trois vers 13 Hz) : la vitesse change,
-  // pas la luminosité moyenne perçue.
-  const framesPerCycle = rawFrames % 2 === 1 ? rawFrames : rawFrames - 1;
-  return TUNING.dmxRefreshHz / framesPerCycle;
+  const speed = softwareStrobeSpeed(frequencyHz);
+  return speed === null ? 0 : speed.frequencyHz;
 }
 
 /**
@@ -306,11 +364,7 @@ function dropStrobe(
     (0.75 + 0.25 * profile.strength);
   // Fin d'éclat calée sur le temps fort suivant : le groove reprend sur une
   // frontière de temps au lieu de laisser un trou entre deux salves.
-  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
-  const beatSec =
-    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
-      ? rawBeatSec
-      : TUNING.strobeDefaultBeatSec;
+  const beatSec = beatSecOf(frame);
   const duration = Math.ceil(rawDuration / beatSec - 1e-6) * beatSec;
   if (frame.dropAge > duration) return null;
 
@@ -363,14 +417,18 @@ function dropGrooveStrobe(
       ? Math.max(0, Math.floor(frame.barIndex))
       : Math.max(0, Math.floor(frame.beatIndex / beats));
   const rankSalt = profile.rank * 131;
-  // Le motif de la partition décide du silence complet, jamais d'un pas sur
-  // deux : couper le strobe entre deux demi-temps donnait des salves trop
-  // courtes qui semblaient hésiter. Sans partition, la figure de mesure est
-  // toujours une plage continue de fin de mesure, elle non plus découpée en
-  // temps isolés.
+  const localBar = dropGrooveLocalBar(frame, beats);
+  // Une respiration planifiée coupe une mesure entière, jamais un demi-temps,
+  // et seulement après les premières mesures du drop. La première mesure reste
+  // sans coupure pour ne pas ralentir l'impact.
+  if (dropGrooveResting(frame, profile, localBar)) return null;
+  // La première mesure garde la continuité du motif (silence seulement s'il
+  // est entièrement silencieux) ; ensuite le motif planifié décide des pas
+  // actifs. Sans partition, la figure de mesure reste une plage continue de
+  // fin de mesure, jamais découpée en temps isolés.
   let active: boolean;
   if (rhythm !== null) {
-    active = rhythm.motif !== "silence";
+    active = localBar === 0 ? rhythm.motif !== "silence" : rhythm.active;
   } else {
     const roll = hash01(frame.seed, frame.scene.index, barIndex + 701 + rankSalt);
     const bias = (profile.strength - 0.5) * 0.18;
@@ -412,6 +470,58 @@ function dropGrooveStrobe(
       ? "couleur"
       : profile.strobeStyle;
   return stateOf(frame, style, level * force);
+}
+
+/** Mesure locale du drop, alignée sur les frontières de mesure entières. */
+function dropGrooveLocalBar(frame: FrameState, beats: number): number {
+  if (!Number.isFinite(frame.dropAge)) return 0;
+  const beatSec = beatSecOf(frame);
+  return Math.max(0, Math.floor(frame.dropAge / Math.max(beatSec * beats, 0.001)));
+}
+
+/**
+ * Décalage de la mesure de repos dans un bloc, tiré par la graine.
+ *
+ * Un même décalage ne se répète jamais d'un bloc au suivant : sans ce garde,
+ * une graine qui tombe deux fois de suite sur la même position produirait un
+ * repos à intervalle fixe, donc un cycle prévisible.
+ */
+function dropGrooveRestDraw(
+  frame: FrameState,
+  profile: DropProfile,
+  period: number,
+  block: number,
+): number {
+  let previous = -1;
+  let draw = 0;
+  for (let index = 0; index <= block; index += 1) {
+    const salt = index * 97 + profile.rank * 131 + 953;
+    draw = Math.floor(hash01(frame.seed, frame.scene.index, salt) * period);
+    if (period > 1 && draw === previous) {
+      const alt = Math.floor(hash01(frame.seed, frame.scene.index, salt + 17) * (period - 1));
+      draw = alt >= previous ? alt + 1 : alt;
+    }
+    previous = draw;
+  }
+  return draw;
+}
+
+/**
+ * Vrai si la mesure locale du drop est la mesure de repos tirée par la graine.
+ *
+ * Chaque bloc de `dropGrooveRestPeriodBars` mesures après les premières
+ * mesures contient exactement une mesure de repos, alignée sur la frontière de
+ * mesure. La fonction reste pure de la frame et de la graine.
+ */
+function dropGrooveResting(frame: FrameState, profile: DropProfile, localBar: number): boolean {
+  const startBar = Math.max(0, Math.floor(TUNING.dropGrooveRestStartBars));
+  if (localBar < startBar) return false;
+  const period = Math.max(1, Math.floor(TUNING.dropGrooveRestPeriodBars));
+  const offset = localBar - startBar;
+  const block = Math.floor(offset / period);
+  const position = offset - block * period;
+  const draw = dropGrooveRestDraw(frame, profile, period, block);
+  return position === draw;
 }
 
 /** Strobe de montée : il frappe par vagues, à vitesse tenue par la phrase. */
@@ -598,8 +708,7 @@ function hatStrobe(
 function stateOf(frame: FrameState, style: StrobeStyle, intensity: number): StrobeState {
   const frequency = heldStrobeFrequency(frame);
   const blackout = style === "coupe" && frame.dropAge < 0.18;
-  const side: -1 | 0 | 1 =
-    style === "cotes" ? (Math.floor(frame.t * TUNING.strobeSideSwitchHz) % 2 === 0 ? -1 : 1) : 0;
+  const side: -1 | 0 | 1 = style === "cotes" ? strobeSide(frame) : 0;
   return {
     active: intensity > 0.02,
     intensity,
@@ -612,12 +721,42 @@ function stateOf(frame: FrameState, style: StrobeStyle, intensity: number): Stro
   };
 }
 
-/** Shutter ouvert ou fermé à l'instant `t`, sur la grille du transport DMX. */
+/**
+ * Côté d'un strobe latéral, calé sur la mesure plutôt que sur l'horloge.
+ *
+ * Le côté reste tenu pendant une ou plusieurs mesures complètes, à n'importe
+ * quel tempo, et ne bascule que sur une frontière de mesure (donc de temps).
+ */
+function strobeSide(frame: FrameState): -1 | 1 {
+  const beats = frame.meterBeats === 3 ? 3 : 4;
+  const rawBeat = Number.isFinite(frame.beatIndex) ? Math.max(0, frame.beatIndex) : 0;
+  const barIndex =
+    frame.barIndex !== undefined && Number.isFinite(frame.barIndex)
+      ? Math.max(0, Math.floor(frame.barIndex))
+      : Math.max(0, Math.floor(rawBeat / beats));
+  const bars = Math.max(1, Math.floor(TUNING.strobeSideSwitchBars));
+  return Math.floor(barIndex / bars) % 2 === 0 ? -1 : 1;
+}
+
+/**
+ * Shutter ouvert ou fermé à l'instant `t`, sur la grille du transport DMX.
+ *
+ * L'instant est arrondi au tick DMX de 25 ms le plus proche avant de calculer
+ * la phase : la lueur ne dépend plus des quelques millisecondes de gigue entre
+ * deux images du navigateur, ni d'une évaluation à 20 Hz qui tomberait entre
+ * deux instants de la grille. Sous 40 Hz, le motif reste ainsi un sous-multiple
+ * stable de la grille entière au lieu de sauter d'un état à l'autre.
+ */
 export function strobeGate(t: number, frequencyHz: number): number {
-  const frequency = quantizeSoftwareFrequency(frequencyHz);
-  if (!Number.isFinite(t) || frequency <= 0) return 0;
-  const phase = (t * frequency) % 1;
-  return phase < TUNING.strobeDutyCycle ? 1 : 0;
+  const speed = softwareStrobeSpeed(frequencyHz);
+  if (!Number.isFinite(t) || speed === null) return 0;
+  // L'index entier de trame (arrondi au tick DMX le plus proche pour absorber la
+  // gigue) évite le modulo flottant : deux instants de la même trame donnent
+  // toujours le même shutter, sans dérive d'arrondi.
+  const frameIndex = Math.round(t * TUNING.dmxRefreshHz);
+  const phase =
+    ((frameIndex % speed.framesPerCycle) + speed.framesPerCycle) % speed.framesPerCycle;
+  return phase < speed.openFrames ? 1 : 0;
 }
 
 function clamp(value: number, min: number, max: number): number {
