@@ -12,11 +12,9 @@ import { direct } from "../core/dmx/director";
 import {
   dmxToDegrees,
   dmxToDegrees16,
-  leadCoordinateDeg,
-  limitCoordinateStep,
   motorDegreesToDmx,
   motorDegreesToDmx16,
-  smoothCoordinate,
+  smoothMotorAxis,
 } from "../core/dmx/aim";
 import { loadPatch, PATCH_STORAGE_KEY, UNIVERSE_SIZE } from "../core/dmx/patch";
 import { rigProfile } from "../core/dmx/rig";
@@ -488,17 +486,13 @@ export class AppDmx {
     const key = `${fixture.id}:${axis}`;
     const previous = this.smoothed.get(key);
     const previousTarget = this.lastTarget.get(key);
-    if (Math.abs(rangeDeg - 360) < 1e-6 && Number.isFinite(previous) && previous !== undefined) {
-      const shortest = ((targetDeg - previous + 540) % 360) - 180;
-      targetDeg = previous + shortest;
-    }
-    this.lastTarget.set(key, targetDeg);
 
     if (previous === undefined) {
       // Première image : on part de la position calculée, sinon le faisceau
       // balaierait la salle depuis une position arbitraire. Le directeur a déjà
       // écrit les deux canaux, rien à corriger.
       this.smoothed.set(key, targetDeg);
+      this.lastTarget.set(key, targetDeg);
       return;
     }
 
@@ -506,23 +500,22 @@ export class AppDmx {
       // Move-in-black : la tête peut sauter à sa nouvelle position pendant
       // qu'elle est éteinte, sans traverser la salle en pleine lumière.
       this.smoothed.set(key, targetDeg);
+      this.lastTarget.set(key, targetDeg);
       return;
     }
 
-    const lead = leadCoordinateDeg(
+    const step = smoothMotorAxis(
       targetDeg,
-      previousTarget,
+      { phaseDeg: previous, targetPhaseDeg: previousTarget ?? previous },
       dt,
       TUNING.smoothTauSec,
       maxSpeed,
       zeroDeg,
-      zeroDeg + rangeDeg,
+      rangeDeg,
     );
-    const eased = smoothCoordinate(previous, lead, dt, TUNING.smoothTauSec);
-    // Le filtre seul rejoindrait trop vite une cible lointaine : la limite de
-    // vitesse garde une allure de moteur sur les sauts de preset.
-    const next = limitCoordinateStep(previous, eased, maxSpeed, dt);
-    this.smoothed.set(key, next);
+    this.smoothed.set(key, step.phaseDeg);
+    this.lastTarget.set(key, step.targetPhaseDeg);
+    const next = step.motorDeg;
 
     if (fine === undefined) {
       univers[index] = clampByte(motorDegreesToDmx(next, zeroDeg, rangeDeg, invert));

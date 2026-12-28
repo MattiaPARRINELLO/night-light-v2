@@ -19,6 +19,7 @@ import {
   leadAngleDeg,
   leadCoordinateDeg,
   limitAngleStep,
+  smoothMotorAxis,
   limitCoordinateStep,
   limitStep,
   motorDegreesToDmx,
@@ -342,5 +343,88 @@ describe("coordonnées moteur bornées", () => {
   test("garde l'avance dans les butées", () => {
     const lead = leadCoordinateDeg(400, 380, 0.025, 0.12, 180, 0, 540);
     expect(lead).toBeCloseTo(421.6, 6);
+  });
+});
+
+
+describe("lissage moteur des courses d'un tour et plus", () => {
+  const dt = 0.025;
+  const tau = 0.12;
+  const maxSpeed = 180;
+
+  test("une course de 360 traverse le joint sans se bloquer sur la borne haute", () => {
+    const zero = 40;
+    const range = 360;
+    let state = smoothMotorAxis(zero + 350, undefined, dt, tau, maxSpeed, zero, range);
+    let previousMotor = state.motorDeg;
+    const targets = [zero + 355, zero + 359, zero + 1, zero + 5];
+    const trace: number[] = [];
+
+    for (let frame = 0; frame < 120; frame += 1) {
+      const target = targets[Math.min(targets.length - 1, Math.floor(frame / 10))]!;
+      const next = smoothMotorAxis(target, state, dt, tau, maxSpeed, zero, range);
+      expect(next.motorDeg).toBeGreaterThanOrEqual(zero - 1e-9);
+      expect(next.motorDeg).toBeLessThanOrEqual(zero + range);
+      expect(Math.abs(angularDeltaDeg(previousMotor, next.motorDeg))).toBeLessThanOrEqual(
+        maxSpeed * dt + 1e-6,
+      );
+      expect(Math.abs(next.phaseDeg - state.phaseDeg)).toBeLessThanOrEqual(maxSpeed * dt + 1e-6);
+      trace.push(next.motorDeg);
+      state = next;
+      previousMotor = next.motorDeg;
+    }
+
+    // Le moteur a bien dépassé la couture et rejoint la cible 5°, sans tour complet.
+    expect(Math.abs(angularDeltaDeg(state.motorDeg, zero + 5))).toBeLessThan(0.5);
+    expect(state.phaseDeg).toBeGreaterThan(zero + 360);
+    expect(state.phaseDeg).toBeLessThan(zero + 360 + 20);
+    expect(new Set(trace.map((value) => value.toFixed(1))).size).toBeGreaterThan(10);
+  });
+
+  test("une course de 540 choisit l'équivalent le plus proche dans la plage", () => {
+    const zero = 0;
+    const range = 540;
+    let state = smoothMotorAxis(350, undefined, dt, tau, maxSpeed, zero, range);
+    let previousMotor = state.motorDeg;
+    const targets = [359, 0, 1, 5];
+
+    for (let frame = 0; frame < 100; frame += 1) {
+      const target = targets[Math.min(targets.length - 1, Math.floor(frame / 12))]!;
+      const next = smoothMotorAxis(target, state, dt, tau, maxSpeed, zero, range);
+      expect(next.motorDeg).toBeGreaterThanOrEqual(zero);
+      expect(next.motorDeg).toBeLessThanOrEqual(zero + range);
+      expect(Math.abs(next.motorDeg - previousMotor)).toBeLessThanOrEqual(maxSpeed * dt + 1e-6);
+      state = next;
+      previousMotor = next.motorDeg;
+    }
+
+    // 5° est atteint par l'équivalent 365°, pas par un saut vers 5°.
+    expect(Math.abs(state.motorDeg - 365)).toBeLessThan(0.5);
+    expect(state.phaseDeg).toBeGreaterThan(350);
+  });
+
+  test("une course de 540 près de la borne haute redescend sans dépasser 540", () => {
+    const zero = 0;
+    const range = 540;
+    let state = smoothMotorAxis(530, undefined, dt, tau, maxSpeed, zero, range);
+    for (let frame = 0; frame < 80; frame += 1) {
+      state = smoothMotorAxis(0, state, dt, tau, maxSpeed, zero, range);
+      expect(state.motorDeg).toBeLessThanOrEqual(range);
+      expect(state.motorDeg).toBeGreaterThanOrEqual(zero);
+    }
+    // Direction 0° près du haut de course : l'équivalent 360° est le plus proche.
+    expect(Math.abs(state.motorDeg - 360)).toBeLessThan(0.5);
+  });
+
+  test("une course de 180 reste bornée sans repli de tour", () => {
+    const zero = 10;
+    const range = 180;
+    let state = smoothMotorAxis(zero + 170, undefined, dt, tau, maxSpeed, zero, range);
+    for (let frame = 0; frame < 80; frame += 1) {
+      state = smoothMotorAxis(zero + 1, state, dt, tau, maxSpeed, zero, range);
+      expect(state.motorDeg).toBeGreaterThanOrEqual(zero);
+      expect(state.motorDeg).toBeLessThanOrEqual(zero + range);
+    }
+    expect(Math.abs(state.motorDeg - (zero + 1))).toBeLessThan(0.5);
   });
 });

@@ -9,7 +9,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { dmxToDegrees } from "../../src/core/dmx/aim";
+import { angularDeltaDeg, dmxToDegrees } from "../../src/core/dmx/aim";
 import { compileCue, cueVariantFor } from "../../src/core/dmx/compiler";
 import { direct } from "../../src/core/dmx/director";
 import { mobileAim, solveMobilePose } from "../../src/core/dmx/mobileShow";
@@ -595,3 +595,80 @@ describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
   });
 });
 
+
+
+describe("continuité du pan sur les courses 360 et 540", () => {
+  test("un balayage qui traverse le centre reste continu sur les deux courses", () => {
+    const patch = realisticPatch(2);
+    const wash360 = instantiateTemplate(
+      TEMPLATES.find((entry) => entry.id === "wash-rgbw-11ch")!,
+      61,
+      "wash-360",
+    );
+    wash360.placement.position = { x: 5, y: 0, z: 0 };
+    wash360.placement.mount = "sol";
+    wash360.placement.orientation = {
+      panZeroDeg: -90,
+      tiltZeroDeg: 16.7,
+      panRangeDeg: 360,
+      tiltRangeDeg: 180,
+    };
+    patch.fixtures.push(wash360);
+    patch.points.push(
+      { id: "test-avant", name: "Avant", position: { x: 0, y: 2.5, z: 3 }, kind: "zone" },
+      { id: "test-arriere", name: "Arriere", position: { x: 0, y: 2.5, z: -3 }, kind: "zone" },
+    );
+
+    const source = melodyCue("balayage");
+    const mobiles = mobilesOf(patch);
+    const previous = new Map<string, number>();
+    let maxRaw540 = 0;
+    let maxCircular360 = 0;
+    let min540 = Infinity;
+    let max540 = -Infinity;
+    let min360 = Infinity;
+    let max360 = -Infinity;
+
+    for (let beat = 0; beat <= 8 + 1e-9; beat += 0.02) {
+      const beatIndex = Math.floor(beat);
+      const beatPhase = beat - beatIndex;
+      const current = frameOf(source, beatIndex, { beatPhase });
+      const univers = direct({ frame: current, settings: DEFAULT_SETTINGS, patch });
+
+      for (const fixture of mobiles) {
+        const pan = anglesOf(univers, fixture).pan;
+        const zero = fixture.placement.orientation.panZeroDeg;
+        const range = fixture.placement.orientation.panRangeDeg;
+        const before = previous.get(fixture.id);
+        if (before !== undefined) {
+          if (Math.abs(range - 540) < 1e-6) {
+            maxRaw540 = Math.max(maxRaw540, Math.abs(pan - before));
+          } else {
+            maxCircular360 = Math.max(
+              maxCircular360,
+              Math.abs(angularDeltaDeg(before, pan)),
+            );
+          }
+        }
+        previous.set(fixture.id, pan);
+        const relative = pan - zero;
+        if (Math.abs(range - 540) < 1e-6) {
+          min540 = Math.min(min540, relative);
+          max540 = Math.max(max540, relative);
+        } else if (fixture.id === wash360.id) {
+          min360 = Math.min(min360, relative);
+          max360 = Math.max(max360, relative);
+        }
+      }
+    }
+
+    // Les cibles traversent réellement le zéro du pan, des deux côtés.
+    expect(min540).toBeLessThan(350);
+    expect(max540).toBeGreaterThan(370);
+    expect(min360).toBeLessThan(20);
+    expect(max360).toBeGreaterThan(340);
+    // Un pas DMX pan vaut 2,12° : aucune trame ne saute de plus d'un pas.
+    expect(maxRaw540).toBeLessThanOrEqual(3.1);
+    expect(maxCircular360).toBeLessThanOrEqual(3.1);
+  });
+});

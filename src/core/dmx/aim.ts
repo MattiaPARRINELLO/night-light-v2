@@ -377,6 +377,123 @@ export function leadCoordinateDeg(
   return clamp(targetDeg + limited * tauSec, minDeg, maxDeg);
 }
 
+/** État continu d'un axe lissé, pour dérouler les courses d'un tour et plus. */
+export interface AxisSmoothingState {
+  /** Coordonnée continue suivie par le filtre. */
+  phaseDeg: number;
+  /** Dernière cible continue, utilisée comme référence au tour suivant. */
+  targetPhaseDeg: number;
+}
+
+/** Résultat d'un pas de lissage : phase conservée et coordonnée physique émise. */
+export interface SmoothedAxis extends AxisSmoothingState {
+  /** Coordonnée dans la plage physique, prête à être encodée en DMX. */
+  motorDeg: number;
+}
+
+/**
+ * Fait avancer le lissage d'un axe mécanique d'une image.
+ *
+ * Une course d'un tour exact est périodique : on déroule la cible par le plus
+ * court chemin puis on replie la phase seulement à l'encodage, pour ne jamais
+ * bloquer le moteur sur la borne haute. Une course de plus d'un tour laisse
+ * plusieurs coordonnées valables pour une même direction : on retient la plus
+ * proche de la cible précédente dans la plage physique. Une course plus courte
+ * reste un segment borné classique.
+ */
+export function smoothMotorAxis(
+  targetDeg: number,
+  previous: AxisSmoothingState | undefined,
+  dtSec: number,
+  tauSec: number,
+  maxSpeedDegPerSec: number,
+  zeroDeg: number,
+  rangeDeg: number,
+): SmoothedAxis {
+  const minDeg = zeroDeg;
+  const maxDeg = zeroDeg + rangeDeg;
+  const reference = previous?.targetPhaseDeg ?? previous?.phaseDeg ?? targetDeg;
+
+  if (Math.abs(rangeDeg - 360) <= 1e-6) {
+    const targetPhase = reference + angularDeltaDeg(reference, targetDeg);
+    if (previous === undefined) {
+      return {
+        phaseDeg: targetPhase,
+        targetPhaseDeg: targetPhase,
+        motorDeg: zeroDeg + wrapPositive(targetPhase - zeroDeg, 360),
+      };
+    }
+    const lead = advancePhaseTarget(
+      targetPhase,
+      previous.targetPhaseDeg,
+      dtSec,
+      tauSec,
+      maxSpeedDegPerSec,
+    );
+    const next = stepSmoothedCoordinate(
+      previous.phaseDeg,
+      lead,
+      dtSec,
+      tauSec,
+      maxSpeedDegPerSec,
+    );
+    return {
+      phaseDeg: next,
+      targetPhaseDeg: targetPhase,
+      motorDeg: zeroDeg + wrapPositive(next - zeroDeg, 360),
+    };
+  }
+
+  const targetPhase =
+    rangeDeg > 360
+      ? equivalentMotorDeg(targetDeg, zeroDeg, rangeDeg, reference)
+      : clamp(targetDeg, minDeg, maxDeg);
+  if (previous === undefined) {
+    return { phaseDeg: targetPhase, targetPhaseDeg: targetPhase, motorDeg: targetPhase };
+  }
+  const lead = leadCoordinateDeg(
+    targetPhase,
+    previous.targetPhaseDeg,
+    dtSec,
+    tauSec,
+    maxSpeedDegPerSec,
+    minDeg,
+    maxDeg,
+  );
+  const next = clamp(
+    stepSmoothedCoordinate(previous.phaseDeg, lead, dtSec, tauSec, maxSpeedDegPerSec),
+    minDeg,
+    maxDeg,
+  );
+  return { phaseDeg: next, targetPhaseDeg: targetPhase, motorDeg: next };
+}
+
+/** Avance une cible linéaire de la distance parcourue pendant la constante de temps. */
+function advancePhaseTarget(
+  targetDeg: number,
+  previousTargetDeg: number,
+  dtSec: number,
+  tauSec: number,
+  maxSpeedDegPerSec: number,
+): number {
+  if (!Number.isFinite(previousTargetDeg) || dtSec <= 0 || tauSec <= 0) return targetDeg;
+  const velocity = (targetDeg - previousTargetDeg) / dtSec;
+  const limited = clamp(velocity, -maxSpeedDegPerSec, maxSpeedDegPerSec);
+  return targetDeg + limited * tauSec;
+}
+
+/** Filtre exponentiel puis limite de vitesse d'une coordonnée continue. */
+function stepSmoothedCoordinate(
+  previousDeg: number,
+  targetDeg: number,
+  dtSec: number,
+  tauSec: number,
+  maxSpeedDegPerSec: number,
+): number {
+  const eased = smoothCoordinate(previousDeg, targetDeg, dtSec, tauSec);
+  return limitCoordinateStep(previousDeg, eased, maxSpeedDegPerSec, dtSec);
+}
+
 /**
  * Borne le pas d'un canal mécanique à la vitesse d'un vrai moteur.
  *
