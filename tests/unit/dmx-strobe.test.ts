@@ -9,6 +9,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { hash01 } from "../../src/core/dmx/hash";
+import { planRhythm } from "../../src/core/dmx/patterns";
 import { TUNING } from "../../src/core/dmx/tuning";
 import {
   heldStrobeFrequency,
@@ -22,6 +23,7 @@ import {
   type StrobeStyle,
 } from "../../src/core/dmx/strobe";
 import type { FrameState } from "../../src/core/families/types";
+import type { ScoreCue } from "../../src/core/score";
 import { buildShowPlan, type DropSignature, type Palette, type Scene } from "../../src/core/show";
 import type { Analysis } from "../../src/types";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
@@ -408,6 +410,134 @@ describe("strobeFor : aigus, montée et cadence", () => {
       settings({ flashes: 1.5 }),
     );
     expect(horsDrop.active).toBe(false);
+  });
+
+  test("la première seconde du drop reste pleine malgré la respiration", () => {
+    const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
+    for (const seed of [1, 7, 11, 23]) {
+      for (let step = 0; step < 20; step += 1) {
+        const dropAge = 0.1 + step * 0.045;
+        const state = strobeFor(
+          drop({
+            t: 10 + dropAge,
+            seed,
+            drop: 1,
+            dropAge,
+            scene: sceneDrop,
+            beat: 1,
+            beatInBar: Math.floor(dropAge / 0.5) % 4,
+            beatPhase: (dropAge / 0.5) % 1,
+          }),
+          settings({ flashes: 1.5 }),
+        );
+        expect(state.active).toBe(true);
+      }
+    }
+  });
+
+  test("la respiration borne la durée d'une salve continue sur plusieurs graines", () => {
+    const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
+    const barSec = 2;
+    const maxRunBars = TUNING.dropGrooveRestStartBars + TUNING.dropGrooveRestPeriodBars - 1;
+    for (const seed of [1, 7, 11, 23, 42]) {
+      let run = 0;
+      let maxRun = 0;
+      let restWindows = 0;
+      for (let bar = 0; bar < 32; bar += 1) {
+        let barActive = false;
+        for (let quarter = 0; quarter < 8; quarter += 1) {
+          const dropAge = bar * barSec + quarter * (barSec / 8);
+          const state = strobeFor(
+            drop({
+              t: dropAge + 1,
+              seed,
+              drop: 0,
+              dropAge,
+              scene: sceneDrop,
+              beat: 0,
+              beatAge: Infinity,
+              high: 0.5,
+              barIndex: bar,
+              beatInBar: Math.floor(quarter / 2),
+              beatPhase: (quarter % 2) * 0.5,
+            }),
+            settings({ flashes: 1.5 }),
+          );
+          if (state.active) {
+            barActive = true;
+            run += 1;
+            maxRun = Math.max(maxRun, run);
+          } else {
+            run = 0;
+          }
+        }
+        if (!barActive && bar >= TUNING.dropGrooveRestStartBars) restWindows += 1;
+      }
+      expect(restWindows).toBeGreaterThanOrEqual(1);
+      expect(maxRun / 8).toBeLessThanOrEqual(maxRunBars);
+    }
+  });
+
+  test("la respiration borne la salve continue du drop sur plusieurs seeds", () => {
+    const maxRun = TUNING.dropGrooveRestStartBars + TUNING.dropGrooveRestPeriodBars - 1;
+    for (const seed of [1, 7, 11, 23, 42]) {
+      const planCue: ScoreCue = {
+        index: 0,
+        start: 0,
+        end: 48,
+        section: null,
+        group: null,
+        role: "drop",
+        mood: "explosif",
+        reason: "drop",
+        intent: { energy: 0.8, contrast: 0.6, focus: "salle", color: "track" },
+        colors: [{ start: 0, end: 48, role: "dominante" }],
+        gestures: [],
+        looks: [],
+        safety: { flash: 1, strobe: 1, white: true, motion: true },
+        rhythm: { theme: "drop", motifs: planRhythm("drop", seed, 0, 24), startBar: 0 },
+        rests: [],
+        sceneIndex: 0,
+      };
+      let run = 0;
+      let longest = 0;
+      let restBars = 0;
+      for (let bar = 0; bar < 24; bar += 1) {
+        let activeInBar = false;
+        for (let beatInBar = 0; beatInBar < 4 && !activeInBar; beatInBar += 1) {
+          for (const beatPhase of [0, 0.75]) {
+            const dropAge = bar * 2 + beatInBar * 0.5 + beatPhase * 0.5;
+            const state = strobeFor(
+              drop({
+                t: dropAge,
+                seed,
+                beat: 0,
+                beatAge: Infinity,
+                high: 0.5,
+                drop: 0,
+                dropAge,
+                barIndex: bar,
+                beatInBar,
+                beatPhase,
+                cue: planCue,
+              }),
+              settings({ flashes: 1.5 }),
+            );
+            if (state.active) activeInBar = true;
+          }
+        }
+        if (!activeInBar) {
+          restBars += 1;
+          run = 0;
+        } else {
+          run += 1;
+          longest = Math.max(longest, run);
+        }
+      }
+      expect(longest).toBeGreaterThan(0);
+      expect(longest).toBeLessThanOrEqual(maxRun);
+      expect(restBars).toBeGreaterThan(0);
+    }
   });
 
   test("le groove de drop varie avec le rang et la force", () => {
