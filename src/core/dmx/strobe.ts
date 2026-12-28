@@ -612,12 +612,24 @@ function stateOf(frame: FrameState, style: StrobeStyle, intensity: number): Stro
   };
 }
 
-/** Shutter ouvert ou fermé à l'instant `t`, sur la grille du transport DMX. */
+/**
+ * Shutter ouvert ou fermé à l'instant `t`, sur la grille du transport DMX.
+ *
+ * L'instant est arrondi au tick DMX de 25 ms le plus proche avant de calculer
+ * la phase : la lueur ne dépend plus des quelques millisecondes de gigue entre
+ * deux images du navigateur, ni d'une évaluation à 20 Hz qui tomberait entre
+ * deux instants de la grille. Sous 40 Hz, le motif reste ainsi un sous-multiple
+ * stable de la grille entière au lieu de sauter d'un état à l'autre.
+ */
 export function strobeGate(t: number, frequencyHz: number): number {
   const frequency = quantizeSoftwareFrequency(frequencyHz);
   if (!Number.isFinite(t) || frequency <= 0) return 0;
-  const phase = (t * frequency) % 1;
-  return phase < TUNING.strobeDutyCycle ? 1 : 0;
+  const framesPerCycle = Math.round(TUNING.dmxRefreshHz / frequency);
+  if (framesPerCycle <= 0) return 0;
+  const frame = Math.round(t * TUNING.dmxRefreshHz);
+  const phase = ((frame % framesPerCycle) + framesPerCycle) % framesPerCycle;
+  const openFrames = Math.ceil(framesPerCycle * TUNING.strobeDutyCycle);
+  return phase < openFrames ? 1 : 0;
 }
 
 function clamp(value: number, min: number, max: number): number {
