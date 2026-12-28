@@ -722,7 +722,7 @@ describe("continuité du pan sur la course réelle 360 et le cas optionnel 540",
 });
 
 describe("planification cinématique des figures sur la salle réelle", () => {
-  const DT = 1 / 40;
+  const DT = 0.01;
 
   interface ScanResult {
     maxPanSpeed: number;

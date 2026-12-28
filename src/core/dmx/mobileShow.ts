@@ -314,7 +314,10 @@ function applyLayer(
     input.patch.room.height,
   );
   const weight = Number.isFinite(layer.weight) ? clamp01(layer.weight) : 1;
-  const leaderScale = layer.leader ? 1 : 0.7;
+  // Le meneur pèse un peu plus que le répondant sans bascule binaire : la
+  // primitive change de meneur en cours de figure, et un écart trop grand
+  // ferait sauter la cible à cet instant.
+  const leaderScale = layer.leader ? 1 : 0.9;
   const mix = clamp01(0.55 * weight * leaderScale);
   return lerpPoint(scaled, layerPoint, mix);
 }
