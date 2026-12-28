@@ -9,14 +9,17 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { angularDeltaDeg, dmxToDegrees } from "../../src/core/dmx/aim";
+import { angularDeltaDeg, axisMotorBounds, dmxToDegrees } from "../../src/core/dmx/aim";
 import { compileCue, cueVariantFor } from "../../src/core/dmx/compiler";
 import { direct } from "../../src/core/dmx/director";
 import { mobileAim, solveMobilePose } from "../../src/core/dmx/mobileShow";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { allAimPoints } from "../../src/core/dmx/points";
+import { aimReach } from "../../src/core/dmx/reach";
 import { rigProfile } from "../../src/core/dmx/rig";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
-import type { Fixture, Patch } from "../../src/core/dmx/types";
+import { TUNING } from "../../src/core/dmx/tuning";
+import type { AimPointKind, Fixture, Patch } from "../../src/core/dmx/types";
 import type { FrameState } from "../../src/core/families/types";
 import type { ShowCue } from "../../src/core/score";
 import type { Palette } from "../../src/core/show";
@@ -97,7 +100,18 @@ function realisticPatch(mobileCount: 1 | 2 | 3, accentSecond = false): Patch {
             mobileFixture("wash-gauche-2", 61, { x: -5, z: 1 }),
           ];
   if (accentSecond && mobiles.length > 1) mobiles[1]!.role = "accent";
-  return { ...createEmptyPatch(), fixtures: [...fixed, ...mobiles] };
+  const patch: Patch = {
+    ...createEmptyPatch(),
+    zone: { area: { center: { x: 0, z: 0 }, radius: 3 }, dead: null, height: 1.6 },
+    screen: {
+      center: { x: 0, y: 2, z: -3.98 },
+      width: 4.977777777777777,
+      height: 2.8,
+      yawDeg: 0,
+    },
+    fixtures: [...fixed, ...mobiles],
+  };
+  return patch;
 }
 
 function cue(overrides: Partial<ShowCue> = {}): ShowCue {
@@ -215,33 +229,43 @@ function channel(univers: Uint8Array, fixture: Fixture, fn: string): number {
   return slot === undefined ? 0 : (univers[slot.address - 1] ?? 0);
 }
 
-function motor(fixture: Fixture, fn: "pan" | "tilt"): number {
-  const orientation = fixture.placement.orientation;
-  return fn === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg;
-}
-
-function range(fixture: Fixture, fn: "pan" | "tilt"): number {
-  const orientation = fixture.placement.orientation;
-  return fn === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
-}
-
 function anglesOf(
   univers: Uint8Array,
   fixture: Fixture,
 ): { pan: number; tilt: number } {
+  const orientation = fixture.placement.orientation;
+  const panBounds = axisMotorBounds(orientation, "pan");
+  const tiltBounds = axisMotorBounds(orientation, "tilt");
   return {
     pan: dmxToDegrees(
       channel(univers, fixture, "pan"),
-      motor(fixture, "pan"),
-      range(fixture, "pan"),
+      panBounds.minDeg,
+      panBounds.spanDeg,
       fixture.placement.invert.pan,
     ),
     tilt: dmxToDegrees(
       channel(univers, fixture, "tilt"),
-      motor(fixture, "tilt"),
-      range(fixture, "tilt"),
+      tiltBounds.minDeg,
+      tiltBounds.spanDeg,
       fixture.placement.invert.tilt,
     ),
+  };
+}
+
+/** Amplitude pan (enroulée) et tilt d'une fixture sur une suite de trames. */
+function amplitudeOf(
+  fixture: Fixture,
+  frames: readonly Uint8Array[],
+): { pan: number; tilt: number; minTilt: number; maxTilt: number } {
+  const series = frames.map((univers) => anglesOf(univers, fixture));
+  const basePan = series[0]!.pan;
+  const panRel = series.map((entry) => basePan + angularDeltaDeg(basePan, entry.pan));
+  const tilts = series.map((entry) => entry.tilt);
+  return {
+    pan: Math.max(...panRel) - Math.min(...panRel),
+    tilt: Math.max(...tilts) - Math.min(...tilts),
+    minTilt: Math.min(...tilts),
+    maxTilt: Math.max(...tilts),
   };
 }
 
@@ -670,5 +694,105 @@ describe("continuité du pan sur les courses 360 et 540", () => {
     // Un pas DMX pan vaut 2,12° : aucune trame ne saute de plus d'un pas.
     expect(maxRaw540).toBeLessThanOrEqual(3.1);
     expect(maxCircular360).toBeLessThanOrEqual(3.1);
+  });
+});
+
+describe("couverture réelle de la salle par les lyres", () => {
+  test("chaque lyre atteint tous les points : zone, écran, murs et plafond", () => {
+    const patch = realisticPatch(2);
+    const points = allAimPoints(patch);
+    const required = [
+      "auto-zone-centre",
+      "auto-ecran-haut-centre",
+      "auto-ecran-centre",
+      "auto-ecran-bas-centre",
+      "auto-mur-gauche",
+      "auto-mur-droit",
+      "auto-plafond-centre",
+    ];
+    const kinds: AimPointKind[] = ["zone", "ecran", "mur", "plafond"];
+
+    expect(points.length).toBe(25);
+    for (const fixture of mobilesOf(patch)) {
+      const reachable = points.filter((point) => {
+        const reach = aimReach(fixture, point, TUNING.mobilePointMarginDeg);
+        return reach.reachable && reach.distanceM >= 0.4;
+      });
+      const ids = new Set(reachable.map((point) => point.id));
+      expect(reachable.length).toBe(points.length);
+      for (const id of required) expect(ids.has(id)).toBe(true);
+      for (const kind of kinds) {
+        expect(reachable.some((point) => point.kind === kind)).toBe(true);
+      }
+    }
+  });
+
+  test("les figures gardent une amplitude pan et tilt réelle sur le patch de la salle", () => {
+    const patch = realisticPatch(2);
+    const mobiles = mobilesOf(patch);
+    const figures = ["balayage", "vague", "croisement", "cercle", "plafond"] as const;
+    let globalMinTilt = Infinity;
+    let globalMaxTilt = -Infinity;
+
+    for (const figure of figures) {
+      const source = melodyCue(figure);
+      const frames: Uint8Array[] = [];
+      for (let beat = 0; beat < 16; beat += 0.25) {
+        const beatIndex = Math.floor(beat);
+        frames.push(
+          direct({
+            frame: frameOf(source, beatIndex, { beatPhase: beat - beatIndex }),
+            settings: DEFAULT_SETTINGS,
+            patch,
+          }),
+        );
+      }
+      for (const fixture of mobiles) {
+        const amplitude = amplitudeOf(fixture, frames);
+        expect(amplitude.pan).toBeGreaterThan(10);
+        expect(amplitude.tilt).toBeGreaterThan(5);
+        globalMinTilt = Math.min(globalMinTilt, amplitude.minTilt);
+        globalMaxTilt = Math.max(globalMaxTilt, amplitude.maxTilt);
+      }
+    }
+    // Le tilt n'est plus collé en haut : il descend sous la ligne de visée et
+    // monte jusqu'au plafond.
+    expect(globalMinTilt).toBeLessThan(14);
+    expect(globalMaxTilt).toBeGreaterThan(35);
+    expect(globalMaxTilt - globalMinTilt).toBeGreaterThan(25);
+  });
+
+  test("la montée lève et déplace réellement les lyres avec un cue", () => {
+    const patch = realisticPatch(2);
+    const source = melodyCue("balayage");
+    source.role = "montee";
+    source.reason = "build";
+    for (const fixture of mobilesOf(patch)) {
+      let maxTiltLift = -Infinity;
+      let maxPanShift = 0;
+      for (let beat = 0; beat < 8; beat += 0.5) {
+        const beatIndex = Math.floor(beat);
+        const beatPhase = beat - beatIndex;
+        const low = direct({
+          frame: frameOf(source, beatIndex, { beatPhase, build: 0, buildStrength: 0 }),
+          settings: DEFAULT_SETTINGS,
+          patch,
+        });
+        const high = direct({
+          frame: frameOf(source, beatIndex, { beatPhase, build: 1, buildStrength: 1 }),
+          settings: DEFAULT_SETTINGS,
+          patch,
+        });
+        const before = anglesOf(low, fixture);
+        const after = anglesOf(high, fixture);
+        maxTiltLift = Math.max(maxTiltLift, after.tilt - before.tilt);
+        maxPanShift = Math.max(
+          maxPanShift,
+          Math.abs(angularDeltaDeg(before.pan, after.pan)),
+        );
+      }
+      expect(maxTiltLift).toBeGreaterThan(6);
+      expect(maxPanShift).toBeGreaterThan(10);
+    }
   });
 });

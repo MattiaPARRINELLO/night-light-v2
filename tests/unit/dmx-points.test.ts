@@ -11,7 +11,9 @@ describe("points de visée automatiques", () => {
     const kinds = new Set(points.map((point) => point.kind));
 
     expect(kinds).toEqual(new Set(["zone", "ecran", "mur", "plafond"]));
-    expect(points).toHaveLength(19);
+    expect(points).toHaveLength(25);
+    expect(points.filter((point) => point.kind === "mur")).toHaveLength(6);
+    expect(points.filter((point) => point.kind === "plafond")).toHaveLength(5);
     expect(points.every((point) => point.id.startsWith("auto-"))).toBe(true);
     expect(new Set(points.map((point) => point.id)).size).toBe(points.length);
   });

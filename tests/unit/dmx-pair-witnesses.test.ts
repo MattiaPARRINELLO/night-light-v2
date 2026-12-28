@@ -8,7 +8,7 @@
  * montée, drop et refrain, puis mises à jour le 2026-12-16 pour la
  * calibration et la tenue globales du strobe, le 2026-12-21 pour la figure
  * plafond et le mouvement continu autour de l'écran, puis le 2026-12-28 pour
- * la plage de tilt signée.
+ * la plage de tilt signée et le pool de points étendu.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -62,7 +62,7 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     hashes: [
       "6090ca882b38cd198dd8ddc719325d768aa689b0829b0c5a0b6c60dfc26407a3",
       "4812b1474f45e95517540845f91096ade5b26d480452c50aa11a8cc9de25ff40",
-      "44ea3961993623f248d8ac68c3aae66dc39832ce306934b5c8e448c4d316626b",
+      "f9fbb8146b779e702a1cc30985d27ce861858f76a6d5f60bb71aa7087b9c6d92",
       "2fb21a9ddc039bc0c9c5593fdce5d7a56b5977dba8eeb5da90c94f24119f6d85",
       "f11e27a5a95952bbfc3a3e90729788aa135e219a143a783698812657ef7addfe",
       "5083c779ac0c9164db5dc4ff3ec1cd93d3f66ff53896a9e80140ff8f1eefdc73",
@@ -74,7 +74,7 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     hashes: [
       "51ce48b1097e93ab404bedfd5cc6509f075f03cc0bc420c8e05bf4873137659d",
       "59ed7806be905e1d755ae03323b70f2b05c158e57c423075daf87667aeabc9d9",
-      "3e06d51ca05edee4ab9bc817b6a30f7a1e42b42bfd150401f8dda3be71970aac",
+      "b42db6cb5d8905d1a02b33f2f7dae0bf0534aad35cc678229ec4888115dfe34f",
       "03e6e618f35196b74b8f9e1e96f9d4af70c625e5fdda72969a9280b6fe2b99db",
       "3d8400be433123e611b49943c2d3bc9db689f98ec3873e0dabe1d1f94111e7ce",
       "a6028aa17f3d4e3e8a1bcf33db88c2638c542c266da6bcd12e5530cf44c104a5",

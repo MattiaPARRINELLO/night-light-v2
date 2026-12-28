@@ -69,8 +69,8 @@ function troupePatch(): Patch {
 
 // Empreintes mises à jour le 2026-12-16 pour la calibration et la tenue du
 // strobe, puis le 2026-12-28 pour le pipeline unifié de mouvement et la plage
-// de tilt signée : seuls les canaux pan et tilt des salles à têtes mobiles
-// changent, le mono reste figé.
+// de tilt signée avec le pool de points étendu : seuls les canaux pan et tilt
+// des salles à têtes mobiles changent, le mono reste figé.
 const MONO = new Map<number, string>([
   [2, "7cc246f7b32e75d5bbbd92f37e88f5077f221fc4a5ea41dfe9b778eaf176425c"],
   [10, "51ac8fc711e661cf4125a8b017abdbe2f7687a9d4416b99d86d6e8dcfab9df3c"],
@@ -81,14 +81,14 @@ const MONO = new Map<number, string>([
 const DUO = new Map<number, string>([
   [2, "7ba190c77881b7d4328e161144ecba2bbf7a5c8256cd495b03a03a82479b2ae5"],
   [10, "350c0745eafa8f3d127c1af274fd0a5a1bc794ee6cac172da6b7bc4f06b4036b"],
-  [28, "f36690081ce2a9bd3e276280a4076311c11928b4e6e67da08384eb0a408cff7d"],
+  [28, "2f74a406797fd2ba01d4bc46ec8f16870b13dedb511446afb369388dc2f5430d"],
   [35, "46792f7d3d66802577c21840721f56146ab484550c88c0a5a43259ae054bc3e2"],
   [44, "063d1f96335fcf68117ae7564478345e0a2c4b388e1144e61ed5874119af27f8"]
 ]);
 const TROUPE = new Map<number, string>([
   [2, "123597f5c9c53a0b7731174307b2a549f47f71e1cf5d66aee5c0e1ed38e24f12"],
   [10, "ef168a8f2b7aca803e35d3959cee785990be22da503ecc65e8ab696b2cd6bf30"],
-  [28, "ff88e1db7912b8a4b92501b8febcde0db986787855980738beddf0537fcd5cc0"],
+  [28, "2b21744c6023000244187e6e2be4de1b1bdf430f1804bab6cb90738ba39c6d20"],
   [35, "9cc6ed06f4617ee6b4d3052677d756b53748bd8fe5593d5f51bcaada2ee997f5"],
   [44, "6a488167bb9628667906372f5dc0d4eed70f2285355fd9c50dbaa59f3c8c27f8"]
 ]);

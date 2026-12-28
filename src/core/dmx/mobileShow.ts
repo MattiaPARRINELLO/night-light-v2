@@ -437,11 +437,13 @@ function preferredKinds(input: MobileAimInput, figure: MobileFigure, forceScreen
 }
 
 function pickGroup(pool: readonly ReachablePoint[], kinds: readonly AimPointKind[]): ReachablePoint[] {
+  let single: ReachablePoint[] | null = null;
   for (const kind of kinds) {
     const candidates = pool.filter((entry) => entry.point.kind === kind);
     if (candidates.length >= 2) return candidates;
+    if (candidates.length === 1 && single === null) single = candidates;
   }
-  return [...pool];
+  return single ?? [...pool];
 }
 
 function cycleBeatsFor(frame: FrameState, figure: MobileFigure): number {
