@@ -162,9 +162,6 @@ class DmxSession:
         # Une commande texte est en cours : la boucle périodique ne publie pas
         # de statut intermédiaire (voir `handle_text`).
         self._busy = False
-        # Horodatage des dernières écritures réussies, pour exposer la cadence
-        # réellement atteinte plutôt que la cadence théorique.
-        self._sent_at: deque[float] = deque(maxlen=80)
         # Priorité des pilotes : une console manuelle passe devant tout le
         # monde, le show devant la page de test. Seuls le show et l'aperçu
         # alimentent la prévisualisation.
