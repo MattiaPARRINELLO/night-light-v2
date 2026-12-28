@@ -636,6 +636,36 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(quantizeSoftwareFrequency(0)).toBe(0);
   });
 
+  test("le shutter reste stable autour d'une échéance non multiple de 25 ms", () => {
+    const frequence = quantizeSoftwareFrequency(10);
+
+    // Autour du tick 3 (75 ms), une arrivée à 73 ou 77 ms doit donner le même
+    // état : la gigue de rendu ne fait plus basculer le shutter.
+    expect(strobeGate(0.073, frequence)).toBe(1);
+    expect(strobeGate(0.073, frequence)).toBe(strobeGate(0.077, frequence));
+    // Le tick 1 (25 ms) est ouvert, le tick 2 (50 ms) est fermé.
+    expect(strobeGate(0.025, frequence)).toBe(1);
+    expect(strobeGate(0.05, frequence)).toBe(0);
+  });
+
+  test("un rendu à 20 Hz garde des salves stables malgré la gigue", () => {
+    const frequence = quantizeSoftwareFrequency(12);
+    const exact: number[] = [];
+    const gigue: number[] = [];
+
+    for (let index = 0; index < 80; index += 1) {
+      const t = index * 0.05;
+      const jitter = index % 2 === 0 ? -0.008 : 0.008;
+      exact.push(strobeGate(t, frequence));
+      gigue.push(strobeGate(t + jitter, frequence));
+    }
+
+    // Le motif échantillonné à 20 Hz est identique à celui de la grille exacte
+    // et alterne bien ouvert/fermé au lieu de sauter irrégulièrement.
+    expect(gigue).toEqual(exact);
+    expect(new Set(exact)).toEqual(new Set([0, 1]));
+  });
+
   test("le hachage respecte le rapport cyclique sur la grille", () => {
     const frequence = quantizeSoftwareFrequency(10);
     let ouverts = 0;
