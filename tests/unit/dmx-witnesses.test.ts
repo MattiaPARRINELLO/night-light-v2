@@ -5,7 +5,9 @@
  * cinq instants répartis sur les sections (intro, couplet, montée, drop,
  * refrain). Elles ont été relevées sur HEAD e87de79 avant le chantier du
  * couple, puis mises à jour le 2026-12-16 pour la calibration et la tenue
- * globales du strobe (changement voulu des canaux strobe et du hachage).
+ * globales du strobe (changement voulu des canaux strobe et du hachage), et le
+ * 2026-12-28 pour la bascule gauche-droite du strobe latéral calée sur la
+ * mesure (seules les empreintes duo et troupe à 35 s changent).
  * Tout autre écart sur le mono, le duo de mobiles ou la troupe fait échouer
  * ce test.
  */
