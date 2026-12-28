@@ -1,0 +1,531 @@
+/**
+ * Pipeline unifié de mouvement des lyres.
+ *
+ * En show réel, chaque frame porte un cue et passe par `mobileAim`. Ces tests
+ * vérifient que la couche compilée et l'arc dramatique pilotent vraiment les
+ * moteurs, sur une salle réaliste à deux washes mobiles aux murs et quatre PAR
+ * fixes, ainsi que sur des salles à 1, 2 et 3 têtes mobiles.
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import { dmxToDegrees } from "../../src/core/dmx/aim";
+import { compileCue, cueVariantFor } from "../../src/core/dmx/compiler";
+import { direct } from "../../src/core/dmx/director";
+import { mobileAim, solveMobilePose } from "../../src/core/dmx/mobileShow";
+import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { rigProfile } from "../../src/core/dmx/rig";
+import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
+import type { Fixture, Patch } from "../../src/core/dmx/types";
+import type { FrameState } from "../../src/core/families/types";
+import type { ShowCue } from "../../src/core/score";
+import type { Palette } from "../../src/core/show";
+import { DEFAULT_SETTINGS } from "../../src/types";
+
+function palette(overrides: Partial<Palette> = {}): Palette {
+  return {
+    name: "pipeline",
+    hue: 200,
+    accent: 320,
+    spread: 120,
+    saturation: 0.8,
+    lightness: 0.6,
+    ...overrides,
+  };
+}
+
+function mobileFixture(
+  id: string,
+  address: number,
+  position: { x: number; z: number },
+  role?: Fixture["role"],
+): Fixture {
+  const fixture = instantiateTemplate(
+    TEMPLATES.find((entry) => entry.id === "wash-rgbw-9ch")!,
+    address,
+    id,
+  );
+  fixture.placement.position = { x: position.x, y: 0, z: position.z };
+  fixture.placement.mount = "sol";
+  fixture.placement.orientation = {
+    panZeroDeg: position.x < 0 ? 90 : -90,
+    tiltZeroDeg: 16.7,
+    panRangeDeg: 540,
+    tiltRangeDeg: 180,
+  };
+  if (role !== undefined) fixture.role = role;
+  return fixture;
+}
+
+function fixedPar(id: string, address: number, x: number, z: number): Fixture {
+  const fixture = instantiateTemplate(
+    TEMPLATES.find((entry) => entry.id === "par-rgbw-4ch")!,
+    address,
+    id,
+  );
+  fixture.placement.position = { x, y: 0, z };
+  fixture.placement.mount = "sol";
+  fixture.placement.orientation = {
+    panZeroDeg: 0,
+    tiltZeroDeg: 13.8,
+    panRangeDeg: 540,
+    tiltRangeDeg: 180,
+  };
+  fixture.role = "ambiance";
+  return fixture;
+}
+
+/** Salle réelle : quatre PAR aux coins et un à trois washes mobiles. */
+function realisticPatch(mobileCount: 1 | 2 | 3, accentSecond = false): Patch {
+  const fixed = [
+    fixedPar("par-1", 1, -4.5, 3.5),
+    fixedPar("par-2", 11, 4.5, 3.5),
+    fixedPar("par-3", 21, -4.5, -3.5),
+    fixedPar("par-4", 31, 4.5, -3.5),
+  ];
+  const positions: Array<{ x: number; z: number }> =
+    mobileCount === 1
+      ? [{ x: 5, z: 0 }]
+      : mobileCount === 2
+        ? [
+            { x: -5, z: 0 },
+            { x: 5, z: 0 },
+          ]
+        : [
+            { x: -5, z: -1 },
+            { x: 5, z: 0 },
+            { x: -5, z: 1 },
+          ];
+  const mobiles = positions.map((position, index) =>
+    mobileFixture(
+      `wash-${index + 1}`,
+      41 + index * 10,
+      position,
+      accentSecond && index === 1 ? "accent" : undefined,
+    ),
+  );
+  return { ...createEmptyPatch(), fixtures: [...fixed, ...mobiles] };
+}
+
+function cue(overrides: Partial<ShowCue> = {}): ShowCue {
+  const base: ShowCue = {
+    index: 0,
+    start: 0,
+    end: 20,
+    section: null,
+    group: null,
+    role: "drop",
+    mood: "explosif",
+    reason: "drop",
+    intent: { energy: 0.9, contrast: 0.8, focus: "ecran", color: "accent" },
+    colors: [{ start: 0, end: 20, role: "accent" }],
+    gestures: [{ level: "4", start: 0, end: 20, kind: "frapper", intensity: 0.9 }],
+    looks: [
+      {
+        start: 0,
+        end: 20,
+        phraseIndex: 0,
+        look: "coupe",
+        solo: "bascule",
+        movement: "balayage",
+      },
+    ],
+    safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "drop", motifs: ["kick"], startBar: 0 },
+    rests: [],
+    sceneIndex: 0,
+  };
+  return { ...base, ...overrides };
+}
+
+function cueWithMovement(movement: ShowCue["looks"][number]["movement"]): ShowCue {
+  const source = cue();
+  source.looks = [{ ...source.looks[0]!, movement }];
+  return source;
+}
+
+/** Cue de couplet : la figure reste une figure, sans basculer en sauts de drop. */
+function melodyCue(movement: ShowCue["looks"][number]["movement"]): ShowCue {
+  const source = cue({
+    role: "couplet",
+    mood: "pulse",
+    reason: "section",
+    intent: { energy: 0.7, contrast: 0.5, focus: "salle", color: "track" },
+    gestures: [{ level: "4", start: 0, end: 20, kind: "tenir", intensity: 0.7 }],
+    rhythm: { theme: "couplet", motifs: ["kick"], startBar: 0 },
+  });
+  source.looks = [{ ...source.looks[0]!, movement }];
+  return source;
+}
+
+function frameOf(source: ShowCue, beatIndex = 2, overrides: Partial<FrameState> = {}): FrameState {
+  const beatPhase = overrides.beatPhase ?? 0.25;
+  return {
+    t: source.start + beatIndex * 0.5 + beatPhase * 0.5,
+    width: 128,
+    height: 72,
+    dpr: 1,
+    scene: {
+      index: 0,
+      start: 0,
+      end: 20,
+      family: "beams",
+      variant: "tunnel",
+      backdrop: "waves",
+      palette: palette(),
+      intensity: 0.8,
+      fadeIn: 1,
+      fadeOut: 1,
+      mood: source.mood,
+      role: source.role,
+      reason: source.reason,
+    },
+    palette: palette(),
+    energy: 0.85,
+    bass: 0.8,
+    mid: 0.5,
+    high: 0.5,
+    beat: 0.9,
+    beatPhase,
+    beatIndex,
+    beatGap: 0.5,
+    beatGapAverage: 0.5,
+    meterBeats: 4,
+    barIndex: Math.floor(beatIndex / 4),
+    beatInBar: beatIndex % 4,
+    phraseIndex: 0,
+    beatInPhrase: beatIndex,
+    phraseBeats: 16,
+    hat: 0,
+    hatAge: Infinity,
+    snare: 0,
+    snareAge: Infinity,
+    build: 0,
+    buildStrength: 0,
+    drop: 0,
+    beatAge: 0.05,
+    dropAge: Infinity,
+    surge: 0,
+    intensity: 1,
+    alpha: 1,
+    reduced: false,
+    quality: 1,
+    seed: 3,
+    frame: 0,
+    cue: source,
+    ...overrides,
+  };
+}
+
+function channel(univers: Uint8Array, fixture: Fixture, fn: string): number {
+  const slot = fixture.channels.find((entry) => entry.fn === fn);
+  return slot === undefined ? 0 : (univers[slot.address - 1] ?? 0);
+}
+
+function motor(fixture: Fixture, fn: "pan" | "tilt"): number {
+  const orientation = fixture.placement.orientation;
+  return fn === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg;
+}
+
+function range(fixture: Fixture, fn: "pan" | "tilt"): number {
+  const orientation = fixture.placement.orientation;
+  return fn === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
+}
+
+function anglesOf(
+  univers: Uint8Array,
+  fixture: Fixture,
+): { pan: number; tilt: number } {
+  return {
+    pan: dmxToDegrees(
+      channel(univers, fixture, "pan"),
+      motor(fixture, "pan"),
+      range(fixture, "pan"),
+      fixture.placement.invert.pan,
+    ),
+    tilt: dmxToDegrees(
+      channel(univers, fixture, "tilt"),
+      motor(fixture, "tilt"),
+      range(fixture, "tilt"),
+      fixture.placement.invert.tilt,
+    ),
+  };
+}
+
+function mobilesOf(patch: Patch): Fixture[] {
+  return patch.fixtures.filter(
+    (fixture) => fixture.category === "lyre" || fixture.category === "wash-mobile",
+  );
+}
+
+function signature(
+  patch: Patch,
+  source: ShowCue,
+  beatIndexes: readonly number[] = [0, 1, 2, 3, 4, 5],
+): string {
+  const mobiles = mobilesOf(patch);
+  return beatIndexes
+    .map((beatIndex) => {
+      const univers = direct({
+        frame: frameOf(source, beatIndex),
+        settings: DEFAULT_SETTINGS,
+        patch,
+      });
+      return mobiles
+        .map((fixture) => {
+          const angles = anglesOf(univers, fixture);
+          return `${fixture.id}:${angles.pan.toFixed(2)}:${angles.tilt.toFixed(2)}`;
+        })
+        .join("|");
+    })
+    .join("/");
+}
+
+function layerMutation(
+  mutate: (
+    layer: ReturnType<typeof compileCue>["devices"][number]["layers"]["movement"],
+  ) => void,
+  source: ShowCue = melodyCue("vague"),
+): boolean {
+  const patch = realisticPatch(2);
+  const mobiles = mobilesOf(patch);
+  for (let beatIndex = 0; beatIndex < 8; beatIndex += 1) {
+    const current = frameOf(source, beatIndex);
+    const plan = compileCue(source, {
+      patch,
+      beatIndex: current.beatIndex,
+      beatPhase: current.beatPhase,
+      beatPeriodSec: 0.5,
+      time: current.t,
+      seed: current.seed,
+    });
+    const base = direct({
+      frame: current,
+      settings: DEFAULT_SETTINGS,
+      patch,
+      cuePlan: plan,
+    });
+    const mutatedPlan = structuredClone(plan);
+    for (const device of mutatedPlan.devices) {
+      if (!mobiles.some((fixture) => fixture.id === device.fixtureId)) continue;
+      mutate(device.layers.movement);
+    }
+    const moved = direct({
+      frame: current,
+      settings: DEFAULT_SETTINGS,
+      patch,
+      cuePlan: mutatedPlan,
+    });
+    for (const fixture of mobiles) {
+      const before = anglesOf(base, fixture);
+      const after = anglesOf(moved, fixture);
+      if (before.pan !== after.pan || before.tilt !== after.tilt) return true;
+    }
+  }
+  return false;
+}
+
+describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
+  test("la salle réaliste est en duo côté compilateur comme côté profil", () => {
+    const patch = realisticPatch(2);
+    expect(rigProfile(patch).mode).toBe("duo");
+    expect(cueVariantFor(patch)).toBe("duo");
+    expect(realisticPatch(1).fixtures.length).toBe(5);
+    expect(cueVariantFor(realisticPatch(1))).toBe("mono");
+    expect(cueVariantFor(realisticPatch(3))).toBe("troupe");
+  });
+
+  test("changer la figure du cue modifie réellement pan et tilt des washes mobiles", () => {
+    const patch = realisticPatch(2);
+    const mobiles = mobilesOf(patch);
+    const balayage = melodyCue("balayage");
+    const cercle = melodyCue("cercle");
+    const frameA = frameOf(balayage, 3);
+    const frameB = frameOf(cercle, 3);
+    expect(frameA.t).toBe(frameB.t);
+    const baseA = direct({ frame: frameA, settings: DEFAULT_SETTINGS, patch });
+    const baseB = direct({ frame: frameB, settings: DEFAULT_SETTINGS, patch });
+    const differences = mobiles.filter((fixture) => {
+      const a = anglesOf(baseA, fixture);
+      const b = anglesOf(baseB, fixture);
+      return a.pan !== b.pan || a.tilt !== b.tilt;
+    });
+    expect(differences.length).toBeGreaterThanOrEqual(1);
+
+    // Les fixations éclairent toujours la salle sans recevoir de moteur.
+    const fixed = patch.fixtures.filter((fixture) => fixture.category === "wash-fixe");
+    for (const fixture of fixed) {
+      expect(channel(baseA, fixture, "pan")).toBe(0);
+      expect(channel(baseA, fixture, "tilt")).toBe(0);
+    }
+  });
+
+  test("changer le rôle du cue modifie les angles des lyres", () => {
+    const patch = realisticPatch(2);
+    const drop = cue();
+    const couplet = cue({
+      role: "couplet",
+      mood: "calme",
+      reason: "section",
+      intent: { energy: 0.35, contrast: 0.3, focus: "sol", color: "track" },
+      gestures: [{ level: "4", start: 0, end: 20, kind: "respirer", intensity: 0.35 }],
+      looks: [
+        {
+          start: 0,
+          end: 20,
+          phraseIndex: 0,
+          look: "respiration",
+          solo: "respiration",
+          movement: "cercle",
+        },
+      ],
+      rhythm: { theme: "couplet", motifs: ["silence"], startBar: 0 },
+    });
+    const base = direct({
+      frame: frameOf(drop, 3),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    const calme = direct({
+      frame: frameOf(couplet, 3),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    expect(
+      mobilesOf(patch).some((fixture) => {
+        const a = anglesOf(base, fixture);
+        const b = anglesOf(calme, fixture);
+        return a.pan !== b.pan || a.tilt !== b.tilt;
+      }),
+    ).toBe(true);
+  });
+
+  test("chaque champ utile de la couche mouvement compilée agit sur les moteurs", () => {
+    expect(layerMutation((layer) => {
+      layer.target = { ...layer.target, x: layer.target.x + 0.4, z: layer.target.z - 0.3 };
+    })).toBe(true);
+    expect(layerMutation((layer) => {
+      layer.phase = (layer.phase + 0.25) % 1;
+    })).toBe(true);
+    expect(layerMutation((layer) => {
+      layer.amplitudeScale = 0.4;
+    })).toBe(true);
+    expect(layerMutation((layer) => {
+      layer.cycleStretch = 3;
+    })).toBe(true);
+    expect(layerMutation((layer) => {
+      layer.weight = layer.weight > 0.5 ? 0.1 : 1;
+    })).toBe(true);
+    expect(layerMutation((layer) => {
+      layer.leader = !layer.leader;
+    })).toBe(true);
+    expect(layerMutation((layer) => {
+      layer.team = layer.team === 0 ? 1 : 0;
+    })).toBe(true);
+    expect(layerMutation((layer) => {
+      layer.mirrored = !layer.mirrored;
+    })).toBe(true);
+  });
+
+  test("l'arc dramatique change le focus et l'amplitude des moteurs", () => {
+    const patch = realisticPatch(2);
+    const fixture = mobilesOf(patch)[0]!;
+    const source = melodyCue("balayage");
+    const frame = frameOf(source, 3);
+    const poseWith = (arc: { excitement: number; motion: number; focus: "sol" | "ecran" | "salle" }) =>
+      mobileAim({
+        patch,
+        fixture,
+        frame,
+        figure: "balayage",
+        deviceIndex: 0,
+        deviceCount: 2,
+        lateral: -1,
+        arc,
+      });
+    const sol = poseWith({ excitement: 0.5, motion: 0.8, focus: "sol" });
+    const salle = poseWith({ excitement: 0.5, motion: 0.8, focus: "salle" });
+    const ecran = poseWith({ excitement: 0.5, motion: 0.8, focus: "ecran" });
+    const faible = poseWith({ excitement: 0.5, motion: 0.1, focus: "salle" });
+    const fort = poseWith({ excitement: 0.5, motion: 1, focus: "salle" });
+
+    const differs = (a: typeof sol, b: typeof sol): boolean =>
+      a.panMotorDeg !== b.panMotorDeg || a.tiltMotorDeg !== b.tiltMotorDeg;
+    expect(differs(sol, salle)).toBe(true);
+    expect(differs(ecran, salle)).toBe(true);
+    expect(differs(sol, ecran)).toBe(true);
+    expect(differs(faible, fort)).toBe(true);
+    // Les angles moteur restent dans la course de la tête.
+    const center = solveMobilePose(fixture, { x: 0, y: 1.5, z: 0 });
+    expect(Number.isFinite(center.panMotorDeg)).toBe(true);
+    for (const pose of [sol, salle, ecran, faible, fort]) {
+      expect(pose.panMotorDeg).toBeGreaterThanOrEqual(fixture.placement.orientation.panZeroDeg);
+      expect(pose.panMotorDeg).toBeLessThanOrEqual(
+        fixture.placement.orientation.panZeroDeg + fixture.placement.orientation.panRangeDeg,
+      );
+    }
+  });
+
+  test("solo, duo et troupe produisent des comportements distincts", () => {
+    const source = melodyCue("balayage");
+    const soloPatch = realisticPatch(1);
+    const duoPatch = realisticPatch(2);
+    const troupePatch = realisticPatch(3);
+
+    const solo = signature(soloPatch, source);
+    const duo = signature(duoPatch, source);
+    const troupe = signature(troupePatch, source);
+    expect(new Set([solo, duo, troupe]).size).toBe(3);
+
+    const frame = frameOf(source, 2);
+    const duoUnivers = direct({ frame, settings: DEFAULT_SETTINGS, patch: duoPatch });
+    const duoMobiles = mobilesOf(duoPatch);
+    const duoAngles = duoMobiles.map((fixture) => anglesOf(duoUnivers, fixture));
+    expect(duoAngles[0]).not.toEqual(duoAngles[1]);
+
+    const troupeUnivers = direct({ frame, settings: DEFAULT_SETTINGS, patch: troupePatch });
+    const troupeAngles = mobilesOf(troupePatch).map((fixture) =>
+      anglesOf(troupeUnivers, fixture),
+    );
+    expect(new Set(troupeAngles.map((entry) => `${entry.pan.toFixed(2)}:${entry.tilt.toFixed(2)}`)).size)
+      .toBeGreaterThanOrEqual(2);
+  });
+
+  test("un mobile d'accent garde ses sauts sans casser le mouvement des autres", () => {
+    const source = melodyCue("balayage");
+    const duoPatch = realisticPatch(2);
+    const accentPatch = realisticPatch(2, true);
+    const accentFrameA = frameOf(source, 4, { beatPhase: 0.7 });
+    const accentFrameB = frameOf(source, 4, { beatPhase: 0.99 });
+    const accentUniversA = direct({
+      frame: accentFrameA,
+      settings: DEFAULT_SETTINGS,
+      patch: accentPatch,
+    });
+    const accentUniversB = direct({
+      frame: accentFrameB,
+      settings: DEFAULT_SETTINGS,
+      patch: accentPatch,
+    });
+    const [ambient, accent] = mobilesOf(accentPatch);
+    expect(anglesOf(accentUniversA, accent!)).toEqual(anglesOf(accentUniversB, accent!));
+    expect(anglesOf(accentUniversA, ambient!)).not.toEqual(anglesOf(accentUniversB, ambient!));
+
+    const duoUnivers = direct({
+      frame: accentFrameA,
+      settings: DEFAULT_SETTINGS,
+      patch: duoPatch,
+    });
+    const [left, right] = mobilesOf(duoPatch);
+    expect(anglesOf(duoUnivers, left!)).not.toEqual(anglesOf(duoUnivers, right!));
+  });
+
+  test("le mouvement unifié reste une fonction pure de la frame", () => {
+    const patch = realisticPatch(2);
+    const frame = frameOf(cueWithMovement("balayage"), 5);
+    const first = direct({ frame, settings: DEFAULT_SETTINGS, patch });
+    const second = direct({ frame, settings: DEFAULT_SETTINGS, patch });
+    expect([...first]).toEqual([...second]);
+  });
+});
+
