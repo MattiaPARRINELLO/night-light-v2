@@ -247,24 +247,61 @@ export function heldStrobeFrequency(frame: FrameState): number {
   return clamp(frequency, TUNING.strobeMinHz, TUNING.strobeMaxDmxHz);
 }
 
+/** Motif d'un strobe logiciel sur la grille entière des trames DMX. */
+export interface SoftwareStrobeSpeed {
+  /** Durée d'un cycle en trames, diviseur entier de la cadence DMX. */
+  framesPerCycle: number;
+  /** Nombre de trames ouvertes en début de cycle, fixé par la table. */
+  openFrames: number;
+  /** Fréquence résultante, en hertz. */
+  frequencyHz: number;
+}
+
+/**
+ * Table explicite des vitesses du strobe logiciel sur la grille 40 Hz.
+ *
+ * Le rapport cyclique est fixé par la table (trames ouvertes / trames par
+ * cycle) au lieu d'un flottant global : chaque vitesse garde ainsi un motif
+ * net et distinct, sans aliasing entre deux trames.
+ */
+export const SOFTWARE_STROBE_SPEEDS: readonly SoftwareStrobeSpeed[] = [
+  { framesPerCycle: 5, openFrames: 2, frequencyHz: TUNING.dmxRefreshHz / 5 },
+  { framesPerCycle: 4, openFrames: 2, frequencyHz: TUNING.dmxRefreshHz / 4 },
+  { framesPerCycle: 3, openFrames: 2, frequencyHz: TUNING.dmxRefreshHz / 3 },
+];
+
+/**
+ * Vitesse de table la plus proche d'une fréquence demandée.
+ *
+ * Le choix est déterministe : à égalité entre deux vitesses, la plus lente
+ * l'emporte. Renvoie `null` pour une fréquence non finie ou nulle.
+ */
+export function softwareStrobeSpeed(frequencyHz: number): SoftwareStrobeSpeed | null {
+  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) return null;
+  let best: SoftwareStrobeSpeed | null = null;
+  let bestDistance = Infinity;
+  for (const speed of SOFTWARE_STROBE_SPEEDS) {
+    const distance = Math.abs(frequencyHz - speed.frequencyHz);
+    if (distance < bestDistance) {
+      best = speed;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
 /**
  * Fréquence réellement représentable par le transport DMX.
  *
  * Le strobe logiciel est échantillonné à la cadence du transport (40 Hz). Une
  * fréquence quelconque tombe entre deux trames et bat irrégulièrement, ce qui
  * s'entend comme un aliasing : la salle claque par paquets au lieu de suivre le
- * tempo. On arrondit donc à un diviseur entier de la cadence, pour qu'un cycle
- * dure un nombre entier de trames.
+ * tempo. On projette donc la demande sur la table explicite des vitesses, dont
+ * chaque cycle dure un nombre entier de trames.
  */
 export function quantizeSoftwareFrequency(frequencyHz: number): number {
-  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) return 0;
-  const capped = Math.min(frequencyHz, TUNING.strobeSoftwareMaxHz);
-  const rawFrames = Math.max(3, Math.round(TUNING.dmxRefreshHz / capped));
-  // Un nombre impair de trames par cycle garde la même énergie que l'ancien
-  // hachage (deux trames ouvertes sur trois vers 13 Hz) : la vitesse change,
-  // pas la luminosité moyenne perçue.
-  const framesPerCycle = rawFrames % 2 === 1 ? rawFrames : rawFrames - 1;
-  return TUNING.dmxRefreshHz / framesPerCycle;
+  const speed = softwareStrobeSpeed(frequencyHz);
+  return speed === null ? 0 : speed.frequencyHz;
 }
 
 /**
@@ -614,10 +651,13 @@ function stateOf(frame: FrameState, style: StrobeStyle, intensity: number): Stro
 
 /** Shutter ouvert ou fermé à l'instant `t`, sur la grille du transport DMX. */
 export function strobeGate(t: number, frequencyHz: number): number {
-  const frequency = quantizeSoftwareFrequency(frequencyHz);
-  if (!Number.isFinite(t) || frequency <= 0) return 0;
-  const phase = (t * frequency) % 1;
-  return phase < TUNING.strobeDutyCycle ? 1 : 0;
+  const speed = softwareStrobeSpeed(frequencyHz);
+  if (!Number.isFinite(t) || speed === null) return 0;
+  // L'index entier de trame évite le modulo flottant : deux instants de la même
+  // trame donnent toujours le même shutter, sans dérive d'arrondi.
+  const frameIndex = Math.floor(t * TUNING.dmxRefreshHz + 1e-6);
+  const phase = ((frameIndex % speed.framesPerCycle) + speed.framesPerCycle) % speed.framesPerCycle;
+  return phase < speed.openFrames ? 1 : 0;
 }
 
 function clamp(value: number, min: number, max: number): number {
