@@ -118,7 +118,7 @@ describe("createEmptyPatch", () => {
     const patch = createEmptyPatch();
 
     expect(validatePatch(patch)).toEqual({ ok: true, patch });
-    expect(patch.version).toBe(5);
+    expect(patch.version).toBe(PATCH_VERSION);
     expect(patch.fixtures).toEqual([]);
     expect(patch.room.width).toBeGreaterThan(0);
     expect(patch.room.trussHeight).toBeLessThanOrEqual(patch.room.height);
@@ -794,7 +794,7 @@ describe("persistance", () => {
     const patch = patchWith(lyre("lyre-1", 10), wash("wash-1", 1));
     const json = serializePatch(patch);
 
-    expect(json).toContain('\n  "version": 5');
+    expect(json).toContain('\n  "version": 6');
     expect(parsePatch(json)).toEqual({ ok: true, patch });
   });
 

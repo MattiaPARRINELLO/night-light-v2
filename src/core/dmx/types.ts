@@ -219,7 +219,7 @@ export interface TransportConfig {
 }
 
 export interface Patch {
-  version: 5;
+  version: 6;
   room: Room;
   fixtures: Fixture[];
   transport: TransportConfig;
