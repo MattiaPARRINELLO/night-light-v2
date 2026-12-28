@@ -1096,4 +1096,3 @@ def test_hotplug_suit_le_port_qui_change_de_nom(
         assert status["connected"] is True
         assert status["device"] == "/dev/ttyUSB1"
         assert outputs
-
