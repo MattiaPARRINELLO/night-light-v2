@@ -15,6 +15,7 @@ import {
   heldStrobeFrequency,
   quantizeSoftwareFrequency,
   SOFTWARE_STROBE_SPEEDS,
+  softwareStrobeSpeed,
   strobeChannelDmx,
   strobeDmxFrequencyHz,
   strobeFor,
@@ -593,14 +594,30 @@ describe("strobeFor : aigus, montée et cadence", () => {
   });
 
   test("deux fréquences tenues distinctes produisent deux vitesses et deux motifs", () => {
-    const lente = quantizeSoftwareFrequency(10.5);
-    const rapide = quantizeSoftwareFrequency(18);
-    expect(lente).not.toBeCloseTo(rapide, 3);
+    // Les deux fréquences sortent du tirage tenu réel, pas de constantes posées
+    // à la main : la plage 10 à 19,7 Hz doit atteindre deux vitesses de table.
+    const frequencesParVitesse = new Map<number, number>();
+    for (let seed = 1; seed <= 400 && frequencesParVitesse.size < 2; seed += 1) {
+      const frequence = heldStrobeFrequency(drop({ seed }));
+      const vitesse = softwareStrobeSpeed(frequence)?.frequencyHz ?? 0;
+      if (vitesse > 0 && !frequencesParVitesse.has(vitesse)) {
+        frequencesParVitesse.set(vitesse, frequence);
+      }
+    }
+
+    expect(frequencesParVitesse.size).toBeGreaterThanOrEqual(2);
+    const [lente, rapide] = [...frequencesParVitesse.values()];
+    expect(lente).toBeDefined();
+    expect(rapide).toBeDefined();
+    expect(quantizeSoftwareFrequency(lente!)).not.toBeCloseTo(
+      quantizeSoftwareFrequency(rapide!),
+      3,
+    );
 
     let difference = 0;
     for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
       const t = trame / TUNING.dmxRefreshHz;
-      if (strobeGate(t, 10.5) !== strobeGate(t, 18)) difference += 1;
+      if (strobeGate(t, lente!) !== strobeGate(t, rapide!)) difference += 1;
     }
     expect(difference).toBeGreaterThan(0);
   });
