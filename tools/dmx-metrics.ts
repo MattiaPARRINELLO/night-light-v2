@@ -469,12 +469,25 @@ function readUniverse(
     const targeted = strobe.side === 0 || numericSide === 0 || numericSide === strobe.side;
     const strobeActive = strobe.active && !strobe.blackout && targeted;
 
+    const strobeSlot = findChannel(fixture, "strobe");
+    const strobeChannelValue =
+      strobeSlot === undefined
+        ? null
+        : Math.round((readChannel(univers, strobeSlot) ?? 0) * 255);
+    const softwareGateHz =
+      strobeSlot === null || strobeSlot === undefined
+        ? strobeActive
+          ? strobe.frequencyHz
+          : 0
+        : null;
     readings.push({
       fixtureId: fixture.id,
       side,
       role: fixture.role === "accent" ? "accent" : "ambiance",
       dimmer: readDimmer(univers, fixture),
       strobe: strobeActive ? 1 : 0,
+      strobeChannel: strobeChannelValue,
+      strobeSoftwareHz: softwareGateHz,
       hueDeg: readHue(univers, fixture),
       panDeg: readAngle(univers, fixture, "pan"),
       tiltDeg: readAngle(univers, fixture, "tilt"),
@@ -643,6 +656,9 @@ function printTable(tracks: Record<string, DmxMetrics>): void {
     "noir".padStart(7),
     "strobe".padStart(7),
     "ev/min".padStart(7),
+    "chgt/min".padStart(8),
+    "cont.s".padStart(7),
+    "tenue.s".padStart(7),
     "teinte°".padStart(8),
     "vit.moy".padStart(8),
     "vit.max".padStart(8),
@@ -660,6 +676,9 @@ function printTable(tracks: Record<string, DmxMetrics>): void {
       percent(metrics.blackShare).padStart(7),
       percent(metrics.strobeShare).padStart(7),
       number(metrics.strobeEventsPerMinute, 1).padStart(7),
+      number(metrics.strobeFrequencyChangesPerMinute, 1).padStart(8),
+      number(metrics.strobeMaxContinuousSec, 2).padStart(7),
+      number(metrics.strobeMinHoldSec, 2).padStart(7),
       number(metrics.hueStdDevDeg ?? 0, 1).padStart(8),
       number(metrics.angularSpeedMeanDegPerSec, 1).padStart(8),
       number(metrics.angularSpeedMaxDegPerSec, 1).padStart(8),
@@ -699,6 +718,21 @@ function aggregateFor(values: readonly DmxMetrics[]): Record<string, number> {
     meanBlackShare: round6(mean(values.map((value) => value.blackShare))),
     meanStrobeShare: round6(mean(values.map((value) => value.strobeShare))),
     meanStrobeEventsPerMinute: round6(mean(values.map((value) => value.strobeEventsPerMinute))),
+    meanStrobeFrequencyChangesPerMinute: round6(
+      mean(values.map((value) => value.strobeFrequencyChangesPerMinute)),
+    ),
+    maxStrobeContinuousSec: round6(
+      values.length === 0 ? 0 : Math.max(...values.map((value) => value.strobeMaxContinuousSec)),
+    ),
+    minStrobeHoldSec: round6(
+      minPositive(values.map((value) => value.strobeMinHoldSec)),
+    ),
+    meanStrobeHardwareFrequencyChangesPerMinute: round6(
+      mean(values.map((value) => value.strobeHardware.frequencyChangesPerMinute)),
+    ),
+    meanStrobeSoftwareFrequencyChangesPerMinute: round6(
+      mean(values.map((value) => value.strobeSoftware.frequencyChangesPerMinute)),
+    ),
     meanHueStdDevDeg: round6(mean(values.map((value) => value.hueStdDevDeg ?? 0))),
     meanAngularSpeedDegPerSec: round6(mean(values.map((value) => value.angularSpeedMeanDegPerSec))),
     maxAngularSpeedDegPerSec: round6(
@@ -775,4 +809,9 @@ process.stdout.write(`\n${options.out}\n`);
 function mean(values: readonly number[]): number {
   if (values.length === 0) return 0;
   return values.reduce((total, value) => total + value, 0) / values.length;
+}
+
+function minPositive(values: readonly number[]): number {
+  const positives = values.filter((value) => value > 0);
+  return positives.length === 0 ? 0 : Math.min(...positives);
 }

@@ -10,7 +10,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { direct } from "../../src/core/dmx/director";
-import { monolightFrames } from "../../src/core/dmx/monolight";
+import { monolightFrames, type MonolightFrameSample } from "../../src/core/dmx/monolight";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import {
   STROBE_CALIBRATION,
@@ -21,6 +21,7 @@ import {
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
+import type { ShowCue } from "../../src/core/score";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 function parFixStrobe(): { patch: Patch; fixture: Fixture } {
@@ -83,5 +84,74 @@ describe("sortie réelle du canal strobe", () => {
       changes += 1;
     }
     expect(changes).toBeGreaterThanOrEqual(2);
+  });
+});
+
+function cueFor(sample: MonolightFrameSample): ShowCue {
+  const scene = sample.frame.scene;
+  const intense = sample.section === "drop" || sample.section === "refrain";
+  return {
+    index: scene.index,
+    start: scene.start,
+    end: scene.end,
+    section: null,
+    group: null,
+    role: scene.role ?? "couplet",
+    mood: scene.mood,
+    reason: scene.reason ?? "section",
+    intent: {
+      energy: intense ? 0.9 : 0.7,
+      contrast: 0.7,
+      focus: "ecran",
+      color: "accent",
+    },
+    colors: [{ start: 0, end: 100, role: "accent" }],
+    gestures: [
+      { level: "4", start: 0, end: 100, kind: intense ? "varier" : "tenir", intensity: 0.7 },
+    ],
+    looks: [
+      {
+        start: 0,
+        end: 100,
+        phraseIndex: 0,
+        look: "coupe",
+        solo: "bascule",
+        movement: "croisement",
+      },
+    ],
+    safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "drop", motifs: ["kick"], startBar: 0 },
+    rests: [],
+    sceneIndex: scene.index,
+  };
+}
+
+describe("tenue du canal strobe avec un cue actif", () => {
+  test("la timeline portée par frame.cue change le canal strobe au plus tôt après strobeHoldSec", () => {
+    const { patch } = parFixStrobe();
+    let current: number | null = null;
+    let since = 0;
+    let changes = 0;
+    for (const base of monolightFrames({ seed: 7 })) {
+      const sample = { ...base, frame: { ...base.frame, cue: cueFor(base) } };
+      const univers = direct({
+        frame: sample.frame,
+        settings: DEFAULT_SETTINGS,
+        patch,
+      });
+      const value = univers[4] ?? 0;
+      if (value === 0) continue;
+      if (current === null) {
+        current = value;
+        since = sample.time;
+        continue;
+      }
+      if (value === current) continue;
+      expect(sample.time - since).toBeGreaterThanOrEqual(TUNING.strobeHoldSec);
+      changes += 1;
+      current = value;
+      since = sample.time;
+    }
+    expect(changes).toBeGreaterThanOrEqual(1);
   });
 });

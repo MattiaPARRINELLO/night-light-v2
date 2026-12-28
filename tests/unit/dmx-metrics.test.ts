@@ -81,6 +81,19 @@ describe("cas vide", () => {
     expect(metrics.blackShare).toBe(0);
     expect(metrics.strobeShare).toBe(0);
     expect(metrics.strobeEventsPerMinute).toBe(0);
+    expect(metrics.strobeFrequencyChangesPerMinute).toBe(0);
+    expect(metrics.strobeMaxContinuousSec).toBe(0);
+    expect(metrics.strobeMinHoldSec).toBe(0);
+    expect(metrics.strobeHardware).toEqual({
+      frequencyChangesPerMinute: 0,
+      maxContinuousSec: 0,
+      minHoldSec: 0,
+    });
+    expect(metrics.strobeSoftware).toEqual({
+      frequencyChangesPerMinute: 0,
+      maxContinuousSec: 0,
+      minHoldSec: 0,
+    });
     expect(metrics.hueStdDevDeg).toBeNull();
     expect(metrics.fixtures).toEqual([]);
     expect(metrics.windows).toEqual([]);
@@ -386,5 +399,62 @@ describe("cues", () => {
     expect(cues[0]).toMatchObject({ cue: "bad", role: null, startSec: 0, endSec: 0 });
     expect(cues[0]?.sampledFrames).toBe(0);
     expectFinite(cues[0]!);
+  });
+});
+
+describe("tenue et continuité du strobe", () => {
+  test("un changement précoce de fréquence abaisse la tenue minimale", () => {
+    const samples = [0, 1, 2, 3, 4, 5, 6].map((time) =>
+      sample(time, [
+        reading({
+          fixtureId: "wash-1",
+          strobeChannel: time < 2 ? 64 : 128,
+        }),
+      ]),
+    );
+
+    const metrics = computeDmxMetrics(samples);
+
+    expect(metrics.strobeHardware.frequencyChangesPerMinute).toBeCloseTo(10, 6);
+    expect(metrics.strobeHardware.maxContinuousSec).toBeCloseTo(6, 6);
+    expect(metrics.strobeHardware.minHoldSec).toBeCloseTo(2, 6);
+    expect(metrics.strobeFrequencyChangesPerMinute).toBeCloseTo(10, 6);
+    expect(metrics.strobeMaxContinuousSec).toBeCloseTo(6, 6);
+    expect(metrics.strobeMinHoldSec).toBeCloseTo(2, 6);
+    expect(metrics.fixtures[0]?.strobeMinHoldSec).toBeCloseTo(2, 6);
+  });
+
+  test("une coupure à zéro ne masque pas une tenue trop courte entre deux vitesses", () => {
+    const values = [64, 0, 128, 128, 128, 128, 128];
+    const samples = values.map((strobeChannel, time) =>
+      sample(time, [reading({ fixtureId: "par-1", strobeChannel })]),
+    );
+
+    const metrics = computeDmxMetrics(samples);
+
+    expect(metrics.strobeHardware.minHoldSec).toBeCloseTo(2, 6);
+    // La plage continue s'arrête à la coupure, puis reprend à 2 secondes.
+    expect(metrics.strobeHardware.maxContinuousSec).toBeCloseTo(4, 6);
+  });
+
+  test("lit la même stabilité sur le gate strobe logiciel", () => {
+    const samples = [0, 1, 2, 3, 4, 5, 6].map((time) =>
+      sample(time, [
+        reading({
+          fixtureId: "par-1",
+          strobe: 1,
+          strobeSoftwareHz: time < 3 ? 4 : 8,
+        }),
+      ]),
+    );
+
+    const metrics = computeDmxMetrics(samples);
+
+    expect(metrics.strobeSoftware.frequencyChangesPerMinute).toBeCloseTo(10, 6);
+    expect(metrics.strobeSoftware.maxContinuousSec).toBeCloseTo(6, 6);
+    expect(metrics.strobeSoftware.minHoldSec).toBeCloseTo(3, 6);
+    // Sans canal matériel, la mesure principale prend le gate logiciel.
+    expect(metrics.strobeMinHoldSec).toBeCloseTo(3, 6);
+    expect(metrics.strobeHardware.minHoldSec).toBe(0);
   });
 });

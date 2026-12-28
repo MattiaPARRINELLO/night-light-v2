@@ -48,6 +48,11 @@ Chaque morceau contient :
 | `strobeShare` | part du temps où au moins un appareil strobe |
 | `strobeEventCount` | nombre d'événements de strobe |
 | `strobeEventsPerMinute` | cadence des événements de strobe |
+| `strobeFrequencyChangesPerMinute` | changements de fréquence du strobe émis, par minute |
+| `strobeMaxContinuousSec` | plus longue plage de strobe continu, en secondes |
+| `strobeMinHoldSec` | plus courte tenue d'une fréquence active avant changement, en secondes |
+| `strobeHardware` | mêmes trois mesures lues sur le canal strobe matériel |
+| `strobeSoftware` | mêmes trois mesures lues sur le gate strobe logiciel |
 | `hueStdDevDeg` | écart-type circulaire des teintes mesurées, en degrés |
 | `angularSpeedMeanDegPerSec` | moyenne des vitesses moyennes des appareils |
 | `angularSpeedMaxDegPerSec` | plus grande pointe de vitesse observée |
@@ -87,6 +92,14 @@ nombre de cues, dimmer moyen, part de strobe et part de noir.
   on mesure la couche d'événements que la cadence de repos doit contenir.
 - **Événement de strobe** : salve continue d'images actives. Un silence plus
   long que `eventGapSec` (0,15 s par défaut) ouvre un nouvel événement.
+- **Fréquence et tenue du strobe** : la fréquence matérielle est relue depuis le
+  canal strobe de l'univers avec la table calibrée (0 à 7 = allumé fixe, 8 à
+  255 = 2,29 à 19,70 Hz) ; le gate logiciel fournit la fréquence des appareils
+  sans canal dédié. `strobeFrequencyChangesPerMinute` compte les changements
+  entre deux fréquences actives, `strobeMaxContinuousSec` la plus longue plage
+  sans retour à zéro et `strobeMinHoldSec` la plus courte tenue avant de
+  changer de fréquence. Les coupures à zéro ne masquent pas un changement trop
+  rapproché : viser au moins `strobeHoldSec` (5 s).
 - **Teinte** : calculée depuis les canaux RVB. Un mélange quasi achromatique
   (strobe blanc, accent blanc) est ignoré pour ne pas gonfler la variance. Une
   roue de couleurs utilise le cran le plus proche.
