@@ -239,10 +239,14 @@ export function strobeHoldBlock(frame: FrameState): number {
   return Math.floor(rawPhrase / phrasesPerHold);
 }
 
-/** Fréquence tenue du strobe : tirée une fois par bloc, jamais d'une frame à l'autre. */
+/**
+ * Fréquence tenue du strobe : tirée une fois par bloc, jamais d'une frame à
+ * l'autre. Le hachage ne lit ni la scène ni le temps : un changement de scène
+ * au milieu d'un bloc garde la même fréquence jusqu'à la fin de la tenue.
+ */
 export function heldStrobeFrequency(frame: FrameState): number {
   const block = strobeHoldBlock(frame);
-  const draw = hash01(frame.seed, frame.scene.index, block + 977);
+  const draw = hash01(frame.seed, block + 977);
   const frequency = TUNING.strobeHoldMinHz + draw * TUNING.strobeHoldSpanHz;
   return clamp(frequency, TUNING.strobeMinHz, TUNING.strobeMaxDmxHz);
 }

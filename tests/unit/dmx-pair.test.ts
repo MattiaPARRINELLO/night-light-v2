@@ -439,11 +439,12 @@ describe("couple fixe + mobile : témoins des autres salles inchangés", () => {
   test("mono, duo de mobiles et troupe restent octet pour octet identiques", () => {
     const frames = monolightFrames({ seed: 7 });
     // Empreintes mises à jour le 2026-12-21 avec la figure plafond et le
-    // mouvement continu autour de l'écran et pendant le retrait.
+    // mouvement continu autour de l'écran et pendant le retrait, puis le
+    // 2026-12-28 pour la fréquence tenue indépendante de la scène.
     const expected: Record<string, string> = {
       mono: "ca9d2061a7ff0384e6606bc70997d8661738e713814cee0d785d6cf3806f54e6",
-      duo: "ebaee0e77d55243a65113d0bebc39f612f9217b5a4a44f312d310cceca42ddfe",
-      troupe: "6bae4d37277a1b014794d219a9f0d41b25ced9c8ba7cca7efe5152cfc6dc3b07",
+      duo: "f844d6ff5706b282852ff6038663b9a8e2a6b32514318b212c148ccba34d497f",
+      troupe: "dd7216f58e4d58ed769248012f0686529b3117805e1981bc14e17392ffc0ac39",
     };
     for (const [name, patch] of Object.entries(witnessPatches())) {
       const hash = new Bun.CryptoHasher("sha256");

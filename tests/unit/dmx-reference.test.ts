@@ -101,8 +101,9 @@ describe("univers de référence", () => {
     // Phrase 1, graine 42 : la salle n'a qu'un appareil, il joue donc le look
     // solo bascule. Le niveau reste celui du plancher rééquilibré de la lampe
     // seule ; le wash fixe déclare maintenant son canal strobe, alimenté par la
-    // table calibrée et la vitesse tenue de la phrase.
-    expect(Array.from(univers.slice(0, 6))).toEqual([29, 64, 99, 12, 127, 224]);
+    // table calibrée et la vitesse tenue de la phrase, tirée sans lire la scène
+    // pour rester stable d'un changement de scène au suivant.
+    expect(Array.from(univers.slice(0, 6))).toEqual([29, 64, 99, 12, 127, 227]);
     expect(univers.slice(6).every((value) => value === 0)).toBe(true);
   });
 
