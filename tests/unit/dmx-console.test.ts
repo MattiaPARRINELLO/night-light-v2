@@ -8,11 +8,13 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  STROBE_FADER_NOTE,
   consoleFixture,
   createConsoleState,
   setChannel,
   setFixtureLevel,
   setMaster,
+  strobeFaderLabel,
   writeUniverse,
   type ConsoleState,
 } from "../../src/dmx/console";
@@ -212,5 +214,25 @@ describe("writeUniverse", () => {
     const frame = universe();
     expect(() => writeUniverse(state, frame)).not.toThrow();
     expect(frame[511]).toBe(255);
+  });
+});
+
+describe("libellé du fader strobe", () => {
+  test("la plage 0 à 7 signale un appareil allumé fixe", () => {
+    for (let value = 0; value <= 7; value += 1) {
+      expect(strobeFaderLabel(value)).toBe("allumé fixe");
+    }
+  });
+
+  test("au-delà, la valeur est convertie en fréquence calibrée en hertz", () => {
+    expect(strobeFaderLabel(8)).toBe("2,29 Hz");
+    expect(strobeFaderLabel(64)).toBe("2,98 Hz");
+    expect(strobeFaderLabel(128)).toBe("4,30 Hz");
+    expect(strobeFaderLabel(255)).toBe("19,70 Hz");
+  });
+
+  test("le rappel documente une vitesse et non un niveau", () => {
+    expect(STROBE_FADER_NOTE).toContain("pas un niveau");
+    expect(STROBE_FADER_NOTE).toContain("allumé fixe");
   });
 });
