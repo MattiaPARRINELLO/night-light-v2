@@ -31,7 +31,7 @@ function parFixStrobe(): { patch: Patch; fixture: Fixture } {
   fixture.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   fixture.role = "ambiance";

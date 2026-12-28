@@ -32,7 +32,7 @@ function duoPatch(): Patch {
   left.placement.orientation = {
     panZeroDeg: -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   const right = instantiateTemplate(TEMPLATES[1]!, 10, "mobile-droite");
@@ -40,7 +40,7 @@ function duoPatch(): Patch {
   right.placement.orientation = {
     panZeroDeg: 90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [left, right] };
@@ -59,7 +59,7 @@ function troupePatch(): Patch {
     fixture.placement.orientation = {
       panZeroDeg: spec.pan,
       tiltZeroDeg: 16.7,
-      panRangeDeg: 540,
+      panRangeDeg: 360,
       tiltRangeDeg: 180,
     };
     return fixture;
@@ -79,18 +79,18 @@ const MONO = new Map<number, string>([
   [44, "9b8179fd8ab7f2bd01a55fc01665a0b3b6c42b947b8f6607e625c729c2a4204c"],
 ]);
 const DUO = new Map<number, string>([
-  [2, "7ba190c77881b7d4328e161144ecba2bbf7a5c8256cd495b03a03a82479b2ae5"],
-  [10, "350c0745eafa8f3d127c1af274fd0a5a1bc794ee6cac172da6b7bc4f06b4036b"],
-  [28, "2f74a406797fd2ba01d4bc46ec8f16870b13dedb511446afb369388dc2f5430d"],
-  [35, "46792f7d3d66802577c21840721f56146ab484550c88c0a5a43259ae054bc3e2"],
-  [44, "063d1f96335fcf68117ae7564478345e0a2c4b388e1144e61ed5874119af27f8"]
+  [2, "2f14431e056fed36b05b306e6b992e6b008d27aaef0b358fa2016feb384deea3"],
+  [10, "02192c0e3d9bd13b3ad03e2109d7267d147dcaa74ba57b6f8df9f726405f5fb0"],
+  [28, "4f8df3cea6122c4f5b9109d1fd9c7d8b86dbb47c08264ad454052849db75efa4"],
+  [35, "f420938e2a6292e2e4c48429860ef7d3efec8c3960721486fcdc753f1e775427"],
+  [44, "990a1e8ad5f3a8f77eeb2f752ace3535d5df45d54f61991596f2ff5e5e3fa941"],
 ]);
 const TROUPE = new Map<number, string>([
-  [2, "123597f5c9c53a0b7731174307b2a549f47f71e1cf5d66aee5c0e1ed38e24f12"],
-  [10, "ef168a8f2b7aca803e35d3959cee785990be22da503ecc65e8ab696b2cd6bf30"],
-  [28, "2b21744c6023000244187e6e2be4de1b1bdf430f1804bab6cb90738ba39c6d20"],
-  [35, "9cc6ed06f4617ee6b4d3052677d756b53748bd8fe5593d5f51bcaada2ee997f5"],
-  [44, "6a488167bb9628667906372f5dc0d4eed70f2285355fd9c50dbaa59f3c8c27f8"]
+  [2, "3ca28764232806236a9ce37a0f0aa04828e15f8ce40ffd0e7d69e18d78ce1633"],
+  [10, "a90937c9c6afec204af9e1909a5859e420ffabe5725676c99458b5e3518ccf46"],
+  [28, "899f6e03b21d4ad967b0bdd63d1e9c0140f124c290f605a7ca36ccb5fa7df1b9"],
+  [35, "6db5ac39e16247ee6611f62adb60ed5696d0d183e953410ccc4a69d297b1a34a"],
+  [44, "258bfd185ddac08e491806f797bdd994ba6d14d953478b47ea1ecc768c42f4fc"],
 ]);
 
 function verifyWitness(patch: Patch, expected: Map<number, string>): void {

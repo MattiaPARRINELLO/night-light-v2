@@ -20,7 +20,7 @@ export interface FixtureTemplate {
   name: string;
   category: FixtureCategory;
   channels: TemplateChannel[];
-  /** Amplitude mécanique du pan, 540° par défaut. */
+  /** Amplitude mécanique du pan, 360° par défaut. */
   panRangeDeg?: number;
   /** Amplitude mécanique du tilt, 180° par défaut. */
   tiltRangeDeg?: number;
@@ -46,6 +46,8 @@ export const TEMPLATES: readonly FixtureTemplate[] = [
     id: "wash-rgbw-9ch",
     name: "Wash RGBW 9 canaux",
     category: "wash-mobile",
+    panRangeDeg: 360,
+    tiltRangeDeg: 180,
     channels: [
       { fn: "pan" },
       { fn: "tilt" },

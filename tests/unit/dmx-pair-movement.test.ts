@@ -26,7 +26,7 @@ import type { SceneRole } from "../../src/core/show";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 const FRAMES = monolightFrames({ seed: 7 });
-const PAN_RANGE = 540;
+const PAN_RANGE = 360;
 
 function pairPatch(): Patch {
   const par = instantiateTemplate(TEMPLATES[0]!, 1, "par-fixe");

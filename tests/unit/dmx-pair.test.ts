@@ -27,7 +27,7 @@ function pairPatch(removeWhite = false): Patch {
   par.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   par.role = "ambiance";
@@ -36,7 +36,7 @@ function pairPatch(removeWhite = false): Patch {
   wash.placement.orientation = {
     panZeroDeg: -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [par, wash] };
@@ -442,8 +442,8 @@ describe("couple fixe + mobile : témoins des autres salles inchangés", () => {
     // mouvement, la plage de tilt signée et le pool de points étendu.
     const expected: Record<string, string> = {
       mono: "ca9d2061a7ff0384e6606bc70997d8661738e713814cee0d785d6cf3806f54e6",
-      duo: "4980f69b18c3fb7624e04aafb331ebb01663099e9ab174909bc6bbaac9039800",
-      troupe: "249c45be37e2b8d58aa94b5e790cd1b61b00b18aec54c75795c7b8bbaec31237",
+      duo: "cb0691e490728249b98a32aa3f3b79239f17fc5531362673e804550601fadc08",
+      troupe: "1ab7e5ccc85d80af0fe1aae817c2a1d0260f46dc9aaf969c232a6ae58e4bc7f0",
     };
     for (const [name, patch] of Object.entries(witnessPatches())) {
       const hash = new Bun.CryptoHasher("sha256");

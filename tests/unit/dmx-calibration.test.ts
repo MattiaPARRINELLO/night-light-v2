@@ -56,7 +56,7 @@ function lyreFixture(): Fixture {
     orientation: {
       panZeroDeg: -90,
       tiltZeroDeg: -30,
-      panRangeDeg: 540,
+      panRangeDeg: 360,
       tiltRangeDeg: 180,
     },
     invert: { pan: false, tilt: false },

@@ -19,8 +19,8 @@ export const GRID_STEP_M = 0.5;
 /** Tolérance d'accrochage aux parois, au sol et au pont, en mètres. */
 export const SNAP_TOLERANCE_M = 0.25;
 
-/** Amplitude mécanique par défaut, en degrés, quand rien n'est connu. */
-export const DEFAULT_PAN_RANGE_DEG = 540;
+/** Amplitude mécanique par défaut du pan, en degrés, quand rien n'est connu. */
+export const DEFAULT_PAN_RANGE_DEG = 360;
 export const DEFAULT_TILT_RANGE_DEG = 180;
 
 export interface SnapOptions {

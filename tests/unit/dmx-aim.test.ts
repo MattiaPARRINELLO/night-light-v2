@@ -58,6 +58,8 @@ describe("aimAngles", () => {
   });
 });
 
+// Les courses de 540° utilisées dans ces tests sont un cas optionnel de
+// matériel 540° ; la salle réelle et le défaut du projet sont à 360°.
 describe("degreesToDmx", () => {
   test("mappe le zéro mécanique sur 0", () => {
     expect(degreesToDmx(0, 0, 540, false)).toBe(0);

@@ -24,7 +24,7 @@ function mobile(id: string, x: number): Fixture {
     ],
     placement: {
       position: { x, y: 3, z: -3 },
-      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 540, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -42,7 +42,7 @@ function fixed(id: string): Fixture {
     channels: [{ address: 1, fn: "dimmer" }],
     placement: {
       position: { x: 0, y: 3, z: -3 },
-      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 540, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };

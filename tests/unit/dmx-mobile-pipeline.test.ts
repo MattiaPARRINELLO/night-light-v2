@@ -53,7 +53,7 @@ function mobileFixture(
   fixture.placement.orientation = {
     panZeroDeg: position.x < 0 ? 90 : -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   if (role !== undefined) fixture.role = role;
@@ -71,7 +71,7 @@ function fixedPar(id: string, address: number, x: number, z: number): Fixture {
   fixture.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   fixture.role = "ambiance";
@@ -544,7 +544,10 @@ describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
       const angles = mobiles.map((fixture) => anglesOf(univers, fixture));
       if (previous !== null) {
         angles.forEach((entry, index) => {
-          maxPan = Math.max(maxPan, Math.abs(entry.pan - previous![index]!.pan));
+          maxPan = Math.max(
+            maxPan,
+            Math.abs(angularDeltaDeg(previous![index]!.pan, entry.pan)),
+          );
           maxTilt = Math.max(maxTilt, Math.abs(entry.tilt - previous![index]!.tilt));
         });
         frames += 1;
@@ -562,8 +565,8 @@ describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
       step: 0.02,
     });
     expect(deltas.frames).toBeGreaterThan(300);
-    // Un pas DMX pan vaut 540 / 255 = 2,12 deg : la cible ne saute plus entre
-    // deux frames quand la primitive traverse le centre.
+    // Un pas DMX pan vaut 360 / 255 = 1,41 deg sur la salle réelle : la cible
+    // ne saute plus entre deux frames quand la primitive traverse le centre.
     expect(deltas.pan).toBeLessThanOrEqual(3);
     expect(deltas.tilt).toBeLessThanOrEqual(3);
   });
@@ -621,8 +624,8 @@ describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
 
 
 
-describe("continuité du pan sur les courses 360 et 540", () => {
-  test("un balayage qui traverse le centre reste continu sur les deux courses", () => {
+describe("continuité du pan sur la course réelle 360 et le cas optionnel 540", () => {
+  test("le balayage reste continu sur la salle 360 et sur un matériel 540", () => {
     const patch = realisticPatch(2);
     const wash360 = instantiateTemplate(
       TEMPLATES.find((entry) => entry.id === "wash-rgbw-11ch")!,
@@ -637,7 +640,21 @@ describe("continuité du pan sur les courses 360 et 540", () => {
       panRangeDeg: 360,
       tiltRangeDeg: 180,
     };
-    patch.fixtures.push(wash360);
+    // Cas optionnel explicite : matériel à course de 540°.
+    const wash540 = instantiateTemplate(
+      TEMPLATES.find((entry) => entry.id === "wash-rgbw-9ch")!,
+      81,
+      "wash-540",
+    );
+    wash540.placement.position = { x: 5, y: 0, z: 0 };
+    wash540.placement.mount = "sol";
+    wash540.placement.orientation = {
+      panZeroDeg: -90,
+      tiltZeroDeg: 16.7,
+      panRangeDeg: 540,
+      tiltRangeDeg: 180,
+    };
+    patch.fixtures.push(wash360, wash540);
     patch.points.push(
       { id: "test-avant", name: "Avant", position: { x: 0, y: 2.5, z: 3 }, kind: "zone" },
       { id: "test-arriere", name: "Arriere", position: { x: 0, y: 2.5, z: -3 }, kind: "zone" },
@@ -646,12 +663,10 @@ describe("continuité du pan sur les courses 360 et 540", () => {
     const source = melodyCue("balayage");
     const mobiles = mobilesOf(patch);
     const previous = new Map<string, number>();
+    const courses360 = new Map<string, { min: number; max: number; maxStep: number }>();
     let maxRaw540 = 0;
-    let maxCircular360 = 0;
     let min540 = Infinity;
     let max540 = -Infinity;
-    let min360 = Infinity;
-    let max360 = -Infinity;
 
     for (let beat = 0; beat <= 8 + 1e-9; beat += 0.02) {
       const beatIndex = Math.floor(beat);
@@ -664,36 +679,45 @@ describe("continuité du pan sur les courses 360 et 540", () => {
         const zero = fixture.placement.orientation.panZeroDeg;
         const range = fixture.placement.orientation.panRangeDeg;
         const before = previous.get(fixture.id);
-        if (before !== undefined) {
-          if (Math.abs(range - 540) < 1e-6) {
+        const relative = pan - zero;
+        if (Math.abs(range - 540) < 1e-6) {
+          if (before !== undefined) {
             maxRaw540 = Math.max(maxRaw540, Math.abs(pan - before));
-          } else {
-            maxCircular360 = Math.max(
-              maxCircular360,
+          }
+          min540 = Math.min(min540, relative);
+          max540 = Math.max(max540, relative);
+        } else if (Math.abs(range - 360) < 1e-6) {
+          const stats = courses360.get(fixture.id) ?? {
+            min: Infinity,
+            max: -Infinity,
+            maxStep: 0,
+          };
+          if (before !== undefined) {
+            stats.maxStep = Math.max(
+              stats.maxStep,
               Math.abs(angularDeltaDeg(before, pan)),
             );
           }
+          stats.min = Math.min(stats.min, relative);
+          stats.max = Math.max(stats.max, relative);
+          courses360.set(fixture.id, stats);
         }
         previous.set(fixture.id, pan);
-        const relative = pan - zero;
-        if (Math.abs(range - 540) < 1e-6) {
-          min540 = Math.min(min540, relative);
-          max540 = Math.max(max540, relative);
-        } else if (fixture.id === wash360.id) {
-          min360 = Math.min(min360, relative);
-          max360 = Math.max(max360, relative);
-        }
       }
     }
 
-    // Les cibles traversent réellement le zéro du pan, des deux côtés.
+    // La salle réelle est en 360° : chaque tête traverse le zéro et garde un
+    // pas borné à un cran DMX (1,41°).
+    expect(courses360.size).toBe(3);
+    for (const stats of courses360.values()) {
+      expect(stats.maxStep).toBeLessThanOrEqual(1.5);
+      expect(stats.min).toBeLessThan(20);
+      expect(stats.max).toBeGreaterThan(340);
+    }
+    // Robustesse : le cas optionnel 540° reste continu sur toute sa course.
     expect(min540).toBeLessThan(350);
     expect(max540).toBeGreaterThan(370);
-    expect(min360).toBeLessThan(20);
-    expect(max360).toBeGreaterThan(340);
-    // Un pas DMX pan vaut 2,12° : aucune trame ne saute de plus d'un pas.
     expect(maxRaw540).toBeLessThanOrEqual(3.1);
-    expect(maxCircular360).toBeLessThanOrEqual(3.1);
   });
 });
 

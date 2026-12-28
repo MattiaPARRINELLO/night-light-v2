@@ -35,7 +35,7 @@ function pairPatch(fixedWithoutWhite = false): Patch {
   fixed.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   fixed.role = "ambiance";
@@ -44,7 +44,7 @@ function pairPatch(fixedWithoutWhite = false): Patch {
   mobile.placement.orientation = {
     panZeroDeg: -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [fixed, mobile] };
@@ -56,7 +56,7 @@ function mobileFixture(id: string, startAddress: number, x: number): Fixture {
   fixture.placement.orientation = {
     panZeroDeg: x < 0 ? 90 : -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return fixture;
@@ -209,9 +209,10 @@ describe("chorégraphie de drop du couple fixe + mobile (seed 7)", () => {
           "pan",
         ),
       );
-      // L'entrée de scène change de figure : le premier pas reste borné, puis
-      // le creux du drop garde un pan continu, sans saut d'un cran brut.
-      expect(Math.abs((pans[0] ?? 0) - rawChannel(before, mobile, "pan"))).toBeLessThanOrEqual(6);
+      // L'entrée de scène change de figure : le premier pas reste borné à la
+      // même tolérance angulaire qu'avant (environ 12,7° sur 360°), puis le
+      // creux du drop garde un pan continu, sans saut d'un cran brut.
+      expect(Math.abs((pans[0] ?? 0) - rawChannel(before, mobile, "pan"))).toBeLessThanOrEqual(9);
       for (let index = 1; index < pans.length; index += 1) {
         expect(Math.abs((pans[index] ?? 0) - (pans[index - 1] ?? 0))).toBeLessThanOrEqual(1);
       }
