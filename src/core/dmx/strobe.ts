@@ -602,8 +602,7 @@ function hatStrobe(
 function stateOf(frame: FrameState, style: StrobeStyle, intensity: number): StrobeState {
   const frequency = heldStrobeFrequency(frame);
   const blackout = style === "coupe" && frame.dropAge < 0.18;
-  const side: -1 | 0 | 1 =
-    style === "cotes" ? (Math.floor(frame.t * TUNING.strobeSideSwitchHz) % 2 === 0 ? -1 : 1) : 0;
+  const side: -1 | 0 | 1 = style === "cotes" ? strobeSide(frame) : 0;
   return {
     active: intensity > 0.02,
     intensity,
@@ -614,6 +613,23 @@ function stateOf(frame: FrameState, style: StrobeStyle, intensity: number): Stro
     gate: blackout ? 0 : strobeGate(frame.t, frequency),
     blackout,
   };
+}
+
+/**
+ * Côté d'un strobe latéral, calé sur la mesure plutôt que sur l'horloge.
+ *
+ * Le côté reste tenu pendant une ou plusieurs mesures complètes, à n'importe
+ * quel tempo, et ne bascule que sur une frontière de mesure (donc de temps).
+ */
+function strobeSide(frame: FrameState): -1 | 1 {
+  const beats = frame.meterBeats === 3 ? 3 : 4;
+  const rawBeat = Number.isFinite(frame.beatIndex) ? Math.max(0, frame.beatIndex) : 0;
+  const barIndex =
+    frame.barIndex !== undefined && Number.isFinite(frame.barIndex)
+      ? Math.max(0, Math.floor(frame.barIndex))
+      : Math.max(0, Math.floor(rawBeat / beats));
+  const bars = Math.max(1, Math.floor(TUNING.strobeSideSwitchBars));
+  return Math.floor(barIndex / bars) % 2 === 0 ? -1 : 1;
 }
 
 /** Shutter ouvert ou fermé à l'instant `t`, sur la grille du transport DMX. */

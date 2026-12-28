@@ -601,10 +601,12 @@ describe("drop monolight enrichi : voyage et pointes blanches (seed 7)", () => {
     };
     const patch = { ...createEmptyPatch(), fixtures: [first, second] };
     const frames = monolightFrames({ seed: 7 });
+    // 33,25 s et 35 s mis à jour le 2026-12-28 pour la bascule gauche-droite
+    // du strobe latéral calée sur la mesure.
     const attendu = new Map<number, string>([
       [10, "3,9,8,1,61|3,10,9,1,63"],
-      [33.25, "226,104,175,18,141|226,104,175,18,141"],
-      [35, "226,104,175,18,0|77,25,56,4,137"],
+      [33.25, "226,104,175,18,141|41,14,30,2,78"],
+      [35, "226,104,175,18,0|226,104,175,18,0"],
       [37.5, "226,104,175,18,166|34,14,25,2,128"],
       [44, "22,68,29,5,129|32,13,42,3,99"],
     ]);
@@ -618,6 +620,7 @@ describe("drop monolight enrichi : voyage et pointes blanches (seed 7)", () => {
     // le même instant reste coloré.
     const pointe = frames.find((entry) => Math.abs(entry.time - 37.5) < 0.02)!;
     expect(strobeFor(pointe.frame, DEFAULT_SETTINGS, "solo").color).toBe("blanc");
+    expect(strobeFor(pointe.frame, DEFAULT_SETTINGS, "couple").color).toBe("couleur");
     expect(strobeFor(pointe.frame, DEFAULT_SETTINGS, "troupe").color).toBe("couleur");
     expect(strobeFor(pointe.frame, DEFAULT_SETTINGS, "duo").color).toBe("couleur");
   });
