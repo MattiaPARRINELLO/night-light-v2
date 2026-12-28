@@ -157,7 +157,7 @@ export interface ScoreCapabilities {
   fromPatch: boolean;
   /** Nombre d'appareils du patch. */
   fixtures: number;
-  /** Mode de la salle : solo, duo ou troupe. */
+  /** Mode de la salle : solo, couple, duo ou troupe. */
   rig: RigMode;
   /** Nombre de têtes mobiles. */
   mobileCount: number;
