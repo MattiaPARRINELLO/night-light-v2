@@ -740,6 +740,10 @@ describe("direct : refrain et écran du show", () => {
     const left = decode(0);
     const right = decode(1);
     expect(Math.abs(left.pan - right.pan)).toBeLessThanOrEqual(1);
+    // Avec la plage de tilt signée, l'écart mesuré entre les deux têtes vaut
+    // 1,41° : c'est l'angle que sous-tend la demi-largeur de l'écran depuis
+    // 6,5 m, pas une régression de la répartition. Le seuil garde une marge
+    // sous cette valeur sans masquer un figement à zéro.
     expect(Math.abs(left.tilt - right.tilt)).toBeGreaterThan(1.2);
 
     [left, right].forEach(({ pan, tilt }) => {
