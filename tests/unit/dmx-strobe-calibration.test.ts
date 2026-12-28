@@ -10,7 +10,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { direct } from "../../src/core/dmx/director";
-import { monolightFrames } from "../../src/core/dmx/monolight";
+import { monolightFrames, type MonolightFrameSample } from "../../src/core/dmx/monolight";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import {
   STROBE_CALIBRATION,
@@ -21,7 +21,81 @@ import {
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { Fixture, FixtureRole, Patch } from "../../src/core/dmx/types";
+import { buildLiveCue } from "../../src/core/liveCue";
+import { EMPTY_LIVE_MUSIC } from "../../src/core/liveDirector";
+import type { ShowCue } from "../../src/core/score";
 import { DEFAULT_SETTINGS } from "../../src/types";
+
+function refrainCue(sceneIndex: number): ShowCue {
+  return {
+    index: 0,
+    start: 0,
+    end: 60,
+    section: null,
+    group: null,
+    role: "refrain",
+    mood: "explosif",
+    reason: "section",
+    intent: { energy: 0.9, contrast: 0.8, focus: "ecran", color: "accent" },
+    colors: [{ start: 0, end: 60, role: "accent" }],
+    gestures: [{ level: "4", start: 0, end: 60, kind: "frapper", intensity: 0.9 }],
+    looks: [
+      {
+        start: 0,
+        end: 60,
+        phraseIndex: 0,
+        look: "coupe",
+        solo: "bascule",
+        movement: "croisement",
+      },
+    ],
+    safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "refrain", motifs: ["kick", "contretemps", "silence"], startBar: 0 },
+    rests: [],
+    sceneIndex,
+  };
+}
+
+function cueForSample(sample: MonolightFrameSample, seed: number): ShowCue {
+  const { time, frame } = sample;
+  if (time >= 42 && time < 43) {
+    return buildLiveCue({
+      music: {
+        ...EMPTY_LIVE_MUSIC,
+        level: 0.7,
+        energy: 0.8,
+        beat: 0.9,
+        beatAge: 0.05,
+        beatIndex: Math.floor(time / 0.5),
+        beatInterval: 0.5,
+        drop: 0.9,
+        dropAge: 0.05,
+        impactStrength: 0.9,
+      },
+      t: time,
+      seed,
+      sceneIndex: frame.scene.index,
+    });
+  }
+  if (time >= 43 && time < 44) {
+    return buildLiveCue({
+      music: {
+        ...EMPTY_LIVE_MUSIC,
+        level: 0.7,
+        energy: 0.6,
+        beat: 0.9,
+        beatAge: 0.05,
+        beatIndex: Math.floor(time / 0.5),
+        beatInterval: 0.5,
+        pulseRate: 1,
+      },
+      t: time,
+      seed,
+      sceneIndex: frame.scene.index,
+    });
+  }
+  return refrainCue(frame.scene.index);
+}
 
 function parFixStrobe(): { patch: Patch; fixture: Fixture } {
   const template = TEMPLATES.find((entry) => entry.id === "par-rgb-strobe-5ch");
@@ -111,30 +185,38 @@ describe("sortie réelle du canal strobe", () => {
     }
   });
 
-  test("la valeur du canal ne change pas avant strobeHoldSec sur la timeline avec cue", () => {
+  test("la timeline avec cue tient la fréquence du canal strobe pour plusieurs seeds et rôles", () => {
     const template = TEMPLATES.find((entry) => entry.id === "par-rgb-strobe-5ch");
     if (template === undefined) throw new Error("gabarit PAR 5 canaux dimmer RGB + strobe absent");
-    const fixture = instantiateTemplate(template, 1, "par-strobe");
-    fixture.placement.position = { x: -5, y: 0, z: 3.5 };
-    fixture.role = "accent";
-    const patch: Patch = { ...createEmptyPatch(), fixtures: [fixture] };
-    const samples = monolightFrames({ seed: 11 });
-    let last: { value: number; since: number } | null = null;
-    let changes = 0;
-    for (const sample of samples) {
-      const univers = direct({ frame: sample.frame, settings: DEFAULT_SETTINGS, patch });
-      const value = univers[4] ?? 0;
-      if (value === 0) continue;
-      expect(value).toBe(strobeChannelDmx(heldStrobeFrequency(sample.frame)));
-      if (last === null) {
-        last = { value, since: sample.time };
-        continue;
+    for (const role of ["ambiance", "accent"] as const) {
+      const fixture = instantiateTemplate(template, 1, "par-strobe");
+      fixture.placement.position = { x: -5, y: 0, z: 3.5 };
+      fixture.role = role;
+      const patch: Patch = { ...createEmptyPatch(), fixtures: [fixture] };
+      const strobeChannel = fixture.channels.find((slot) => slot.fn === "strobe")!;
+      for (const seed of [1, 7, 23]) {
+        let last: { value: number; since: number } | null = null;
+        let lit = 0;
+        let changes = 0;
+        for (const raw of monolightFrames({ seed })) {
+          const frame = { ...raw.frame, cue: cueForSample(raw, seed) };
+          const univers = direct({ frame, settings: DEFAULT_SETTINGS, patch });
+          const value = univers[strobeChannel.address - 1] ?? 0;
+          if (value === 0) continue;
+          lit += 1;
+          expect(value).toBe(strobeChannelDmx(heldStrobeFrequency(frame)));
+          if (last === null) {
+            last = { value, since: raw.time };
+            continue;
+          }
+          if (value === last.value) continue;
+          expect(raw.time - last.since).toBeGreaterThanOrEqual(TUNING.strobeHoldSec);
+          last = { value, since: raw.time };
+          changes += 1;
+        }
+        expect(lit).toBeGreaterThan(0);
+        expect(changes).toBeGreaterThanOrEqual(1);
       }
-      if (value === last.value) continue;
-      expect(sample.time - last.since).toBeGreaterThanOrEqual(TUNING.strobeHoldSec);
-      last = { value, since: sample.time };
-      changes += 1;
     }
-    expect(changes).toBeGreaterThanOrEqual(1);
   });
 });
