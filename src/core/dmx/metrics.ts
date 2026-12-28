@@ -681,8 +681,11 @@ function strobeTimingFor(
     }
   }
   if (runStart !== null) maxContinuous = Math.max(maxContinuous, runEnd - runStart);
-  if (minHold === null && lastFrequency !== null && lastActiveTime !== null) {
-    minHold = lastActiveTime - holdStart;
+  // La dernière fréquence tenue avant la fin du morceau compte aussi comme
+  // tenue : un changement juste avant la fin ne doit pas passer sous silence.
+  if (lastFrequency !== null && lastActiveTime !== null) {
+    const finalHold = lastActiveTime - holdStart;
+    minHold = minHold === null ? finalHold : Math.min(minHold, finalHold);
   }
 
   return {

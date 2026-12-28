@@ -424,6 +424,22 @@ describe("tenue et continuité du strobe", () => {
     expect(metrics.fixtures[0]?.strobeMinHoldSec).toBeCloseTo(2, 6);
   });
 
+  test("une dernière fréquence tenue brièvement compte dans la tenue minimale", () => {
+    const samples = [0, 1, 2, 3, 4, 5, 6].map((time) =>
+      sample(time, [
+        reading({
+          fixtureId: "wash-1",
+          strobeChannel: time < 4 ? 64 : 128,
+        }),
+      ]),
+    );
+
+    const metrics = computeDmxMetrics(samples);
+
+    expect(metrics.strobeHardware.minHoldSec).toBeCloseTo(2, 6);
+    expect(metrics.strobeMinHoldSec).toBeCloseTo(2, 6);
+  });
+
   test("une coupure à zéro ne masque pas une tenue trop courte entre deux vitesses", () => {
     const values = [64, 0, 128, 128, 128, 128, 128];
     const samples = values.map((strobeChannel, time) =>
