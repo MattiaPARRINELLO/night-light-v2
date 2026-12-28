@@ -32,6 +32,7 @@ import {
   type DmxSide,
 } from "../../src/core/dmx/metrics";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { rigProfile } from "../../src/core/dmx/rig";
 import { spatialRoom } from "../../src/core/dmx/spatial";
 import { zoneCenterPoint } from "../../src/core/dmx/zone";
 import { TUNING } from "../../src/core/dmx/tuning";
@@ -166,6 +167,35 @@ describe("compilateur d'intentions : variantes et sémantique", () => {
     expect(cueVariantFor(patchOf(2))).toBe("duo");
     expect(cueVariantFor(patchOf(4))).toBe("troupe");
     expect(cueVariantFor(patchOf(6))).toBe("troupe");
+  });
+
+  test("la variante suit le même profil de salle que le directeur", () => {
+    const fixed = [
+      fixedWash("par-1", -4, 1),
+      fixedWash("par-2", 4, 11),
+      fixedWash("par-3", -4, 21),
+      fixedWash("par-4", 4, 31),
+    ];
+    const build = (mobileCount: number): Patch => ({
+      ...createEmptyPatch(),
+      room: { ...ROOM },
+      fixtures: [
+        ...fixed,
+        ...Array.from({ length: mobileCount }, (_, index) =>
+          lyre(`mobile-${index}`, index % 2 === 0 ? -3 : 3, 40 + index * 10),
+        ),
+      ],
+    });
+    for (const [mobileCount, mode, variant] of [
+      [1, "solo", "mono"],
+      [2, "duo", "duo"],
+      [3, "troupe", "troupe"],
+    ] as const) {
+      const patch = build(mobileCount);
+      expect(rigProfile(patch).mode).toBe(mode);
+      expect(cueVariantFor(patch)).toBe(variant);
+    }
+    expect(cueVariantFor({ ...createEmptyPatch(), fixtures: fixed })).toBe("troupe");
   });
 
   test("les dix intentions sont reconnues et l'ordre reste stable", () => {
