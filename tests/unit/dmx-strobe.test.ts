@@ -540,6 +540,102 @@ describe("strobeFor : aigus, montée et cadence", () => {
     }
   });
 
+  test("la mesure locale du drop reste calée quand beatGapAverage vaut zéro", () => {
+    const planCue: ScoreCue = {
+      index: 0,
+      start: 0,
+      end: 64,
+      section: null,
+      group: null,
+      role: "drop",
+      mood: "explosif",
+      reason: "drop",
+      intent: { energy: 0.8, contrast: 0.6, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 64, role: "dominante" }],
+      gestures: [],
+      looks: [],
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "drop", motifs: ["croches"], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
+    };
+    const beatSec = 0.3;
+    const barSec = beatSec * 4;
+    for (const seed of [1, 7, 23]) {
+      let restBars = 0;
+      for (let bar = 0; bar < 12; bar += 1) {
+        const actives: boolean[] = [];
+        for (const beat of [0, 0.5, 1, 1.5]) {
+          const dropAge = bar * barSec + beat * beatSec;
+          const state = strobeFor(
+            drop({
+              t: dropAge,
+              seed,
+              beat: 0,
+              beatAge: Infinity,
+              high: 0.5,
+              drop: 0,
+              dropAge,
+              beatGapAverage: 0,
+              beatGap: beatSec,
+              meterBeats: 4,
+              barIndex: bar,
+              beatInBar: Math.floor(beat),
+              beatPhase: beat % 1,
+              cue: planCue,
+            }),
+            settings({ flashes: 1.5 }),
+          );
+          actives.push(state.active);
+        }
+        // Une mesure est soit entièrement active, soit entièrement au repos :
+        // un découpage en deux ne coupe jamais au milieu d'une mesure.
+        const activeCount = actives.filter(Boolean).length;
+        expect(activeCount === 0 || activeCount === actives.length).toBe(true);
+        if (activeCount === 0 && bar >= TUNING.dropGrooveRestStartBars) restBars += 1;
+      }
+      expect(restBars).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  test("le groove sans partition reste robuste sans tempo", () => {
+    const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
+    for (const overrides of [
+      { beatGapAverage: 0, beatGap: undefined, meterBeats: undefined },
+      { beatGapAverage: undefined, beatGap: undefined, meterBeats: Number.NaN },
+    ]) {
+      const base = drop({
+        t: 10,
+        seed: 7,
+        dropAge: 5,
+        beat: 0,
+        beatAge: Infinity,
+        high: 0.5,
+        drop: 0,
+        scene: sceneDrop,
+        ...overrides,
+      });
+      const states = Array.from({ length: 8 }, (_, beatIndex) =>
+        strobeFor(
+          { ...base, barIndex: Math.floor(beatIndex / 4), beatIndex, beatInBar: beatIndex % 4 },
+          settings({ flashes: 1.5 }),
+        ),
+      );
+      expect(states.some((state) => state.active)).toBe(true);
+      for (const state of states) {
+        expect(Number.isFinite(state.intensity)).toBe(true);
+      }
+      expect(states).toEqual(
+        Array.from({ length: 8 }, (_, beatIndex) =>
+          strobeFor(
+            { ...base, barIndex: Math.floor(beatIndex / 4), beatIndex, beatInBar: beatIndex % 4 },
+            settings({ flashes: 1.5 }),
+          ),
+        ),
+      );
+    }
+  });
+
   test("le groove de drop varie avec le rang et la force", () => {
     const signature = (overrides: Partial<DropSignature>): DropSignature => ({
       plateau: "pont",

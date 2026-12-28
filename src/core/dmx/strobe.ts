@@ -214,6 +214,22 @@ export function strobeChannelDmx(frequencyHz: number): number {
 }
 
 /**
+ * Durée d'un temps en secondes, robuste à un tempo absent ou à une moyenne nulle.
+ *
+ * La moyenne écarte les temps aberrants mais peut valoir 0 tant que le tempo
+ * n'est pas établi : on retombe alors sur le dernier écart valide, puis sur la
+ * valeur de repli de tuning.
+ */
+function beatSecOf(frame: FrameState): number {
+  for (const candidate of [frame.beatGapAverage, frame.beatGap]) {
+    if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
+      return candidate;
+    }
+  }
+  return TUNING.strobeDefaultBeatSec;
+}
+
+/**
  * Bloc de tenue du strobe : une fréquence reste fixe pendant au moins cinq
  * secondes, calée sur les phrases musicales (une phrase fait huit secondes à
  * 120 BPM). Si une phrase est plus courte que la tenue, plusieurs phrases
@@ -222,12 +238,7 @@ export function strobeChannelDmx(frequencyHz: number): number {
 export function strobeHoldBlock(frame: FrameState): number {
   const phraseBeats =
     frame.phraseBeats !== undefined && frame.phraseBeats > 0 ? frame.phraseBeats : 16;
-  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
-  const beatSec =
-    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
-      ? rawBeatSec
-      : TUNING.strobeDefaultBeatSec;
-  const phraseSec = phraseBeats * beatSec;
+  const phraseSec = phraseBeats * beatSecOf(frame);
   const phrasesPerHold = Math.max(
     1,
     Math.ceil(TUNING.strobeHoldSec / Math.max(phraseSec, 0.001)),
@@ -306,11 +317,7 @@ function dropStrobe(
     (0.75 + 0.25 * profile.strength);
   // Fin d'éclat calée sur le temps fort suivant : le groove reprend sur une
   // frontière de temps au lieu de laisser un trou entre deux salves.
-  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
-  const beatSec =
-    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
-      ? rawBeatSec
-      : TUNING.strobeDefaultBeatSec;
+  const beatSec = beatSecOf(frame);
   const duration = Math.ceil(rawDuration / beatSec - 1e-6) * beatSec;
   if (frame.dropAge > duration) return null;
 
@@ -421,11 +428,7 @@ function dropGrooveStrobe(
 /** Mesure locale du drop, alignée sur les frontières de mesure entières. */
 function dropGrooveLocalBar(frame: FrameState, beats: number): number {
   if (!Number.isFinite(frame.dropAge)) return 0;
-  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
-  const beatSec =
-    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
-      ? rawBeatSec
-      : TUNING.strobeDefaultBeatSec;
+  const beatSec = beatSecOf(frame);
   return Math.max(0, Math.floor(frame.dropAge / Math.max(beatSec * beats, 0.001)));
 }
 
