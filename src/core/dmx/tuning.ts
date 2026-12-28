@@ -323,6 +323,16 @@ export const TUNING = {
   movementMinFigurePeriodSec: 0.2,
   /** Marge en degrés entre une cible et les butées mécaniques d'une tête mobile. */
   mobilePointMarginDeg: 2,
+  /**
+   * Marge de sécurité de la planification de vitesse des lyres.
+   *
+   * La vitesse mesurée sur un cycle échantillonné reste ainsi un peu sous la
+   * limite du moteur, ce qui absorbe la quantification DMX et le pas des
+   * images sans rogner l'amplitude utile des figures.
+   */
+  mobileSpeedSafety: 0.9,
+  /** Nombre d'échantillons par cycle pour planifier la cinématique d'une figure. */
+  mobilePlanSamples: 24,
   /** Niveau lumineux (0..255) sous lequel une tête est considérée dans le noir. */
   moveInBlackThreshold: 4,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
