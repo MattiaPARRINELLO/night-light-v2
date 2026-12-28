@@ -721,6 +721,143 @@ describe("continuité du pan sur la course réelle 360 et le cas optionnel 540",
   });
 });
 
+describe("planification cinématique des figures sur la salle réelle", () => {
+  const DT = 1 / 40;
+
+  interface ScanResult {
+    maxPanSpeed: number;
+    maxTiltSpeed: number;
+    panAmplitude: number;
+    tiltAmplitude: number;
+    boundFrames: number;
+  }
+
+  function scan(
+    patch: Patch,
+    source: ShowCue,
+    durationSec: number,
+  ): ScanResult {
+    const mobiles = mobilesOf(patch);
+    const previous = new Map<string, { pan: number; tilt: number }>();
+    const basePan = new Map<string, number>();
+    const panSeries = new Map<string, number[]>();
+    const tiltSeries = new Map<string, number[]>();
+    const result: ScanResult = {
+      maxPanSpeed: 0,
+      maxTiltSpeed: 0,
+      panAmplitude: 0,
+      tiltAmplitude: 0,
+      boundFrames: 0,
+    };
+    for (let t = 0; t <= durationSec + 1e-9; t += DT) {
+      const beat = t * 2;
+      const beatIndex = Math.floor(beat + 1e-9);
+      const beatPhase = beat - beatIndex;
+      const univers = direct({
+        frame: frameOf(source, beatIndex, { beatPhase }),
+        settings: DEFAULT_SETTINGS,
+        patch,
+      });
+      for (const fixture of mobiles) {
+        const angles = anglesOf(univers, fixture);
+        const before = previous.get(fixture.id);
+        if (before !== undefined) {
+          result.maxPanSpeed = Math.max(
+            result.maxPanSpeed,
+            Math.abs(angularDeltaDeg(before.pan, angles.pan)) / DT,
+          );
+          result.maxTiltSpeed = Math.max(
+            result.maxTiltSpeed,
+            Math.abs(angles.tilt - before.tilt) / DT,
+          );
+        }
+        previous.set(fixture.id, angles);
+        const zero = basePan.get(fixture.id) ?? angles.pan;
+        basePan.set(fixture.id, zero);
+        const panRel = zero + angularDeltaDeg(zero, angles.pan);
+        const pans = panSeries.get(fixture.id) ?? [];
+        const tilts = tiltSeries.get(fixture.id) ?? [];
+        pans.push(panRel);
+        tilts.push(angles.tilt);
+        panSeries.set(fixture.id, pans);
+        tiltSeries.set(fixture.id, tilts);
+        const orientation = fixture.placement.orientation;
+        const halfTilt = orientation.tiltRangeDeg / 2;
+        const tiltRel = angles.tilt - orientation.tiltZeroDeg;
+        if (
+          Math.abs(tiltRel) >= halfTilt - 1 ||
+          Math.abs(tiltRel + halfTilt) <= 1 ||
+          Math.abs(tiltRel - halfTilt) <= 1
+        ) {
+          result.boundFrames += 1;
+        }
+      }
+    }
+    for (const fixture of mobiles) {
+      const pans = panSeries.get(fixture.id) ?? [];
+      const tilts = tiltSeries.get(fixture.id) ?? [];
+      result.panAmplitude = Math.max(
+        result.panAmplitude,
+        Math.max(...pans) - Math.min(...pans),
+      );
+      result.tiltAmplitude = Math.max(
+        result.tiltAmplitude,
+        Math.max(...tilts) - Math.min(...tilts),
+      );
+    }
+    return result;
+  }
+
+  test("chaque figure garde son amplitude et reste sous les vitesses moteur", () => {
+    const patch = realisticPatch(2);
+    const sources: Array<[string, ShowCue]> = [
+      ["balayage", melodyCue("balayage")],
+      ["vague", melodyCue("vague")],
+      ["croisement", melodyCue("croisement")],
+      ["cercle", melodyCue("cercle")],
+      ["plafond", melodyCue("plafond")],
+      ["saut", cue()],
+    ];
+    for (const [name, source] of sources) {
+      const result = scan(patch, source, 4);
+      expect(result.maxPanSpeed, name).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
+      expect(result.maxTiltSpeed, name).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
+      expect(result.panAmplitude, name).toBeGreaterThan(10);
+      expect(result.tiltAmplitude, name).toBeGreaterThan(3.5);
+      expect(result.boundFrames, name).toBe(0);
+    }
+  });
+
+  test("les transitions de figure restent continues et sous les limites", () => {
+    const patch = realisticPatch(2);
+    const source = melodyCue("balayage");
+    source.end = 10;
+    source.looks = (["balayage", "vague", "croisement", "cercle", "plafond"] as const).map(
+      (movement, index) => ({
+        start: index * 2,
+        end: (index + 1) * 2,
+        phraseIndex: index,
+        look: "coupe",
+        solo: "bascule",
+        movement,
+      }),
+    );
+    const result = scan(patch, source, 10);
+    expect(result.maxPanSpeed).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
+    expect(result.maxTiltSpeed).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
+    expect(result.boundFrames).toBe(0);
+  });
+
+  test("la sortie reste déterministe sur le patch réel", () => {
+    const patch = realisticPatch(2);
+    const source = melodyCue("vague");
+    const frame = frameOf(source, 3, { beatPhase: 0.25 });
+    const first = direct({ frame, settings: DEFAULT_SETTINGS, patch });
+    const second = direct({ frame, settings: DEFAULT_SETTINGS, patch });
+    expect([...first]).toEqual([...second]);
+  });
+});
+
 describe("couverture réelle de la salle par les lyres", () => {
   test("chaque lyre atteint tous les points : zone, écran, murs et plafond", () => {
     const patch = realisticPatch(2);

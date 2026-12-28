@@ -14,6 +14,11 @@ import type { CueMovementLayer } from "./compiler";
 import { hash01 } from "./hash";
 import type { MovementKind } from "./movements";
 import { allAimPoints } from "./points";
+import {
+  fitPointToReach,
+  fitSnapSequenceToKinematics,
+  planMobileTrajectory,
+} from "./mobilePlan";
 import { spatialTargetPoint } from "./primitives";
 import { aimReach, solveAimPose } from "./reach";
 import type { AimPoint, AimPointKind, Fixture, Patch } from "./types";
@@ -48,6 +53,8 @@ export interface MobileAimInput {
   lateral?: number;
   /** Couche de mouvement compilée du cue : cibles, phase, poids, équipe. */
   layer?: CueMovementLayer | null;
+  /** Couche de la figure précédente pendant un fondu de look. */
+  previousLayer?: CueMovementLayer | null;
   /** Arc dramatique de la frame : focus et amplitude de mouvement. */
   arc?: LightArc | null;
 }
@@ -80,16 +87,28 @@ export function mobileAim(input: MobileAimInput): MobilePose {
   return solveMobilePose(input.fixture, target);
 }
 
+/** Plan cinématique d'une figure pour la tête évaluée. */
+interface FigurePlan {
+  amplitudeScale: number;
+  cycleStretch: number;
+  anchor: Point3;
+}
+
 /** Point 3D visé par une tête mobile, avant conversion en pan/tilt. */
 export function mobileAimTarget(input: MobileAimInput): Point3 {
   const { frame } = input;
-  const accent = input.fixture.role === "accent";
   const beats = frame.beatIndex + clamp01(frame.beatPhase);
   const phraseBeats = phraseBeatsOf(frame);
   const phrase = phraseIndexOf(frame, beats, phraseBeats);
-  const figure = mobileFigure(input.figure, frame, accent);
   const pool = reachablePoints(input);
-  let target = figureAim(input, pool, figure, beats, phrase, false);
+  let target = figureTargetFor(
+    input,
+    pool,
+    input.figure,
+    beats,
+    phrase,
+    input.layer ?? null,
+  );
 
   const mix = input.figureMix === undefined ? 1 : clamp01(input.figureMix);
   if (
@@ -97,16 +116,56 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
     input.previousFigure !== input.figure &&
     mix < 1
   ) {
-    const previous = figureAim(
+    const previousLayer =
+      input.previousLayer === undefined ? (input.layer ?? null) : input.previousLayer;
+    const previous = figureTargetFor(
       input,
       pool,
-      mobileFigure(input.previousFigure, frame, accent),
+      input.previousFigure,
       beats,
       phrase,
-      false,
+      previousLayer,
     );
     target = lerpPoint(previous, target, smootherstep(mix));
   }
+  return fitPointToReach(
+    input.fixture,
+    target,
+    anchorPoint(input),
+    TUNING.mobilePointMarginDeg,
+  );
+}
+
+/**
+ * Cible complète d'une figure pour une couche donnée.
+ *
+ * Chaque figure est menée jusqu'à sa modulation de couche, sa forme de scène et
+ * son arc : le fondu entre deux looks mélange donc deux cibles complètes, et
+ * reste continu au passage d'une couche compilée à la suivante.
+ */
+function figureTargetFor(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  kind: MovementKind,
+  beats: number,
+  phrase: number,
+  layer: CueMovementLayer | null,
+): Point3 {
+  const { frame } = input;
+  const accent = input.fixture.role === "accent";
+  const figure = mobileFigure(kind, frame, accent);
+  const plans = new Map<string, FigurePlan>();
+  let target = plannedFigureAim(
+    input,
+    pool,
+    kind,
+    figure,
+    beats,
+    phrase,
+    false,
+    plans,
+    layer,
+  );
 
   const chorus =
     frame.chorus !== undefined && Number.isFinite(frame.chorus) ? clamp01(frame.chorus) : 0;
@@ -117,7 +176,17 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
     !alreadyScreen &&
     figure !== "saut"
   ) {
-    const screen = figureAim(input, pool, figure, beats, phrase, true);
+    const screen = plannedFigureAim(
+      input,
+      pool,
+      kind,
+      figure,
+      beats,
+      phrase,
+      true,
+      plans,
+      layer,
+    );
     const blend = chorus * TUNING.chorusShowBlend;
     const anchor = anchorPoint(input);
     const motionScale = 1 - (1 - TUNING.chorusMotionScale) * blend;
@@ -127,7 +196,7 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
 
   if (input.deviceCount === 2 && !accent && figure !== "saut") {
     const lead = duoLeadWeight(input.deviceIndex, beats);
-    const responder = duoResponderTarget(input, pool, phrase);
+    const responder = duoResponderTarget(input, pool, phrase, kind);
     target = lerpPoint(responder, target, lead);
   }
   if (
@@ -137,7 +206,7 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
   ) {
     target = clampToScreen(target, input.patch);
   }
-  target = applyLayer(target, input);
+  target = applyLayer(target, input, layer);
   target = shapeTarget(target, input, figure);
   return applyArc(target, input, figure);
 }
@@ -181,10 +250,17 @@ function phraseIndexOf(frame: FrameState, beats: number, phraseBeats: number): n
  * musicaux et la période étirée. Un cycle étiré ralentit donc sans jamais
  * sauter de 1/étirement à zéro.
  */
-function cycleFor(input: MobileAimInput, figure: MobileFigure, beats: number): number {
-  const layer = activeLayer(input);
+function cycleFor(
+  input: MobileAimInput,
+  figure: MobileFigure,
+  beats: number,
+  extraStretch = 1,
+  layerOverride?: CueMovementLayer | null,
+): number {
+  const layer = activeLayer(input, layerOverride);
+  const plannedStretch = Math.max(1, finiteOr(extraStretch, 1));
   if (layer !== null && Number.isFinite(layer.phase)) {
-    const stretch = Math.max(1, finiteOr(layer.cycleStretch, 1));
+    const stretch = Math.max(1, finiteOr(layer.cycleStretch, 1)) * plannedStretch;
     const layerBeats =
       layer.cycleBeats !== undefined &&
       Number.isFinite(layer.cycleBeats) &&
@@ -195,12 +271,15 @@ function cycleFor(input: MobileAimInput, figure: MobileFigure, beats: number): n
     const offset = wrap01(layer.phase - baseWrapped);
     return beats / (layerBeats * stretch) + offset;
   }
-  return beats / cycleBeatsFor(input.frame, figure);
+  return beats / (cycleBeatsFor(input.frame, figure) * plannedStretch);
 }
 
 /** Couche de mouvement réellement applicable : un accent garde ses sauts. */
-function activeLayer(input: MobileAimInput): CueMovementLayer | null {
-  const layer = input.layer ?? null;
+function activeLayer(
+  input: MobileAimInput,
+  layerOverride?: CueMovementLayer | null,
+): CueMovementLayer | null {
+  const layer = layerOverride === undefined ? (input.layer ?? null) : layerOverride;
   if (layer === null || layer.active === false) return null;
   if (input.fixture.role === "accent") return null;
   return layer;
@@ -213,8 +292,12 @@ function activeLayer(input: MobileAimInput): CueMovementLayer | null {
  * à son amplitude planifiée puis le mélange à sa cible normalisée. Le meneur
  * suit davantage la cible du groupe que son répondant.
  */
-function applyLayer(target: Point3, input: MobileAimInput): Point3 {
-  const layer = activeLayer(input);
+function applyLayer(
+  target: Point3,
+  input: MobileAimInput,
+  layerOverride?: CueMovementLayer | null,
+): Point3 {
+  const layer = activeLayer(input, layerOverride);
   if (layer === null) return target;
   const anchor = anchorPoint(input);
   const fitted = Number.isFinite(layer.amplitudeScale)
@@ -279,25 +362,166 @@ function screenFocusPoint(input: MobileAimInput): Point3 {
   };
 }
 
-function figureAim(
+/** Évalue une figure avec son propre plan cinématique, mis en cache par figure. */
+function plannedFigureAim(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
+  kind: MovementKind,
   figure: MobileFigure,
   beats: number,
   phrase: number,
   forceScreen: boolean,
+  cache: Map<string, FigurePlan>,
+  layer: CueMovementLayer | null,
+): Point3 {
+  if (figure === "saut") {
+    return figureAim(input, pool, kind, figure, beats, phrase, forceScreen, undefined, undefined, layer);
+  }
+  const key = `${kind}|${figure}|${forceScreen ? 1 : 0}`;
+  let plan = cache.get(key);
+  if (plan === undefined) {
+    plan = planFigure(input, pool, kind, figure, beats, phrase, forceScreen, layer);
+    cache.set(key, plan);
+  }
+  return figureAim(input, pool, kind, figure, beats, phrase, forceScreen, plan, undefined, layer);
+}
+
+/** Planifie une figure sur un cycle complet, à conditions de frame constantes. */
+function planFigure(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  kind: MovementKind,
+  figure: MobileFigure,
+  beats: number,
+  phrase: number,
+  forceScreen: boolean,
+  layer: CueMovementLayer | null,
+): FigurePlan {
+  const anchor = figureAnchor(input, forceScreen);
+  const samples: Point3[] = [];
+  const count = Math.max(8, Math.round(TUNING.mobilePlanSamples));
+  for (let index = 0; index < count; index += 1) {
+    samples.push(
+      figureAim(
+        input,
+        pool,
+        kind,
+        figure,
+        beats,
+        phrase,
+        forceScreen,
+        undefined,
+        index / count,
+        layer,
+      ),
+    );
+  }
+  const trajectory = planMobileTrajectory(
+    input.fixture,
+    anchor,
+    samples,
+    figurePeriodSec(input, figure, layer),
+    TUNING.mobilePointMarginDeg,
+  );
+  return { ...trajectory, anchor };
+}
+
+function figureAnchor(input: MobileAimInput, forceScreen: boolean): Point3 {
+  if (forceScreen && patchHasScreen(input)) return { ...input.patch.screen.center };
+  return anchorPoint(input);
+}
+
+function figurePeriodSec(
+  input: MobileAimInput,
+  figure: MobileFigure,
+  layerOverride?: CueMovementLayer | null,
+): number {
+  const beatSec = beatPeriodSecOf(input.frame);
+  const layer = activeLayer(input, layerOverride);
+  if (layer !== null && Number.isFinite(layer.phase)) {
+    const stretch = Math.max(1, finiteOr(layer.cycleStretch, 1));
+    const layerBeats =
+      layer.cycleBeats !== undefined &&
+      Number.isFinite(layer.cycleBeats) &&
+      layer.cycleBeats > 0
+        ? layer.cycleBeats
+        : cycleBeatsFor(input.frame, figure);
+    return Math.max(TUNING.movementMinFigurePeriodSec, layerBeats * stretch * beatSec);
+  }
+  return Math.max(
+    TUNING.movementMinFigurePeriodSec,
+    cycleBeatsFor(input.frame, figure) * beatSec,
+  );
+}
+
+function figureAim(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  kind: MovementKind,
+  figure: MobileFigure,
+  beats: number,
+  phrase: number,
+  forceScreen: boolean,
+  plan?: FigurePlan,
+  cycleOverride?: number,
+  layer?: CueMovementLayer | null,
 ): Point3 {
   if (input.frame.scene.role === "montee" && figure !== "saut" && !forceScreen) {
-    const low = pathTarget(input, pool, figure, beats, phrase, false, ["zone"]);
-    const high = pathTarget(input, pool, figure, beats, phrase, false, [
-      "plafond",
-      "ecran",
-      "mur",
-    ]);
-    return lerpPoint(low, high, 0.15 + 0.85 * clamp01(input.frame.build));
+    const low = pathTarget(
+      input,
+      pool,
+      kind,
+      figure,
+      beats,
+      phrase,
+      false,
+      ["zone"],
+      plan,
+      cycleOverride,
+      layer,
+    );
+    const high = pathTarget(
+      input,
+      pool,
+      kind,
+      figure,
+      beats,
+      phrase,
+      false,
+      ["plafond", "ecran", "mur"],
+      plan,
+      cycleOverride,
+      layer,
+    );
+    const mixed = lerpPoint(low, high, 0.15 + 0.85 * clamp01(input.frame.build));
+    return scaleToPlan(mixed, plan);
   }
-  const point = pathTarget(input, pool, figure, beats, phrase, forceScreen);
-  return forceScreen ? clampToScreen(point, input.patch) : point;
+  const point = pathTarget(
+    input,
+    pool,
+    kind,
+    figure,
+    beats,
+    phrase,
+    forceScreen,
+    undefined,
+    plan,
+    cycleOverride,
+    layer,
+  );
+  const shaped = forceScreen ? clampToScreen(point, input.patch) : point;
+  return scaleToPlan(shaped, plan);
+}
+
+function scaleToPlan(point: Point3, plan: FigurePlan | undefined): Point3 {
+  if (plan === undefined) return point;
+  const scale = clamp01(plan.amplitudeScale);
+  if (scale >= 1 - 1e-9) return point;
+  return {
+    x: plan.anchor.x + (point.x - plan.anchor.x) * scale,
+    y: plan.anchor.y + (point.y - plan.anchor.y) * scale,
+    z: plan.anchor.z + (point.z - plan.anchor.z) * scale,
+  };
 }
 
 /**
@@ -322,6 +546,7 @@ function duoResponderTarget(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
   phrase: number,
+  kind: MovementKind,
 ): Point3 {
   const { patch, frame } = input;
   const screenMode =
@@ -337,7 +562,7 @@ function duoResponderTarget(
       z: patch.screen.center.z - Math.sin(yaw) * offset,
     };
   }
-  const group = pickGroup(pool, preferredKinds(input, "traversee", false));
+  const group = pickGroup(pool, preferredKinds(input, kind, "traversee", false));
   if (group.length >= 2) {
     const sorted = [...group].sort(
       (a, b) => a.point.position.x - b.point.position.x || compareId(a.point.id, b.point.id),
@@ -398,23 +623,30 @@ function reachablePoints(input: MobileAimInput): ReachablePoint[] {
 function pathTarget(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
+  kind: MovementKind,
   figure: MobileFigure,
   beats: number,
   phrase: number,
   forceScreen: boolean,
   overrideKinds?: readonly AimPointKind[],
+  plan?: FigurePlan,
+  cycleOverride?: number,
+  layer?: CueMovementLayer | null,
 ): Point3 {
   if (pool.length === 0) return zoneCenterPoint(input.patch.zone);
-  const kinds = overrideKinds ?? preferredKinds(input, figure, forceScreen);
+  const kinds = overrideKinds ?? preferredKinds(input, kind, figure, forceScreen);
   const group = pickGroup(pool, kinds);
-  const cycle = cycleFor(input, figure, beats);
+  const cycle =
+    cycleOverride !== undefined
+      ? cycleOverride
+      : cycleFor(input, figure, beats, plan?.cycleStretch ?? 1, layer);
   switch (figure) {
     case "traversee":
-      return traversePoint(input, group, cycle, phrase);
+      return traversePoint(input, group, cycle, phrase, layer);
     case "vague":
-      return wavePoint(input, group, cycle);
+      return wavePoint(input, group, cycle, layer);
     case "croisement":
-      return crossPoint(input, group, cycle);
+      return crossPoint(input, group, cycle, layer);
     case "orbite":
       return orbitPoint(input, group, cycle);
     case "saut":
@@ -422,9 +654,14 @@ function pathTarget(
   }
 }
 
-function preferredKinds(input: MobileAimInput, figure: MobileFigure, forceScreen: boolean): AimPointKind[] {
+function preferredKinds(
+  input: MobileAimInput,
+  kind: MovementKind,
+  figure: MobileFigure,
+  forceScreen: boolean,
+): AimPointKind[] {
   if (forceScreen) return ["ecran", "zone"];
-  if (input.figure === "plafond") return ["plafond", "ecran", "mur"];
+  if (kind === "plafond") return ["plafond", "ecran", "mur"];
   const role = input.frame.scene.role;
   if (figure === "saut") return ["ecran", "zone", "plafond", "mur"];
   if (role === "refrain") return ["ecran", "zone"];
@@ -461,22 +698,28 @@ function traversePoint(
   group: readonly ReachablePoint[],
   cycle: number,
   phrase: number,
+  layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const rows = rowsByHeight(group);
   const rowIndex = Math.floor(hash01(input.frame.seed, phrase, 71 + input.deviceIndex) * rows.length);
   const row = rows[Math.min(rows.length - 1, rowIndex)] ?? group;
   const pair = widestPair(row);
   const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * cycle);
-  const layer = activeLayer(input);
+  const layer = activeLayer(input, layerOverride);
   const oddSide = layer !== null ? layer.team === 1 : input.deviceIndex % 2 === 1;
   const direction = input.deviceCount > 1 && oddSide ? 1 - wave : wave;
   const path = lerpPoint(pair.first.point.position, pair.second.point.position, direction);
   return liftLane(path, input, group);
 }
 
-function wavePoint(input: MobileAimInput, group: readonly ReachablePoint[], cycle: number): Point3 {
+function wavePoint(
+  input: MobileAimInput,
+  group: readonly ReachablePoint[],
+  cycle: number,
+  layerOverride?: CueMovementLayer | null,
+): Point3 {
   const box = boundsOf(group);
-  const phase = 2 * Math.PI * cycle + spreadPhase(input);
+  const phase = 2 * Math.PI * cycle + spreadPhase(input, layerOverride);
   const xNorm = Math.sin(phase);
   const yNorm = Math.sin(2 * phase + 0.4);
   const zNorm = Math.sin(phase + 1.1);
@@ -488,11 +731,16 @@ function wavePoint(input: MobileAimInput, group: readonly ReachablePoint[], cycl
   return { x, y, z };
 }
 
-function crossPoint(input: MobileAimInput, group: readonly ReachablePoint[], cycle: number): Point3 {
+function crossPoint(
+  input: MobileAimInput,
+  group: readonly ReachablePoint[],
+  cycle: number,
+  layerOverride?: CueMovementLayer | null,
+): Point3 {
   const pair = widestPair(group);
   const first = pair.first.point.position;
   const second = pair.second.point.position;
-  const side = sideOf(input);
+  const side = sideOf(input, layerOverride);
   const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * cycle);
   const from = side < 0 ? first : second;
   const to = side < 0 ? second : first;
@@ -530,6 +778,29 @@ function snapPoint(
 ): Point3 {
   const step = Math.floor(beats);
   const local = beats - step;
+  const sequence = snapSequence(input, pool, phrase);
+  const move = 0.7;
+  const moveSec = move * beatPeriodSecOf(input.frame);
+  const anchor = anchorPoint(input);
+  const planned = fitSnapSequenceToKinematics(
+    input.fixture,
+    anchor,
+    sequence.map((entry) => entry.point.position),
+    moveSec,
+    TUNING.mobilePointMarginDeg,
+  );
+  const index = step % planned.length;
+  const current = planned[index]!;
+  const previous = planned[(index - 1 + planned.length) % planned.length]!;
+  const ease = local < move ? smootherstep(local / move) : 1;
+  return lerpPoint(previous, current, ease);
+}
+
+function snapSequence(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  phrase: number,
+): ReachablePoint[] {
   const eagerness = input.frame.energy >= 0.75 ? 0 : 1;
   const sequenceLength = Math.min(pool.length, 8);
   const sequence: ReachablePoint[] = [];
@@ -550,12 +821,14 @@ function snapPoint(
     const pick = Math.floor(hash01(input.frame.seed, phrase, 1301 + index) * candidates.length);
     sequence.push((candidates[pick] ?? candidates[0]!).entry);
   }
-  const index = step % sequence.length;
-  const current = sequence[index]!.point.position;
-  const previous = sequence[(index - 1 + sequence.length) % sequence.length]!.point.position;
-  const move = 0.7;
-  const ease = local < move ? smootherstep(local / move) : 1;
-  return lerpPoint(previous, current, ease);
+  return sequence;
+}
+
+/** Durée d'un temps, bornée pour qu'une mesure aberrante ne fige pas la figure. */
+function beatPeriodSecOf(frame: FrameState): number {
+  const gap = frame.beatGapAverage ?? frame.beatGap ?? TUNING.movementDefaultBeatSec;
+  if (!Number.isFinite(gap)) return TUNING.movementDefaultBeatSec;
+  return clamp(gap, TUNING.movementMinBeatSec, TUNING.movementMaxBeatSec);
 }
 
 function shapeTarget(point: Point3, input: MobileAimInput, figure: MobileFigure): Point3 {
@@ -705,8 +978,11 @@ function boundsOf(group: readonly ReachablePoint[]): Box {
   };
 }
 
-function sideOf(input: MobileAimInput): -1 | 1 {
-  const lateral = effectiveLateral(input);
+function sideOf(
+  input: MobileAimInput,
+  layerOverride?: CueMovementLayer | null,
+): -1 | 1 {
+  const lateral = effectiveLateral(input, layerOverride);
   if (lateral !== undefined && Number.isFinite(lateral) && Math.abs(lateral) > 0.1) {
     return lateral < 0 ? -1 : 1;
   }
@@ -714,10 +990,13 @@ function sideOf(input: MobileAimInput): -1 | 1 {
   return -1;
 }
 
-function spreadPhase(input: MobileAimInput): number {
+function spreadPhase(
+  input: MobileAimInput,
+  layerOverride?: CueMovementLayer | null,
+): number {
   if (input.deviceCount <= 1) return 0;
-  const lateral = effectiveLateral(input);
-  const layer = activeLayer(input);
+  const lateral = effectiveLateral(input, layerOverride);
+  const layer = activeLayer(input, layerOverride);
   const teamShift = layer === null ? 0 : layer.team === 1 ? Math.PI * 0.25 : -Math.PI * 0.25;
   if (lateral !== undefined && Number.isFinite(lateral)) {
     return lateral * 0.7 + teamShift;
@@ -729,8 +1008,11 @@ function spreadPhase(input: MobileAimInput): number {
  * Côté effectif de l'appareil : le miroir de la couche et son équipe ne
  * changent pas la salle, seulement le côté par lequel la figure est jouée.
  */
-function effectiveLateral(input: MobileAimInput): number | undefined {
-  const layer = activeLayer(input);
+function effectiveLateral(
+  input: MobileAimInput,
+  layerOverride?: CueMovementLayer | null,
+): number | undefined {
+  const layer = activeLayer(input, layerOverride);
   if (layer === null) return input.lateral;
   const side = input.lateral;
   if (side !== undefined && Number.isFinite(side)) {
