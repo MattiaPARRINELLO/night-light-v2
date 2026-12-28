@@ -14,6 +14,7 @@
  */
 
 import { UNIVERSE_SIZE } from "../core/dmx/patch";
+import { strobeDmxFrequencyHz } from "../core/dmx/strobe";
 import type { ChannelFunction, Patch } from "../core/dmx/types";
 
 /** Canaux atténués par le niveau de l'appareil et le master. */
@@ -173,4 +174,21 @@ function clamp01(value: number): number {
 function clampByte(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(255, Math.max(0, Math.round(value)));
+}
+
+/** Rappel affiché sous le fader strobe : la valeur est une vitesse, pas un niveau. */
+export const STROBE_FADER_NOTE =
+  "Vitesse de strobe (fréquence), pas un niveau : 0 à 7 = allumé fixe.";
+
+/**
+ * Libellé lisible d'une valeur de fader strobe.
+ *
+ * La valeur DMX pilote la vitesse du strobe, jamais son intensité : la table
+ * calibrée donne la fréquence en hertz, et le palier 0 à 7 laisse l'appareil
+ * allumé fixe sans clignoter.
+ */
+export function strobeFaderLabel(dmxValue: number): string {
+  if (!Number.isFinite(dmxValue) || dmxValue < 8) return "allumé fixe";
+  const hz = strobeDmxFrequencyHz(dmxValue);
+  return `${hz.toFixed(2).replace(".", ",")} Hz`;
 }
