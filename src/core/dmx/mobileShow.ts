@@ -176,14 +176,24 @@ function phraseIndexOf(frame: FrameState, beats: number, phraseBeats: number): n
 /**
  * Durée d'un cycle de la figure, lue dans la couche compilée si elle existe.
  *
- * La phase de la couche replace la figure à l'instant courant dans le cycle
- * spatial ; l'étirement planifié ralentit ensuite la reprise du mouvement.
+ * La phase compilée est bornée à [0, 1] : on en extrait seulement le décalage
+ * spatial de l'appareil, puis on reconstruit un cycle continu depuis les temps
+ * musicaux et la période étirée. Un cycle étiré ralentit donc sans jamais
+ * sauter de 1/étirement à zéro.
  */
 function cycleFor(input: MobileAimInput, figure: MobileFigure, beats: number): number {
   const layer = activeLayer(input);
   if (layer !== null && Number.isFinite(layer.phase)) {
     const stretch = Math.max(1, finiteOr(layer.cycleStretch, 1));
-    return layer.phase / stretch;
+    const layerBeats =
+      layer.cycleBeats !== undefined &&
+      Number.isFinite(layer.cycleBeats) &&
+      layer.cycleBeats > 0
+        ? layer.cycleBeats
+        : cycleBeatsFor(input.frame, figure);
+    const baseWrapped = wrap01(beats / layerBeats);
+    const offset = wrap01(layer.phase - baseWrapped);
+    return beats / (layerBeats * stretch) + offset;
   }
   return beats / cycleBeatsFor(input.frame, figure);
 }
@@ -210,12 +220,9 @@ function applyLayer(target: Point3, input: MobileAimInput): Point3 {
   const fitted = Number.isFinite(layer.amplitudeScale)
     ? clamp01(layer.amplitudeScale)
     : 1;
-  // Un plan dégénéré (tilt calé exactement sur le zéro) annule l'amplitude
-  // compilée : la figure de base garde un plancher de parcours au lieu de se
-  // figer sur l'ancre.
-  const amplitude =
-    TUNING.mobileLayerAmplitudeFloor +
-    (1 - TUNING.mobileLayerAmplitudeFloor) * fitted;
+  // Une amplitude nulle laisse la figure de base se figer sur l'ancre : un
+  // petit plancher la maintient en mouvement, sans déformer les autres valeurs.
+  const amplitude = fitted === 0 ? TUNING.mobileLayerAmplitudeFloor : fitted;
   const scaled = lerpPoint(anchor, target, amplitude);
   const layerPoint = spatialTargetPoint(
     zoneCenterPoint(input.patch.zone),
@@ -238,7 +245,7 @@ function applyLayer(target: Point3, input: MobileAimInput): Point3 {
  */
 function applyArc(point: Point3, input: MobileAimInput, figure: MobileFigure): Point3 {
   const arc = input.arc ?? null;
-  if (arc === null) return point;
+  if (arc === null || input.fixture.role === "accent") return point;
   const { patch } = input;
   const motion = Number.isFinite(arc.motion) ? clamp01(arc.motion) : 1;
   const toFloor = arc.focus === "sol";
@@ -754,6 +761,11 @@ function compareId(a: string, b: string): number {
 
 function wrap16(value: number): number {
   return ((value % 16) + 16) % 16;
+}
+
+function wrap01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return ((value % 1) + 1) % 1;
 }
 
 function smootherstep(value: number): number {

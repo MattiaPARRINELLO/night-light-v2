@@ -366,8 +366,6 @@ export const TUNING = {
   screenMotionHorizontalScale: 0.65,
   /** Part du parcours conservée pendant un retrait avant un grand moment. */
   withdrawalMotionScale: 0.5,
-  /** Élévation du tilt pendant une montée, en degrés. */
-  tiltLiftDeg: 20,
   /** Abaissement du tilt pendant un impact, en degrés. */
   tiltDropDeg: 10,
   /** Constante de temps du lissage mécanique, en secondes. */

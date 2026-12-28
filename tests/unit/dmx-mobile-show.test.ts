@@ -400,6 +400,24 @@ describe("couche compilée et arc dans mobileAim", () => {
     expect(stretched.target).not.toEqual(withLayer.target);
   });
 
+  test("l'arc ne déplace pas un mobile d'accent", () => {
+    const { patch, fixture } = sideWash();
+    fixture.role = "accent";
+    const base = {
+      patch,
+      fixture,
+      frame: frameOf({ beatIndex: 3, beatPhase: 0.25 }),
+      figure: "balayage" as const,
+      deviceIndex: 0,
+      deviceCount: 1,
+    };
+    const sol = mobileAim({ ...base, arc: { excitement: 0.5, motion: 0.1, focus: "sol" } });
+    const ecran = mobileAim({ ...base, arc: { excitement: 0.5, motion: 1, focus: "ecran" } });
+    expect(ecran.target).toEqual(sol.target);
+    expect(ecran.panMotorDeg).toBe(sol.panMotorDeg);
+    expect(ecran.tiltMotorDeg).toBe(sol.tiltMotorDeg);
+  });
+
   test("le focus et l'amplitude de l'arc changent les angles moteur", () => {
     const { patch, fixture } = sideWash();
     const base = {

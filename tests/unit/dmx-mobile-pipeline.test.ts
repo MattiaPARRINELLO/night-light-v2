@@ -83,27 +83,20 @@ function realisticPatch(mobileCount: 1 | 2 | 3, accentSecond = false): Patch {
     fixedPar("par-3", 21, -4.5, -3.5),
     fixedPar("par-4", 31, 4.5, -3.5),
   ];
-  const positions: Array<{ x: number; z: number }> =
+  // La tête commune est identique dans les trois salles : seul le voisinage
+  // de la salle change, ce qui permet de comparer solo, duo et troupe.
+  const common = mobileFixture("wash-droite", 51, { x: 5, z: 0 });
+  const mobiles =
     mobileCount === 1
-      ? [{ x: 5, z: 0 }]
+      ? [common]
       : mobileCount === 2
-        ? [
-            { x: -5, z: 0 },
-            { x: 5, z: 0 },
-          ]
+        ? [mobileFixture("wash-gauche", 41, { x: -5, z: 0 }), common]
         : [
-            { x: -5, z: -1 },
-            { x: 5, z: 0 },
-            { x: -5, z: 1 },
+            mobileFixture("wash-gauche-1", 41, { x: -5, z: -1 }),
+            common,
+            mobileFixture("wash-gauche-2", 61, { x: -5, z: 1 }),
           ];
-  const mobiles = positions.map((position, index) =>
-    mobileFixture(
-      `wash-${index + 1}`,
-      41 + index * 10,
-      position,
-      accentSecond && index === 1 ? "accent" : undefined,
-    ),
-  );
+  if (accentSecond && mobiles.length > 1) mobiles[1]!.role = "accent";
   return { ...createEmptyPatch(), fixtures: [...fixed, ...mobiles] };
 }
 
@@ -258,12 +251,13 @@ function mobilesOf(patch: Patch): Fixture[] {
   );
 }
 
-function signature(
+function signatureForFixture(
   patch: Patch,
   source: ShowCue,
+  fixtureId: string,
   beatIndexes: readonly number[] = [0, 1, 2, 3, 4, 5],
 ): string {
-  const mobiles = mobilesOf(patch);
+  const fixture = mobilesOf(patch).find((entry) => entry.id === fixtureId)!;
   return beatIndexes
     .map((beatIndex) => {
       const univers = direct({
@@ -271,12 +265,8 @@ function signature(
         settings: DEFAULT_SETTINGS,
         patch,
       });
-      return mobiles
-        .map((fixture) => {
-          const angles = anglesOf(univers, fixture);
-          return `${fixture.id}:${angles.pan.toFixed(2)}:${angles.tilt.toFixed(2)}`;
-        })
-        .join("|");
+      const angles = anglesOf(univers, fixture);
+      return `${angles.pan.toFixed(2)}:${angles.tilt.toFixed(2)}`;
     })
     .join("/");
 }
@@ -472,9 +462,10 @@ describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
     const duoPatch = realisticPatch(2);
     const troupePatch = realisticPatch(3);
 
-    const solo = signature(soloPatch, source);
-    const duo = signature(duoPatch, source);
-    const troupe = signature(troupePatch, source);
+    // Même tête, même position et même adresse : seul le mode de salle change.
+    const solo = signatureForFixture(soloPatch, source, "wash-droite");
+    const duo = signatureForFixture(duoPatch, source, "wash-droite");
+    const troupe = signatureForFixture(troupePatch, source, "wash-droite");
     expect(new Set([solo, duo, troupe]).size).toBe(3);
 
     const frame = frameOf(source, 2);
@@ -489,6 +480,81 @@ describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
     );
     expect(new Set(troupeAngles.map((entry) => `${entry.pan.toFixed(2)}:${entry.tilt.toFixed(2)}`)).size)
       .toBeGreaterThanOrEqual(2);
+  });
+
+  function maxFrameDeltas(
+    patch: Patch,
+    source: ShowCue,
+    options: { startBeat: number; endBeat: number; step: number; cycleStretch?: number },
+  ): { pan: number; tilt: number; frames: number } {
+    const mobiles = mobilesOf(patch);
+    let previous: Array<{ pan: number; tilt: number }> | null = null;
+    let maxPan = 0;
+    let maxTilt = 0;
+    let frames = 0;
+    for (let beat = options.startBeat; beat <= options.endBeat + 1e-9; beat += options.step) {
+      const beatIndex = Math.floor(beat);
+      const beatPhase = beat - beatIndex;
+      const current = frameOf(source, beatIndex, { beatPhase });
+      let plan: ReturnType<typeof compileCue> | null = null;
+      if (options.cycleStretch !== undefined) {
+        plan = compileCue(source, {
+          patch,
+          beatIndex: current.beatIndex,
+          beatPhase: current.beatPhase,
+          beatPeriodSec: 0.5,
+          time: current.t,
+          seed: current.seed,
+        });
+        for (const device of plan.devices) {
+          if (!mobiles.some((fixture) => fixture.id === device.fixtureId)) continue;
+          device.layers.movement.cycleStretch = options.cycleStretch;
+        }
+      }
+      const univers = direct({
+        frame: current,
+        settings: DEFAULT_SETTINGS,
+        patch,
+        cuePlan: plan,
+      });
+      const angles = mobiles.map((fixture) => anglesOf(univers, fixture));
+      if (previous !== null) {
+        angles.forEach((entry, index) => {
+          maxPan = Math.max(maxPan, Math.abs(entry.pan - previous![index]!.pan));
+          maxTilt = Math.max(maxTilt, Math.abs(entry.tilt - previous![index]!.tilt));
+        });
+        frames += 1;
+      }
+      previous = angles;
+    }
+    return { pan: maxPan, tilt: maxTilt, frames };
+  }
+
+  test("l'amplitude compilée reste continue sur la timeline réaliste", () => {
+    const patch = realisticPatch(2);
+    const deltas = maxFrameDeltas(patch, melodyCue("balayage"), {
+      startBeat: 0,
+      endBeat: 8,
+      step: 0.02,
+    });
+    expect(deltas.frames).toBeGreaterThan(300);
+    // Un pas DMX pan vaut 540 / 255 = 2,12 deg : la cible ne saute plus entre
+    // deux frames quand la primitive traverse le centre.
+    expect(deltas.pan).toBeLessThanOrEqual(3);
+    expect(deltas.tilt).toBeLessThanOrEqual(3);
+  });
+
+  test("un cycle étiré ralentit sans saut de phase au repli", () => {
+    const patch = realisticPatch(2);
+    const deltas = maxFrameDeltas(patch, melodyCue("balayage"), {
+      startBeat: 0,
+      endBeat: 16,
+      step: 0.05,
+      cycleStretch: 3,
+    });
+    expect(deltas.frames).toBeGreaterThan(300);
+    expect(deltas.pan).toBeLessThanOrEqual(3);
+    expect(deltas.tilt).toBeLessThanOrEqual(3);
   });
 
   test("un mobile d'accent garde ses sauts sans casser le mouvement des autres", () => {
