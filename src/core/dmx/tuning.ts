@@ -443,10 +443,13 @@ export const TUNING = {
   accentDropGain: 1.35,
   /** Gain du blanc d'accent sur un temps fort. */
   accentBeatGain: 0.55,
-  /** Fenêtre du micro-strobe d'accent après un impact, en secondes. */
+  /**
+   * Tenue du micro-strobe d'accent après un impact, en secondes.
+   *
+   * Le canal ne s'ouvre que sur un impact majeur et reste sur la même valeur
+   * tenue pendant toute la salve, jamais sur un temps ordinaire.
+   */
   accentPulseDropWindowSec: 0.5,
-  /** Fenêtre du micro-strobe d'accent après un temps fort, en secondes. */
-  accentPulseBeatWindowSec: 0.12,
   /** Enveloppe minimale pour allumer le micro-strobe d'accent, 0..1. */
   accentPulseFloor: 0.01,
   /** Durée du flash de kick doublé après l'attaque, en secondes. */

@@ -14,7 +14,7 @@ import { lightArc } from "../../src/core/dmx/arc";
 import { perceptualDimmer } from "../../src/core/dmx/color";
 import { soloLookForPhrase } from "../../src/core/dmx/looks";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
-import { strobeFor } from "../../src/core/dmx/strobe";
+import { strobeChannelDmx, heldStrobeFrequency, strobeFor } from "../../src/core/dmx/strobe";
 import type { ChannelSlot, Fixture, FixtureCategory, FixtureRole, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
@@ -146,13 +146,14 @@ function dimmerSansFlash01(f: FrameState): number {
 }
 
 describe("direct : strobes et impacts", () => {
-  test("un impact et un temps fort écrivent la même vitesse strobe tenue", () => {
+  test("un impact écrit la vitesse strobe tenue, un temps ordinaire non", () => {
     const patch = patchWith(lyreWithStrobe());
     const impact = run({ patch, frame: frame({ dropAge: 0, beatAge: Infinity }) });
     const tempsFort = run({ patch, frame: frame({ dropAge: Infinity, beatAge: 0 }) });
 
+    expect(impact[1]).toBe(strobeChannelDmx(heldStrobeFrequency(frame({ dropAge: 0 }))));
     expect(impact[1]).toBeGreaterThan(0);
-    expect(impact[1]).toBe(tempsFort[1]);
+    expect(tempsFort[1]).toBe(0);
   });
 
   test("sans impact ni temps fort, le strobe vaut zéro", () => {
@@ -515,15 +516,63 @@ describe("direct : appareils d'accent", () => {
     expect(plein[5]).toBeGreaterThan(sansStrobe[5] ?? 0);
   });
 
-  test("claque un micro-strobe sur les temps forts", () => {
+  test("le micro-strobe d'accent ne s'ouvre jamais sur un temps ordinaire", () => {
+    const patch = patchWith(accentWash(), companion());
+    for (const beatIndex of [0, 1, 2, 3, 4, 5, 6, 7]) {
+      const univers = run({
+        patch,
+        frame: frame({
+          beat: 1,
+          beatAge: 0,
+          beatIndex,
+          drop: 0,
+          dropAge: Infinity,
+          // Scène calme : la couche strobe principale ne s'ouvre pas, seul le
+          // micro-strobe d'accent pourrait allumer le canal.
+          scene: { ...frame().scene, role: "intro", mood: "calme" },
+        }),
+        settings: settings(),
+      });
+
+      // Le blanc d'accent reste une ponctuation du temps fort, mais le canal
+      // strobe ne s'ouvre pas : plus de hachage rapide sur chaque temps.
+      expect(univers[4]).toBeGreaterThan(80);
+      expect(univers[5]).toBe(0);
+    }
+  });
+
+  test("un impact d'accent tient une seule valeur calibrée pendant toute la salve", () => {
+    const patch = patchWith(accentWash(), companion());
+    const ages = [0, 0.05, 0.1, 0.2, 0.3, 0.4];
+    const values = ages.map((dropAge) => {
+      const f = frame({
+        t: 10 + dropAge,
+        drop: 1,
+        dropAge,
+        beat: 0,
+        beatAge: Infinity,
+      });
+      const univers = run({ patch, frame: f, settings: settings() });
+
+      expect(univers[5]).toBe(strobeChannelDmx(heldStrobeFrequency(f)));
+      return univers[5] ?? 0;
+    });
+
+    expect(values[0]).toBeGreaterThan(0);
+    expect(new Set(values).size).toBe(1);
+    // La salve couvre au moins 0,4 s, sans repasser à zéro entre deux frames.
+    expect(values.every((value) => value > 0)).toBe(true);
+  });
+
+  test("le micro-strobe d'accent retombe à zéro après la fenêtre d'impact", () => {
+    const patch = patchWith(accentWash(), companion());
     const univers = run({
-      patch: patchWith(accentWash(), companion()),
-      frame: frame({ beat: 1, beatAge: 0, drop: 0, dropAge: Infinity }),
+      patch,
+      frame: frame({ drop: 0, dropAge: TUNING.accentPulseDropWindowSec + 0.1, beat: 0 }),
       settings: settings(),
     });
 
-    expect(univers[4]).toBeGreaterThan(80);
-    expect(univers[5]).toBeGreaterThan(80);
+    expect(univers[5]).toBe(0);
   });
 
   test("reste un vrai blanc avec le budget de flashs par défaut", () => {

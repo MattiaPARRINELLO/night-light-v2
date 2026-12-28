@@ -23,6 +23,21 @@ import { TUNING } from "../../src/core/dmx/tuning";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
+function accentAndCompanion(): { patch: Patch; strobeChannel: number } {
+  const template = TEMPLATES.find((entry) => entry.id === "par-rgb-strobe-5ch");
+  if (template === undefined) throw new Error("gabarit PAR 5 canaux dimmer RGB + strobe absent");
+  const accent = instantiateTemplate(template, 1, "par-accent");
+  accent.role = "accent";
+  accent.placement.position = { x: -5, y: 0, z: 3.5 };
+  const companion = instantiateTemplate(template, 6, "par-voisin");
+  companion.role = "ambiance";
+  companion.placement.position = { x: 5, y: 0, z: 3.5 };
+  return {
+    patch: { ...createEmptyPatch(), fixtures: [accent, companion] },
+    strobeChannel: 5, // dimmer, rouge, vert, bleu, strobe
+  };
+}
+
 function parFixStrobe(): { patch: Patch; fixture: Fixture } {
   const template = TEMPLATES.find((entry) => entry.id === "par-rgb-strobe-5ch");
   if (template === undefined) throw new Error("gabarit PAR 5 canaux dimmer RGB + strobe absent");
@@ -83,5 +98,49 @@ describe("sortie réelle du canal strobe", () => {
       changes += 1;
     }
     expect(changes).toBeGreaterThanOrEqual(2);
+  });
+
+  test("un appareil d'accent tient la table calibrée sur la salve d'impact, pas sur les temps", () => {
+    const { patch, strobeChannel } = accentAndCompanion();
+    const base = monolightFrames({ seed: 7 })[0]?.frame;
+    if (base === undefined) throw new Error("timeline monolight vide");
+    const universFor = (overrides: Partial<typeof base>): Uint8Array =>
+      direct({
+        frame: { ...base, ...overrides },
+        settings: DEFAULT_SETTINGS,
+        patch,
+      });
+
+    const ages = [0, 0.05, 0.1, 0.2, 0.3, 0.4];
+    const values = ages.map((dropAge) => {
+      const frame = {
+        ...base,
+        t: 10 + dropAge,
+        drop: 1,
+        dropAge,
+        beat: 0,
+        beatAge: Infinity,
+      };
+      const value = universFor(frame)[strobeChannel - 1] ?? 0;
+      expect(value).toBe(strobeChannelDmx(heldStrobeFrequency(frame)));
+      return value;
+    });
+    expect(values[0]).toBeGreaterThan(0);
+    expect(new Set(values).size).toBe(1);
+
+    const beat = direct({
+      frame: {
+        ...base,
+        t: 10,
+        drop: 0,
+        dropAge: Infinity,
+        beat: 1,
+        beatAge: 0,
+        scene: { ...base.scene, role: "intro", mood: "calme" },
+      },
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    expect(beat[strobeChannel - 1]).toBe(0);
   });
 });
