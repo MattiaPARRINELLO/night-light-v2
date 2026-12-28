@@ -863,10 +863,11 @@ export function direct(input: DirectorInput): Uint8Array {
     // table calibrée d'une fréquence tenue, ou zéro quand aucun éclat n'est
     // actif. Le niveau lumineux reste porté par le dimmer ou la couleur.
     if (hardwareStrobe) {
-      // Un micro-strobe d'accent garde la même vitesse tenue que le reste de
-      // la phrase, même quand la couche strobe principale est au repos. La
-      // fréquence du plan compilé ne pilote jamais le canal réel : seul le
-      // tirage tenu de la frame décide de la vitesse.
+      // Un micro-strobe d'accent ne sort que sur un impact majeur, en salve
+      // tenue : il garde la même vitesse que le reste de la phrase, jamais un
+      // hachage toutes les fractions de temps et jamais d'activation sur un
+      // temps ordinaire. La fréquence du plan compilé ne pilote jamais le
+      // canal réel : seul le tirage tenu de la frame décide de la vitesse.
       const pulse =
         planStrobe === null && !onStrobeWithPlan && accents.accentPulse;
       const value =
@@ -1347,7 +1348,7 @@ function pairCounterpoint(
 
 /** Accents lumineux d'une frame : flash de dimmer et accents de couleur. */
 interface Accents {
-  /** Vrai quand un impact ou un temps fort ouvre le micro-strobe d'accent. */
+  /** Vrai pendant la salve de micro-strobe d'accent ouverte par un impact. */
   accentPulse: boolean;
   /** Flash ajouté au dimmer d'un appareil d'ambiance. */
   flash: number;
@@ -1366,14 +1367,16 @@ interface Accents {
 /**
  * Traduit l'âge d'un impact et d'un temps fort en accents.
  *
- * Le budget de flashs règle les accents, pas le canal strobe matériel : celui-ci
- * ne reçoit qu'une fréquence tenue par la couche strobe, ou zéro.
- * Le mode réduit annule les accents, sans toucher au reste de l'univers.
+ * Le budget de flashs règle les accents et le canal strobe matériel : à zéro,
+ * le micro-strobe d'accent est coupé comme les autres sources de strobe, et le
+ * canal garde sinon sa fréquence tenue, ou zéro. Le mode réduit annule les
+ * accents, sans toucher au reste de l'univers.
  *
  * Un appareil d'accent ne reçoit pas de flash d'ambiance : il est éteint au
- * repos, s'allume en blanc sur l'impact et claque un micro-strobe sur les temps
- * forts. Son blanc ne dépend pas du curseur de flashs : couper les flashs ne
- * doit pas rendre l'appareil muet, seulement calmer le strobe.
+ * repos, s'allume en blanc sur l'impact et ouvre une salve de micro-strobe sur
+ * cet impact seul, jamais sur un temps ordinaire. Son blanc ne dépend pas du
+ * curseur de flashs : couper les flashs ne doit pas rendre l'appareil muet,
+ * seulement éteindre son strobe.
  */
 function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolean): Accents {
   if (settings.reduced) {
@@ -1428,14 +1431,8 @@ function accentsFor(frame: FrameState, settings: RenderSettings, ambient: boolea
     attackSec: 0,
     decaySec: TUNING.accentPulseDropWindowSec,
   });
-  const tempsFort = envelopeAt(frame.beatAge, {
-    attackSec: 0,
-    decaySec: TUNING.accentPulseBeatWindowSec,
-  });
   const accentPulse =
-    budget > 0 &&
-    strobeCap > 0 &&
-    (impact > TUNING.accentPulseFloor || tempsFort > TUNING.accentPulseFloor);
+    budget > 0 && strobeCap > 0 && impact > TUNING.accentPulseFloor;
 
   if (!ambient) {
     const punch = clamp01(

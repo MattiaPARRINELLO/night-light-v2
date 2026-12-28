@@ -82,8 +82,9 @@ nombre de cues, dimmer moyen, part de strobe et part de noir.
   défaut). Ce n'est pas une mesure photométrique du mur, seulement l'état des
   canaux.
 - **Strobe actif** : événement de strobe du directeur (`strobeFor`), côté visé
-  compris. Ce n'est pas le micro-strobe de temps fort qui laisse le canal
-  matériel allumé presque en continu, ni l'ouverture du shutter image par image :
+  compris. Ce n'est pas la salve de micro-strobe d'accent ouverte par un
+  impact qui laisse le canal matériel allumé quelques dixièmes de seconde, ni
+  l'ouverture du shutter image par image :
   on mesure la couche d'événements que la cadence de repos doit contenir.
 - **Événement de strobe** : salve continue d'images actives. Un silence plus
   long que `eventGapSec` (0,15 s par défaut) ouvre un nouvel événement.
