@@ -503,7 +503,7 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(horsDernierTemps).toBe(0);
   });
 
-  test("un strobe latéral tient son côté une mesure et bascule sur la mesure suivante", () => {
+  test("un strobe latéral tient son côté sur une mesure et bascule au temps fort suivant", () => {
     const signature: DropSignature = {
       plateau: "pont",
       lyres: "convergence",
@@ -514,69 +514,14 @@ describe("strobeFor : aigus, montée et cadence", () => {
       rank: 0,
       strength: 1,
     };
-    const lateral = (overrides: Partial<FrameState>) =>
-      strobeFor(
-        drop({
-          t: 5,
-          drop: 1,
-          dropAge: 0.05,
-          beat: 1,
-          beatAge: 0,
-          beatIndex: 0,
-          barIndex: 0,
-          beatInBar: 0,
-          meterBeats: 4,
-          scene: scene({ role: "drop", reason: "drop", mood: "explosif", drop: signature }),
-          ...overrides,
-        }),
-        settings({ flashes: 1.5 }),
-        "troupe",
-      );
-
-    // Même côté sur toute la mesure, quel que soit le tempo (gap de temps variable).
-    for (const beatGap of [60 / 90, 60 / 120, 60 / 180]) {
-      const debut = lateral({ barIndex: 0, beatIndex: 0, beatInBar: 0, beatGap, t: 5 });
-      expect(debut.style).toBe("cotes");
-      expect(debut.side).toBe(-1);
-      for (const beatInBar of [1, 2, 3]) {
-        const memeMesure = lateral({
-          barIndex: 0,
-          beatIndex: beatInBar,
-          beatInBar,
-          beatGap,
-          t: 5 + beatGap * beatInBar,
-        });
-        expect(memeMesure.side).toBe(debut.side);
-      }
-      const suivante = lateral({
-        barIndex: 1,
-        beatIndex: 4,
-        beatInBar: 0,
-        beatGap,
-        t: 5 + beatGap * 4,
-      });
-      expect(suivante.side).toBe(1);
-    }
-
-    // Sans barIndex explicite, la frontière de mesure se déduit du temps fort.
-    expect(lateral({ barIndex: undefined, beatIndex: 3, beatInBar: 3 }).side).toBe(-1);
-    expect(lateral({ barIndex: undefined, beatIndex: 4, beatInBar: 0 }).side).toBe(1);
-  });
-
-  test("le strobe latéral garde son côté sur une mesure, quel que soit le tempo", () => {
-    const signature: DropSignature = {
-      plateau: "pont",
-      lyres: "convergence",
-      barres: "rideau",
-      blinders: "tous",
-      strobes: "double",
-      hue: "accent",
-      rank: 0,
-      strength: 1,
-    };
-    const sideAt = (barIndex: number, beatInBar: number, beatGap: number): number => {
+    const sideAt = (
+      barIndex: number | undefined,
+      beatInBar: number,
+      beatGap: number,
+      beatIndex = (barIndex ?? 0) * 4 + beatInBar,
+    ): number => {
       const frameDrop: FrameState = drop({
-        t: 5,
+        t: 5 + beatGap * beatIndex,
         seed: 7,
         beat: 0,
         beatAge: Infinity,
@@ -585,7 +530,7 @@ describe("strobeFor : aigus, montée et cadence", () => {
         high: 0.5,
         drop: 1,
         dropAge: 0.05,
-        beatIndex: barIndex * 4 + beatInBar,
+        beatIndex,
         barIndex,
         beatInBar,
         scene: scene({ role: "drop", reason: "drop", mood: "explosif", drop: signature }),
@@ -604,9 +549,12 @@ describe("strobeFor : aigus, montée et cadence", () => {
       expect(sideAt(1, 0, beatGap)).toBe(-first);
       expect(sideAt(1, 3, beatGap)).toBe(-first);
     }
+    // Sans barIndex explicite, la frontière de mesure se déduit des temps.
+    expect(sideAt(undefined, 3, 0.5, 3)).toBe(-1);
+    expect(sideAt(undefined, 0, 0.5, 4)).toBe(1);
   });
 
-  test("le Groove de drop ne tombe pas dans la fenêtre de repos", () => {
+  test("le groove de drop ne tombe pas dans la fenêtre de repos", () => {
     const repos = (() => {
       for (let essai = 0; essai < 240; essai += 1) {
         const t = essai / TUNING.dmxRefreshHz;

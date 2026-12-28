@@ -65,10 +65,13 @@ describe("rigProfile", () => {
     expect(rig.mobileCount).toBe(1);
   });
 
-  test("une tête mobile entourée de deux fixes n'est pas un solo", () => {
-    const rig = rigProfile(patchWith(fixed("a"), mobile("b", 0), fixed("c")));
+  test("une mobile entourée de deux fixes reste une troupe", () => {
+    const rig = rigProfile(
+      patchWith(fixed("gauche"), mobile("mobile", 0), fixed("droite")),
+    );
 
     expect(rig.mode).toBe("troupe");
+    expect(rig.mobileCount).toBe(1);
   });
 
   test("deux têtes donnent le mode duo", () => {
@@ -77,22 +80,6 @@ describe("rigProfile", () => {
     expect(rig.mode).toBe("duo");
     expect(rig.hasLeft).toBe(true);
     expect(rig.hasRight).toBe(true);
-  });
-
-  test("un couple fixe + mobile n'est pas un solo", () => {
-    const rig = rigProfile(patchWith(fixed("fixe"), mobile("mobile", 3)));
-
-    expect(rig.mode).toBe("couple");
-    expect(rig.mobileCount).toBe(1);
-  });
-
-  test("une mobile entourée de deux fixes reste une troupe", () => {
-    const rig = rigProfile(
-      patchWith(fixed("gauche"), mobile("mobile", 0), fixed("droite")),
-    );
-
-    expect(rig.mode).toBe("troupe");
-    expect(rig.mobileCount).toBe(1);
   });
 
   test("trois têtes donnent la troupe", () => {
