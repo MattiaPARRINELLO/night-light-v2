@@ -38,7 +38,13 @@ export interface StrobeState {
   active: boolean;
   /** Intensité du strobe, 0..1. */
   intensity: number;
-  /** Fréquence du strobe, en hertz. */
+  /**
+   * Fréquence demandée du strobe, en hertz.
+   *
+   * Un appareil à canal strobe matériel l'émet telle quelle par la table
+   * calibrée ; un appareil sans canal matériel la projette sur la table 40 Hz
+   * de `SOFTWARE_STROBE_SPEEDS` pour calculer son `gate`.
+   */
   frequencyHz: number;
   style: StrobeStyle;
   color: StrobeColor;
@@ -656,7 +662,8 @@ export function strobeGate(t: number, frequencyHz: number): number {
   // L'index entier de trame évite le modulo flottant : deux instants de la même
   // trame donnent toujours le même shutter, sans dérive d'arrondi.
   const frameIndex = Math.floor(t * TUNING.dmxRefreshHz + 1e-6);
-  const phase = ((frameIndex % speed.framesPerCycle) + speed.framesPerCycle) % speed.framesPerCycle;
+  const phase =
+    ((frameIndex % speed.framesPerCycle) + speed.framesPerCycle) % speed.framesPerCycle;
   return phase < speed.openFrames ? 1 : 0;
 }
 
