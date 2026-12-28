@@ -13,13 +13,10 @@
 import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import {
-  aimAngles,
   degreesToDmx,
   degreesToDmx16,
   motorDegreesToDmx,
   motorDegreesToDmx16,
-  usableSpanDeg,
-  type Point3,
 } from "./aim";
 import {
   ambientFloor,
@@ -55,32 +52,22 @@ import {
   type LookState,
   type SoloLookState,
 } from "./looks";
-import { mobileAim } from "./mobileShow";
-import {
-  movementPoint,
-  pairMovementPoint,
-  planMovement,
-  type MovementLimits,
-} from "./movements";
+import { mobileAim, solveMobilePose } from "./mobileShow";
 import { UNIVERSE_SIZE } from "./patch";
 import {
   spatialDevicesForEffect,
   spatialDirectives,
-  spatialTargetPoint,
   SPATIAL_PRIMITIVE_BY_LOOK,
   type SpatialDirective,
 } from "./primitives";
-import { isMobile, rigProfile, type RigMode } from "./rig";
+import { isMobile, rigProfile } from "./rig";
 import { cueColorAt } from "../score";
-import { spatialRoom, type SpatialFixture } from "./spatial";
+import { spatialRoom } from "./spatial";
 import { heldStrobeFrequency, strobeChannelDmx, strobeFor } from "./strobe";
 import type {
-  AimZone,
   ChannelSlot,
   Fixture,
   Patch,
-  ProjectionScreen,
-  Room,
 } from "./types";
 import { TUNING } from "./tuning";
 import { zoneCenterPoint } from "./zone";
@@ -279,7 +266,6 @@ export function direct(input: DirectorInput): Uint8Array {
       ? null
       : new Map(compiled.devices.map((device) => [device.fixtureId, device]));
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
-  const screen = input.patch.screen;
   const kick = doubleKickFor(input.frame);
   const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
@@ -887,19 +873,14 @@ export function direct(input: DirectorInput): Uint8Array {
       );
     }
 
-    if (canApply(fixture, "mouvement")) {
-      const motionActive =
-        planMovement === null || planMovement.active;
+    if (canApply(fixture, "mouvement") && isMobile(fixture)) {
+      const motionActive = planMovement === null || planMovement.active;
       if (!motionActive) {
         // Mouvement coupé : la tête revient au centre de la zone au lieu de
         // rester sur des canaux pan/tilt jamais écrits, donc à zéro.
-        writeMovement(
-          univers,
-          fixture,
-          input.frame,
-          zoneCenterPoint(input.patch.zone),
-        );
-      } else if (isMobile(fixture) && input.frame.cue !== undefined) {
+        const center = solveMobilePose(fixture, zoneCenterPoint(input.patch.zone));
+        writeMotorMovement(univers, fixture, center.panMotorDeg, center.tiltMotorDeg);
+      } else {
         const rank = mobileRank.get(fixture.id) ?? 0;
         const spatialEntry = spatialById.get(fixture.id);
         const pose = mobileAim({
@@ -912,58 +893,10 @@ export function direct(input: DirectorInput): Uint8Array {
           deviceIndex: rank,
           deviceCount: Math.max(1, mobileCount),
           lateral: spatialEntry?.lateral,
+          layer: planMovement,
+          arc,
         });
         writeMotorMovement(univers, fixture, pose.panMotorDeg, pose.tiltMotorDeg);
-      } else {
-        const rank = mobileRank.get(fixture.id) ?? 0;
-        const planTarget =
-          planMovement !== null
-            ? spatialTargetPoint(
-                zoneCenterPoint(input.patch.zone),
-                planMovement.target,
-                input.patch.zone.area.radius,
-                input.patch.room.height,
-              )
-            : null;
-        const pairMobile = isPair && isMobile(fixture);
-        const pairTarget = pairMobile
-          ? pairMovementPoint({
-              position: fixture.placement.position,
-              panZeroDeg: fixture.placement.orientation.panZeroDeg,
-              panRangeDeg: fixture.placement.orientation.panRangeDeg,
-              screen,
-              beatIndex: input.frame.beatIndex,
-              beatPhase: input.frame.beatPhase,
-            })
-          : null;
-        let target: Point3;
-        if (pairTarget !== null) {
-          target = pairTarget;
-        } else {
-          const solved = targetFor(
-            input.patch.zone,
-            screen,
-            fixture,
-            rank,
-            mobileCount,
-            spatialById.get(fixture.id),
-            input.frame,
-            rig.mode,
-            arc,
-            look,
-            input.patch.room,
-            input.patch.screenEnabled,
-            planTarget,
-          );
-          target = solved.point;
-        }
-        writeMovement(
-          univers,
-          fixture,
-          input.frame,
-          target,
-          pairMobile ? TUNING.pairMoveTiltLiftDeg : 0,
-        );
       }
     }
   });
@@ -986,193 +919,6 @@ function soloLookForFrame(frame: FrameState): SoloLookState {
   const cue = frame.cue;
   if (cue === undefined || cue.looks.length === 0) return soloLookAtFrame(frame);
   return soloLookAtCue(cue, frame.t, beatPeriodSec(frame));
-}
-
-/**
- * Point visé par un appareil.
- *
- * Un appareil mobile balaie la zone utile selon la musique ; un appareil fixe
- * n'a pas de moteur et vise le centre de la zone, ce qui sert au simulateur et
- * garde une règle unique pour tout le patch.
- *
- * Quand le refrain chante, les têtes se raccrochent au show : le faisceau monte
- * de la piste vers l'écran, porté par le poids des paroles. Le mélange évite un
- * saut au premier mot du refrain.
- */
-function targetFor(
-  zone: AimZone,
-  screen: ProjectionScreen,
-  fixture: Fixture,
-  deviceIndex: number,
-  deviceCount: number,
-  spatial: SpatialFixture | undefined,
-  frame: FrameState,
-  mode: RigMode,
-  arc: LightArc,
-  look: LookState,
-  room: Room,
-  screenEnabled: boolean,
-  planTarget: Point3 | null = null,
-): { point: Point3; screenWeight: number } {
-  // Un appareil d'accent fixe frappe une cible fixe : son éclat doit tomber au
-  // même endroit à chaque impact, pas balayer la salle. Un accent mobile, lui,
-  // se replace pendant qu'il est éteint (move-in-black) : le déplacement est
-  // invisible entre deux frappes, et l'éclat suivant tombe dans la figure.
-  if (fixture.role === "accent" && !isMobile(fixture)) {
-    return { point: zoneCenterPoint(zone), screenWeight: 0 };
-  }
-  if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
-    return { point: zoneCenterPoint(zone), screenWeight: 0 };
-  }
-
-  const danceInput = {
-    deviceIndex,
-    deviceCount,
-    lateral: spatial?.lateral,
-    beatIndex: frame.beatIndex,
-    beatPhase: frame.beatPhase,
-    energy: frame.energy,
-    build: frame.build,
-    drop: frame.drop,
-    seed: frame.seed,
-    sceneIndex: frame.scene.index,
-    reachScale: 0.55 + 0.45 * arc.motion,
-    ceilingHeightM: room.height,
-  };
-  // La figure est pliée aux limites mécaniques de cet appareil avant d'être
-  // traduite en angles : une cible inatteignable finirait en butée. Pendant le
-  // fondu d'entrée, les deux figures sont planifiées séparément puis mélangées,
-  // pour que chacune reste dans la mécanique de la tête.
-  let dance: Point3;
-  if (planTarget !== null) {
-    dance = planTarget;
-  } else {
-    const limits = movementLimits(fixture, zone, frame, room.height);
-    const currentPlan = planMovement(
-      zone,
-      { ...danceInput, figure: look.current.movement },
-      limits,
-    );
-    const currentPoint = movementPoint(zone, {
-      ...danceInput,
-      figure: look.current.movement,
-      amplitudeScale: currentPlan.amplitudeScale,
-      cycleStretch: currentPlan.cycleStretch,
-    });
-    dance = currentPoint;
-
-    // Hors transition, ou quand les deux looks partagent la même figure, le
-    // calcul du look précédent serait identique : on l'évite à chaque image.
-    if (look.mix < 1 && look.previous.movement !== look.current.movement) {
-      const previousPlan = planMovement(
-        zone,
-        { ...danceInput, figure: look.previous.movement },
-        limits,
-      );
-      const previousPoint = movementPoint(zone, {
-        ...danceInput,
-        figure: look.previous.movement,
-        amplitudeScale: previousPlan.amplitudeScale,
-        cycleStretch: previousPlan.cycleStretch,
-      });
-      dance = lerpPoint(previousPoint, currentPoint, look.mix);
-    }
-  }
-
-  const zoneCenter = zoneCenterPoint(zone);
-  const offset = {
-    x: dance.x - zoneCenter.x,
-    y: dance.y - zoneCenter.y,
-    z: dance.z - zoneCenter.z,
-  };
-  const screenAim = screenAimPoint(screen, deviceIndex, deviceCount);
-  const chorusBlend =
-    screenEnabled ? clamp01(frame.chorus ?? 0) * TUNING.chorusShowBlend : 0;
-  const withdrawal = clamp01(frame.withdrawal ?? 0);
-
-  // La figure tourne autour d'une ancre au lieu d'être remplacée par un point
-  // fixe : même quand la tête vise l'écran, elle continue sa course et ne colle
-  // pas le faisceau sur le mur. Sur l'écran, le parcours est projeté dans son
-  // plan (largeur orientée et hauteur) pour rester lisible.
-  let screenWeight = 0;
-  let motionScale = 1;
-
-  if (mode === "solo") {
-    if (arc.focus === "sol") {
-      motionScale *= TUNING.soloFocusSolMotionScale;
-    }
-    if (arc.focus === "ecran" && screenEnabled) {
-      screenWeight = Math.max(screenWeight, TUNING.soloFocusScreenAnchor);
-      motionScale *= TUNING.soloFocusScreenMotionScale;
-    }
-  } else if (
-    mode === "duo" &&
-    screenEnabled &&
-    arc.excitement < 0.75 &&
-    arc.focus !== "ecran"
-  ) {
-    // Deux têtes : l'une mène, l'autre répond en tenant l'écran. Elles échangent
-    // leur rôle toutes les huit pulsations, au lieu de faire le même geste.
-    const leader = Math.floor(frame.beatIndex / 8) % 2;
-    if (deviceIndex !== leader) {
-      screenWeight = Math.max(screenWeight, 0.6);
-      motionScale *= 0.5;
-    }
-  }
-
-  if (chorusBlend > 0) {
-    screenWeight += (1 - screenWeight) * chorusBlend;
-    motionScale *= 1 - (1 - TUNING.chorusMotionScale) * chorusBlend;
-  }
-
-  // Le retrait avant un grand moment est sombre : la tête prend de l'avance et
-  // se replace vers l'écran pendant cette descente, au lieu de traverser la
-  // scène une fois le drop rallumé.
-  if (withdrawal > 0) {
-    if (screenEnabled) screenWeight += (1 - screenWeight) * withdrawal;
-    motionScale *= 1 - (1 - TUNING.withdrawalMotionScale) * withdrawal;
-  }
-
-  const zoneTarget = {
-    x: zoneCenter.x + offset.x * motionScale,
-    y: zoneCenter.y + offset.y * motionScale,
-    z: zoneCenter.z + offset.z * motionScale,
-  };
-  if (screenWeight <= 0) {
-    return { point: clampAimPoint(zoneTarget, room), screenWeight: 0 };
-  }
-
-  const yaw = (screen.yawDeg * Math.PI) / 180;
-  const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
-  const lane = (screenAim.x - screen.center.x) * right.x + (screenAim.z - screen.center.z) * right.z;
-  const half = Math.max(0.01, screen.width / 2);
-  const lateral = clamp(
-    lane +
-      offset.x * motionScale * TUNING.screenMotionHorizontalScale,
-    -half,
-    half,
-  );
-  const screenTarget = {
-    x: screen.center.x + right.x * lateral,
-    y: screenAim.y + offset.y * motionScale,
-    z: screen.center.z + right.z * lateral,
-  };
-  return {
-    point: clampAimPoint(lerpPoint(zoneTarget, screenTarget, screenWeight), room),
-    screenWeight,
-  };
-}
-
-/** Garde une cible dans la salle pour ne jamais viser derrière un mur. */
-function clampAimPoint(point: Point3, room: Room): Point3 {
-  const halfWidth = Math.max(0, room.width / 2);
-  const halfDepth = Math.max(0, room.depth / 2);
-  const height = Math.max(0, room.height);
-  return {
-    x: Math.min(halfWidth, Math.max(-halfWidth, point.x)),
-    y: Math.min(height, Math.max(0, point.y)),
-    z: Math.min(halfDepth, Math.max(-halfDepth, point.z)),
-  };
 }
 
 /**
@@ -1235,79 +981,11 @@ function accentWeightFor(
   return clamp01(previousWeight * (1 - look.mix) + currentWeight * look.mix);
 }
 
-/**
- * Contraintes mécaniques de l'appareil, lues une fois par cible.
- *
- * La distance et l'écart vertical viennent de la géométrie de la salle : c'est
- * eux qui traduisent un parcours en mètres en amplitude angulaire. La course
- * utile et les vitesses viennent du patch.
- */
-function movementLimits(
-  fixture: Fixture,
-  zone: AimZone,
-  frame: FrameState,
-  ceilingHeightM: number,
-): MovementLimits {
-  const center = zoneCenterPoint(zone);
-  const position = fixture.placement.position;
-  const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } = fixture.placement.orientation;
-  const centerAngles = aimAngles(position, center);
-  const ceilingAngles = aimAngles(position, {
-    x: center.x,
-    y: Math.max(center.y, ceilingHeightM),
-    z: center.z,
-  });
-
-  return {
-    distanceM: Math.hypot(center.x - position.x, center.z - position.z),
-    verticalM: center.y - position.y,
-    panSpanDeg: usableSpanDeg(centerAngles.panDeg, panZeroDeg, panRangeDeg),
-    tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg),
-    ceilingTiltDeg: Math.abs(ceilingAngles.tiltDeg - centerAngles.tiltDeg),
-    panMaxSpeedDegPerSec: TUNING.panMaxSpeedDegPerSec,
-    tiltMaxSpeedDegPerSec: TUNING.tiltMaxSpeedDegPerSec,
-    beatPeriodSec: beatPeriodSec(frame),
-  };
-}
-
 /** Durée d'un temps, bornée pour qu'une mesure aberrante ne fige pas la figure. */
 function beatPeriodSec(frame: FrameState): number {
   const gap = frame.beatGapAverage ?? frame.beatGap ?? TUNING.movementDefaultBeatSec;
   if (!Number.isFinite(gap)) return TUNING.movementDefaultBeatSec;
   return clamp(gap, TUNING.movementMinBeatSec, TUNING.movementMaxBeatSec);
-}
-
-/**
- * Point de l'écran visé par une tête.
- *
- * Plusieurs têtes se répartissent sur la largeur réelle de l'écran, dans son
- * orientation. Une seule tête vise le centre.
- */
-function screenAimPoint(
-  screen: ProjectionScreen,
-  deviceIndex: number,
-  deviceCount: number,
-): Point3 {
-  const count = Math.max(1, deviceCount);
-  const lane = count === 1 ? 0 : (deviceIndex / (count - 1)) * 2 - 1;
-  const yaw = (screen.yawDeg * Math.PI) / 180;
-  // `right` suit la largeur de l'écran : à 0°, il va vers +x, comme le pan.
-  const offset = (lane * screen.width * TUNING.showSpreadRatio) / 2;
-  return {
-    x: screen.center.x + Math.cos(yaw) * offset,
-    y: screen.center.y,
-    z: screen.center.z - Math.sin(yaw) * offset,
-  };
-}
-
-/** Interpolation linéaire entre deux points 3D, sans modifier les entrées. */
-function lerpPoint(from: Point3, to: Point3, ratio: number): Point3 {
-  const t = clamp01(ratio);
-  return {
-    x: from.x + (to.x - from.x) * t,
-    y: from.y + (to.y - from.y) * t,
-    z: from.z + (to.z - from.z) * t,
-  };
 }
 
 /**
@@ -1739,35 +1417,6 @@ function writeColor(
   if (blanc !== undefined) {
     writeChannel(univers, blanc, Math.round(255 * dimmer01));
   }
-}
-
-/**
- * Pan et tilt dérivés de la position de l'appareil et du point visé dans la
- * zone. Le balayage ne vit plus ici : la cible porte déjà le déplacement dans
- * la zone utile, calculé pour que deux frames identiques donnent le même tour.
- */
-function writeMovement(
-  univers: Uint8Array,
-  fixture: Fixture,
-  frame: FrameState,
-  target: Point3,
-  extraTiltLiftDeg = 0,
-): void {
-  const { panDeg, tiltDeg } = aimAngles(fixture.placement.position, target);
-
-  // Le tilt ne suit pas la zone : il lève les faisceaux pendant une montée et
-  // les abaisse à l'impact, pour que le corps suive la musique. La tête mobile
-  // du couple reçoit une levée supplémentaire pour amplifier le build.
-  const tiltCible =
-    tiltDeg +
-    (TUNING.tiltLiftDeg + extraTiltLiftDeg) * clamp01(frame.build) -
-    TUNING.tiltDropDeg * clamp01(frame.drop);
-
-  const { panRangeDeg, tiltRangeDeg, panZeroDeg, tiltZeroDeg } = fixture.placement.orientation;
-  const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
-
-  writeAxis(univers, fixture, "pan", panDeg, panZeroDeg, panRangeDeg, invertPan);
-  writeAxis(univers, fixture, "tilt", tiltCible, tiltZeroDeg, tiltRangeDeg, invertTilt);
 }
 
 /**

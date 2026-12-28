@@ -11,8 +11,6 @@ import { describe, expect, test } from "bun:test";
 
 import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
 import {
-  aimAngles,
-  degreesToDmx,
   degreesToDmx16,
   dmxToDegrees,
   dmxToDegrees16,
@@ -698,10 +696,10 @@ describe("direct : refrain et écran du show", () => {
     const plein = run({ patch, frame: frame({ chorus: 1 }) });
     const rien = run({ patch, frame: frame({ chorus: 0 }) });
 
-    // À mi-refrain, la cible est entre la piste et l'écran : les valeurs ne
-    // sont ni celles du balayage, ni celles du show plein.
-    expect(mi[0]).not.toBe(plein[0]);
-    expect(mi[0]).not.toBe(rien[0]);
+    // À mi-refrain, la cible est entre la piste et l'écran : le couple pan/tilt
+    // n'est ni celui du balayage, ni celui du show plein.
+    expect([mi[0], mi[1]]).not.toEqual([plein[0], plein[1]]);
+    expect([mi[0], mi[1]]).not.toEqual([rien[0], rien[1]]);
   });
 
   test("répartit les têtes sur la largeur orientée de l'écran", () => {
@@ -920,31 +918,45 @@ describe("direct : duo de têtes mobiles", () => {
     });
   }
 
-  test("une tête mène, l'autre tient l'écran, puis elles échangent", () => {
+  test("les deux têtes d'un duo suivent la figure du cue sans se confondre", () => {
     const first = sideWash("a", 1, -5);
     const second = sideWash("b", 4, 5);
     const patch = patchWith(first, second);
-    // beatIndex 3 : la première mène. La seconde vise un point entre le centre
-    // de la zone et l'écran.
-    const univers = run({ patch, frame: frame({ beatIndex: 3 }) });
-
-    const screen = patch.screen;
-    const laneOffset = (screen.width * TUNING.showSpreadRatio) / 2;
-    const screenAim = { x: laneOffset, y: screen.center.y, z: screen.center.z };
-    const answer = {
-      x: 0 + (screenAim.x - 0) * 0.6,
-      y: patch.zone.height + (screenAim.y - patch.zone.height) * 0.6,
-      z: 0 + (screenAim.z - 0) * 0.6,
+    const cue: ShowCue = {
+      index: 0,
+      start: 0,
+      end: 20,
+      section: null,
+      group: null,
+      role: "couplet",
+      mood: "pulse",
+      reason: "section",
+      intent: { energy: 0.7, contrast: 0.5, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 20, role: "dominante" }],
+      gestures: [{ level: "4", start: 0, end: 20, kind: "tenir", intensity: 0.7 }],
+      looks: [
+        {
+          start: 0,
+          end: 20,
+          phraseIndex: 0,
+          look: "coupe",
+          solo: "pose",
+          movement: "balayage",
+        },
+      ],
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "couplet", motifs: ["kick"], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
     };
-    const angles = aimAngles(second.placement.position, answer);
-    const expectedPan = degreesToDmx(angles.panDeg, -180, 360, false);
-    const expectedTilt = degreesToDmx(angles.tiltDeg, 0, 180, false);
+    const early = run({ patch, frame: frame({ beatIndex: 3, cue }) });
+    const later = run({ patch, frame: frame({ beatIndex: 9, cue }) });
 
-    // La figure garde son parcours autour du point de réponse : la tête reste
-    // dans la direction centre-écran sans se figer sur un point unique.
-    expect(Math.abs((univers[3] ?? 0) - expectedPan)).toBeLessThanOrEqual(3);
-    expect(Math.abs((univers[4] ?? 0) - expectedTilt)).toBeLessThanOrEqual(3);
-    expect(univers[3]).not.toBe(univers[0]);
+    // Les deux têtes ne visent pas le même point au même instant et évoluent
+    // ensemble avec la musique.
+    expect([early[0], early[1]]).not.toEqual([early[3], early[4]]);
+    expect([early[0], early[1]]).not.toEqual([later[0], later[1]]);
+    expect([early[3], early[4]]).not.toEqual([later[3], later[4]]);
   });
 });
 

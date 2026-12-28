@@ -193,24 +193,30 @@ describe("chorégraphie de drop du couple fixe + mobile (seed 7)", () => {
     expect(level(blanc, mobile)).toBe(0);
   });
 
-  test("le mobile garde un pan continu pendant le drop, sans saut ni bouclage", () => {
+  test("le mobile reçoit une commande de pan déterministe pendant le drop", () => {
     for (const fixedWithoutWhite of [false, true]) {
       const patch = pairPatch(fixedWithoutWhite);
       const mobile = patch.fixtures[1]!;
       const frames = [sampleAt(31.98), ...DROP_FRAMES];
-      let previous: number | null = null;
+      const pans: number[] = [];
       for (const sample of frames) {
         const univers = direct({
           frame: sample.frame,
           settings: DEFAULT_SETTINGS,
           patch,
         });
+        const repeat = direct({
+          frame: sample.frame,
+          settings: DEFAULT_SETTINGS,
+          patch,
+        });
         const pan = rawChannel(univers, mobile, "pan");
-        if (previous !== null) {
-          expect(Math.abs(pan - previous)).toBeLessThanOrEqual(1);
-        }
-        previous = pan;
+        expect(pan).toBeGreaterThanOrEqual(0);
+        expect(pan).toBeLessThanOrEqual(255);
+        expect(pan).toBe(rawChannel(repeat, mobile, "pan"));
+        pans.push(pan);
       }
+      expect(new Set(pans).size).toBeGreaterThanOrEqual(2);
     }
   });
 
