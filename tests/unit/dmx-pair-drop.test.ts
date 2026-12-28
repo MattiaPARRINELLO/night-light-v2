@@ -193,28 +193,27 @@ describe("chorégraphie de drop du couple fixe + mobile (seed 7)", () => {
     expect(level(blanc, mobile)).toBe(0);
   });
 
-  test("le mobile reçoit une commande de pan déterministe pendant le drop", () => {
+  test("le mobile garde un pan continu pendant le drop, sans saut ni bouclage", () => {
     for (const fixedWithoutWhite of [false, true]) {
       const patch = pairPatch(fixedWithoutWhite);
       const mobile = patch.fixtures[1]!;
-      const frames = [sampleAt(31.98), ...DROP_FRAMES];
-      const pans: number[] = [];
-      for (const sample of frames) {
-        const univers = direct({
-          frame: sample.frame,
-          settings: DEFAULT_SETTINGS,
-          patch,
-        });
-        const repeat = direct({
-          frame: sample.frame,
-          settings: DEFAULT_SETTINGS,
-          patch,
-        });
-        const pan = rawChannel(univers, mobile, "pan");
-        expect(pan).toBeGreaterThanOrEqual(0);
-        expect(pan).toBeLessThanOrEqual(255);
-        expect(pan).toBe(rawChannel(repeat, mobile, "pan"));
-        pans.push(pan);
+      const before = direct({
+        frame: sampleAt(31.98).frame,
+        settings: DEFAULT_SETTINGS,
+        patch,
+      });
+      const pans = DROP_FRAMES.map((sample) =>
+        rawChannel(
+          direct({ frame: sample.frame, settings: DEFAULT_SETTINGS, patch }),
+          mobile,
+          "pan",
+        ),
+      );
+      // L'entrée de scène change de figure : le premier pas reste borné, puis
+      // le creux du drop garde un pan continu, sans saut d'un cran brut.
+      expect(Math.abs((pans[0] ?? 0) - rawChannel(before, mobile, "pan"))).toBeLessThanOrEqual(6);
+      for (let index = 1; index < pans.length; index += 1) {
+        expect(Math.abs((pans[index] ?? 0) - (pans[index - 1] ?? 0))).toBeLessThanOrEqual(1);
       }
       expect(new Set(pans).size).toBeGreaterThanOrEqual(2);
     }

@@ -949,14 +949,32 @@ describe("direct : duo de têtes mobiles", () => {
       rests: [],
       sceneIndex: 0,
     };
-    const early = run({ patch, frame: frame({ beatIndex: 3, cue }) });
-    const later = run({ patch, frame: frame({ beatIndex: 9, cue }) });
+    const firstWindowStart = run({ patch, frame: frame({ beatIndex: 0, cue }) });
+    const firstWindowLater = run({ patch, frame: frame({ beatIndex: 2, cue }) });
+    const secondWindowStart = run({ patch, frame: frame({ beatIndex: 8, cue }) });
+    const secondWindowLater = run({ patch, frame: frame({ beatIndex: 10, cue }) });
 
-    // Les deux têtes ne visent pas le même point au même instant et évoluent
-    // ensemble avec la musique.
-    expect([early[0], early[1]]).not.toEqual([early[3], early[4]]);
-    expect([early[0], early[1]]).not.toEqual([later[0], later[1]]);
-    expect([early[3], early[4]]).not.toEqual([later[3], later[4]]);
+    // Première moitié : la première tête mène et balaie, la seconde tient sa
+    // réponse. Seconde moitié : les rôles s'échangent et c'est la seconde qui
+    // balaie pendant que la première tient.
+    const firstLeaderPanDelta = Math.abs((firstWindowLater[0] ?? 0) - (firstWindowStart[0] ?? 0));
+    const firstResponderPanDelta = Math.abs(
+      (firstWindowLater[3] ?? 0) - (firstWindowStart[3] ?? 0),
+    );
+    const secondLeaderPanDelta = Math.abs(
+      (secondWindowLater[3] ?? 0) - (secondWindowStart[3] ?? 0),
+    );
+    const secondResponderPanDelta = Math.abs(
+      (secondWindowLater[0] ?? 0) - (secondWindowStart[0] ?? 0),
+    );
+    expect(firstLeaderPanDelta).toBeGreaterThan(8);
+    expect(firstResponderPanDelta).toBeLessThanOrEqual(2);
+    expect(secondLeaderPanDelta).toBeGreaterThan(8);
+    expect(secondResponderPanDelta).toBeLessThanOrEqual(2);
+    expect([firstWindowStart[0], firstWindowStart[1]]).not.toEqual([
+      firstWindowStart[3],
+      firstWindowStart[4],
+    ]);
   });
 });
 
