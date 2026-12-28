@@ -20,7 +20,7 @@ import {
 } from "../../src/core/dmx/strobe";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import { TUNING } from "../../src/core/dmx/tuning";
-import type { Fixture, Patch } from "../../src/core/dmx/types";
+import type { Fixture, FixtureRole, Patch } from "../../src/core/dmx/types";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 function parFixStrobe(): { patch: Patch; fixture: Fixture } {
@@ -83,5 +83,58 @@ describe("sortie réelle du canal strobe", () => {
       changes += 1;
     }
     expect(changes).toBeGreaterThanOrEqual(2);
+  });
+
+  test("le canal strobe suit le tirage tenu pour plusieurs seeds, rôles et tailles de troupe", () => {
+    const template = TEMPLATES.find((entry) => entry.id === "par-rgb-strobe-5ch");
+    if (template === undefined) throw new Error("gabarit PAR 5 canaux dimmer RGB + strobe absent");
+    const roles: readonly FixtureRole[] = ["ambiance", "accent"];
+    for (const count of [1, 2, 4] as const) {
+      for (const seed of [1, 7, 23]) {
+        const fixtures = Array.from({ length: count }, (_, index) => {
+          const fixture = instantiateTemplate(template, 1 + index * 5, `par-${index}`);
+          fixture.placement.position = { x: -5 + index, y: 0, z: 3.5 };
+          fixture.role = roles[index % roles.length]!;
+          return fixture;
+        });
+        const patch: Patch = { ...createEmptyPatch(), fixtures };
+        for (const sample of monolightFrames({ seed })) {
+          const univers = direct({ frame: sample.frame, settings: DEFAULT_SETTINGS, patch });
+          const expected = strobeChannelDmx(heldStrobeFrequency(sample.frame));
+          for (const fixture of fixtures) {
+            const channel = fixture.channels.find((slot) => slot.fn === "strobe")!;
+            const value = univers[channel.address - 1] ?? 0;
+            expect(value === 0 || value === expected).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  test("la valeur du canal ne change pas avant strobeHoldSec sur la timeline avec cue", () => {
+    const template = TEMPLATES.find((entry) => entry.id === "par-rgb-strobe-5ch");
+    if (template === undefined) throw new Error("gabarit PAR 5 canaux dimmer RGB + strobe absent");
+    const fixture = instantiateTemplate(template, 1, "par-strobe");
+    fixture.placement.position = { x: -5, y: 0, z: 3.5 };
+    fixture.role = "accent";
+    const patch: Patch = { ...createEmptyPatch(), fixtures: [fixture] };
+    const samples = monolightFrames({ seed: 11 });
+    let last: { value: number; since: number } | null = null;
+    let changes = 0;
+    for (const sample of samples) {
+      const univers = direct({ frame: sample.frame, settings: DEFAULT_SETTINGS, patch });
+      const value = univers[4] ?? 0;
+      if (value === 0) continue;
+      expect(value).toBe(strobeChannelDmx(heldStrobeFrequency(sample.frame)));
+      if (last === null) {
+        last = { value, since: sample.time };
+        continue;
+      }
+      if (value === last.value) continue;
+      expect(sample.time - last.since).toBeGreaterThanOrEqual(TUNING.strobeHoldSec);
+      last = { value, since: sample.time };
+      changes += 1;
+    }
+    expect(changes).toBeGreaterThanOrEqual(1);
   });
 });
