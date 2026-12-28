@@ -38,21 +38,58 @@ export function aimAngles(from: Point3, target: Point3): AimAngles {
   return { panDeg, tiltDeg };
 }
 
+/**
+ * Coordonnée moteur équivalente d'un angle, dans la plage physique autorisée.
+ *
+ * Sur une course d'au moins un tour, une même direction physique possède
+ * plusieurs coordonnées moteur séparées de 360°. On retient celle la plus
+ * proche de `referenceDeg` (par défaut le milieu décalé de la course, ce qui
+ * place la couture à l'opposé du zéro) pour ne jamais sauter de joint. Une
+ * course plus courte qu'un tour borne simplement l'angle.
+ */
+export function equivalentMotorDeg(
+  deg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  referenceDeg: number = zeroDeg + rangeDeg - 180,
+): number {
+  if (!(rangeDeg > 0)) return zeroDeg;
+  if (rangeDeg < 360) return clamp(deg, zeroDeg, zeroDeg + rangeDeg);
+
+  const maxDeg = zeroDeg + rangeDeg;
+  const base = zeroDeg + wrapPositive(deg - zeroDeg, 360);
+  let best = base;
+  let bestDistance = Math.abs(base - referenceDeg);
+  for (let candidate = base + 360; candidate <= maxDeg + 1e-9; candidate += 360) {
+    const distance = Math.abs(candidate - referenceDeg);
+    if (distance < bestDistance - 1e-9) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
 /** Conversion angle vers valeur DMX, avec zéro mécanique, amplitude et inversion. */
 export function degreesToDmx(
   deg: number,
   zeroDeg: number,
   rangeDeg: number,
   invert: boolean,
+  referenceDeg?: number,
 ): number {
   if (rangeDeg <= 0) throw new Error("rangeDeg doit être strictement positif");
 
   // Une course d'au moins un tour peut atteindre n'importe quelle direction :
   // on ramène l'angle dans le tour, sinon un pan négatif (viser à gauche du
-  // zéro) serait borné à 0 et le faisceau partirait du mauvais côté.
+  // zéro) serait borné à 0 et le faisceau partirait du mauvais côté. Avec une
+  // référence de position précédente, on choisit l'équivalent le plus proche
+  // dans la plage pour rester continu autour du zéro.
   const relative =
     rangeDeg >= 360
-      ? wrapPositive(deg - zeroDeg, 360)
+      ? referenceDeg === undefined
+        ? wrapPositive(deg - zeroDeg, 360)
+        : equivalentMotorDeg(deg, zeroDeg, rangeDeg, referenceDeg) - zeroDeg
       : clamp(deg - zeroDeg, 0, rangeDeg);
   const raw = (relative / rangeDeg) * 255;
   const value = Math.round(clamp(raw, 0, 255));
@@ -89,12 +126,15 @@ export function degreesToDmx16(
   zeroDeg: number,
   rangeDeg: number,
   invert: boolean,
+  referenceDeg?: number,
 ): DmxPair {
   if (rangeDeg <= 0) throw new Error("rangeDeg doit être strictement positif");
 
   const relative =
     rangeDeg >= 360
-      ? wrapPositive(deg - zeroDeg, 360)
+      ? referenceDeg === undefined
+        ? wrapPositive(deg - zeroDeg, 360)
+        : equivalentMotorDeg(deg, zeroDeg, rangeDeg, referenceDeg) - zeroDeg
       : clamp(deg - zeroDeg, 0, rangeDeg);
   const raw = Math.round(clamp((relative / rangeDeg) * 65535, 0, 65535));
   const value = invert ? 65535 - raw : raw;

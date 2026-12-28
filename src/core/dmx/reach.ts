@@ -7,7 +7,7 @@
  * le repère de la salle ; la conversion en coordonnée moteur est faite ici.
  */
 
-import { aimAngles, type Point3 } from "./aim";
+import { aimAngles, equivalentMotorDeg, type Point3 } from "./aim";
 import type { AimPoint, Fixture } from "./types";
 
 /** Atteignabilité d'un point pour une tête donnée. */
@@ -64,10 +64,25 @@ export function aimReach(fixture: Fixture, point: AimPoint, marginDeg = 0): AimR
   };
 }
 
-/** Coordonnée pan relative au zéro, dans le sens de la course. */
-export function panRelativeDeg(angleDeg: number, zeroDeg: number, rangeDeg: number): number {
+/**
+ * Coordonnée pan relative au zéro, dans le sens de la course.
+ *
+ * Sur une course d'au moins un tour, la direction se répète tous les 360° : on
+ * retient l'équivalent dans la plage autorisée le plus proche de la référence
+ * (position moteur précédente), au lieu d'un modulo sec qui sauterait au zéro.
+ * Sans référence, le milieu décalé de la course place la couture à l'opposé du
+ * zéro, souvent le centre de la salle.
+ */
+export function panRelativeDeg(
+  angleDeg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  referenceDeg?: number,
+): number {
   const raw = wrapPositive(angleDeg - zeroDeg, 360);
-  if (rangeDeg >= 360) return raw;
+  if (rangeDeg >= 360) {
+    return equivalentMotorDeg(zeroDeg + raw, zeroDeg, rangeDeg, referenceDeg) - zeroDeg;
+  }
   return raw <= rangeDeg ? raw : raw - 360;
 }
 
@@ -81,11 +96,12 @@ export function tiltRelativeDeg(angleDeg: number, zeroDeg: number, rangeDeg: num
 export function solveAimPose(
   fixture: Fixture,
   point: Point3,
+  referencePanMotorDeg?: number,
 ): { panMotorDeg: number; tiltMotorDeg: number } {
   const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } =
     fixture.placement.orientation;
   const angles = aimAngles(fixture.placement.position, point);
-  const panRel = panRelativeDeg(angles.panDeg, panZeroDeg, panRangeDeg);
+  const panRel = panRelativeDeg(angles.panDeg, panZeroDeg, panRangeDeg, referencePanMotorDeg);
   const tiltRel = tiltRelativeDeg(angles.tiltDeg, tiltZeroDeg, tiltRangeDeg);
   return {
     panMotorDeg: panZeroDeg + clamp(panRel, 0, panRangeDeg),

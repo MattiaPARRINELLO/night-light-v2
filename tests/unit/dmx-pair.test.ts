@@ -442,8 +442,8 @@ describe("couple fixe + mobile : témoins des autres salles inchangés", () => {
     // mouvement des têtes mobiles (pan et tilt des salles duo et troupe).
     const expected: Record<string, string> = {
       mono: "ca9d2061a7ff0384e6606bc70997d8661738e713814cee0d785d6cf3806f54e6",
-      duo: "1e765cb3c1a7e3b405d64f9c5dd137911b2015b10e832f18375872953eb0c0c9",
-      troupe: "abdd53b1cdcf0306af7d915b193c0a312b2759d40658227606f5eb3d223c9c8a",
+      duo: "f371cb3aae0d1230da1f7e8b3314c4cf2ee6a13ccbbada2744f37ed6b89781e4",
+      troupe: "565433a2cb9b653b2f7c5b21de0034e3fcd99f71a62c235bebe127d6ba7dc5fb",
     };
     for (const [name, patch] of Object.entries(witnessPatches())) {
       const hash = new Bun.CryptoHasher("sha256");
