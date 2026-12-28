@@ -469,17 +469,13 @@ function readUniverse(
     const targeted = strobe.side === 0 || numericSide === 0 || numericSide === strobe.side;
     const strobeActive = strobe.active && !strobe.blackout && targeted;
 
+    // La table de calibration s'applique à la valeur brute du canal telle
+    // qu'envoyée sur le câble, sans annuler min, max ni l'inversion du patch.
     const strobeSlot = findChannel(fixture, "strobe");
     const strobeChannelValue =
-      strobeSlot === undefined
-        ? null
-        : Math.round((readChannel(univers, strobeSlot) ?? 0) * 255);
+      strobeSlot === undefined ? null : readRaw(univers, strobeSlot);
     const softwareGateHz =
-      strobeSlot === null || strobeSlot === undefined
-        ? strobeActive
-          ? strobe.frequencyHz
-          : 0
-        : null;
+      strobeSlot === undefined ? (strobeActive ? strobe.frequencyHz : 0) : null;
     readings.push({
       fixtureId: fixture.id,
       side,
