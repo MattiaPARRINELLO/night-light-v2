@@ -207,6 +207,26 @@ describe("interpolation", () => {
     expect(mid.x / full.x).toBeCloseTo(0.5, 1);
   });
 
+  test("une course de 540 interpole la vraie course du moteur", () => {
+    const fixture = fixtureWith({
+      placement: {
+        position: { x: 0, y: 3, z: 0 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 540, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+    const patch = patchWith(fixture);
+    // 165/255 de 540° valent environ 349°, puis le moteur est commandé à 0°.
+    const previous = universe({ 1: 165, 2: 0 });
+    const current = universe({ 1: 0, 2: 0 });
+
+    const mid = beamDirection(fixture, patch, current, { previous, mix: 0.5 });
+
+    // La coordonnée moteur passe par ~175°, derrière la lyre, et non par 350°.
+    expect(mid.z).toBeLessThan(-0.5);
+    expect(Math.abs(mid.x)).toBeLessThan(0.3);
+  });
+
   test("un franchissement du zéro ne fait pas le tour à l'envers", () => {
     const patch = patchWith(fixtureWith());
     const fixture = fixtureWith();

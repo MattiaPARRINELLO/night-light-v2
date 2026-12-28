@@ -176,10 +176,10 @@ function axisDegrees(
 /**
  * Angle de l'axe, interpolé entre deux trames quand un mélange est fourni.
  *
- * L'interpolation se fait dans le domaine angulaire : sur une course de plus
- * d'un tour, une valeur qui passe de 359° à 1° avance de 2° et non de 358°.
- * Sans cela, le faisceau ferait un tour complet en sens inverse à chaque
- * franchissement du zéro.
+ * Sur une course finie, on interpole la coordonnée moteur réelle : sur une
+ * lyre 540°, passer de 359° à 0° fait bien parcourir 359° au moteur, pas 1°.
+ * Seule une course d'exactement un tour est périodique, et prend alors le
+ * plus court chemin à travers la couture du zéro.
  */
 function blendedAxisDegrees(
   universe: Uint8Array,
@@ -193,8 +193,13 @@ function blendedAxisDegrees(
   const previous = axisDegrees(blend.previous, fixture, axis);
   if (previous === null) return current;
 
+  const { orientation } = fixture.placement;
+  const rangeDeg = axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
   const mix = clamp(blend.mix, 0, 1);
-  return previous + angularDeltaDeg(previous, current) * mix;
+  if (Math.abs(rangeDeg - 360) <= 1e-6) {
+    return previous + angularDeltaDeg(previous, current) * mix;
+  }
+  return previous + (current - previous) * mix;
 }
 
 
