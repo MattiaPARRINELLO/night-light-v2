@@ -363,14 +363,18 @@ function dropGrooveStrobe(
       ? Math.max(0, Math.floor(frame.barIndex))
       : Math.max(0, Math.floor(frame.beatIndex / beats));
   const rankSalt = profile.rank * 131;
-  // Le motif de la partition décide du silence complet, jamais d'un pas sur
-  // deux : couper le strobe entre deux demi-temps donnait des salves trop
-  // courtes qui semblaient hésiter. Sans partition, la figure de mesure est
-  // toujours une plage continue de fin de mesure, elle non plus découpée en
-  // temps isolés.
+  const localBar = dropGrooveLocalBar(frame, beats);
+  // Une respiration planifiée coupe une mesure entière, jamais un demi-temps,
+  // et seulement après les premières mesures du drop. La première mesure reste
+  // sans coupure pour ne pas ralentir l'impact.
+  if (dropGrooveResting(frame, profile, localBar)) return null;
+  // La première mesure garde la continuité du motif (silence seulement s'il
+  // est entièrement silencieux) ; ensuite le motif planifié décide des pas
+  // actifs. Sans partition, la figure de mesure reste une plage continue de
+  // fin de mesure, jamais découpée en temps isolés.
   let active: boolean;
   if (rhythm !== null) {
-    active = rhythm.motif !== "silence";
+    active = localBar === 0 ? rhythm.motif !== "silence" : rhythm.active;
   } else {
     const roll = hash01(frame.seed, frame.scene.index, barIndex + 701 + rankSalt);
     const bias = (profile.strength - 0.5) * 0.18;
@@ -412,6 +416,36 @@ function dropGrooveStrobe(
       ? "couleur"
       : profile.strobeStyle;
   return stateOf(frame, style, level * force);
+}
+
+/** Mesure locale du drop, alignée sur les frontières de mesure entières. */
+function dropGrooveLocalBar(frame: FrameState, beats: number): number {
+  if (!Number.isFinite(frame.dropAge)) return 0;
+  const rawBeatSec = frame.beatGapAverage ?? frame.beatGap;
+  const beatSec =
+    rawBeatSec !== undefined && Number.isFinite(rawBeatSec) && rawBeatSec > 0
+      ? rawBeatSec
+      : TUNING.strobeDefaultBeatSec;
+  return Math.max(0, Math.floor(frame.dropAge / Math.max(beatSec * beats, 0.001)));
+}
+
+/**
+ * Vrai si la mesure locale du drop est la mesure de repos tirée par la graine.
+ *
+ * Chaque bloc de `dropGrooveRestPeriodBars` mesures après les premières
+ * mesures contient exactement une mesure de repos, alignée sur la frontière de
+ * mesure. La fonction reste pure de la frame et de la graine.
+ */
+function dropGrooveResting(frame: FrameState, profile: DropProfile, localBar: number): boolean {
+  const startBar = Math.max(0, Math.floor(TUNING.dropGrooveRestStartBars));
+  if (localBar < startBar) return false;
+  const period = Math.max(1, Math.floor(TUNING.dropGrooveRestPeriodBars));
+  const offset = localBar - startBar;
+  const block = Math.floor(offset / period);
+  const position = offset - block * period;
+  const salt = block * 97 + profile.rank * 131 + 953;
+  const draw = Math.floor(hash01(frame.seed, frame.scene.index, salt) * period);
+  return position === draw;
 }
 
 /** Strobe de montée : il frappe par vagues, à vitesse tenue par la phrase. */
