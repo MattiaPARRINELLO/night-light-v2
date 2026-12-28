@@ -2,8 +2,8 @@
  * Tests du profil de salle.
  *
  * Le directeur choisit sa grammaire selon ce qui est réellement installé :
- * une tête seule ne doit pas jouer du gauche-droite, deux têtes se répondent,
- * trois et plus forment une troupe.
+ * une tête seule ne doit pas jouer du gauche-droite, un fixe et une mobile
+ * forment un couple, deux têtes se répondent, trois et plus forment une troupe.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -58,12 +58,41 @@ describe("rigProfile", () => {
     expect(rig.hasRight).toBe(false);
   });
 
+  test("un fixe et une tête mobile donnent le mode couple", () => {
+    const rig = rigProfile(patchWith(fixed("fixe"), mobile("a", 3)));
+
+    expect(rig.mode).toBe("couple");
+    expect(rig.mobileCount).toBe(1);
+  });
+
+  test("une tête mobile entourée de deux fixes n'est pas un solo", () => {
+    const rig = rigProfile(patchWith(fixed("a"), mobile("b", 0), fixed("c")));
+
+    expect(rig.mode).toBe("troupe");
+  });
+
   test("deux têtes donnent le mode duo", () => {
     const rig = rigProfile(patchWith(mobile("a", -3), mobile("b", 3)));
 
     expect(rig.mode).toBe("duo");
     expect(rig.hasLeft).toBe(true);
     expect(rig.hasRight).toBe(true);
+  });
+
+  test("un couple fixe + mobile n'est pas un solo", () => {
+    const rig = rigProfile(patchWith(fixed("fixe"), mobile("mobile", 3)));
+
+    expect(rig.mode).toBe("couple");
+    expect(rig.mobileCount).toBe(1);
+  });
+
+  test("une mobile entourée de deux fixes reste une troupe", () => {
+    const rig = rigProfile(
+      patchWith(fixed("gauche"), mobile("mobile", 0), fixed("droite")),
+    );
+
+    expect(rig.mode).toBe("troupe");
+    expect(rig.mobileCount).toBe(1);
   });
 
   test("trois têtes donnent la troupe", () => {

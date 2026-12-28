@@ -172,7 +172,7 @@ export function direct(input: DirectorInput): Uint8Array {
   const rig = rigProfile(input.patch);
   // Couple exact fixe + mobile : deux appareils dont une seule tête mobile.
   // Toute la chorégraphie de drop du couple passe par ce prédicat unique.
-  const isPair = fixtures.length === 2 && rig.mobileCount === 1;
+  const isPair = rig.mode === "couple";
   const inDropScene =
     input.frame.scene.role === "drop" || input.frame.scene.reason === "drop";
   // Une chorégraphie de drop n'a de sens qu'avec une seule lampe ou le couple

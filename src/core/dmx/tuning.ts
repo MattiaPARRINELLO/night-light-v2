@@ -600,8 +600,8 @@ export const TUNING = {
   strobeRestSec: 1.4,
   /** Cadence du transport DMX, en hertz. */
   dmxRefreshHz: 40,
-  /** Alternance des côtés dans un strobe latéral, en hertz. */
-  strobeSideSwitchHz: 4,
+  /** Nombre de mesures tenues par côté dans un strobe latéral. */
+  strobeSideSwitchBars: 1,
   /** Part du budget de flashs toujours accordée au strobe, 0..1. */
   strobeBudgetFloor: 0.55,
   /** Valeur DMX d'un canal d'appareil absent. */

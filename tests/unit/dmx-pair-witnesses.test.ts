@@ -6,8 +6,9 @@
  * SHA-256 de l'univers complet (512 octets) ont été relevées sur e87de79,
  * avant les règles du couple, sur six instants couvrant intro, couplet,
  * montée, drop et refrain, puis mises à jour le 2026-12-16 pour la
- * calibration et la tenue globales du strobe, et le 2026-12-21 pour la figure
- * plafond et le mouvement continu autour de l'écran.
+ * calibration et la tenue globales du strobe, le 2026-12-21 pour la figure
+ * plafond et le mouvement continu autour de l'écran, et le 2026-12-28 pour la
+ * bascule gauche-droite du strobe latéral calée sur la mesure (34,5 s).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -62,7 +63,7 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
       "8c7ad7feed394915ffe10d0bc54b48ac92da7bb8f86eab1a8b52da8434ff3ecc",
       "1090469bb62fc4ffbcef9d36853761071540303127d6341c7073041a9c9691f3",
       "fe73dfcf4ed0b4e9010a21625ff22a2e59a3b2db27422b1fb491ed45b45477be",
-      "6342c7254257539500ee78c3f044f7f8a6ea4bdd75774315f6821b151deca712",
+      "acad6bd9f01cc7edf1ce7b317433f5d338cbc9c689c8b559c40f38eae18280d6",
       "4a1d04ba2599c623ec24d1d74735a0b03e2291c3fcb3ef655095f931a69b6580",
       "81da3ca1c234d185661b8ccf9fb4e713b8bb8364a097fcd8436a90cac6604052",
     ],
@@ -74,7 +75,7 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
       "a330bf99abd451e1103c47e7fb21e2126944e5f1995b63e7a4faab8ddc824ad9",
       "e32378df3503d47160da8fcccaef1cd0a1c65219a88db3577816b1698ee65547",
       "aec76f866181d1b67ec1c88c390733bae8ef6cdaff74913b019db903b660a37d",
-      "6dde176052f310d672d746eaea6e4632a99d1dbcb77432e197303b03048c858b",
+      "9b3dcd1ba516813b072e6a2476370965661f440498c04ea930d245d0c676deaf",
       "b4829d22d09ff02fa84710cf93f18ff516b0d19780b6b036640769b0d8d795ff",
       "fc006efa8a6246d44728c712463415d5b6260f065701a90e62810604beea7920",
     ],

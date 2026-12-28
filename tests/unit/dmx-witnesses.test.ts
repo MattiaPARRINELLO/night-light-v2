@@ -67,9 +67,9 @@ function troupePatch(): Patch {
   return { ...createEmptyPatch(), fixtures };
 }
 
-// Empreintes mises à jour le 2026-12-16 : la calibration et la tenue du strobe
-// sont une correction globale voulue, qui change les canaux strobe et le
-// hachage logiciel des autres salles. Le reste de chaque univers demeure figé.
+// Empreintes mises à jour le 2026-12-16 (calibration et tenue du strobe) puis
+// le 2026-12-28 pour la bascule gauche-droite du strobe latéral calée sur la
+// mesure, qui déplace les seules empreintes duo et troupe à 35 s.
 const MONO = new Map<number, string>([
   [2, "7cc246f7b32e75d5bbbd92f37e88f5077f221fc4a5ea41dfe9b778eaf176425c"],
   [10, "51ac8fc711e661cf4125a8b017abdbe2f7687a9d4416b99d86d6e8dcfab9df3c"],
@@ -81,14 +81,14 @@ const DUO = new Map<number, string>([
   [2, "729c38689f89da0d789b6ce513017d0738164326ac734853ac03f128763b6f0c"],
   [10, "d1d79c815648f6fc8646527e9926372bc959d08cd0d3f5ea5c50e202598da0d8"],
   [28, "eeba5b49acd2cbb48989ac24ba06ae836b70c9cc30b1c85e3a8c885e6c2f175e"],
-  [35, "e8b707fac9d39dec5c59158ac742325869bd215a43464d1b0fcc7d6aec7faa09"],
+  [35, "a19accaf371ca2bb0840dedf34627eb41872bc73f7fc98e017b36d8665a62ef3"],
   [44, "9a9fe11d7efcd59a2b4a2ba324b2bde0e7a6a3801c10551b96f1acecd5418ade"],
 ]);
 const TROUPE = new Map<number, string>([
   [2, "d38c30794201e7aa9423b9bf385678e0fe89e9b1eb005e9b0743f488f2856bf0"],
   [10, "c684d9caf4155595ce4bc527e7efcc89dee6d206ce2fd959d27b508e645026e9"],
   [28, "41ecc1196d9111906480eaf04dbb687158d92a42026fc0453a6293b419abe671"],
-  [35, "8542597132bf17556d2c7faa02b4a432489e41f6f91b74ce299d6382ded85066"],
+  [35, "a094d2e6e1b5c4f0a361acc6d883e0356baf623938aee7222d58a5e653bf7d00"],
   [44, "568763cd8cfd44f1933400901d412d698e1d0a936e6d97a7b4b0f34d947acd6a"],
 ]);
 
