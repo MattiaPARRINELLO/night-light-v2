@@ -68,13 +68,23 @@ mêmes champs que la racine du morceau. Les fenêtres sont demi-ouvertes
 `refrain`, `montee`, `drop`, `finale`), les repos le rôle `repos` et les
 retraits le rôle `retrait`. Un cue vide rend des zéros lisibles.
 
+Chaque appareil de `fixtures[]` porte aussi `strobeHardware` et
+`strobeSoftware`, avec les mêmes trois mesures de stabilité lues sur son canal
+matériel ou sur le gate logiciel.
+
 La racine ajoute aussi `mono`, le même rapport complet obtenu avec un patch à un
 seul wash fixe RGBW : `tracks.<morceau>[...]` reste le patch multi-appareils,
 `mono.<morceau>` porte la variante mono avec ses propres `cues[]`. L'agrégat
 `aggregate` garde les champs historiques (`meanDimmer`, `meanStrobeShare`,
 `meanStrobeEventsPerMinute`, `meanRestStrobeShare`, plus `meanRestShare`), et
 ajoute `aggregate.cues` et `aggregate.mono.cues`, résumés par rôle de cue :
-nombre de cues, dimmer moyen, part de strobe et part de noir.
+nombre de cues, dimmer moyen, part de strobe et part de noir. Il résume aussi
+les mesures de stabilité du strobe : `meanStrobeFrequencyChangesPerMinute`,
+`maxStrobeContinuousSec`, `minStrobeHoldSec`, puis pour le canal matériel et le
+gate logiciel `meanStrobeHardwareFrequencyChangesPerMinute`,
+`maxStrobeHardwareContinuousSec`, `minStrobeHardwareHoldSec`,
+`meanStrobeSoftwareFrequencyChangesPerMinute`,
+`maxStrobeSoftwareContinuousSec` et `minStrobeSoftwareHoldSec`.
 
 ## Définitions
 
@@ -98,8 +108,9 @@ nombre de cues, dimmer moyen, part de strobe et part de noir.
   sans canal dédié. `strobeFrequencyChangesPerMinute` compte les changements
   entre deux fréquences actives, `strobeMaxContinuousSec` la plus longue plage
   sans retour à zéro et `strobeMinHoldSec` la plus courte tenue avant de
-  changer de fréquence. Les coupures à zéro ne masquent pas un changement trop
-  rapproché : viser au moins `strobeHoldSec` (5 s).
+  changer de fréquence, y compris la dernière tenue avant la fin du morceau.
+  Les coupures à zéro ne masquent pas un changement trop rapproché : viser au
+  moins `strobeHoldSec` (5 s).
 - **Teinte** : calculée depuis les canaux RVB. Un mélange quasi achromatique
   (strobe blanc, accent blanc) est ignoré pour ne pas gonfler la variance. Une
   roue de couleurs utilise le cran le plus proche.
