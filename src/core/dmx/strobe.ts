@@ -433,6 +433,33 @@ function dropGrooveLocalBar(frame: FrameState, beats: number): number {
 }
 
 /**
+ * Décalage de la mesure de repos dans un bloc, tiré par la graine.
+ *
+ * Un même décalage ne se répète jamais d'un bloc au suivant : sans ce garde,
+ * une graine qui tombe deux fois de suite sur la même position produirait un
+ * repos à intervalle fixe, donc un cycle prévisible.
+ */
+function dropGrooveRestDraw(
+  frame: FrameState,
+  profile: DropProfile,
+  period: number,
+  block: number,
+): number {
+  let previous = -1;
+  let draw = 0;
+  for (let index = 0; index <= block; index += 1) {
+    const salt = index * 97 + profile.rank * 131 + 953;
+    draw = Math.floor(hash01(frame.seed, frame.scene.index, salt) * period);
+    if (period > 1 && draw === previous) {
+      const alt = Math.floor(hash01(frame.seed, frame.scene.index, salt + 17) * (period - 1));
+      draw = alt >= previous ? alt + 1 : alt;
+    }
+    previous = draw;
+  }
+  return draw;
+}
+
+/**
  * Vrai si la mesure locale du drop est la mesure de repos tirée par la graine.
  *
  * Chaque bloc de `dropGrooveRestPeriodBars` mesures après les premières
@@ -446,8 +473,7 @@ function dropGrooveResting(frame: FrameState, profile: DropProfile, localBar: nu
   const offset = localBar - startBar;
   const block = Math.floor(offset / period);
   const position = offset - block * period;
-  const salt = block * 97 + profile.rank * 131 + 953;
-  const draw = Math.floor(hash01(frame.seed, frame.scene.index, salt) * period);
+  const draw = dropGrooveRestDraw(frame, profile, period, block);
   return position === draw;
 }
 

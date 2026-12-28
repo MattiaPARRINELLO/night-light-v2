@@ -438,7 +438,12 @@ describe("strobeFor : aigus, montée et cadence", () => {
   test("la respiration borne la durée d'une salve continue sur plusieurs graines", () => {
     const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
     const barSec = 2;
-    const maxRunBars = TUNING.dropGrooveRestStartBars + TUNING.dropGrooveRestPeriodBars - 1;
+    // Deux blocs consécutifs peuvent placer leur repos aux extrémités
+    // opposées : le trou maximal vaut alors 2 × période - 2 mesures.
+    const maxRunBars = Math.max(
+      TUNING.dropGrooveRestStartBars + TUNING.dropGrooveRestPeriodBars - 1,
+      2 * TUNING.dropGrooveRestPeriodBars - 2,
+    );
     for (const seed of [1, 7, 11, 23, 42]) {
       let run = 0;
       let maxRun = 0;
@@ -479,7 +484,10 @@ describe("strobeFor : aigus, montée et cadence", () => {
   });
 
   test("la respiration borne la salve continue du drop sur plusieurs seeds", () => {
-    const maxRun = TUNING.dropGrooveRestStartBars + TUNING.dropGrooveRestPeriodBars - 1;
+    const maxRun = Math.max(
+      TUNING.dropGrooveRestStartBars + TUNING.dropGrooveRestPeriodBars - 1,
+      2 * TUNING.dropGrooveRestPeriodBars - 2,
+    );
     for (const seed of [1, 7, 11, 23, 42]) {
       const planCue: ScoreCue = {
         index: 0,
@@ -537,6 +545,65 @@ describe("strobeFor : aigus, montée et cadence", () => {
       expect(longest).toBeGreaterThan(0);
       expect(longest).toBeLessThanOrEqual(maxRun);
       expect(restBars).toBeGreaterThan(0);
+    }
+  });
+
+  test("la respiration ne répète pas le même décalage d'un bloc au suivant", () => {
+    const planCue: ScoreCue = {
+      index: 0,
+      start: 0,
+      end: 64,
+      section: null,
+      group: null,
+      role: "drop",
+      mood: "explosif",
+      reason: "drop",
+      intent: { energy: 0.8, contrast: 0.6, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 64, role: "dominante" }],
+      gestures: [],
+      looks: [],
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "drop", motifs: ["croches"], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
+    };
+    const startBar = TUNING.dropGrooveRestStartBars;
+    const period = TUNING.dropGrooveRestPeriodBars;
+    const offsetsFor = (seed: number): number[] => {
+      const offsets: number[] = [];
+      for (let block = 0; block < 6; block += 1) {
+        let restOffset = -1;
+        for (let position = 0; position < period; position += 1) {
+          const bar = startBar + block * period + position;
+          const state = strobeFor(
+            drop({
+              t: bar * 2,
+              seed,
+              beat: 0,
+              beatAge: Infinity,
+              high: 0.5,
+              drop: 0,
+              dropAge: bar * 2,
+              barIndex: bar,
+              beatInBar: 0,
+              beatPhase: 0,
+              cue: planCue,
+            }),
+            settings({ flashes: 1.5 }),
+          );
+          if (!state.active) restOffset = position;
+        }
+        expect(restOffset).toBeGreaterThanOrEqual(0);
+        offsets.push(restOffset);
+      }
+      return offsets;
+    };
+    for (const seed of [1, 7, 11, 23, 42]) {
+      const offsets = offsetsFor(seed);
+      for (let block = 1; block < offsets.length; block += 1) {
+        expect(offsets[block]).not.toBe(offsets[block - 1]);
+      }
+      expect(offsetsFor(seed)).toEqual(offsets);
     }
   });
 
