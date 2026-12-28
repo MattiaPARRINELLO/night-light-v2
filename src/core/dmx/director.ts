@@ -913,6 +913,7 @@ export function direct(input: DirectorInput): Uint8Array {
           deviceCount: Math.max(1, mobileCount),
           lateral: spatialEntry?.lateral,
           layer: planMovement,
+          previousLayer: devicePlan?.previousMovement ?? null,
           arc,
         });
         writeMotorMovement(univers, fixture, pose.panMotorDeg, pose.tiltMotorDeg);

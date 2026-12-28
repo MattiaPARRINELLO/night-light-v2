@@ -44,6 +44,7 @@ import {
   fitSpatialTargetToLimits,
   neutralDirective,
   spatialDirectives,
+  type SpatialDirective,
   type SpatialPrimitive,
 } from "./primitives";
 import { rigProfile } from "./rig";
@@ -186,6 +187,8 @@ export interface CueDevicePlan {
   /** Budget effectivement accordé à cet appareil après capacités et mode réduit. */
   safety: CueSafety;
   layers: CueDeviceLayers;
+  /** Couche de mouvement de l'étape précédente pendant un fondu de look. */
+  previousMovement: CueMovementLayer | null;
   /** Vrai pour la variante mono. */
   solo: boolean;
   /** Look multi-appareils retenu. */
@@ -421,7 +424,10 @@ function compileResolved(
   const flags = intentionFlags(intentions);
   const energy = clamp01(cue.intent.energy);
   const time = finiteOr(options.time, cue.start);
-  const lookStep = currentLookStep(cue.looks ?? [], time, cue.start);
+  const looks = cue.looks ?? [];
+  const lookStep = currentLookStep(looks, time, cue.start);
+  const lookIndex = lookStep === null ? -1 : looks.indexOf(lookStep);
+  const previousLookStep = lookIndex > 0 ? looks[lookIndex - 1]! : null;
   const look = resolveLook(cue, lookStep, options.seed ?? 0, cue.index ?? 0);
   const soloLook =
     soloRoom ? resolveSoloLook(cue, lookStep, options.seed ?? 0, cue.index ?? 0) : null;
@@ -463,6 +469,19 @@ function compileResolved(
   const movementDirectives = movementWanted
     ? spatialDirectives({
         primitive: movementPrimitive,
+        devices: motionDevices,
+        beatIndex,
+        beatPhase,
+        cycleBeats,
+      })
+    : new Map();
+  const previousMovementWanted =
+    movementWanted &&
+    previousLookStep !== null &&
+    previousLookStep.movement !== movementKind;
+  const previousMovementDirectives = previousMovementWanted
+    ? spatialDirectives({
+        primitive: PRIMITIVE_BY_MOVEMENT[previousLookStep!.movement],
         devices: motionDevices,
         beatIndex,
         beatPhase,
@@ -591,6 +610,27 @@ function compileResolved(
       cycleStretch: fitted.cycleStretch,
       cycleBeats,
     };
+    const previousMovement = previousMovementWanted
+      ? buildPreviousMovementLayer({
+          fixture,
+          patch,
+          entry,
+          deviceCount: motionDevices.length,
+          kind: previousLookStep!.movement,
+          primitive: PRIMITIVE_BY_MOVEMENT[previousLookStep!.movement],
+          directive: previousMovementDirectives.get(fixture.id) ?? neutralDirective(0),
+          active: movementActive,
+          variant,
+          limits,
+          reachScale,
+          beatIndex,
+          beatPhase,
+          energy,
+          seed: options.seed ?? 0,
+          cue,
+          cycleBeats,
+        })
+      : null;
 
     const accentAssigned = accentIds.has(fixture.id);
     const accentActive =
@@ -673,6 +713,7 @@ function compileResolved(
       capabilities: caps,
       safety: deviceSafety,
       layers: { wash, movement, accent, strobe },
+      previousMovement,
       solo: soloRoom,
       look: look.name,
       soloLook,
@@ -880,7 +921,7 @@ function currentLookStep(
   if (looks.length === 0) return null;
   let selected = looks[0]!;
   for (const step of looks) {
-    if (step.start <= time + 1e-6) selected = step;
+    if (step.start <= time) selected = step;
     else break;
   }
   if (time < cueStart) return looks[0]!;
@@ -1031,6 +1072,74 @@ function canEmit(fixture: Fixture): boolean {
   if (canApply(fixture, "strobe")) return true;
   if (fixture.channels.some((channel) => channel.fn === "dimmer")) return true;
   return canApply(fixture, "couleur");
+}
+
+interface PreviousMovementInput {
+  fixture: Fixture;
+  patch: Patch;
+  entry: SpatialFixture;
+  deviceCount: number;
+  kind: MovementKind;
+  primitive: SpatialPrimitive;
+  directive: SpatialDirective;
+  active: boolean;
+  variant: CueVariant;
+  limits: MovementLimits;
+  reachScale: number;
+  beatIndex: number;
+  beatPhase: number;
+  energy: number;
+  seed: number;
+  cue: CueCompileSource;
+  cycleBeats: number;
+}
+
+/** Couche de mouvement de l'étape précédente, pour un fondu de look continu. */
+function buildPreviousMovementLayer(input: PreviousMovementInput): CueMovementLayer {
+  const { patch, entry, directive, active } = input;
+  const normalizedTarget = active
+    ? input.variant === "mono"
+      ? monoMovementTarget(
+          patch,
+          entry,
+          input.deviceCount,
+          input.kind,
+          input.beatIndex,
+          input.beatPhase,
+          input.energy,
+          input.reachScale,
+          input.seed,
+          input.cue,
+        )
+      : directive.target
+    : { x: 0, z: 0 };
+  const fitted = active
+    ? fitSpatialTargetToLimits(
+        normalizedTarget,
+        TUNING.movementReach * patch.zone.area.radius * input.reachScale,
+        input.limits,
+        input.cycleBeats,
+      )
+    : { target: { x: 0, z: 0 }, amplitudeScale: 0, cycleStretch: 1 };
+  const target =
+    active && input.kind === "plafond" && fitted.amplitudeScale > 0
+      ? { ...fitted.target, lift: fitted.amplitudeScale }
+      : fitted.target;
+  return {
+    active,
+    kind: input.kind,
+    primitive: input.primitive,
+    phase: directive.phase,
+    weight: active ? clamp01(directive.weight) : 0,
+    direction: directive.direction,
+    leader: active && directive.leader,
+    mirrored: directive.mirrored,
+    team: directive.team,
+    target,
+    amplitudeScale: fitted.amplitudeScale,
+    cycleStretch: fitted.cycleStretch,
+    cycleBeats: input.cycleBeats,
+  };
 }
 
 function movementLimitsFor(

@@ -984,3 +984,75 @@ describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", 
     expect(offUnivers[strobe.address - 1]).toBe(0);
   });
 });
+
+describe("couche de mouvement précédente pendant un fondu de look", () => {
+  test("le compilateur expose la figure précédente quand elle diffère", () => {
+    const patch = patchOf(2);
+    const source = cue({
+      looks: [
+        {
+          start: 0,
+          end: 10,
+          phraseIndex: 0,
+          look: "coupe",
+          solo: "bascule",
+          movement: "balayage",
+        },
+        {
+          start: 10,
+          end: 20,
+          phraseIndex: 1,
+          look: "coupe",
+          solo: "bascule",
+          movement: "croisement",
+        },
+      ],
+    });
+    const plan = compileCue(source, {
+      patch,
+      beatIndex: 20,
+      beatPhase: 0,
+      beatPeriodSec: 0.5,
+      time: 10,
+    });
+    for (const device of plan.devices) {
+      expect(device.layers.movement.kind).toBe("croisement");
+      expect(device.previousMovement?.kind).toBe("balayage");
+      expect(device.previousMovement?.active).toBe(true);
+    }
+  });
+
+  test("aucune couche précédente quand la figure ne change pas", () => {
+    const patch = patchOf(2);
+    const source = cue({
+      looks: [
+        {
+          start: 0,
+          end: 10,
+          phraseIndex: 0,
+          look: "coupe",
+          solo: "bascule",
+          movement: "vague",
+        },
+        {
+          start: 10,
+          end: 20,
+          phraseIndex: 1,
+          look: "coupe",
+          solo: "bascule",
+          movement: "vague",
+        },
+      ],
+    });
+    const plan = compileCue(source, {
+      patch,
+      beatIndex: 20,
+      beatPhase: 0,
+      beatPeriodSec: 0.5,
+      time: 10,
+    });
+    for (const device of plan.devices) {
+      expect(device.previousMovement).toBeNull();
+    }
+  });
+});
