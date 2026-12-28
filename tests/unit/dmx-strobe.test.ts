@@ -10,9 +10,12 @@ import { describe, expect, test } from "bun:test";
 
 import { hash01 } from "../../src/core/dmx/hash";
 import { TUNING } from "../../src/core/dmx/tuning";
+import type { ScoreCue } from "../../src/core/score";
 import {
   heldStrobeFrequency,
   quantizeSoftwareFrequency,
+  SOFTWARE_STROBE_SPEEDS,
+  softwareStrobeSpeed,
   strobeChannelDmx,
   strobeDmxFrequencyHz,
   strobeFor,
@@ -91,6 +94,28 @@ function drop(overrides: Partial<FrameState> = {}): FrameState {
     scene: scene({ role: "drop", reason: "drop", mood: "explosif" }),
     ...overrides,
   });
+}
+
+function cue(overrides: Partial<ScoreCue> = {}): ScoreCue {
+  return {
+    index: 0,
+    start: 0,
+    end: 20,
+    section: null,
+    group: null,
+    role: "drop",
+    mood: "explosif",
+    reason: "drop",
+    intent: { energy: 0.8, contrast: 0.6, focus: "salle", color: "track" },
+    colors: [{ start: 0, end: 20, role: "dominante" }],
+    gestures: [],
+    looks: [],
+    safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "couplet", motifs: [], startBar: 0 },
+    rests: [],
+    sceneIndex: 0,
+    ...overrides,
+  };
 }
 
 describe("strobeFor : sources", () => {
@@ -622,7 +647,7 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(monte.frequencyHz).toBe(heldStrobeFrequency({ ...base, surge: 1 }));
   });
 
-  test("la fréquence logicielle tombe sur la grille 40 Hz", () => {
+  test("la fréquence logicielle tombe sur la table de la grille 40 Hz", () => {
     for (const demande of [4, 6, 9.7, 11, 14, 18, 25]) {
       const frequence = quantizeSoftwareFrequency(demande);
       const trames = TUNING.dmxRefreshHz / frequence;
@@ -632,6 +657,9 @@ describe("strobeFor : aigus, montée et cadence", () => {
       expect(Math.abs(trames - Math.round(trames))).toBeLessThan(1e-9);
     }
 
+    expect(SOFTWARE_STROBE_SPEEDS.map((speed) => speed.framesPerCycle)).toEqual([5, 4, 3]);
+    expect(quantizeSoftwareFrequency(8)).toBeCloseTo(TUNING.dmxRefreshHz / 5, 6);
+    expect(quantizeSoftwareFrequency(10)).toBeCloseTo(TUNING.dmxRefreshHz / 4, 6);
     expect(quantizeSoftwareFrequency(14)).toBeCloseTo(TUNING.dmxRefreshHz / 3, 6);
     expect(quantizeSoftwareFrequency(0)).toBe(0);
   });
@@ -641,8 +669,8 @@ describe("strobeFor : aigus, montée et cadence", () => {
 
     // Autour du tick 3 (75 ms), une arrivée à 73 ou 77 ms doit donner le même
     // état : la gigue de rendu ne fait plus basculer le shutter.
-    expect(strobeGate(0.073, frequence)).toBe(1);
     expect(strobeGate(0.073, frequence)).toBe(strobeGate(0.077, frequence));
+    expect(strobeGate(0.073, frequence)).toBe(strobeGate(0.075, frequence));
     // Le tick 1 (25 ms) est ouvert, le tick 2 (50 ms) est fermé.
     expect(strobeGate(0.025, frequence)).toBe(1);
     expect(strobeGate(0.05, frequence)).toBe(0);
@@ -666,19 +694,91 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(new Set(exact)).toEqual(new Set([0, 1]));
   });
 
-  test("le hachage respecte le rapport cyclique sur la grille", () => {
-    const frequence = quantizeSoftwareFrequency(10);
-    let ouverts = 0;
-
-    for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
-      ouverts += strobeGate(trame / TUNING.dmxRefreshHz, frequence);
+  test("deux fréquences tenues distinctes produisent deux vitesses et deux motifs", () => {
+    // Les deux fréquences sortent du tirage tenu réel, pas de constantes posées
+    // à la main : la plage 10 à 19,7 Hz doit atteindre deux vitesses de table.
+    const frequencesParVitesse = new Map<number, number>();
+    for (let seed = 1; seed <= 400 && frequencesParVitesse.size < 2; seed += 1) {
+      const frequence = heldStrobeFrequency(drop({ seed }));
+      const vitesse = softwareStrobeSpeed(frequence)?.frequencyHz ?? 0;
+      if (vitesse > 0 && !frequencesParVitesse.has(vitesse)) {
+        frequencesParVitesse.set(vitesse, frequence);
+      }
     }
 
-    const framesPerCycle = Math.round(TUNING.dmxRefreshHz / frequence);
-    const openPerCycle = Math.ceil(framesPerCycle * TUNING.strobeDutyCycle);
-    expect(ouverts).toBe(
-      Math.round((TUNING.dmxRefreshHz / framesPerCycle) * openPerCycle),
+    expect(frequencesParVitesse.size).toBeGreaterThanOrEqual(2);
+    const [lente, rapide] = [...frequencesParVitesse.values()];
+    expect(lente).toBeDefined();
+    expect(rapide).toBeDefined();
+    expect(quantizeSoftwareFrequency(lente!)).not.toBeCloseTo(
+      quantizeSoftwareFrequency(rapide!),
+      3,
     );
+
+    let difference = 0;
+    for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
+      const t = trame / TUNING.dmxRefreshHz;
+      if (strobeGate(t, lente!) !== strobeGate(t, rapide!)) difference += 1;
+    }
+    expect(difference).toBeGreaterThan(0);
+  });
+
+  test("chaque vitesse ouvre le nombre de trames fixé par la table", () => {
+    for (const speed of SOFTWARE_STROBE_SPEEDS) {
+      let ouverts = 0;
+      for (let trame = 0; trame < speed.framesPerCycle; trame += 1) {
+        ouverts += strobeGate(trame / TUNING.dmxRefreshHz, speed.frequencyHz);
+      }
+      expect(ouverts).toBe(speed.openFrames);
+      expect(speed.openFrames).toBeGreaterThan(0);
+      expect(speed.openFrames).toBeLessThan(speed.framesPerCycle);
+
+      let ouvertsParSeconde = 0;
+      for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
+        ouvertsParSeconde += strobeGate(trame / TUNING.dmxRefreshHz, speed.frequencyHz);
+      }
+      expect(ouvertsParSeconde).toBe(
+        Math.round((TUNING.dmxRefreshHz / speed.framesPerCycle) * speed.openFrames),
+      );
+    }
+  });
+
+  test("le motif logiciel est périodique sur la durée d'un cycle", () => {
+    for (const speed of SOFTWARE_STROBE_SPEEDS) {
+      const periode = speed.framesPerCycle / TUNING.dmxRefreshHz;
+      for (const t of [0, 0.0123, 0.037, 0.5, 1.234]) {
+        const reference = strobeGate(t, speed.frequencyHz);
+        expect(strobeGate(t + periode, speed.frequencyHz)).toBe(reference);
+        expect(strobeGate(t + 2 * periode, speed.frequencyHz)).toBe(reference);
+      }
+    }
+  });
+
+  test("la voie logicielle suit le motif de table même avec un cue actif", () => {
+    const etat = strobeFor(
+      drop({ seed: 7, t: 0.3, cue: cue({ safety: { flash: 1, strobe: 1, white: true, motion: true } }) }),
+      settings({ flashes: 1.5 }),
+    );
+    expect(etat.active).toBe(true);
+    expect(etat.style).not.toBe("coupe");
+
+    const frequence = quantizeSoftwareFrequency(etat.frequencyHz);
+    expect(frequence).toBeGreaterThan(0);
+    const periode = 1 / frequence;
+    for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
+      const t = trame / TUNING.dmxRefreshHz;
+      const attendu = strobeGate(t, etat.frequencyHz);
+      const suivant = strobeFor(
+        drop({
+          seed: 7,
+          t: t + periode,
+          cue: cue({ safety: { flash: 1, strobe: 1, white: true, motion: true } }),
+        }),
+        settings({ flashes: 1.5 }),
+      );
+      expect(suivant.gate).toBe(attendu);
+    }
+    expect(etat.gate).toBe(strobeGate(0.3, etat.frequencyHz));
   });
 
   test("le garde-fou impose des fenêtres de repos déterministes", () => {

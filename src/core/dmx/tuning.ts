@@ -499,7 +499,7 @@ export const TUNING = {
   doubleKickWhiteGain: 0.4,
   /** Demi-largeur du centre considérée comme neutre, en mètres. */
   doubleKickSideMarginM: 0.35,
-  /** Part du cycle où le shutter est ouvert dans un strobe logiciel. */
+  /** Part du cycle où le shutter est ouvert dans le simulateur de strobe matériel. */
   strobeDutyCycle: 0.5,
   /** Fréquence minimale d'un strobe matériel mesurée, en hertz (DMX 8). */
   strobeMinHz: 2.2933,
