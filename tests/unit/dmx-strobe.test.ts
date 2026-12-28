@@ -252,6 +252,26 @@ describe("strobeGate et canal strobe", () => {
     expect(strobeHoldBlock({ ...court, phraseIndex: 5 })).toBe(1);
   });
 
+  test("un changement de scène dans le même bloc ne change pas la fréquence tenue", () => {
+    const base = frame({
+      beatGap: 0.5,
+      beatGapAverage: 0.5,
+      phraseBeats: 16,
+      phraseIndex: 0,
+      t: 2,
+      seed: 7,
+      scene: scene({ role: "couplet", reason: "section" }),
+    });
+    const reference = heldStrobeFrequency(base);
+    expect(heldStrobeFrequency({ ...base, scene: scene({ role: "drop", reason: "drop" }) })).toBe(
+      reference,
+    );
+    expect(
+      heldStrobeFrequency({ ...base, scene: { ...base.scene, index: base.scene.index + 1 } }),
+    ).toBe(reference);
+    expect(strobeHoldBlock({ ...base, scene: { ...base.scene, index: 3 } })).toBe(0);
+  });
+
   test("la fréquence tenue reste dans la plage franche [10, 19,7] Hz", () => {
     for (let seed = 1; seed <= 30; seed += 1) {
       for (let block = 0; block < 6; block += 1) {

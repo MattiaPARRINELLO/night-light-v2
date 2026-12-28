@@ -335,8 +335,6 @@ export function direct(input: DirectorInput): Uint8Array {
         : !planStrobe.active || strobeCap <= 0
           ? 0
           : clamp01(planStrobe.intensity / strobeCap);
-    const planFrequency =
-      planStrobe !== null && planStrobe.active ? planStrobe.frequencyHz : 0;
     const onStrobeWithPlan =
       onStrobe && (planStrobe === null || planStrobe.active);
     // Un appareil qui sait strober reçoit sa fréquence sur le canal dédié ; les
@@ -865,20 +863,18 @@ export function direct(input: DirectorInput): Uint8Array {
     // table calibrée d'une fréquence tenue, ou zéro quand aucun éclat n'est
     // actif. Le niveau lumineux reste porté par le dimmer ou la couleur.
     if (hardwareStrobe) {
-      const activeFrequency =
-        planFrequency > 0 ? planFrequency : strobe.frequencyHz;
       // Un micro-strobe d'accent garde la même vitesse tenue que le reste de
-      // la phrase, même quand la couche strobe principale est au repos.
+      // la phrase, même quand la couche strobe principale est au repos. La
+      // fréquence du plan compilé ne pilote jamais le canal réel : seul le
+      // tirage tenu de la frame décide de la vitesse.
       const pulse =
         planStrobe === null && !onStrobeWithPlan && accents.accentPulse;
       const value =
         dropSilence || strobe.blackout
           ? 0
-          : onStrobeWithPlan
-            ? strobeChannelDmx(activeFrequency)
-            : pulse
-              ? strobeChannelDmx(heldStrobeFrequency(input.frame))
-              : 0;
+          : onStrobeWithPlan || pulse
+            ? strobeChannelDmx(heldStrobeFrequency(input.frame))
+            : 0;
       // Pendant la sortie, plus aucun éclat : le strobe s'éteint dès la descente.
       writeChannel(
         univers,
