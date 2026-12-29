@@ -11,6 +11,8 @@ export interface FrameState {
   /** Échelle de rendu (device pixel ratio), pour garder des tailles cohérentes. */
   dpr: number;
   scene: Scene;
+  /** Scène suivante du plan, pour anticiper les gestes de transition. */
+  nextScene?: Scene;
   palette: Palette;
   energy: number;
   bass: number;
