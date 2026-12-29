@@ -172,7 +172,9 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
   const { frame } = input;
   const grid = musicalGrid(frame);
   const pool = reachablePoints(input);
-  let target = figureTargetFor(input, pool, input.figure, grid, input.layer ?? null);
+  const current = figureTargetFor(input, pool, input.figure, grid, input.layer ?? null);
+  let normal = current.normal;
+  let snap = current.snap;
 
   const mix = input.figureMix === undefined ? 1 : clamp01(input.figureMix);
   if (
@@ -189,17 +191,31 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
       grid,
       previousLayer,
     );
-    target = lerpPoint(previous, target, smootherstep(mix));
+    const eased = smootherstep(mix);
+    normal = lerpPoint(previous.normal, normal, eased);
+    snap = lerpPoint(previous.snap, snap, eased);
   }
   const fade = boundaryEnvelope(frame);
+  let boundaryAnchor: Point3 | null = null;
   if (fade < 1 - 1e-9) {
-    const boundaryAnchor = stableBoundaryAnchor(
+    boundaryAnchor = stableBoundaryAnchor(
       input.fixture,
       zoneCenterPoint(input.patch.zone),
       TUNING.mobilePointMarginDeg,
     );
-    target = lerpPoint(boundaryAnchor, target, fade);
+    // Le fondu de frontière n'efface que la figure normale : le snap de drop
+    // reste net même quand le cue démarre après un autre cue ou une scène.
+    normal = lerpPoint(boundaryAnchor, normal, fade);
   }
+  let snapTarget = snap;
+  if (boundaryAnchor !== null) {
+    const attack = dropSnapAttackWeight(input);
+    snapTarget = lerpPoint(boundaryAnchor, snapTarget, attack);
+  }
+  const target =
+    current.snapWeight > 0
+      ? lerpPoint(normal, snapTarget, smootherstep(clamp01(current.snapWeight)))
+      : normal;
   return fitPointToReach(
     input.fixture,
     target,
@@ -304,27 +320,34 @@ function boundaryEnvelope(frame: FrameState): number {
  * son arc : le fondu entre deux looks mélange donc deux cibles complètes, et
  * reste continu au passage d'une couche compilée à la suivante.
  */
+interface FigureTargets {
+  normal: Point3;
+  snap: Point3;
+  snapWeight: number;
+}
+
 function figureTargetFor(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
   kind: MovementKind,
   grid: MusicalGrid,
   layer: CueMovementLayer | null,
-): Point3 {
+): FigureTargets {
   const { frame } = input;
   const accent = input.fixture.role === "accent";
   const baseFigure = mobileFigure(kind, frame, accent);
   const snapWeight = dropSnapWeight(input);
   const plans = new Map<string, FigurePlan>();
+  const normal = composeFigureTarget(input, pool, kind, baseFigure, grid, layer, plans);
   if (snapWeight <= 0) {
-    return composeFigureTarget(input, pool, kind, baseFigure, grid, layer, plans);
+    return { normal, snap: normal, snapWeight };
   }
   // Le snap de drop est prioritaire sur la figure tirée, puis la figure
   // normale revient progressivement pendant l'afterglow : la transition ne
-  // saute pas d'une pose à l'autre.
-  const normal = composeFigureTarget(input, pool, kind, baseFigure, grid, layer, plans);
+  // saute pas d'une pose à l'autre. Le mélange final avec la figure normale
+  // est fait après le fondu de frontière pour ne pas effacer ce snap.
   const snap = composeFigureTarget(input, pool, kind, "saut", grid, layer, plans);
-  return lerpPoint(normal, snap, smootherstep(clamp01(snapWeight)));
+  return { normal, snap, snapWeight };
 }
 
 function composeFigureTarget(
@@ -426,7 +449,7 @@ function composeTarget(
       active === null
         ? callResponse
         : clamp01(callResponse + (active.leader ? 0.06 : -0.06) * leaderPulse(active));
-    const responder = duoResponderTarget(input, pool, grid, kind, layer);
+    const responder = duoResponderTarget(input, pool, grid, kind, figure, layer);
     target = lerpPoint(responder, target, lead);
   }
   if (input.deviceCount >= 3 && !accent && figure !== "saut") {
@@ -481,7 +504,16 @@ function cycleFor(
   const currentCycle = cycleBeatsFor(input.frame, figure) * factor;
   if (layer !== null && Number.isFinite(layer.phase)) {
     const stretch = Math.max(1, finiteOr(layer.cycleStretch, 1)) * plannedStretch;
-    const baseWrapped = wrap01(grid.beats / currentCycle);
+    // Le décalage de phase de la couche est mesuré sur son propre cycle
+    // compilé ; on le ramène en décalage constant par rapport au cycle de rôle
+    // courant pour que la demi-mesure de montée ne soit pas annulée.
+    const layerCycle =
+      layer.cycleBeats !== undefined &&
+      Number.isFinite(layer.cycleBeats) &&
+      layer.cycleBeats > 0
+        ? layer.cycleBeats
+        : currentCycle;
+    const baseWrapped = wrap01(grid.beats / layerCycle);
     const offset = wrap01(layer.phase - baseWrapped);
     return grid.beats / (currentCycle * stretch) + offset;
   }
@@ -778,6 +810,7 @@ function duoResponderTarget(
   pool: readonly ReachablePoint[],
   grid: MusicalGrid,
   kind: MovementKind,
+  figure: MobileFigure,
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const { patch, frame } = input;
@@ -794,7 +827,7 @@ function duoResponderTarget(
       z: patch.screen.center.z - Math.sin(yaw) * offset,
     };
   }
-  const group = pickGroup(pool, preferredKinds(input, kind, "traversee", false));
+  const group = pickGroup(pool, preferredKinds(input, kind, figure, false));
   if (group.length >= 2) {
     const sorted = [...group].sort(
       (a, b) => a.point.position.x - b.point.position.x || compareId(a.point.id, b.point.id),
@@ -990,7 +1023,7 @@ function cycleBeatsFor(frame: FrameState, figure: MobileFigure): number {
       : 4;
   if (figure === "saut") return 1;
   if (role === "intro" || role === "finale") return meter * 2;
-  if (role === "montee" || role === "drop") return Math.max(1, meter / 2);
+  if (role === "montee") return Math.max(1, meter / 2);
   return meter;
 }
 
@@ -1149,7 +1182,11 @@ function snapPoint(
       : [...sequence, ...sequence.slice(1, -1).reverse()];
   const moveBeats = clamp(TUNING.mobileSnapMoveBeats, 0.1, 1);
   const moveSec = moveBeats * beatPeriodSecOf(input.frame);
-  const anchor = anchorPoint(input);
+  const anchor = stableBoundaryAnchor(
+    input.fixture,
+    zoneCenterPoint(input.patch.zone),
+    TUNING.mobilePointMarginDeg,
+  );
   const planned = fitSnapSequenceToKinematics(
     input.fixture,
     anchor,
@@ -1260,6 +1297,22 @@ function dropSnapWeight(input: MobileAimInput): number {
 }
 
 /** Afterglow qui prolonge le drop après son snap initial, de 1 à 0. */
+/**
+ * Attaque rapide du snap de drop quand une frontière est active.
+ *
+ * Le fondu de frontière normal dure plusieurs temps et effacerait le snap. On
+ * laisse donc le snap naître de l'ancre de frontière en quelques dixièmes de
+ * seconde, avec un rayon borné, pour rester sous les vitesses du moteur tout en
+ * rendant le claquement lisible dès le début du cue.
+ */
+function dropSnapAttackWeight(input: MobileAimInput): number {
+  const elapsed = dropElapsedBeats(input);
+  if (elapsed === null) return 1;
+  const beatSec = beatPeriodSecOf(input.frame);
+  const attackBeats = TUNING.mobileDropSnapAttackSec / Math.max(1e-3, beatSec);
+  return smootherstep(clamp01(elapsed / Math.max(1e-3, attackBeats)));
+}
+
 function dropAfterglow(input: MobileAimInput): number {
   const elapsed = dropElapsedBeats(input);
   if (elapsed === null) return 0;
@@ -1311,7 +1364,10 @@ function shapeTarget(
     (frame.hard === true ? 0.12 : 0) +
     (frame.dynamic === true ? 0.08 : 0);
   const beatPulse = 0.5 + 0.5 * Math.cos(2 * Math.PI * grid.beatPhase);
-  const beatGain = accentPose ? 0 : beatPulse * (0.45 + 0.55 * clamp01(frame.beat));
+  const beat =
+    clamp01(frame.beat) *
+    (Number.isFinite(frame.beatAge) ? transientGate(frame.beatAge) : 1);
+  const beatGain = accentPose ? 0 : beatPulse * (0.45 + 0.55 * beat);
   const lift =
     build * room.height * (frame.scene.role === "montee" ? TUNING.mobileBuildLiftShare : 0.16) +
     afterglow * room.height * TUNING.mobileDropAfterglowLiftShare +

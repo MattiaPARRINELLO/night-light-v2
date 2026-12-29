@@ -311,9 +311,26 @@ export function fitSnapSequenceToKinematics(
         ratio = Math.min(ratio, maxTiltStep / deltaTilt);
       }
     }
-    if (ratio >= 1 - 1e-9) return scaled;
-    scale *= ratio * 0.995;
-    if (scale <= 1e-5) return points.map(() => ({ ...safeAnchor }));
+    if (ratio < 1 - 1e-9) {
+      scale *= ratio * 0.995;
+      if (scale <= 1e-5) return points.map(() => ({ ...safeAnchor }));
+      continue;
+    }
+    let maxPan = 0;
+    let maxTilt = 0;
+    for (const entry of offsets) {
+      maxPan = Math.max(maxPan, Math.abs(entry.pan));
+      maxTilt = Math.max(maxTilt, Math.abs(entry.tilt));
+    }
+    const radialRatio = Math.min(
+      1,
+      maxPan > TUNING.mobileSnapMaxPanDeg ? TUNING.mobileSnapMaxPanDeg / maxPan : 1,
+      maxTilt > TUNING.mobileSnapMaxTiltDeg ? TUNING.mobileSnapMaxTiltDeg / maxTilt : 1,
+    );
+    if (radialRatio < 1 - 1e-9) {
+      return scaled.map((entry) => lerpPoint(safeAnchor, entry, radialRatio));
+    }
+    return scaled;
   }
   return points.map((entry) => lerpPoint(safeAnchor, entry, scale));
 }

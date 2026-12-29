@@ -332,6 +332,12 @@ export const TUNING = {
    */
   mobileSpeedSafety: 0.9,
   /** Nombre d'échantillons par cycle pour planifier la cinématique d'une figure. */
+  /**
+   * Seize échantillons par cycle suffisent pour les figures lisses de lyres :
+   * la marge de vitesse et la conversion continue de l'étirement en amplitude
+   * absorbent l'écart entre deux échantillons, tout en gardant le plan sous le
+   * budget de calcul d'une image (plusieurs têtes et plusieurs figures).
+   */
   mobilePlanSamples: 16,
   /** Demi-largeur minimale laissée à l'ancre pour qu'une figure garde du débattement. */
   mobileAnchorMinHalfDeg: 15,
@@ -344,11 +350,16 @@ export const TUNING = {
   /** Descente de l'afterglow après le snap de drop, en temps forts. */
   mobileDropAfterglowBeats: 8,
   /** Retour progressif de la figure normale après le snap de drop, en temps forts. */
-  mobileDropSnapReleaseBeats: 1,
+  mobileDropSnapReleaseBeats: 2,
   /** Fenêtre d'accent après un impact de drop, en secondes. */
   mobileDropImpactWindowSec: 0.35,
   /** Marge de vitesse du saut, resserrée pour absorber la quantification 8 bits. */
   mobileSnapSpeedSafety: 0.5,
+  /** Rayon angulaire maximal des points de saut autour de l'ancre, en degrés. */
+  mobileSnapMaxPanDeg: 5,
+  mobileSnapMaxTiltDeg: 3,
+  /** Attaque du snap de drop quand un fondu de frontière est actif, en secondes. */
+  mobileDropSnapAttackSec: 0.07,
   /** Part du temps d'un saut consacrée au déplacement, le reste tient la cible. */
   mobileSnapMoveBeats: 0.45,
   /** Part de la hauteur de salle levée par une montée complète. */
