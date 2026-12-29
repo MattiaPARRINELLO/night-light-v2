@@ -353,6 +353,12 @@ export const TUNING = {
   mobileBoundaryFadeBeats: 4,
   /** Part maximale de la durée d'un cue ou d'une scène occupée par un fondu de frontière. */
   mobileBoundaryFadeMaxShare: 0.25,
+  /** Durée de l'ascension blanche avant une scène sombre, en temps forts. */
+  ascensionLeadBeats: 2,
+  /** Hauteur visée au départ de l'ascension, au centre de la zone. */
+  ascensionLowHeightM: 0.2,
+  /** Intensité blanche du geste d'ascension, 0..1. */
+  ascensionWhiteLevel: 1,
   /** Durée du snap bref au début d'un drop, en temps forts. */
   mobileDropSnapBeats: 1,
   /** Descente de l'afterglow après le snap de drop, en temps forts. */

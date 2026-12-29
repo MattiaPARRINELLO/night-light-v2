@@ -1727,6 +1727,9 @@ export function renderFrame(input: RenderInput): void {
     height,
     dpr,
     scene,
+    ...(plan.scenes[scene.index + 1] !== undefined
+      ? { nextScene: plan.scenes[scene.index + 1]! }
+      : {}),
     palette,
     // Refrain chanté : les paroles datées sont la seule source fiable. En
     // direct, aucune parole n'est calée sur l'audio, donc la salle reste noire.

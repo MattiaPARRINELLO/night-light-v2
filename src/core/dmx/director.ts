@@ -29,6 +29,7 @@ import {
   type SoloAmbientPattern,
 } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
+import { ascensionAt, ascensionTarget } from "./ascension";
 import { canApply } from "./capabilities";
 import { compileCue, type CompiledCuePlan } from "./compiler";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
@@ -171,6 +172,9 @@ export function direct(input: DirectorInput): Uint8Array {
       ? clamp01(input.frame.veilleuse)
       : 0;
   const veilleuseActive = veilleuse > 0.001 && veilleuse >= sortie;
+  // Geste d'ascension blanche vers une scène sombre : prioritaire sur la
+  // chorégraphie habituelle des têtes mobiles, jamais en veilleuse.
+  const ascension = veilleuseActive ? null : ascensionAt(input.frame);
 
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
@@ -370,6 +374,7 @@ export function direct(input: DirectorInput): Uint8Array {
     // répondeur à l'accent avant le voyage (branches strobe et ambiance).
     const pairDropTheme = isPair && dropChoreo.phase === "accent";
 
+    const ascensionMobile = ascension !== null && isMobile(fixture);
     if (veilleuseActive) {
       // Mode veilleuse : lumière fixe dans la teinte affichée, sans flash, sans
       // accent et sans hachage de strobe logiciel. Le canal strobe matériel est
@@ -386,6 +391,18 @@ export function direct(input: DirectorInput): Uint8Array {
         );
       }
       writeChannel(univers, dimmerSlot, Math.round(255 * veilleuse));
+    } else if (ascensionMobile) {
+      if (ascension.phase === "montee") {
+        writeBlinderColor(univers, fixture, TUNING.ascensionWhiteLevel);
+        writeChannel(
+          univers,
+          dimmerSlot,
+          Math.round(255 * clamp01(TUNING.ascensionWhiteLevel)),
+        );
+      } else {
+        if (canApply(fixture, "couleur")) writeColor(univers, fixture, 0, 0, 0, 0);
+        writeChannel(univers, dimmerSlot, 0);
+      }
     } else if (isPair && dropSilence) {
       // Le noir et le blinder du couple passent avant la distinction
       // ambiance/accent : les deux appareils s'éteignent au creux, seul le fixe
@@ -877,7 +894,7 @@ export function direct(input: DirectorInput): Uint8Array {
       const pulse =
         planStrobe === null && !onStrobeWithPlan && accents.accentPulse;
       const value =
-        dropSilence || strobe.blackout
+        dropSilence || strobe.blackout || ascensionMobile
           ? 0
           : onStrobeWithPlan || pulse
             ? strobeChannelDmx(heldStrobeFrequency(input.frame))
@@ -891,32 +908,37 @@ export function direct(input: DirectorInput): Uint8Array {
     }
 
     if (canApply(fixture, "mouvement") && isMobile(fixture)) {
-      // En veilleuse, les têtes se parquent au centre au lieu de continuer à
-      // viser la chorégraphie d'un morceau éteint.
-      const motionActive = !veilleuseActive && (planMovement === null || planMovement.active);
-      if (!motionActive) {
-        // Mouvement coupé : la tête revient au centre de la zone au lieu de
-        // rester sur des canaux pan/tilt jamais écrits, donc à zéro.
-        const center = solveMobilePose(fixture, zoneCenterPoint(input.patch.zone));
-        writeMotorMovement(univers, fixture, center.panMotorDeg, center.tiltMotorDeg);
-      } else {
-        const rank = mobileRank.get(fixture.id) ?? 0;
-        const spatialEntry = spatialById.get(fixture.id);
-        const pose = mobileAim({
-          patch: input.patch,
-          fixture,
-          frame: input.frame,
-          figure: planMovement?.kind ?? look.current.movement,
-          previousFigure: look.previous.movement,
-          figureMix: look.mix,
-          deviceIndex: rank,
-          deviceCount: Math.max(1, mobileCount),
-          lateral: spatialEntry?.lateral,
-          layer: planMovement,
-          previousLayer: devicePlan?.previousMovement ?? null,
-          arc,
-        });
+      if (ascension !== null) {
+        const pose = solveMobilePose(fixture, ascensionTarget(input.patch, ascension));
         writeMotorMovement(univers, fixture, pose.panMotorDeg, pose.tiltMotorDeg);
+      } else {
+        // En veilleuse, les têtes se parquent au centre au lieu de continuer à
+        // viser la chorégraphie d'un morceau éteint.
+        const motionActive = !veilleuseActive && (planMovement === null || planMovement.active);
+        if (!motionActive) {
+          // Mouvement coupé : la tête revient au centre de la zone au lieu de
+          // rester sur des canaux pan/tilt jamais écrits, donc à zéro.
+          const center = solveMobilePose(fixture, zoneCenterPoint(input.patch.zone));
+          writeMotorMovement(univers, fixture, center.panMotorDeg, center.tiltMotorDeg);
+        } else {
+          const rank = mobileRank.get(fixture.id) ?? 0;
+          const spatialEntry = spatialById.get(fixture.id);
+          const pose = mobileAim({
+            patch: input.patch,
+            fixture,
+            frame: input.frame,
+            figure: planMovement?.kind ?? look.current.movement,
+            previousFigure: look.previous.movement,
+            figureMix: look.mix,
+            deviceIndex: rank,
+            deviceCount: Math.max(1, mobileCount),
+            lateral: spatialEntry?.lateral,
+            layer: planMovement,
+            previousLayer: devicePlan?.previousMovement ?? null,
+            arc,
+          });
+          writeMotorMovement(univers, fixture, pose.panMotorDeg, pose.tiltMotorDeg);
+        }
       }
     }
   });
