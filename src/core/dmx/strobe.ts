@@ -25,6 +25,7 @@ import {
   type RhythmHit,
 } from "./patterns";
 import type { RigMode } from "./rig";
+import type { FixtureCategory } from "./types";
 import { TUNING } from "./tuning";
 
 /** Couleur d'un strobe : blanc pur ou teinte du morceau. */
@@ -182,9 +183,38 @@ export const STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
   { dmx: 255, hz: 19.7046 },
 ];
 
+/**
+ * Courbe du canal strobe de la lyre.
+ *
+ * Provisoirement alignée sur celle du wash tant que la mesure réelle de la
+ * lyre n'a pas été saisie. L'outil `/strobe` permet de débrancher DMX, de
+ * balayer les valeurs et de générer cette table à remplacer.
+ */
+export const LYRE_STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
+  { dmx: 8, hz: 2.2933 },
+  { dmx: 16, hz: 2.4238 },
+  { dmx: 32, hz: 2.5863 },
+  { dmx: 64, hz: 2.9820 },
+  { dmx: 96, hz: 3.5174 },
+  { dmx: 128, hz: 4.3003 },
+  { dmx: 160, hz: 5.5602 },
+  { dmx: 192, hz: 7.7998 },
+  { dmx: 224, hz: 13.1095 },
+  { dmx: 255, hz: 19.7046 },
+];
+
+/** Courbe applicable à un appareil selon sa catégorie. */
+export function strobeCalibrationFor(
+  category: FixtureCategory | undefined,
+): readonly StrobeCalibrationPoint[] {
+  return category === "lyre" ? LYRE_STROBE_CALIBRATION : STROBE_CALIBRATION;
+}
+
 /** Fréquence réellement émise pour une valeur DMX du canal strobe. */
-export function strobeDmxFrequencyHz(dmxValue: number): number {
-  const calibration = STROBE_CALIBRATION;
+export function strobeDmxFrequencyHz(
+  dmxValue: number,
+  calibration: readonly StrobeCalibrationPoint[] = STROBE_CALIBRATION,
+): number {
   const first = calibration[0]!;
   const last = calibration[calibration.length - 1]!;
   if (!Number.isFinite(dmxValue) || dmxValue < first.dmx) return 0;
@@ -201,8 +231,10 @@ export function strobeDmxFrequencyHz(dmxValue: number): number {
 }
 
 /** Valeur DMX du canal strobe pour une fréquence demandée, par table mesurée. */
-export function strobeChannelDmx(frequencyHz: number): number {
-  const calibration = STROBE_CALIBRATION;
+export function strobeChannelDmx(
+  frequencyHz: number,
+  calibration: readonly StrobeCalibrationPoint[] = STROBE_CALIBRATION,
+): number {
   const first = calibration[0]!;
   const last = calibration[calibration.length - 1]!;
   if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) return 0;
