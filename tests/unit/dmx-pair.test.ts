@@ -442,8 +442,8 @@ describe("couple fixe + mobile : témoins des autres salles inchangés", () => {
     // des figures de lyres, puis la chorégraphie et le calage musical des lyres.
     const expected: Record<string, string> = {
       mono: "ad3f7af738d9348b90dee0b8d6c43e292ac05c4c563c395fb8902fb6bec621e6",
-      duo: "f38761ee5b359aa8241c38d379d4f5e0e6a1ecd53aa9378ceb545823fbdf445e",
-      troupe: "f0887cd399534f87c60385ae623da2cc584cb92188a2c35baff78e1345724530",
+      duo: "14dfd3d7341a76ed9aa6da888f9fb1df0d5b71c713341fa0ce63b2a756800366",
+      troupe: "f7b0078192ebd138ed05129ede9adecc15587fafb9791bdce807f77b3566d6ca",
     };
     for (const [name, patch] of Object.entries(witnessPatches())) {
       const hash = new Bun.CryptoHasher("sha256");

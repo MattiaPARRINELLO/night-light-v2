@@ -333,10 +333,11 @@ export const TUNING = {
   /**
    * Budget de vitesse des lyres : la planification ne voit qu'une partie des
    * modulations temporelles (cible et poids de la couche primitive, pouls de
-   * temps, transitoires et retour de snap). 0,6 laisse une marge réelle sous
-   * les 180°/s pan et 120°/s tilt sur toute la matrice de profils et tempos.
+   * temps, transitoires et retour de snap). 0,52 laisse une marge réelle sous
+   * les 170°/s pan et 110°/s tilt visés sur toute la matrice de profils et
+   * tempos, y compris sur les scans longs de plusieurs phrases.
    */
-  mobileSpeedSafety: 0.6,
+  mobileSpeedSafety: 0.52,
   /** Durée minimale d'un fondu de frontière, pour qu'un cue court ne saute pas. */
   mobileBoundaryMinFadeSec: 1.2,
   /**
