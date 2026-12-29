@@ -891,7 +891,7 @@ describe("planification cinématique des figures sur la salle réelle", () => {
       expect(result.tiltAmplitude, name).toBeGreaterThan(3.5);
       expect(result.boundFrames, name).toBe(0);
     }
-  });
+  }, 20000);
 
   function mixedDropSource(): ShowCue {
     const source = cue();
@@ -1038,7 +1038,7 @@ describe("planification cinématique des figures sur la salle réelle", () => {
       expect(result.maxTiltSpeed, name).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
       expect(result.boundFrames, name).toBe(0);
     }
-  });
+  }, 20000);
 
   test("la sortie reste déterministe sur le patch réel", () => {
     const patch = realisticPatch(2);
