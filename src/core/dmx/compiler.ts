@@ -529,7 +529,7 @@ function compileResolved(
             : 0.75 + 0.25 * energy;
 
   const accentSide = accentSideFor(cue, groupVariant, beatIndex, lookStep, colorRole, 1);
-  const leaderSide = leaderSideFor(groupVariant, beatIndex, accentSide);
+  const leaderSide = leaderSideFor(groupVariant, beatIndex, meterBeats, accentSide);
   const devices: CueDevicePlan[] = [];
   const coverage: CueLayerCoverage = { wash: [], movement: [], accent: [], strobe: [] };
 
@@ -1061,10 +1061,14 @@ function accentSideFor(
 function leaderSideFor(
   variant: CueVariant,
   beatIndex: number,
+  meterBeats: number,
   accentSide: -1 | 0 | 1,
 ): -1 | 0 | 1 {
   if (variant === "mono") return 0;
-  if (variant === "duo") return Math.floor(beatIndex / 8) % 2 === 0 ? -1 : 1;
+  if (variant === "duo") {
+    const unit = Math.max(1, meterBeats) * 2;
+    return Math.floor(beatIndex / unit) % 2 === 0 ? -1 : 1;
+  }
   return accentSide;
 }
 
