@@ -1072,63 +1072,26 @@ describe("stress 16 bits : profils, tempos, transitoires et drop court", () => {
     return { maxPanSpeed, maxTiltSpeed, boundFrames };
   }
 
-  test("4/4 duo et 3/4 troupe tiennent 180/120 à 60 i/s sur profils et tempos stressés", () => {
-    const configs: StressConfig[] = [
-      {
-        name: "4/4 duo 150 BPM standard surge 1",
-        meter: 4,
-        beatGap: 0.4,
-        mobiles: 2,
-        profile: "standard",
-        surge: 1,
-        roles: ["montee", "couplet", "refrain", "drop"],
-      },
-      {
-        name: "4/4 duo 120 BPM dynamic surge 1",
-        meter: 4,
-        beatGap: 0.5,
-        mobiles: 2,
-        profile: "dynamic",
-        surge: 1,
-        roles: ["montee", "couplet", "refrain", "drop"],
-      },
-      {
-        name: "4/4 duo 80 BPM hard surge 1",
-        meter: 4,
-        beatGap: 0.75,
-        mobiles: 2,
-        profile: "hard",
-        surge: 1,
-        roles: ["montee", "couplet", "refrain", "drop"],
-      },
-      {
-        name: "3/4 troupe 150 BPM dynamic surge 1",
-        meter: 3,
-        beatGap: 0.4,
-        mobiles: 3,
-        profile: "dynamic",
-        surge: 1,
-        roles: ["montee", "couplet", "refrain", "drop"],
-      },
-      {
-        name: "3/4 troupe 171 BPM standard surge 1",
-        meter: 3,
-        beatGap: 60 / 171,
-        mobiles: 3,
-        profile: "standard",
-        surge: 1,
-        roles: ["montee", "couplet", "refrain", "drop"],
-      },
-      {
-        name: "3/4 troupe 120 BPM hard surge 1",
-        meter: 3,
-        beatGap: 0.5,
-        mobiles: 3,
-        profile: "hard",
-        surge: 1,
-        roles: ["montee", "couplet", "refrain", "drop"],
-      },
-    ];
+  test("4/4 duo et 3/4 troupe tiennent 170/110 à 60 i/s sur profils et tempos stressés", () => {
+    const configs: StressConfig[] = [];
+    for (const [meter, mobiles, family] of [
+      [4, 2, "4/4 duo"],
+      [3, 3, "3/4 troupe"],
+    ] as const) {
+      for (const bpm of [80, 120, 150, 171]) {
+        for (const profile of ["standard", "dynamic", "hard"] as const) {
+          configs.push({
+            name: `${family} ${bpm} BPM ${profile} surge 1`,
+            meter,
+            beatGap: 60 / bpm,
+            mobiles,
+            profile,
+            surge: 1,
+            roles: ["montee", "couplet", "refrain", "drop"],
+          });
+        }
+      }
+    }
     const figures = ["balayage", "vague", "croisement", "cercle", "plafond"] as const;
     for (const config of configs) {
       const patch = realisticPatch(config.mobiles, true);
@@ -1158,18 +1121,15 @@ describe("stress 16 bits : profils, tempos, transitoires et drop court", () => {
         const cue = cues[phraseIndex]!;
         return frameAtTempo(cue, t, config);
       });
-      expect(result.maxPanSpeed, config.name).toBeLessThanOrEqual(
-        TUNING.panMaxSpeedDegPerSec,
-      );
-      expect(result.maxTiltSpeed, config.name).toBeLessThanOrEqual(
-        TUNING.tiltMaxSpeedDegPerSec,
-      );
+      // Marge volontaire sous les limites moteur de 180°/s et 120°/s.
+      expect(result.maxPanSpeed, config.name).toBeLessThanOrEqual(170);
+      expect(result.maxTiltSpeed, config.name).toBeLessThanOrEqual(110);
       expect(result.boundFrames, config.name).toBe(0);
     }
   }, 30000);
 
   test("un cue drop de 1,5 s et un drop en fin de cue restent sous 180/120 à 60 i/s", () => {
-    for (const beatGap of [0.4, 0.5]) {
+    for (const beatGap of [0.75, 0.5, 0.4, 60 / 171]) {
       for (const profile of ["standard", "dynamic", "hard"] as const) {
         const patch = realisticPatch(3, true);
         const config: StressConfig = {
