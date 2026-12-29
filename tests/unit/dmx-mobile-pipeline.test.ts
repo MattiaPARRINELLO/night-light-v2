@@ -9,7 +9,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { angularDeltaDeg, axisMotorBounds, dmxToDegrees } from "../../src/core/dmx/aim";
+import { angularDeltaDeg, axisMotorBounds, dmxToDegrees, dmxToDegrees16 } from "../../src/core/dmx/aim";
 import { compileCue, cueVariantFor } from "../../src/core/dmx/compiler";
 import { direct } from "../../src/core/dmx/director";
 import { mobileAim, solveMobilePose } from "../../src/core/dmx/mobileShow";
@@ -112,6 +112,30 @@ function realisticPatch(mobileCount: 1 | 2 | 3, accentSecond = false): Patch {
     fixtures: [...fixed, ...mobiles],
   };
   return patch;
+}
+
+/** Même salle avec deux lyres 16 bits pour mesurer la vitesse sans quantification 8 bits. */
+function realisticPatch16(): Patch {
+  const base = realisticPatch(2);
+  const fixed = base.fixtures.filter((fixture) => fixture.category === "wash-fixe");
+  const lyres = (["lyre-gauche", "lyre-droite"] as const).map((id, index) => {
+    const fixture = instantiateTemplate(
+      TEMPLATES.find((entry) => entry.id === "lyre-spot-13ch")!,
+      41 + index * 13,
+      id,
+    );
+    const x = index === 0 ? -5 : 5;
+    fixture.placement.position = { x, y: 0, z: 0 };
+    fixture.placement.mount = "sol";
+    fixture.placement.orientation = {
+      panZeroDeg: x < 0 ? 90 : -90,
+      tiltZeroDeg: 16.7,
+      panRangeDeg: 360,
+      tiltRangeDeg: 180,
+    };
+    return fixture;
+  });
+  return { ...base, fixtures: [...fixed, ...lyres] };
 }
 
 function cue(overrides: Partial<ShowCue> = {}): ShowCue {
@@ -245,6 +269,31 @@ function anglesOf(
     ),
     tilt: dmxToDegrees(
       channel(univers, fixture, "tilt"),
+      tiltBounds.minDeg,
+      tiltBounds.spanDeg,
+      fixture.placement.invert.tilt,
+    ),
+  };
+}
+
+function anglesOf16(
+  univers: Uint8Array,
+  fixture: Fixture,
+): { pan: number; tilt: number } {
+  const orientation = fixture.placement.orientation;
+  const panBounds = axisMotorBounds(orientation, "pan");
+  const tiltBounds = axisMotorBounds(orientation, "tilt");
+  return {
+    pan: dmxToDegrees16(
+      channel(univers, fixture, "pan"),
+      channel(univers, fixture, "pan-fin"),
+      panBounds.minDeg,
+      panBounds.spanDeg,
+      fixture.placement.invert.pan,
+    ),
+    tilt: dmxToDegrees16(
+      channel(univers, fixture, "tilt"),
+      channel(univers, fixture, "tilt-fin"),
       tiltBounds.minDeg,
       tiltBounds.spanDeg,
       fixture.placement.invert.tilt,
@@ -730,12 +779,14 @@ describe("planification cinématique des figures sur la salle réelle", () => {
     panAmplitude: number;
     tiltAmplitude: number;
     boundFrames: number;
+    maxPhraseIndex: number;
   }
 
   function scan(
     patch: Patch,
     source: ShowCue,
     durationSec: number,
+    readAngles: (univers: Uint8Array, fixture: Fixture) => { pan: number; tilt: number } = anglesOf,
   ): ScanResult {
     const mobiles = mobilesOf(patch);
     const previous = new Map<string, { pan: number; tilt: number }>();
@@ -748,18 +799,25 @@ describe("planification cinématique des figures sur la salle réelle", () => {
       panAmplitude: 0,
       tiltAmplitude: 0,
       boundFrames: 0,
+      maxPhraseIndex: 0,
     };
     for (let t = 0; t <= durationSec + 1e-9; t += DT) {
       const beat = t * 2;
       const beatIndex = Math.floor(beat + 1e-9);
       const beatPhase = beat - beatIndex;
+      const phraseIndex = Math.floor(beatIndex / 16);
+      result.maxPhraseIndex = Math.max(result.maxPhraseIndex, phraseIndex);
       const univers = direct({
-        frame: frameOf(source, beatIndex, { beatPhase }),
+        frame: frameOf(source, beatIndex, {
+          beatPhase,
+          phraseIndex,
+          beatInPhrase: beatIndex % 16,
+        }),
         settings: DEFAULT_SETTINGS,
         patch,
       });
       for (const fixture of mobiles) {
-        const angles = anglesOf(univers, fixture);
+        const angles = readAngles(univers, fixture);
         const before = previous.get(fixture.id);
         if (before !== undefined) {
           result.maxPanSpeed = Math.max(
@@ -808,7 +866,11 @@ describe("planification cinématique des figures sur la salle réelle", () => {
     return result;
   }
 
-  test("chaque figure garde son amplitude et reste sous les vitesses moteur", () => {
+  // Sur le wash 9 canaux réel, pan et tilt n'ont qu'un gros canal 8 bits : le
+  // seuil par trame est plafonné par la quantification (360/255 et 180/255 par
+  // pas). Ce scan détecte surtout les sauts de cible ; la mesure fine de vitesse
+  // se fait sur les canaux fins 16 bits dans le test suivant.
+  test("chaque figure garde son amplitude et reste sous les vitesses moteur sur plusieurs phrases", () => {
     const patch = realisticPatch(2);
     const sources: Array<[string, ShowCue]> = [
       ["balayage", melodyCue("balayage")],
@@ -819,7 +881,8 @@ describe("planification cinématique des figures sur la salle réelle", () => {
       ["saut", cue()],
     ];
     for (const [name, source] of sources) {
-      const result = scan(patch, source, 4);
+      const result = scan(patch, source, 32);
+      expect(result.maxPhraseIndex, name).toBeGreaterThanOrEqual(2);
       expect(result.maxPanSpeed, name).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
       expect(result.maxTiltSpeed, name).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
       expect(result.panAmplitude, name).toBeGreaterThan(10);
@@ -828,21 +891,36 @@ describe("planification cinématique des figures sur la salle réelle", () => {
     }
   });
 
-  test("les transitions de figure restent continues et sous les limites", () => {
+  function mixedDropSource(): ShowCue {
+    const source = cue();
+    source.end = 32;
+    source.looks = (
+      ["balayage", "croisement", "vague", "plafond", "cercle", "balayage"] as const
+    ).map((movement, index) => ({
+      start: index * 5.3,
+      end: index === 5 ? 32 : (index + 1) * 5.3,
+      phraseIndex: index,
+      look: "coupe",
+      solo: "bascule",
+      movement,
+    }));
+    return source;
+  }
+
+  test("les transitions de figure, sauts compris, restent continues sur plusieurs phrases", () => {
     const patch = realisticPatch(2);
-    const source = melodyCue("balayage");
-    source.end = 10;
-    source.looks = (["balayage", "vague", "croisement", "cercle", "plafond"] as const).map(
-      (movement, index) => ({
-        start: index * 2,
-        end: (index + 1) * 2,
-        phraseIndex: index,
-        look: "coupe",
-        solo: "bascule",
-        movement,
-      }),
-    );
-    const result = scan(patch, source, 10);
+    const result = scan(patch, mixedDropSource(), 32);
+    expect(result.maxPhraseIndex).toBeGreaterThanOrEqual(2);
+    expect(result.maxPanSpeed).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
+    expect(result.maxTiltSpeed).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
+    expect(result.boundFrames).toBe(0);
+  });
+
+  test("la vitesse réelle mesurée sur les canaux fins 16 bits tient les limites", () => {
+    const patch = realisticPatch16();
+    const result = scan(patch, mixedDropSource(), 32, anglesOf16);
+    expect(result.maxPhraseIndex).toBeGreaterThanOrEqual(2);
+    expect(result.maxPanSpeed).toBeGreaterThan(1);
     expect(result.maxPanSpeed).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
     expect(result.maxTiltSpeed).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
     expect(result.boundFrames).toBe(0);

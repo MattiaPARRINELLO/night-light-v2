@@ -781,18 +781,22 @@ function snapPoint(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
   beats: number,
-  phrase: number,
+  _phrase: number,
 ): Point3 {
   const step = Math.floor(beats);
   const local = beats - step;
-  const sequence = snapSequence(input, pool, phrase);
+  const sequence = snapSequence(input, pool);
+  const tour =
+    sequence.length <= 2
+      ? sequence
+      : [...sequence, ...sequence.slice(1, -1).reverse()];
   const move = 0.7;
   const moveSec = move * beatPeriodSecOf(input.frame);
   const anchor = anchorPoint(input);
   const planned = fitSnapSequenceToKinematics(
     input.fixture,
     anchor,
-    sequence.map((entry) => entry.point.position),
+    tour.map((entry) => entry.point.position),
     moveSec,
     TUNING.mobilePointMarginDeg,
   );
@@ -806,13 +810,15 @@ function snapPoint(
 function snapSequence(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
-  phrase: number,
 ): ReachablePoint[] {
   const eagerness = input.frame.energy >= 0.75 ? 0 : 1;
+  // La séquence est stable sur le cue ou la scène : un changement de phrase ne
+  // doit pas remplacer les points de saut en cours de trajectoire.
+  const stableKey = input.frame.cue?.index ?? input.frame.scene.index ?? 0;
   const sequenceLength = Math.min(pool.length, 8);
   const sequence: ReachablePoint[] = [];
   const startIndex = Math.floor(
-    hash01(input.frame.seed, phrase, 911 + input.deviceIndex + eagerness * 13) * pool.length,
+    hash01(input.frame.seed, stableKey, 911 + input.deviceIndex + eagerness * 13) * pool.length,
   );
   sequence.push(pool[startIndex % pool.length]!);
   for (let index = 1; index < sequenceLength; index += 1) {
@@ -825,7 +831,7 @@ function snapSequence(
       }))
       .sort((a, b) => a.distance - b.distance || compareId(a.entry.point.id, b.entry.point.id))
       .slice(0, Math.min(4, Math.max(1, pool.length - 1)));
-    const pick = Math.floor(hash01(input.frame.seed, phrase, 1301 + index) * candidates.length);
+    const pick = Math.floor(hash01(input.frame.seed, stableKey, 1301 + index) * candidates.length);
     sequence.push((candidates[pick] ?? candidates[0]!).entry);
   }
   return sequence;
