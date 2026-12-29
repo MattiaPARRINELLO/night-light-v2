@@ -187,11 +187,12 @@ export const STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
  * Courbe du canal strobe de la lyre.
  *
  * Provisoirement alignée sur celle du wash tant que la mesure réelle de la
- * lyre n'a pas été saisie. L'outil `/strobe` permet de débrancher DMX, de
- * balayer les valeurs et de générer cette table à remplacer.
+ * lyre n'a pas été saisie, avec le seuil bas propre à la lyre : 0 à 9 restent
+ * allumés fixes et le strobe démarre à 10. L'outil `/strobe` permet de
+ * débrancher DMX, de balayer les valeurs et de générer cette table à remplacer.
  */
 export const LYRE_STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
-  { dmx: 8, hz: 2.2933 },
+  { dmx: 10, hz: 2.2933 },
   { dmx: 16, hz: 2.4238 },
   { dmx: 32, hz: 2.5863 },
   { dmx: 64, hz: 2.9820 },

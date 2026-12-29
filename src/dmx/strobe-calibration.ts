@@ -53,7 +53,7 @@ const copyStatus = byId<HTMLSpanElement>("copy-status");
 const pointsBody = byId<HTMLTableSectionElement>("points");
 const snippetEl = byId<HTMLPreElement>("snippet");
 
-const PRESETS = [8, 16, 32, 64, 96, 128, 160, 192, 224, 255];
+const PRESETS = [10, 16, 32, 64, 96, 128, 160, 192, 224, 255];
 
 interface Row {
   dmx: number;

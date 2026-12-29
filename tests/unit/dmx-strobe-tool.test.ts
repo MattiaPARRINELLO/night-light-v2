@@ -21,6 +21,14 @@ describe("courbe strobe distincte pour la lyre", () => {
     expect(strobeCalibrationFor(undefined)).toBe(STROBE_CALIBRATION);
   });
 
+  test("la lyre reste allumée fixe jusqu'à DMX 9 et démarre à 10", () => {
+    for (let dmx = 0; dmx <= 9; dmx += 1) {
+      expect(strobeDmxFrequencyHz(dmx, LYRE_STROBE_CALIBRATION)).toBe(0);
+    }
+    expect(strobeDmxFrequencyHz(10, LYRE_STROBE_CALIBRATION)).toBeCloseTo(2.2933, 4);
+    expect(strobeChannelDmx(2, LYRE_STROBE_CALIBRATION)).toBe(10);
+  });
+
   test("les fonctions acceptent une table personnalisée", () => {
     const custom = [
       { dmx: 10, hz: 1 },
