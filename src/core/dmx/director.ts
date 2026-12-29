@@ -65,7 +65,12 @@ import {
 import { isMobile, rigProfile } from "./rig";
 import { cueColorAt } from "../score";
 import { spatialRoom } from "./spatial";
-import { heldStrobeFrequency, strobeChannelDmx, strobeFor } from "./strobe";
+import {
+  heldStrobeFrequency,
+  strobeCalibrationFor,
+  strobeChannelDmx,
+  strobeFor,
+} from "./strobe";
 import type {
   ChannelSlot,
   Fixture,
@@ -896,7 +901,10 @@ export function direct(input: DirectorInput): Uint8Array {
         dropSilence || strobe.blackout || gestureMobile
           ? 0
           : onStrobeWithPlan || pulse
-            ? strobeChannelDmx(heldStrobeFrequency(input.frame))
+            ? strobeChannelDmx(
+                heldStrobeFrequency(input.frame),
+                strobeCalibrationFor(fixture.category),
+              )
             : 0;
       // Pendant la sortie, plus aucun éclat : le strobe s'éteint dès la descente.
       writeChannel(

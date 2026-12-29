@@ -2161,6 +2161,13 @@ def mount_frontend() -> None:
         async def controler_page() -> FileResponse:
             return FileResponse(controler)
 
+    strobe = dist / "strobe.html"
+    if strobe.is_file():
+
+        @app.get("/strobe", include_in_schema=False)
+        async def strobe_page() -> FileResponse:
+            return FileResponse(strobe)
+
     remote = dist / "remote.html"
     if remote.is_file():
 

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <meta
+      name="description"
+      content="Calibrage simple de la courbe strobe de la lyre : allumer un appareil, balayer les valeurs DMX et générer la table mesurée."
+    />
+    <title>Night Light · Calibrage strobe</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ground: #000;
+        --surface: #0e0e0e;
+        --surface-2: #171717;
+        --raised: #202020;
+        --rule: #262626;
+        --text: #f2f2f2;
+        --muted: #a0a0a0;
+        --cyan: #58e6ff;
+        --red: #ff5c5c;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--ground); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+      a { color: var(--cyan); }
+      header {
+        display: flex; justify-content: space-between; align-items: center; gap: 16px;
+        padding: 14px 20px; border-bottom: 1px solid var(--rule); flex-wrap: wrap;
+      }
+      header nav { display: flex; gap: 14px; flex-wrap: wrap; }
+      main { max-width: 920px; margin: 0 auto; padding: 24px 20px 60px; display: grid; gap: 18px; }
+      h1 { margin: 0 0 4px; font-size: 24px; }
+      h2 { margin: 0 0 12px; font-size: 16px; letter-spacing: 0.02em; }
+      p.lede, p.note { color: var(--muted); margin: 0 0 12px; }
+      .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 18px; }
+      .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      label.field { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+      input, select, button { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid #333; border-radius: 6px; padding: 7px 9px; }
+      input[type="range"] { padding: 0; accent-color: var(--cyan); flex: 1; min-width: 240px; }
+      button { cursor: pointer; }
+      button:hover { border-color: var(--cyan); }
+      button.primary { background: var(--cyan); color: #041418; border-color: var(--cyan); font-weight: 700; }
+      button.danger { background: var(--red); border-color: var(--red); color: #1a0000; font-weight: 700; }
+      .big { font-size: 46px; font-variant-numeric: tabular-nums; font-weight: 800; line-height: 1; }
+      .status { color: var(--muted); min-height: 1.4em; }
+      .status.ok { color: var(--cyan); }
+      .status.warn { color: var(--red); }
+      .presets button { min-width: 42px; padding: 5px 7px; }
+      .reads { display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; margin: 8px 0; }
+      .reads strong { font-size: 20px; }
+      table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+      th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--rule); }
+      th { color: var(--muted); font-weight: 500; font-size: 13px; }
+      td input { width: 90px; }
+      td input.hz { width: 110px; }
+      .grow { flex: 1; }
+      pre {
+        margin: 12px 0 0; padding: 14px; background: #050505; border: 1px solid var(--rule);
+        border-radius: 8px; overflow: auto; white-space: pre; color: #c5f5ff; font-size: 13px;
+      }
+      .hidden { display: none !important; }
+      .danger-zone { border-color: #5b2222; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">Night Light · calibrage strobe</a>
+      <nav aria-label="Accès rapides">
+        <a href="/dmx">Setup DMX</a>
+        <a href="/controler-dmx">Console manuelle</a>
+        <a href="/">Show</a>
+      </nav>
+    </header>
+    <main>
+      <div>
+        <h1>Calibrage strobe de la lyre</h1>
+        <p class="lede">
+          Allume la lyre en blanc, envoie une valeur DMX sur son canal strobe, mesure la fréquence
+          réelle en vidéo ralentie, puis génère la table à coller dans
+          <code>src/core/dmx/strobe.ts</code>.
+        </p>
+      </div>
+
+      <section class="card">
+        <h2>1. Appareil et prise de main</h2>
+        <div class="row">
+          <label class="field grow">
+            <span>Appareil avec canal strobe</span>
+            <select id="fixture"></select>
+          </label>
+          <button id="toggle" class="primary" type="button">Allumer / tester</button>
+          <button id="blackout" class="danger" type="button">Couper</button>
+        </div>
+        <p id="status" class="status">Chargement du patch…</p>
+      </section>
+
+      <section class="card">
+        <h2>2. Valeur DMX strobe</h2>
+        <div class="reads">
+          <span class="big" id="dmx-value">128</span>
+          <div>
+            <div class="row">
+              <button id="minus" type="button">− 1</button>
+              <button id="plus" type="button">+ 1</button>
+              <input id="dmx-number" type="number" min="0" max="255" value="128" />
+            </div>
+            <div id="freq-current" class="status"></div>
+          </div>
+        </div>
+        <input id="dmx-range" type="range" min="0" max="255" step="1" value="128" aria-label="Valeur DMX strobe" />
+        <div id="presets" class="row presets" style="margin-top: 10px"></div>
+        <p class="note" style="margin-top: 10px">
+          0 à 7 laissent l'appareil allumé fixe. Au-delà, c'est une vitesse de clignotement, pas une intensité.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>3. Mesurer en vidéo ralentie</h2>
+        <p class="note">
+          Compte les flashs sur une portion de vidéo ralentie, puis calcule la fréquence réelle.
+          Exemple : 240 i/s relu à 30 i/s donne un ralentissement de 8.
+        </p>
+        <div class="row">
+          <label class="field">
+            <span>Flashs comptés</span>
+            <input id="calc-flashes" type="number" min="1" step="1" value="10" />
+          </label>
+          <label class="field">
+            <span>Durée vidéo (s)</span>
+            <input id="calc-duration" type="number" min="0.1" step="0.1" value="2" />
+          </label>
+          <label class="field">
+            <span>Ralentissement ×</span>
+            <input id="calc-factor" type="number" min="1" step="0.5" value="8" />
+          </label>
+          <button id="calc" type="button">Calculer</button>
+          <button id="calc-use" type="button">Enregistrer pour ce DMX</button>
+        </div>
+        <p id="calc-result" class="status"></p>
+      </section>
+
+      <section class="card">
+        <h2>4. Points mesurés et table générée</h2>
+        <div class="row">
+          <button id="add-point" type="button">Ajouter un point</button>
+          <button id="copy" type="button">Copier la table</button>
+          <span id="copy-status" class="status"></span>
+        </div>
+        <table>
+          <thead>
+            <tr><th>DMX</th><th>Action</th><th>Fréquence mesurée (Hz)</th></tr>
+          </thead>
+          <tbody id="points"></tbody>
+        </table>
+        <pre id="snippet"></pre>
+      </section>
+    </main>
+    <script type="module" src="/src/dmx/strobe-calibration.ts"></script>
+  </body>
+</html>
