@@ -1020,6 +1020,16 @@ describe("couche de mouvement précédente pendant un fondu de look", () => {
       expect(device.previousMovement?.kind).toBe("balayage");
       expect(device.previousMovement?.active).toBe(true);
     }
+    const afterFade = compileCue(source, {
+      patch,
+      beatIndex: 22,
+      beatPhase: 0,
+      beatPeriodSec: 0.5,
+      time: 11,
+    });
+    for (const device of afterFade.devices) {
+      expect(device.previousMovement).toBeNull();
+    }
   });
 
   test("aucune couche précédente quand la figure ne change pas", () => {

@@ -475,8 +475,13 @@ function compileResolved(
         cycleBeats,
       })
     : new Map();
+  const transitionActive =
+    lookStep !== null &&
+    previousLookStep !== null &&
+    time - lookStep.start < TUNING.lookTransitionBeats * beatPeriodSec;
   const previousMovementWanted =
     movementWanted &&
+    transitionActive &&
     previousLookStep !== null &&
     previousLookStep.movement !== movementKind;
   const previousMovementDirectives = previousMovementWanted
