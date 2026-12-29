@@ -42,12 +42,12 @@ export const ROLE_MOVEMENTS: Record<SceneRole, readonly MovementKind[]> = {
   couplet: ["balayage", "vague", "plafond", "cercle"],
   montee: ["vague", "plafond", "cercle"],
   refrain: ["vague", "plafond", "cercle", "croisement"],
-  drop: ["croisement", "vague", "plafond"],
+  drop: ["croisement", "vague", "plafond", "cercle"],
   finale: ["croisement", "balayage", "plafond"],
 };
 
 /** Figures de repos pour un couplet calme ou sombre. */
-export const CALM_MOVEMENTS: readonly MovementKind[] = ["balayage", "croisement"];
+export const CALM_MOVEMENTS: readonly MovementKind[] = ["balayage", "croisement", "plafond"];
 
 /** Entrée d'une figure choisie par rôle et par cue. */
 export interface RoleMovementInput {
