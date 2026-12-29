@@ -187,8 +187,13 @@ export function stableBoundaryAnchor(
     orientation.panZeroDeg,
     orientation.panRangeDeg,
   );
-  if (panRel > 5 && panRel < orientation.panRangeDeg - 5) return projected;
-  const panAbsDeg = orientation.panZeroDeg + 5;
+  // Seuls les multiples de 360° dans la course sont des coutures de
+  // représentation (0 et 360 sur un tour, 0 et 360 encore sur 540°) : la borne
+  // haute d'une course de 540° est une vraie butée, pas un joint à éviter.
+  const joint = nearestPanJoint(panRel, orientation.panRangeDeg);
+  if (joint === null || joint.distance >= 5) return projected;
+  const nudgedRel = joint.joint + 5 <= orientation.panRangeDeg ? joint.joint + 5 : joint.joint - 5;
+  const panAbsDeg = orientation.panZeroDeg + nudgedRel;
   const tiltAbsDeg = clamp(angles.tiltDeg, -90, 90);
   const panRad = (panAbsDeg * Math.PI) / 180;
   const tiltRad = (tiltAbsDeg * Math.PI) / 180;
@@ -198,6 +203,21 @@ export function stableBoundaryAnchor(
     z: position.z + distance * Math.cos(tiltRad) * Math.cos(panRad),
   };
   return projectAnchorToReach(fixture, nudged, marginDeg);
+}
+
+function nearestPanJoint(
+  panRelDeg: number,
+  rangeDeg: number,
+): { joint: number; distance: number } | null {
+  if (!(rangeDeg >= 360 - 1e-9)) return null;
+  let best: { joint: number; distance: number } | null = null;
+  const base = Math.round(panRelDeg / 360) * 360;
+  for (const joint of [base - 360, base, base + 360]) {
+    if (joint < -1e-9 || joint > rangeDeg + 1e-9) continue;
+    const distance = Math.abs(panRelDeg - joint);
+    if (best === null || distance < best.distance) best = { joint, distance };
+  }
+  return best;
 }
 
 /**
@@ -260,10 +280,10 @@ export function fitSnapSequenceToKinematics(
   }
   const peakSlope = 1.875;
   const maxPanStep =
-    (TUNING.panMaxSpeedDegPerSec * TUNING.mobileSpeedSafety * Math.max(0, moveSec)) /
+    (TUNING.panMaxSpeedDegPerSec * TUNING.mobileSnapSpeedSafety * Math.max(0, moveSec)) /
     peakSlope;
   const maxTiltStep =
-    (TUNING.tiltMaxSpeedDegPerSec * TUNING.mobileSpeedSafety * Math.max(0, moveSec)) /
+    (TUNING.tiltMaxSpeedDegPerSec * TUNING.mobileSnapSpeedSafety * Math.max(0, moveSec)) /
     peakSlope;
   const position = fixture.placement.position;
   const anchorAngles = aimAngles(position, safeAnchor);
@@ -307,13 +327,23 @@ function planAxis(input: AxisPlannerInput): AxisPlan {
     measuredPeak > 1e-6 && sinusPeak > 1e-6
       ? Math.max(1, measuredPeak / sinusPeak)
       : 1;
-  return planSwing(
+  const plan = planSwing(
     input.amplitudeDeg,
     periodSec,
     input.maxSpeedDegPerSec,
     input.spanDeg,
     peakFactor,
   );
+  // Un étirement entier changerait la phase d'un coup quand il bascule d'un
+  // cycle à deux : on le convertit en réduction d'amplitude, continue, pour
+  // garder un cycle calé sur la mesure et une cible sans saut.
+  if (plan.cycleStretch > 1) {
+    return {
+      amplitudeScale: clamp(plan.amplitudeScale / plan.cycleStretch, 0, 1),
+      cycleStretch: 1,
+    };
+  }
+  return plan;
 }
 
 function axisBudget(

@@ -332,11 +332,47 @@ export const TUNING = {
    */
   mobileSpeedSafety: 0.9,
   /** Nombre d'échantillons par cycle pour planifier la cinématique d'une figure. */
-  mobilePlanSamples: 24,
+  mobilePlanSamples: 16,
   /** Demi-largeur minimale laissée à l'ancre pour qu'une figure garde du débattement. */
   mobileAnchorMinHalfDeg: 15,
   /** Durée du fondu de cible aux frontières de cue ou de scène, en temps forts. */
   mobileBoundaryFadeBeats: 4,
+  /** Part maximale de la durée d'un cue ou d'une scène occupée par un fondu de frontière. */
+  mobileBoundaryFadeMaxShare: 0.25,
+  /** Durée du snap bref au début d'un drop, en temps forts. */
+  mobileDropSnapBeats: 1,
+  /** Descente de l'afterglow après le snap de drop, en temps forts. */
+  mobileDropAfterglowBeats: 8,
+  /** Retour progressif de la figure normale après le snap de drop, en temps forts. */
+  mobileDropSnapReleaseBeats: 1,
+  /** Fenêtre d'accent après un impact de drop, en secondes. */
+  mobileDropImpactWindowSec: 0.35,
+  /** Marge de vitesse du saut, resserrée pour absorber la quantification 8 bits. */
+  mobileSnapSpeedSafety: 0.5,
+  /** Part du temps d'un saut consacrée au déplacement, le reste tient la cible. */
+  mobileSnapMoveBeats: 0.45,
+  /** Part de la hauteur de salle levée par une montée complète. */
+  mobileBuildLiftShare: 0.45,
+  /** Levée verticale de l'afterglow de drop, en part de la hauteur de salle. */
+  mobileDropAfterglowLiftShare: 0.16,
+  /** Élargissement du parcours pendant l'afterglow de drop, en part du parcours. */
+  mobileDropAfterglowSwell: 0.22,
+  /** Profondeur de l'évolution lente des figures au fil des phrases, 0..1. */
+  mobileFigureEvolution: 0.12,
+  /** Dérive de phase lente des figures, en radians. */
+  mobileFigureDriftRad: 0.1,
+  /** Levée verticale d'un pouls de temps, en part de la hauteur de salle. */
+  mobileBeatAccentShare: 0.035,
+  /** Décalage vertical d'une attaque de charleston, en mètres. */
+  mobileHatAccentM: 0.08,
+  /** Décalage latéral d'une caisse claire, en mètres. */
+  mobileSnareAccentM: 0.1,
+  /** Durée d'attaque lissée d'un transitoire avant son plein effet, en secondes. */
+  mobileTransientRampSec: 0.08,
+  /** Part immédiate d'un transitoire à l'attaque, pour rester réactif sans sauter. */
+  mobileTransientFloor: 0.1,
+  /** Élargissement du parcours quand l'énergie monte (`surge`), 0..1. */
+  mobileSurgeSwell: 0.2,
   /** Niveau lumineux (0..255) sous lequel une tête est considérée dans le noir. */
   moveInBlackThreshold: 4,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
