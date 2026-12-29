@@ -9,8 +9,8 @@ import {
 } from "../../src/core/dmx/strobe";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import {
+  analyzeLuminanceFrames,
   buildStrobeCurveSnippet,
-  slowedVideoHz,
   strobeTestUniverse,
 } from "../../src/dmx/strobe-tool";
 
@@ -64,9 +64,26 @@ describe("outil de calibrage strobe", () => {
     expect(snippet.indexOf("dmx: 32")).toBeLessThan(snippet.indexOf("dmx: 255"));
   });
 
-  test("calcule la fréquence depuis une vidéo ralentie", () => {
-    expect(slowedVideoHz(10, 2, 8)).toBeCloseTo(40, 5);
-    expect(slowedVideoHz(0, 2, 8)).toBe(0);
-    expect(slowedVideoHz(10, 0, 8)).toBe(0);
+  test("compte les flashs frame par frame sur une vidéo ralentie", () => {
+    const samples = [];
+    for (let index = 0; index < 240; index += 1) {
+      const t = index / 60;
+      const value = Math.sin(2 * Math.PI * 2 * t) >= 0 ? 200 : 0;
+      samples.push({ t, value });
+    }
+    const result = analyzeLuminanceFrames(samples, 8);
+    expect(result.frames).toBe(240);
+    expect(result.flashes).toBeGreaterThanOrEqual(7);
+    expect(result.videoHz).toBeCloseTo(2, 1);
+    expect(result.realHz).toBeCloseTo(16, 0);
+  });
+
+  test("ne détecte aucun flash sur une image fixe", () => {
+    const samples = [
+      { t: 0, value: 100 },
+      { t: 0.1, value: 101 },
+      { t: 0.2, value: 100 },
+    ];
+    expect(analyzeLuminanceFrames(samples, 8).realHz).toBe(0);
   });
 });

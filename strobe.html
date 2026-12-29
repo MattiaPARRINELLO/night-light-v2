@@ -118,28 +118,25 @@
       </section>
 
       <section class="card">
-        <h2>3. Mesurer en vidéo ralentie</h2>
+        <h2>3. Analyse automatique d'une vidéo ralentie</h2>
         <p class="note">
-          Compte les flashs sur une portion de vidéo ralentie, puis calcule la fréquence réelle.
-          Exemple : 240 i/s relu à 30 i/s donne un ralentissement de 8.
+          Filme la lyre au ralenti à la valeur DMX courante, puis choisis la vidéo ici :
+          l'outil lit les frames une par une, trace la luminance et compte les flashs tout seul.
         </p>
         <div class="row">
           <label class="field">
-            <span>Flashs comptés</span>
-            <input id="calc-flashes" type="number" min="1" step="1" value="10" />
-          </label>
-          <label class="field">
-            <span>Durée vidéo (s)</span>
-            <input id="calc-duration" type="number" min="0.1" step="0.1" value="2" />
+            <span>Vidéo ralentie</span>
+            <input id="video-file" type="file" accept="video/*" />
           </label>
           <label class="field">
             <span>Ralentissement ×</span>
-            <input id="calc-factor" type="number" min="1" step="0.5" value="8" />
+            <input id="video-slow" type="number" min="1" step="0.5" value="8" />
           </label>
-          <button id="calc" type="button">Calculer</button>
-          <button id="calc-use" type="button">Enregistrer pour ce DMX</button>
+          <button id="analyze" class="primary" type="button">Analyser la vidéo</button>
+          <button id="analysis-use" type="button">Enregistrer pour ce DMX</button>
         </div>
-        <p id="calc-result" class="status"></p>
+        <p id="analysis-result" class="status"></p>
+        <canvas id="waveform" width="800" height="110" style="width:100%;height:auto;background:#050505;border:1px solid var(--rule);border-radius:8px;margin-top:10px"></canvas>
       </section>
 
       <section class="card">

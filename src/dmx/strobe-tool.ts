@@ -62,21 +62,73 @@ export function buildStrobeCurveSnippet(
   return `export const ${constantName}: readonly StrobeCalibrationPoint[] = [\n${rows.join("\n")}\n];\n`;
 }
 
-/** Fréquence lue sur une vidéo ralentie : flashs comptés pendant la vidéo. */
-export function slowedVideoHz(
-  flashes: number,
-  videoDurationSec: number,
+/** Échantillon de luminance extrait d'une frame vidéo, temps en secondes vidéo. */
+export interface LuminanceSample {
+  t: number;
+  value: number;
+}
+
+/** Résultat du comptage automatique des flashs sur une vidéo ralentie. */
+export interface StrobeVideoAnalysis {
+  frames: number;
+  min: number;
+  max: number;
+  flashes: number;
+  videoHz: number;
+  realHz: number;
+}
+
+/**
+ * Compte les flashs frame par frame sur une suite de luminaires moyennes.
+ *
+ * Un front montant est compté quand la luminance repasse au-dessus du seuil
+ * haut après être descendue sous le seuil bas (hystérésis pour éviter de
+ * compter deux fois un plateau bruité). La fréquence réelle est la fréquence
+ * dans le temps de la vidéo multipliée par le facteur de ralentissement.
+ */
+export function analyzeLuminanceFrames(
+  samples: readonly LuminanceSample[],
   slowFactor: number,
-): number {
-  if (
-    !Number.isFinite(flashes) ||
-    !Number.isFinite(videoDurationSec) ||
-    !Number.isFinite(slowFactor) ||
-    flashes <= 0 ||
-    videoDurationSec <= 0 ||
-    slowFactor <= 0
-  ) {
-    return 0;
+): StrobeVideoAnalysis {
+  const valid = samples.filter(
+    (sample) => Number.isFinite(sample.t) && Number.isFinite(sample.value),
+  );
+  if (valid.length < 3 || !Number.isFinite(slowFactor) || slowFactor <= 0) {
+    return { frames: valid.length, min: 0, max: 0, flashes: 0, videoHz: 0, realHz: 0 };
   }
-  return (flashes * slowFactor) / videoDurationSec;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const sample of valid) {
+    if (sample.value < min) min = sample.value;
+    if (sample.value > max) max = sample.value;
+  }
+  const span = max - min;
+  if (span < 4) {
+    return { frames: valid.length, min, max, flashes: 0, videoHz: 0, realHz: 0 };
+  }
+  const low = min + span * 0.35;
+  const high = min + span * 0.65;
+  let below = valid[0]!.value <= low;
+  const rises: number[] = [];
+  for (const sample of valid) {
+    if (sample.value <= low) {
+      below = true;
+    } else if (below && sample.value >= high) {
+      below = false;
+      rises.push(sample.t);
+    }
+  }
+  const flashes = rises.length;
+  const first = rises[0];
+  const last = rises[rises.length - 1];
+  const duration = flashes >= 2 && first !== undefined && last !== undefined ? last - first : 0;
+  const videoHz = duration > 0 ? (flashes - 1) / duration : 0;
+  return {
+    frames: valid.length,
+    min,
+    max,
+    flashes,
+    videoHz,
+    realHz: videoHz * slowFactor,
+  };
 }

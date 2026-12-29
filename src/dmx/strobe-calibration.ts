@@ -16,7 +16,13 @@ import {
 import { DmxTransport } from "../core/dmx/transport";
 import type { Fixture } from "../core/dmx/types";
 import { hydrateDmxState, installDmxPersistence } from "../shared/dmxState";
-import { buildStrobeCurveSnippet, slowedVideoHz, strobeTestUniverse } from "./strobe-tool";
+import {
+  analyzeLuminanceFrames,
+  buildStrobeCurveSnippet,
+  strobeTestUniverse,
+  type LuminanceSample,
+  type StrobeVideoAnalysis,
+} from "./strobe-tool";
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -35,12 +41,12 @@ const minusButton = byId<HTMLButtonElement>("minus");
 const plusButton = byId<HTMLButtonElement>("plus");
 const presetsEl = byId<HTMLDivElement>("presets");
 const freqCurrentEl = byId<HTMLDivElement>("freq-current");
-const calcFlashes = byId<HTMLInputElement>("calc-flashes");
-const calcDuration = byId<HTMLInputElement>("calc-duration");
-const calcFactor = byId<HTMLInputElement>("calc-factor");
-const calcButton = byId<HTMLButtonElement>("calc");
-const calcUseButton = byId<HTMLButtonElement>("calc-use");
-const calcResult = byId<HTMLParagraphElement>("calc-result");
+const videoFile = byId<HTMLInputElement>("video-file");
+const videoSlow = byId<HTMLInputElement>("video-slow");
+const analyzeButton = byId<HTMLButtonElement>("analyze");
+const analysisUseButton = byId<HTMLButtonElement>("analysis-use");
+const analysisResult = byId<HTMLParagraphElement>("analysis-result");
+const waveform = byId<HTMLCanvasElement>("waveform");
 const addPointButton = byId<HTMLButtonElement>("add-point");
 const copyButton = byId<HTMLButtonElement>("copy");
 const copyStatus = byId<HTMLSpanElement>("copy-status");
@@ -69,7 +75,7 @@ let selected: Fixture | undefined = ordered[0];
 let currentDmx = 128;
 let active = false;
 let timer: number | null = null;
-let lastCalcHz = 0;
+let lastAnalysis: StrobeVideoAnalysis | null = null;
 const rows: Row[] = PRESETS.map((dmx) => ({ dmx, hz: "" }));
 const transport = new DmxTransport({ source: "manual" });
 
@@ -245,9 +251,106 @@ function renderPoints(): void {
   });
 }
 
-function useCalculatedHz(): void {
-  if (!(lastCalcHz > 0)) {
-    calcResult.textContent = "Calcule d'abord une fréquence.";
+function drawWaveform(samples: readonly LuminanceSample[]): void {
+  const ctx = waveform.getContext("2d");
+  if (ctx === null) return;
+  const width = waveform.width;
+  const height = waveform.height;
+  ctx.clearRect(0, 0, width, height);
+  if (samples.length < 2) return;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const sample of samples) {
+    if (sample.value < min) min = sample.value;
+    if (sample.value > max) max = sample.value;
+  }
+  const span = Math.max(1, max - min);
+  ctx.beginPath();
+  ctx.strokeStyle = "#58e6ff";
+  ctx.lineWidth = 1.5;
+  samples.forEach((sample, index) => {
+    const x = (index / (samples.length - 1)) * width;
+    const y = height - 6 - ((sample.value - min) / span) * (height - 12);
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.strokeStyle = "#555";
+  ctx.setLineDash([4, 4]);
+  for (const level of [0.35, 0.65]) {
+    const y = height - 6 - level * (height - 12);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+}
+
+async function captureVideoSamples(file: File): Promise<LuminanceSample[]> {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement("video");
+  video.src = url;
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.onloadedmetadata = () => resolve();
+      video.onerror = () => reject(new Error("vidéo illisible"));
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = Math.max(
+      1,
+      Math.round((64 * video.videoHeight) / Math.max(1, video.videoWidth)),
+    );
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (ctx === null) throw new Error("canvas indisponible");
+    const samples: LuminanceSample[] = [];
+    await new Promise<void>((resolve, reject) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      const onFrame = (_now: number, metadata: VideoFrameCallbackMetadata) => {
+        if (done) return;
+        try {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let sum = 0;
+          let count = 0;
+          for (let index = 0; index < data.length; index += 16) {
+            sum +=
+              0.2126 * (data[index] ?? 0) +
+              0.7152 * (data[index + 1] ?? 0) +
+              0.0722 * (data[index + 2] ?? 0);
+            count += 1;
+          }
+          samples.push({ t: metadata.mediaTime, value: sum / Math.max(1, count) });
+        } catch {
+          // Une frame illisible est ignorée sans arrêter l'analyse.
+        }
+        if (video.ended) finish();
+        else video.requestVideoFrameCallback(onFrame);
+      };
+      video.onended = finish;
+      video.onerror = () => reject(new Error("lecture vidéo impossible"));
+      video.requestVideoFrameCallback(onFrame);
+      video.currentTime = 0;
+      void video.play().catch(reject);
+    });
+    return samples;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function useAnalysis(): void {
+  if (lastAnalysis === null || !(lastAnalysis.realHz > 0)) {
+    analysisResult.textContent = "Analyse d'abord une vidéo avec des flashs détectés.";
     return;
   }
   let row = rows.find((entry) => entry.dmx === currentDmx);
@@ -256,10 +359,10 @@ function useCalculatedHz(): void {
     rows.push(row);
     rows.sort((a, b) => a.dmx - b.dmx);
   }
-  row.hz = String(Number(lastCalcHz.toFixed(3)));
+  row.hz = String(Number(lastAnalysis.realHz.toFixed(3)));
   renderPoints();
   refreshSnippet();
-  calcResult.textContent = `${lastCalcHz.toFixed(3)} Hz enregistré pour DMX ${currentDmx}.`;
+  analysisResult.textContent = `${lastAnalysis.realHz.toFixed(3)} Hz réel enregistré pour DMX ${currentDmx}.`;
 }
 
 fixtureSelect.addEventListener("change", () => {
@@ -276,18 +379,30 @@ minusButton.addEventListener("click", () => setDmx(currentDmx - 1));
 plusButton.addEventListener("click", () => setDmx(currentDmx + 1));
 toggleButton.addEventListener("click", () => (active ? stop() : start()));
 blackoutButton.addEventListener("click", stop);
-calcButton.addEventListener("click", () => {
-  lastCalcHz = slowedVideoHz(
-    Number(calcFlashes.value),
-    Number(calcDuration.value),
-    Number(calcFactor.value),
-  );
-  calcResult.textContent =
-    lastCalcHz > 0
-      ? `≈ ${lastCalcHz.toFixed(3)} Hz`
-      : "Renseigne des valeurs valides.";
+analyzeButton.addEventListener("click", async () => {
+  const file = videoFile.files?.[0];
+  if (file === undefined) {
+    analysisResult.textContent = "Choisis d'abord une vidéo ralentie.";
+    return;
+  }
+  analyzeButton.disabled = true;
+  analysisResult.textContent = "Lecture et analyse des frames…";
+  try {
+    const samples = await captureVideoSamples(file);
+    drawWaveform(samples);
+    lastAnalysis = analyzeLuminanceFrames(samples, Number(videoSlow.value));
+    analysisResult.textContent =
+      lastAnalysis.flashes >= 2
+        ? `${lastAnalysis.frames} frames, ${lastAnalysis.flashes} flashs, ${lastAnalysis.realHz.toFixed(3)} Hz réel.`
+        : `${lastAnalysis.frames} frames lues mais aucun clignotement détecté.`;
+  } catch (error) {
+    lastAnalysis = null;
+    analysisResult.textContent = `Analyse impossible : ${error instanceof Error ? error.message : String(error)}`;
+  } finally {
+    analyzeButton.disabled = false;
+  }
 });
-calcUseButton.addEventListener("click", useCalculatedHz);
+analysisUseButton.addEventListener("click", useAnalysis);
 addPointButton.addEventListener("click", () => {
   rows.push({ dmx: currentDmx, hz: "" });
   rows.sort((a, b) => a.dmx - b.dmx);
