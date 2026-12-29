@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-import { ascensionAt, ascensionTarget } from "../../src/core/dmx/ascension";
+import {
+  ascensionAt,
+  ascensionTarget,
+  specialGestureAt,
+} from "../../src/core/dmx/signatures";
 import { axisMotorBounds, dmxToDegrees, type Point3 } from "../../src/core/dmx/aim";
 import { direct } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
@@ -48,6 +52,7 @@ function scene(
   start: number,
   end: number,
   mood: Scene["mood"],
+  role: Scene["role"] = "couplet",
 ): Scene {
   return {
     index,
@@ -61,7 +66,7 @@ function scene(
     fadeIn: 1,
     fadeOut: 1,
     mood,
-    role: "couplet",
+    role,
     reason: "section",
   };
 }
@@ -157,6 +162,56 @@ describe("ascension blanche avant une scène sombre", () => {
         expect(channel(black, fixture, fn)).toBe(0);
       }
       expect(tiltDeg(black, fixture)).toBeLessThan(tiltDeg(high, fixture));
+    }
+  });
+
+  test("déclenche l'éventail avant un drop et la plongée avant un refrain", () => {
+    const drop = scene(1, 10, 18, "explosif", "drop");
+    const refrain = scene(1, 10, 18, "explosif", "refrain");
+    expect(specialGestureAt(frameAt(9.5, before, drop))).toEqual({
+      kind: "eventail",
+      progress: 0.5,
+    });
+    expect(specialGestureAt(frameAt(9.5, before, refrain))).toEqual({
+      kind: "plongee",
+      progress: 0.5,
+    });
+    expect(specialGestureAt(frameAt(8.8, before, drop))).toBeNull();
+  });
+
+  test("l'éventail ouvre les lyres en blanc vers le plafond avant un drop", () => {
+    const patch = patchOf();
+    const drop = scene(1, 10, 18, "explosif", "drop");
+    const start = direct({ frame: frameAt(9, before, drop), settings: DEFAULT_SETTINGS, patch });
+    const late = direct({ frame: frameAt(9.9, before, drop), settings: DEFAULT_SETTINGS, patch });
+    for (const fixture of patch.fixtures) {
+      expect(channel(start, fixture, "dimmer")).toBe(255);
+      expect(channel(start, fixture, "blanc")).toBe(255);
+      expect(channel(late, fixture, "dimmer")).toBe(255);
+      expect(channel(late, fixture, "blanc")).toBe(255);
+      expect(tiltDeg(late, fixture)).toBeGreaterThan(tiltDeg(start, fixture) + 4);
+    }
+  });
+
+  test("la plongée descend les lyres en blanc du plafond vers le centre bas avant un refrain", () => {
+    const patch = patchOf();
+    const refrain = scene(1, 10, 18, "explosif", "refrain");
+    const start = direct({
+      frame: frameAt(9, before, refrain),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    const late = direct({
+      frame: frameAt(9.9, before, refrain),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    for (const fixture of patch.fixtures) {
+      expect(channel(start, fixture, "dimmer")).toBe(255);
+      expect(channel(start, fixture, "blanc")).toBe(255);
+      expect(channel(late, fixture, "dimmer")).toBe(255);
+      expect(channel(late, fixture, "blanc")).toBe(255);
+      expect(tiltDeg(late, fixture)).toBeLessThan(tiltDeg(start, fixture) - 4);
     }
   });
 

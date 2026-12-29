@@ -29,7 +29,7 @@ import {
   type SoloAmbientPattern,
 } from "./ambient";
 import { lightArc, type LightArc } from "./arc";
-import { ascensionAt, ascensionTarget } from "./ascension";
+import { specialGestureAt, specialGestureTarget } from "./signatures";
 import { canApply } from "./capabilities";
 import { compileCue, type CompiledCuePlan } from "./compiler";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
@@ -172,9 +172,9 @@ export function direct(input: DirectorInput): Uint8Array {
       ? clamp01(input.frame.veilleuse)
       : 0;
   const veilleuseActive = veilleuse > 0.001 && veilleuse >= sortie;
-  // Geste d'ascension blanche vers une scène sombre : prioritaire sur la
-  // chorégraphie habituelle des têtes mobiles, jamais en veilleuse.
-  const ascension = veilleuseActive ? null : ascensionAt(input.frame);
+  // Gestes blancs de transition (ascension, éventail, plongée) : prioritaires
+  // sur la chorégraphie habituelle des têtes mobiles, jamais en veilleuse.
+  const gesture = veilleuseActive ? null : specialGestureAt(input.frame);
 
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
@@ -374,7 +374,7 @@ export function direct(input: DirectorInput): Uint8Array {
     // répondeur à l'accent avant le voyage (branches strobe et ambiance).
     const pairDropTheme = isPair && dropChoreo.phase === "accent";
 
-    const ascensionMobile = ascension !== null && isMobile(fixture);
+    const gestureMobile = gesture !== null && isMobile(fixture);
     if (veilleuseActive) {
       // Mode veilleuse : lumière fixe dans la teinte affichée, sans flash, sans
       // accent et sans hachage de strobe logiciel. Le canal strobe matériel est
@@ -391,17 +391,16 @@ export function direct(input: DirectorInput): Uint8Array {
         );
       }
       writeChannel(univers, dimmerSlot, Math.round(255 * veilleuse));
-    } else if (ascensionMobile) {
-      if (ascension.phase === "montee") {
-        writeBlinderColor(univers, fixture, TUNING.ascensionWhiteLevel);
-        writeChannel(
-          univers,
-          dimmerSlot,
-          Math.round(255 * clamp01(TUNING.ascensionWhiteLevel)),
-        );
-      } else {
+    } else if (gestureMobile) {
+      if (gesture.kind === "ascension" && gesture.phase === "noir") {
         if (canApply(fixture, "couleur")) writeColor(univers, fixture, 0, 0, 0, 0);
         writeChannel(univers, dimmerSlot, 0);
+      } else {
+        const level = TUNING.ascensionWhiteLevel;
+        if (canApply(fixture, "couleur")) {
+          writeBlinderColor(univers, fixture, level);
+        }
+        writeChannel(univers, dimmerSlot, Math.round(255 * clamp01(level)));
       }
     } else if (isPair && dropSilence) {
       // Le noir et le blinder du couple passent avant la distinction
@@ -894,7 +893,7 @@ export function direct(input: DirectorInput): Uint8Array {
       const pulse =
         planStrobe === null && !onStrobeWithPlan && accents.accentPulse;
       const value =
-        dropSilence || strobe.blackout || ascensionMobile
+        dropSilence || strobe.blackout || gestureMobile
           ? 0
           : onStrobeWithPlan || pulse
             ? strobeChannelDmx(heldStrobeFrequency(input.frame))
@@ -908,8 +907,11 @@ export function direct(input: DirectorInput): Uint8Array {
     }
 
     if (canApply(fixture, "mouvement") && isMobile(fixture)) {
-      if (ascension !== null) {
-        const pose = solveMobilePose(fixture, ascensionTarget(input.patch, ascension));
+      if (gesture !== null) {
+        const pose = solveMobilePose(
+          fixture,
+          specialGestureTarget(input.patch, fixture, gesture),
+        );
         writeMotorMovement(univers, fixture, pose.panMotorDeg, pose.tiltMotorDeg);
       } else {
         // En veilleuse, les têtes se parquent au centre au lieu de continuer à

@@ -357,8 +357,10 @@ export const TUNING = {
   ascensionLeadBeats: 2,
   /** Hauteur visée au départ de l'ascension, au centre de la zone. */
   ascensionLowHeightM: 0.2,
-  /** Intensité blanche du geste d'ascension, 0..1. */
+  /** Intensité blanche des gestes spéciaux, 0..1. */
   ascensionWhiteLevel: 1,
+  /** Demi-ouverture latérale de l'éventail, en part de la largeur de salle. */
+  eventailSpreadShare: 0.3,
   /** Durée du snap bref au début d'un drop, en temps forts. */
   mobileDropSnapBeats: 1,
   /** Descente de l'afterglow après le snap de drop, en temps forts. */
