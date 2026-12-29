@@ -584,7 +584,7 @@ function applyLayer(
   // primitive change de meneur en cours de figure, et un écart trop grand
   // ferait sauter la cible à cet instant.
   const leaderScale = smoothLeaderScale(layer);
-  const mix = clamp01(0.55 * weight * leaderScale);
+  const mix = clamp01(TUNING.mobileLayerMix * weight * leaderScale);
   return lerpPoint(scaled, layerPoint, mix);
 }
 
@@ -650,9 +650,9 @@ function applyArc(point: Point3, input: MobileAimInput, figure: MobileFigure): P
 function arcScreenWeight(input: MobileAimInput, arc: LightArc): number {
   if (!patchHasScreen(input) || prefersScreen(input)) return 0;
   if (input.frame.scene.role === "montee") {
-    // Une montée avancée vise un peu l'écran, sans écraser le geste de salle
-    // qui porte l'accélération du cycle demi-mesure.
-    return 0.15 * smootherstep(clamp01((clamp01(input.frame.build) - 0.45) / 0.4));
+    // L'arc vise l'écran en fin de montée, mais les lyres gardent leur geste de
+    // salle qui porte l'accélération du cycle demi-mesure.
+    return 0;
   }
   return arc.focus === "ecran" ? 1 : 0;
 }

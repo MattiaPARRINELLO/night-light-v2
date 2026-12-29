@@ -333,10 +333,10 @@ export const TUNING = {
   /**
    * Budget de vitesse des lyres : la planification ne voit qu'une partie des
    * modulations temporelles (cible et poids de la couche primitive, pouls de
-   * temps, transitoires et retour de snap). 0,75 laisse ainsi 25 % de marge
-   * sous les 180°/s pan et 120°/s tilt, y compris à 171 BPM et en montée.
+   * temps, transitoires et retour de snap). 0,6 laisse une marge réelle sous
+   * les 180°/s pan et 120°/s tilt sur toute la matrice de profils et tempos.
    */
-  mobileSpeedSafety: 0.75,
+  mobileSpeedSafety: 0.6,
   /** Durée minimale d'un fondu de frontière, pour qu'un cue court ne saute pas. */
   mobileBoundaryMinFadeSec: 1.2,
   /**
@@ -422,6 +422,14 @@ export const TUNING = {
   showSpreadRatio: 0.8,
   /** Part minimale du parcours conservée quand l'arc de mouvement est au repos. */
   arcMotionFloor: 0.45,
+  /**
+   * Part maximale du parcours remplacée par la cible de la couche compilée.
+   *
+   * La cible primitive dérive à chaque temps musical sans être échantillonnée
+   * dans le plan ; la garder minoritaire empêche cette dérive de s'ajouter à la
+   * vitesse de la figure tout en gardant la couche lisible et testable.
+   */
+  mobileLayerMix: 0.3,
   /** Part minimale du parcours conservée quand l'amplitude compilée est nulle. */
   mobileLayerAmplitudeFloor: 0.4,
   /** Part du chemin vers l'écran prise par une tête au focus écran. */

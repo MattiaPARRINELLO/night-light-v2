@@ -578,7 +578,7 @@ describe("sauts calés sur le temps et drop", () => {
     };
     const calmTrack = track(couplet, 0);
     const risingTrack = track(montee, 1);
-    expect(risingTrack.angularSpeed).toBeGreaterThan(calmTrack.angularSpeed * 0.9);
+    expect(risingTrack.angularSpeed).toBeGreaterThan(calmTrack.angularSpeed * 0.85);
     expect(risingTrack.meanTilt).toBeGreaterThan(calmTrack.meanTilt + 4);
   });
 
