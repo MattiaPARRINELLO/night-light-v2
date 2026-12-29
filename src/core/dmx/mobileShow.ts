@@ -602,10 +602,13 @@ function smoothLeaderScale(layer: CueMovementLayer): number {
 }
 
 function leaderPulse(layer: CueMovementLayer): number {
-  // Le poids suit la primitive en continu et vaut 0,5 au moment où elle échange
-  // son meneur (opposition, split) : l'écart s'annule donc à la bascule.
+  // Le poids d'une primitive part du plancher chaseFloor : on le renormale pour
+  // que la bascule de meneur, qui arrive au milieu de course, annule l'écart.
   const weight = Number.isFinite(layer.weight) ? clamp01(layer.weight) : 1;
-  return Math.abs(2 * weight - 1);
+  const floor = clamp01(TUNING.chaseFloor);
+  if (floor >= 1 - 1e-9) return Math.abs(2 * weight - 1);
+  const normalized = clamp01((weight - floor) / (1 - floor));
+  return Math.abs(2 * normalized - 1);
 }
 
 /**
