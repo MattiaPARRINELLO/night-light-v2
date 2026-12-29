@@ -211,10 +211,13 @@ describe("chorégraphie de drop du couple fixe + mobile (seed 7)", () => {
       );
       // L'entrée de scène change de figure : le premier pas reste borné à la
       // même tolérance angulaire qu'avant (environ 12,7° sur 360°), puis le
-      // creux du drop garde un pan continu, sans saut d'un cran brut.
+      // creux du drop garde un pan continu, sans saut d'un cran brut. La
+      // couture de représentation 0/360 est lue en distance circulaire, et un
+      // pas de deux crans DMX reste sous la vitesse angulaire maximale.
       expect(Math.abs((pans[0] ?? 0) - rawChannel(before, mobile, "pan"))).toBeLessThanOrEqual(9);
       for (let index = 1; index < pans.length; index += 1) {
-        expect(Math.abs((pans[index] ?? 0) - (pans[index - 1] ?? 0))).toBeLessThanOrEqual(1);
+        const step = Math.abs((pans[index] ?? 0) - (pans[index - 1] ?? 0));
+        expect(Math.min(step, 256 - step)).toBeLessThanOrEqual(2);
       }
       expect(new Set(pans).size).toBeGreaterThanOrEqual(2);
     }

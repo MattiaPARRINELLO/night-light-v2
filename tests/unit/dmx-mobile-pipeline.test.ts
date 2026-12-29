@@ -637,8 +637,8 @@ describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
     const source = melodyCue("balayage");
     const duoPatch = realisticPatch(2);
     const accentPatch = realisticPatch(2, true);
-    const accentFrameA = frameOf(source, 4, { beatPhase: 0.7 });
-    const accentFrameB = frameOf(source, 4, { beatPhase: 0.99 });
+    const accentFrameA = frameOf(source, 4, { beatPhase: 0.1 });
+    const accentFrameB = frameOf(source, 4, { beatPhase: 0.4 });
     const accentUniversA = direct({
       frame: accentFrameA,
       settings: DEFAULT_SETTINGS,

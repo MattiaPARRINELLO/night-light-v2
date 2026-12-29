@@ -68,9 +68,10 @@ function troupePatch(): Patch {
 }
 
 // Empreintes mises à jour le 2026-12-16 pour la calibration et la tenue du
-// strobe, puis le 2026-12-28 pour le pipeline unifié de mouvement et la plage
-// de tilt signée avec le pool de points étendu : seuls les canaux pan et tilt
-// des salles à têtes mobiles changent, le mono reste figé.
+// strobe, le 2026-12-28 pour le pipeline unifié de mouvement et la plage de
+// tilt signée avec le pool de points étendu, puis le 2026-12-29 pour la
+// chorégraphie et le calage musical des lyres (grille de mesure, sauts sur le
+// temps, évolution par phrase, duo et troupe) : le mono reste figé.
 const MONO = new Map<number, string>([
   [2, "7cc246f7b32e75d5bbbd92f37e88f5077f221fc4a5ea41dfe9b778eaf176425c"],
   [10, "51ac8fc711e661cf4125a8b017abdbe2f7687a9d4416b99d86d6e8dcfab9df3c"],
@@ -79,18 +80,18 @@ const MONO = new Map<number, string>([
   [44, "9b8179fd8ab7f2bd01a55fc01665a0b3b6c42b947b8f6607e625c729c2a4204c"],
 ]);
 const DUO = new Map<number, string>([
-  [2, "2f14431e056fed36b05b306e6b992e6b008d27aaef0b358fa2016feb384deea3"],
-  [10, "02192c0e3d9bd13b3ad03e2109d7267d147dcaa74ba57b6f8df9f726405f5fb0"],
-  [28, "4f8df3cea6122c4f5b9109d1fd9c7d8b86dbb47c08264ad454052849db75efa4"],
-  [35, "f420938e2a6292e2e4c48429860ef7d3efec8c3960721486fcdc753f1e775427"],
+  [2, "25ee73bd1b15a5bb172f558309391dbcf4230232ef8ed7a31d4d52f7ba0e5469"],
+  [10, "21a4be77ac4f40b20dbf475014c595a3e84df77f083863a44068c1bfa5641ba3"],
+  [28, "682695ce6a8e10ca6e6923393d04f8e607b4721062d5b045a084b2f56ded9608"],
+  [35, "7f8a4ea4553d5ac8d015a2df67ef40bd0b56487e78e05781e2429b88b7c5f5bf"],
   [44, "990a1e8ad5f3a8f77eeb2f752ace3535d5df45d54f61991596f2ff5e5e3fa941"],
 ]);
 const TROUPE = new Map<number, string>([
-  [2, "3ca28764232806236a9ce37a0f0aa04828e15f8ce40ffd0e7d69e18d78ce1633"],
-  [10, "a90937c9c6afec204af9e1909a5859e420ffabe5725676c99458b5e3518ccf46"],
-  [28, "899f6e03b21d4ad967b0bdd63d1e9c0140f124c290f605a7ca36ccb5fa7df1b9"],
-  [35, "6db5ac39e16247ee6611f62adb60ed5696d0d183e953410ccc4a69d297b1a34a"],
-  [44, "258bfd185ddac08e491806f797bdd994ba6d14d953478b47ea1ecc768c42f4fc"],
+  [2, "1ae1f7f2bbc7bbce2d0392b1c6592cf4272ecc6f94fbc459db3cc1ba56f15161"],
+  [10, "739a5f726cdb54506a0aa7e8c01a4b89ab6027fabbefd36fc74621e23405dc9b"],
+  [28, "240c47e69193ab6df40e26687ea973c0e50f4379b8c35b71fb6187bea905718d"],
+  [35, "09b0c2daa7edefa4e81437cd06bbbc04f0569054fa3c69f32880e9eca5d980e6"],
+  [44, "4ec4d43a4c6fc19cc4e79ab9c823fcc7de69091e4eb7c8bd60e9e70b5be2e80f"],
 ]);
 
 function verifyWitness(patch: Patch, expected: Map<number, string>): void {

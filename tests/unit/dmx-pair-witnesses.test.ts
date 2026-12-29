@@ -8,8 +8,10 @@
  * montée, drop et refrain, puis mises à jour le 2026-12-16 pour la
  * calibration et la tenue globales du strobe, le 2026-12-21 pour la figure
  * plafond et le mouvement continu autour de l'écran, le 2026-12-28 pour la
- * plage de tilt signée et le pool de points étendu, puis le 2026-12-29 pour la
- * planification cinématique des figures de lyres (vitesse et cône atteignable).
+ * plage de tilt signée et le pool de points étendu, le 2026-12-29 pour la
+ * planification cinématique des figures de lyres (vitesse et cône atteignable),
+ * puis le même jour pour la chorégraphie et le calage musical des lyres : le
+ * mono reste figé, seuls les canaux pan et tilt des têtes mobiles changent.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -62,23 +64,23 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     patch: DUO,
     hashes: [
       "01e85cdc8669f43efed5be7653ffb3c3937b111bb706633758dbef6ebfce31d1",
-      "eb2ea7b05d36f187445c77e5bf206ad8511a4f8e880da77b192339104c64f3aa",
-      "e2c290043af5587b12d855c8e5305f14e109fb9cdcedffed1e162a7821073d6a",
-      "09f34fdb02012d401c418a4632043f87b412ca2fb5146b81d55743f9df6c3b9a",
-      "c9a63862119a8b3600ebd7dae58099a66c00e7c19b5bb8bbf4e55b5549fe7a69",
-      "a4cf73605090ef19089e6279b5d9bdae05f36c9a79a9403356bac8d880ccc8f4",
+      "17046b30a4712d83472752b3fabef600cf64b37cabf0ad1a67677cec89fbf699",
+      "a17fd2e26b647b34b45a829606758fe0776e383fa63405d52452677c8f5e208e",
+      "128fd42cbbba34255d683514c6ed23a46d2117034b21c325b9acb710edfcaf85",
+      "5c7b23c9f6cd8ef38fd143be614afbec46557bd9ddae6fbec15287b0289773c7",
+      "5c2ef6bffa3887c0f5e11ecf650745e86350cd898079eb5fc06e119a3700e361",
     ],
   },
   {
     name: "troupe 4 fixtures",
     patch: TROUPE,
     hashes: [
-      "ceeeb3f563c9e1b0c30cb1f280dd92aa4fedf5b8f708a0f3a7d3379821ce8c0a",
-      "6d3af374e4f79214e3e4711bfd925cba7bdaf6d37c33b21d740f2e8a7b3a4699",
-      "3aa6f90ded58b1054a5a906f0814e616427fb6c269c99b9bc6e382848fb553a6",
-      "34462c562cf2a31c0712c20306f4f0c8d29eca7ca926dba4a5f1d7ff8cd7a65d",
-      "520c0126d5c77a6d4e1e7ec39cae978f5b84417eebec0a55eb7b646ff84a4d5f",
-      "b86e984210eba7914f672a700c0ceb70e11bf44df686183a8e22d4bebd493e75",
+      "1a595bc919799c40ffa410de21c78a77218b51791697a443659433ff751b34dd",
+      "1f0b970665617341d703fe7b688059c5a4244191e5e7b8609a88b7bc917befa1",
+      "e64132f3fb8ffa448be7c325996d8e25dd2b2ccc4d8883bfc3ec179a95162fb3",
+      "e4f81cbb2f5649cf468fa41b5df72a60c3b99a187d782418049c160cec50a3b7",
+      "5c820178e2fcb48b62e2aeba238ee88ccb28fef596fead975cee97b270c597a3",
+      "23388dbfabb60da76d739e45e4b2091fc303638fcaec0dc45339e36f7528cbbe",
     ],
   },
 ];

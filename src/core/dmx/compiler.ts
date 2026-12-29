@@ -133,6 +133,8 @@ export interface CueMovementLayer {
   amplitudeScale: number;
   cycleStretch: number;
   cycleBeats: number;
+  /** Multiple de la durée d'une mesure appliqué au cycle, 1 par défaut. */
+  cycleFactor?: number;
 }
 
 /** Couche d'accent d'impact : flash de dimmer et blanc ponctuel. */
@@ -226,6 +228,8 @@ export interface CompileCueOptions {
   beatIndex?: number;
   beatPhase?: number;
   beatPeriodSec?: number;
+  /** Nombre de temps par mesure (3 ou 4) pour aligner les cycles sur la mesure. */
+  meterBeats?: number;
   /** Instant dans le cue pour choisir l'étape de look courante. */
   time?: number;
   /** Graine du morceau, pour les replis qui n'ont pas de partition. */
@@ -461,7 +465,13 @@ function compileResolved(
     ),
   );
 
-  const cycleBeats = TUNING.movementCycleBeats * motion.cycleFactor;
+  const meterBeats =
+    options.meterBeats !== undefined &&
+    Number.isFinite(options.meterBeats) &&
+    options.meterBeats >= 1
+      ? Math.round(options.meterBeats)
+      : 4;
+  const cycleBeats = meterBeats * motion.cycleFactor;
   // Le repos éteint la lumière, pas les moteurs : une tête continue sa figure
   // dans le noir et se replace ainsi avant le moment suivant. Seule une
   // sécurité de mouvement coupée l'immobilise.
@@ -614,6 +624,7 @@ function compileResolved(
       amplitudeScale: fitted.amplitudeScale,
       cycleStretch: fitted.cycleStretch,
       cycleBeats,
+      cycleFactor: motion.cycleFactor,
     };
     const previousMovement = previousMovementWanted
       ? buildPreviousMovementLayer({
@@ -1144,6 +1155,7 @@ function buildPreviousMovementLayer(input: PreviousMovementInput): CueMovementLa
     amplitudeScale: fitted.amplitudeScale,
     cycleStretch: fitted.cycleStretch,
     cycleBeats: input.cycleBeats,
+    cycleFactor: 1,
   };
 }
 

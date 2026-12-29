@@ -27,7 +27,7 @@ import { TUNING } from "./tuning";
 import { zoneCenterPoint } from "./zone";
 
 /** Figure jouée par une tête mobile sur la bibliothèque de points. */
-export type MobileFigure = "traversee" | "vague" | "croisement" | "orbite" | "saut";
+export type MobileFigure = "traversee" | "vague" | "croisement" | "orbite" | "plafond" | "saut";
 
 /** Point de la bibliothèque atteignable par une tête donnée. */
 interface ReachablePoint {
@@ -70,6 +70,78 @@ export interface MobilePose {
   tiltMotorDeg: number;
 }
 
+/** Grille musicale réelle lue dans la frame, avec repli mesure 4 et phrase 16. */
+interface MusicalGrid {
+  meter: number;
+  phraseBeats: number;
+  phraseIndex: number;
+  beatInPhrase: number;
+  barIndex: number;
+  beatInBar: number;
+  /** Temps musicaux absolus sur la grille, fraction de temps comprise. */
+  beats: number;
+  beatPhase: number;
+  barPhase: number;
+  phrasePhase: number;
+}
+
+/**
+ * Résout la grille musicale de la frame.
+ *
+ * Les champs de grille de la frame sont prioritaires : ils portent la mesure
+ * réelle (3 ou 4 temps) et la phrase (4 mesures), y compris quand le morceau ou
+ * la cue ne commence pas sur un temps zéro. Sans grille, on retombe sur la
+ * mesure à 4 temps et la phrase à 16 temps.
+ */
+function musicalGrid(frame: FrameState): MusicalGrid {
+  const meter =
+    frame.meterBeats !== undefined &&
+    Number.isFinite(frame.meterBeats) &&
+    frame.meterBeats >= 1
+      ? Math.max(1, Math.round(frame.meterBeats))
+      : 4;
+  const phraseBeats =
+    frame.phraseBeats !== undefined &&
+    Number.isFinite(frame.phraseBeats) &&
+    frame.phraseBeats > 0
+      ? frame.phraseBeats
+      : meter * 4;
+  const rawBeats = frame.beatIndex + clamp01(frame.beatPhase);
+  const beatPhase = clamp01(frame.beatPhase);
+  const basePhraseIndex =
+    frame.phraseIndex !== undefined && Number.isFinite(frame.phraseIndex)
+      ? Math.max(0, Math.floor(frame.phraseIndex))
+      : Math.max(0, Math.floor(rawBeats / phraseBeats));
+  const rawBeatInPhrase =
+    frame.beatInPhrase !== undefined && Number.isFinite(frame.beatInPhrase)
+      ? frame.beatInPhrase
+      : modulo(frame.beatIndex, phraseBeats);
+  const extraPhrases = Math.floor(rawBeatInPhrase / phraseBeats);
+  const phraseIndex = basePhraseIndex + Math.max(0, extraPhrases);
+  const beatInPhrase = modulo(rawBeatInPhrase, phraseBeats);
+  const beats = phraseIndex * phraseBeats + beatInPhrase + beatPhase;
+  const barIndex =
+    frame.barIndex !== undefined && Number.isFinite(frame.barIndex)
+      ? Math.max(0, Math.floor(frame.barIndex))
+      : Math.max(0, Math.floor(beats / meter));
+  const beatInBar =
+    frame.beatInBar !== undefined && Number.isFinite(frame.beatInBar)
+      ? modulo(frame.beatInBar, meter)
+      : modulo(beats, meter);
+  return {
+    meter,
+    phraseBeats,
+    phraseIndex,
+    beatInPhrase,
+    barIndex,
+    beatInBar,
+    beats,
+    beatPhase,
+    barPhase: modulo(beatInBar + beatPhase, meter) / meter,
+    phrasePhase: modulo(beatInPhrase + beatPhase, phraseBeats) / phraseBeats,
+  };
+}
+
 /**
  * Résout la pose moteur d'une tête vers un point 3D.
  *
@@ -98,18 +170,9 @@ interface FigurePlan {
 /** Point 3D visé par une tête mobile, avant conversion en pan/tilt. */
 export function mobileAimTarget(input: MobileAimInput): Point3 {
   const { frame } = input;
-  const beats = frame.beatIndex + clamp01(frame.beatPhase);
-  const phraseBeats = phraseBeatsOf(frame);
-  const phrase = phraseIndexOf(frame, beats, phraseBeats);
+  const grid = musicalGrid(frame);
   const pool = reachablePoints(input);
-  let target = figureTargetFor(
-    input,
-    pool,
-    input.figure,
-    beats,
-    phrase,
-    input.layer ?? null,
-  );
+  let target = figureTargetFor(input, pool, input.figure, grid, input.layer ?? null);
 
   const mix = input.figureMix === undefined ? 1 : clamp01(input.figureMix);
   if (
@@ -123,8 +186,7 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
       input,
       pool,
       input.previousFigure,
-      beats,
-      phrase,
+      grid,
       previousLayer,
     );
     target = lerpPoint(previous, target, smootherstep(mix));
@@ -157,8 +219,29 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
 function boundaryEnvelope(frame: FrameState): number {
   const time = frame.t;
   if (!Number.isFinite(time)) return 1;
+  const baseFadeSec = TUNING.mobileBoundaryFadeBeats * beatPeriodSecOf(frame);
   const cue = frame.cue;
-  if (cue === undefined) return 1;
+  if (cue === undefined) {
+    // Sans partition, la scène de la frame porte encore ses propres bornes :
+    // les frontières de scène restent donc adoucies de la même façon.
+    const start = frame.scene.start;
+    const end = frame.scene.end;
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      !(end > start) ||
+      time > end + 1e-9
+    ) {
+      return 1;
+    }
+    const fadeSec = Math.min(
+      baseFadeSec,
+      Math.max(1e-6, end - start) * TUNING.mobileBoundaryFadeMaxShare,
+    );
+    let factor = start > 1e-6 ? Math.min(1, (time - start) / fadeSec) : 1;
+    factor = Math.min(factor, (end - time) / fadeSec);
+    return smootherstep(clamp01(factor));
+  }
   const start = cue.start;
   const end = cue.end;
   if (
@@ -169,17 +252,47 @@ function boundaryEnvelope(frame: FrameState): number {
   ) {
     return 1;
   }
-  const fadeSec = TUNING.mobileBoundaryFadeBeats * beatPeriodSecOf(frame);
-  let factor = 1;
-  if (start > 1e-6) factor = Math.min(factor, (time - start) / fadeSec);
-  factor = Math.min(factor, (end - time) / fadeSec);
+  // Un cue ou une scène court ne doit pas être entièrement mangé par un fondu
+  // de quatre temps : le fondu est plafonné à un quart de sa durée.
+  const cueFadeSec = Math.min(
+    baseFadeSec,
+    Math.max(1e-6, end - start) * TUNING.mobileBoundaryFadeMaxShare,
+  );
+  // Un cue qui démarre après le début du morceau ou après un autre cue reçoit
+  // son fondu d'entrée depuis l'ancre commune. Le tout premier instant du
+  // morceau (t = 0) garde une ouverture nette, notamment pour laisser claquer
+  // le snap d'un drop qui commence au premier temps.
+  let factor = start > 1e-6 ? Math.min(1, (time - start) / cueFadeSec) : 1;
+  factor = Math.min(factor, (end - time) / cueFadeSec);
+
   const sceneStart = frame.scene.start;
+  const sceneEnd = frame.scene.end;
+  const sceneDuration =
+    Number.isFinite(sceneStart) && Number.isFinite(sceneEnd) && sceneEnd > sceneStart
+      ? sceneEnd - sceneStart
+      : NaN;
+  const sceneFadeSec = Number.isFinite(sceneDuration)
+    ? Math.min(
+        baseFadeSec,
+        Math.max(1e-6, sceneDuration) * TUNING.mobileBoundaryFadeMaxShare,
+      )
+    : cueFadeSec;
   if (
     Number.isFinite(sceneStart) &&
     sceneStart > start + 1e-6 &&
-    sceneStart < end - 1e-6
+    sceneStart < end - 1e-6 &&
+    time >= sceneStart - 1e-9
   ) {
-    factor = Math.min(factor, (time - sceneStart) / fadeSec);
+    factor = Math.min(factor, (time - sceneStart) / sceneFadeSec);
+  }
+  // Ferme aussi la scène précédente : sans ce fondu de sortie, le passage à
+  // une scène suivante sauterait de la figure courante vers l'ancre d'entrée.
+  if (
+    Number.isFinite(sceneEnd) &&
+    sceneEnd < end - 1e-6 &&
+    sceneEnd > start + 1e-6
+  ) {
+    factor = Math.min(factor, (sceneEnd - time) / sceneFadeSec);
   }
   return smootherstep(clamp01(factor));
 }
@@ -195,24 +308,86 @@ function figureTargetFor(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
   kind: MovementKind,
-  beats: number,
-  phrase: number,
+  grid: MusicalGrid,
   layer: CueMovementLayer | null,
 ): Point3 {
   const { frame } = input;
   const accent = input.fixture.role === "accent";
-  const figure = mobileFigure(kind, frame, accent);
+  const baseFigure = mobileFigure(kind, frame, accent);
+  const snapWeight = dropSnapWeight(input);
   const plans = new Map<string, FigurePlan>();
-  let target = plannedFigureAim(
+  if (snapWeight <= 0) {
+    return composeFigureTarget(input, pool, kind, baseFigure, grid, layer, plans);
+  }
+  // Le snap de drop est prioritaire sur la figure tirée, puis la figure
+  // normale revient progressivement pendant l'afterglow : la transition ne
+  // saute pas d'une pose à l'autre.
+  const normal = composeFigureTarget(input, pool, kind, baseFigure, grid, layer, plans);
+  const snap = composeFigureTarget(input, pool, kind, "saut", grid, layer, plans);
+  return lerpPoint(normal, snap, smootherstep(clamp01(snapWeight)));
+}
+
+function composeFigureTarget(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  kind: MovementKind,
+  figure: MobileFigure,
+  grid: MusicalGrid,
+  layer: CueMovementLayer | null,
+  plans: Map<string, FigurePlan>,
+): Point3 {
+  const key = `${kind}|${figure}`;
+  let plan = plans.get(key);
+  if (plan === undefined) {
+    plan =
+      figure === "saut"
+        ? { anchor: anchorPoint(input), amplitudeScale: 1, cycleStretch: 1 }
+        : planFigure(input, pool, kind, figure, grid, layer);
+    plans.set(key, plan);
+  }
+  const raw = composeTarget(
     input,
     pool,
     kind,
     figure,
-    beats,
-    phrase,
-    false,
-    plans,
+    grid,
     layer,
+    undefined,
+    plan.cycleStretch,
+  );
+  return scaleToPlan(raw, plan);
+}
+
+/**
+ * Cible complète non encore repliée par le plan cinématique.
+ *
+ * Elle enchaîne figure, chant, duo, troupe, toile, couche compilée, forme de
+ * scène et arc. Le plan échantillonne cette composition entière pour que la
+ * couche, la forme et l'arc ne s'ajoutent pas après coup à une vitesse déjà
+ * plafonnée.
+ */
+function composeTarget(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  kind: MovementKind,
+  figure: MobileFigure,
+  grid: MusicalGrid,
+  layer: CueMovementLayer | null,
+  cycleOverride?: number,
+  extraStretch = 1,
+): Point3 {
+  const { frame } = input;
+  const accent = input.fixture.role === "accent";
+  let target = figureAimRaw(
+    input,
+    pool,
+    kind,
+    figure,
+    grid,
+    false,
+    cycleOverride,
+    layer,
+    extraStretch,
   );
 
   const chorus =
@@ -224,16 +399,16 @@ function figureTargetFor(
     !alreadyScreen &&
     figure !== "saut"
   ) {
-    const screen = plannedFigureAim(
+    const screen = figureAimRaw(
       input,
       pool,
       kind,
       figure,
-      beats,
-      phrase,
+      grid,
       true,
-      plans,
+      cycleOverride,
       layer,
+      extraStretch,
     );
     const blend = chorus * TUNING.chorusShowBlend;
     const anchor = anchorPoint(input);
@@ -243,9 +418,19 @@ function figureTargetFor(
   }
 
   if (input.deviceCount === 2 && !accent && figure !== "saut") {
-    const lead = duoLeadWeight(input.deviceIndex, beats);
-    const responder = duoResponderTarget(input, pool, phrase, kind);
+    const callResponse = duoLeadWeight(input.deviceIndex, grid.beats, {
+      meterBeats: grid.meter,
+    });
+    const active = activeLayer(input, layer);
+    const lead =
+      active === null
+        ? callResponse
+        : clamp01(callResponse + (active.leader ? 0.06 : -0.06) * leaderPulse(active));
+    const responder = duoResponderTarget(input, pool, grid, kind, layer);
     target = lerpPoint(responder, target, lead);
+  }
+  if (input.deviceCount >= 3 && !accent && figure !== "saut") {
+    target = troupeTarget(input, pool, kind, figure, target, layer);
   }
   if (
     patchHasScreen(input) &&
@@ -254,8 +439,8 @@ function figureTargetFor(
   ) {
     target = clampToScreen(target, input.patch);
   }
-  target = applyLayer(target, input, layer);
-  target = shapeTarget(target, input, figure);
+  if (figure !== "saut") target = applyLayer(target, input, layer);
+  target = shapeTarget(target, input, figure, grid);
   return applyArc(target, input, figure);
 }
 
@@ -276,50 +461,31 @@ function clampToScreen(point: Point3, patch: Patch): Point3 {
   };
 }
 
-/** Longueur de phrase lue dans la grille musicale réelle quand elle existe. */
-function phraseBeatsOf(frame: FrameState): number {
-  const value = frame.phraseBeats;
-  if (value !== undefined && Number.isFinite(value) && value > 0) return value;
-  return Math.max(1, TUNING.movementPhraseBeats);
-}
-
-/** Rang de phrase lu dans la grille musicale réelle quand elle existe. */
-function phraseIndexOf(frame: FrameState, beats: number, phraseBeats: number): number {
-  const value = frame.phraseIndex;
-  if (value !== undefined && Number.isFinite(value)) return Math.max(0, Math.floor(value));
-  return Math.max(0, Math.floor(beats / phraseBeats));
-}
-
 /**
  * Durée d'un cycle de la figure, lue dans la couche compilée si elle existe.
  *
- * La phase compilée est bornée à [0, 1] : on en extrait seulement le décalage
- * spatial de l'appareil, puis on reconstruit un cycle continu depuis les temps
- * musicaux et la période étirée. Un cycle étiré ralentit donc sans jamais
- * sauter de 1/étirement à zéro.
+ * Le cycle de base est aligné sur la mesure réelle (3 ou 4 temps) ; la couche
+ * ne fournit qu'un facteur entier (repos, respiration) et son décalage de phase.
+ * Un cycle étiré ralentit donc sans jamais sauter de 1/étirement à zéro.
  */
 function cycleFor(
   input: MobileAimInput,
   figure: MobileFigure,
-  beats: number,
+  grid: MusicalGrid,
   extraStretch = 1,
   layerOverride?: CueMovementLayer | null,
 ): number {
   const layer = activeLayer(input, layerOverride);
   const plannedStretch = Math.max(1, finiteOr(extraStretch, 1));
+  const factor = layer !== null ? Math.max(1, finiteOr(layer.cycleFactor, 1)) : 1;
+  const currentCycle = cycleBeatsFor(input.frame, figure) * factor;
   if (layer !== null && Number.isFinite(layer.phase)) {
     const stretch = Math.max(1, finiteOr(layer.cycleStretch, 1)) * plannedStretch;
-    const layerBeats =
-      layer.cycleBeats !== undefined &&
-      Number.isFinite(layer.cycleBeats) &&
-      layer.cycleBeats > 0
-        ? layer.cycleBeats
-        : cycleBeatsFor(input.frame, figure);
-    const baseWrapped = wrap01(beats / layerBeats);
+    const baseWrapped = wrap01(grid.beats / currentCycle);
     const offset = wrap01(layer.phase - baseWrapped);
-    return beats / (layerBeats * stretch) + offset;
+    return grid.beats / (currentCycle * stretch) + offset;
   }
-  return beats / (cycleBeatsFor(input.frame, figure) * plannedStretch);
+  return grid.beats / (currentCycle * plannedStretch);
 }
 
 /** Couche de mouvement réellement applicable : un accent garde ses sauts. */
@@ -365,9 +531,29 @@ function applyLayer(
   // Le meneur pèse un peu plus que le répondant sans bascule binaire : la
   // primitive change de meneur en cours de figure, et un écart trop grand
   // ferait sauter la cible à cet instant.
-  const leaderScale = layer.leader ? 1 : 0.9;
+  const leaderScale = smoothLeaderScale(layer);
   const mix = clamp01(0.55 * weight * leaderScale);
   return lerpPoint(scaled, layerPoint, mix);
+}
+
+/**
+ * Facteur de meneur lissé.
+ *
+ * Le drapeau `leader` d'une primitive bascule par paliers (opposition, split) :
+ * l'appliquer directement ferait sauter la cible au moment de la bascule. On
+ * pondère l'écart par une fenêtre nulle aux quarts de cycle, là où les
+ * primitives échangent leur meneur, pour que la main passe sans saut.
+ */
+function smoothLeaderScale(layer: CueMovementLayer): number {
+  const pulse = leaderPulse(layer);
+  return layer.leader ? 1 : 1 - 0.1 * pulse;
+}
+
+function leaderPulse(layer: CueMovementLayer): number {
+  // Le poids suit la primitive en continu et vaut 0,5 au moment où elle échange
+  // son meneur (opposition, split) : l'écart s'annule donc à la bascule.
+  const weight = Number.isFinite(layer.weight) ? clamp01(layer.weight) : 1;
+  return Math.abs(2 * weight - 1);
 }
 
 /**
@@ -379,24 +565,42 @@ function applyLayer(
  */
 function applyArc(point: Point3, input: MobileAimInput, figure: MobileFigure): Point3 {
   const arc = input.arc ?? null;
-  if (arc === null || input.fixture.role === "accent") return point;
+  if (arc === null || input.fixture.role === "accent" || figure === "saut") return point;
   const { patch } = input;
   const motion = Number.isFinite(arc.motion) ? clamp01(arc.motion) : 1;
   const toFloor = arc.focus === "sol";
-  const toScreen = arc.focus === "ecran" && patchHasScreen(input);
-  let motionScale = TUNING.arcMotionFloor + (1 - TUNING.arcMotionFloor) * motion;
-  if (toFloor) motionScale *= TUNING.arcFocusSolMotionScale;
-  if (toScreen) motionScale *= TUNING.arcFocusScreenMotionScale;
-  if (figure === "saut") motionScale = 1;
-  const anchor = toScreen ? screenFocusPoint(input) : zoneCenterPoint(patch.zone);
+  const toScreen = arcScreenWeight(input, arc);
+  const baseMotion = TUNING.arcMotionFloor + (1 - TUNING.arcMotionFloor) * motion;
+  let salleMotion = baseMotion;
+  if (toFloor) salleMotion *= TUNING.arcFocusSolMotionScale;
+  const screenMotion = salleMotion * TUNING.arcFocusScreenMotionScale;
+  const motionScale = lerp(salleMotion, screenMotion, toScreen);
+  const zoneAnchor = zoneCenterPoint(patch.zone);
+  const screenAnchor = screenFocusPoint(input);
+  const anchor = lerpPoint(zoneAnchor, screenAnchor, toScreen);
   let shaped = lerpPoint(anchor, point, motionScale);
-  if (toScreen) {
-    shaped = lerpPoint(shaped, screenFocusPoint(input), TUNING.arcFocusScreenBlend);
+  if (toScreen > 1e-9) {
+    shaped = lerpPoint(shaped, screenAnchor, TUNING.arcFocusScreenBlend * toScreen);
   } else if (toFloor) {
     const floorY = Math.min(patch.room.height, patch.zone.height);
     shaped = { x: shaped.x, y: floorY + (shaped.y - floorY) * 0.25, z: shaped.z };
   }
   return shaped;
+}
+
+/**
+ * Poids continu du focus écran.
+ *
+ * L'arc bascule d'un focus salle à écran par un seuil : en montée, ce seuil
+ * ferait sauter la cible des lyres. On étale donc le focus écran sur une plage
+ * de build, tout en gardant le même poids 1 pour les autres rôles.
+ */
+function arcScreenWeight(input: MobileAimInput, arc: LightArc): number {
+  if (!patchHasScreen(input) || prefersScreen(input)) return 0;
+  if (input.frame.scene.role === "montee") {
+    return smootherstep(clamp01((clamp01(input.frame.build) - 0.45) / 0.4));
+  }
+  return arc.focus === "ecran" ? 1 : 0;
 }
 
 /** Point de toile visé par une tête au focus écran, réparti sur sa largeur. */
@@ -413,57 +617,29 @@ function screenFocusPoint(input: MobileAimInput): Point3 {
   };
 }
 
-/** Évalue une figure avec son propre plan cinématique, mis en cache par figure. */
-function plannedFigureAim(
-  input: MobileAimInput,
-  pool: readonly ReachablePoint[],
-  kind: MovementKind,
-  figure: MobileFigure,
-  beats: number,
-  phrase: number,
-  forceScreen: boolean,
-  cache: Map<string, FigurePlan>,
-  layer: CueMovementLayer | null,
-): Point3 {
-  if (figure === "saut") {
-    return figureAim(input, pool, kind, figure, beats, phrase, forceScreen, undefined, undefined, layer);
-  }
-  const key = `${kind}|${figure}|${forceScreen ? 1 : 0}`;
-  let plan = cache.get(key);
-  if (plan === undefined) {
-    plan = planFigure(input, pool, kind, figure, beats, phrase, forceScreen, layer);
-    cache.set(key, plan);
-  }
-  return figureAim(input, pool, kind, figure, beats, phrase, forceScreen, plan, undefined, layer);
-}
-
 /** Planifie une figure sur un cycle complet, à conditions de frame constantes. */
 function planFigure(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
   kind: MovementKind,
   figure: MobileFigure,
-  beats: number,
-  phrase: number,
-  forceScreen: boolean,
+  grid: MusicalGrid,
   layer: CueMovementLayer | null,
 ): FigurePlan {
-  const anchor = figureAnchor(input, forceScreen);
+  const anchor = anchorPoint(input);
   const samples: Point3[] = [];
   const count = Math.max(8, Math.round(TUNING.mobilePlanSamples));
   for (let index = 0; index < count; index += 1) {
     samples.push(
-      figureAim(
+      composeTarget(
         input,
         pool,
         kind,
         figure,
-        beats,
-        phrase,
-        forceScreen,
-        undefined,
-        index / count,
+        grid,
         layer,
+        index / count,
+        1,
       ),
     );
   }
@@ -481,11 +657,6 @@ function planFigure(
   };
 }
 
-function figureAnchor(input: MobileAimInput, forceScreen: boolean): Point3 {
-  if (forceScreen && patchHasScreen(input)) return { ...input.patch.screen.center };
-  return anchorPoint(input);
-}
-
 function figurePeriodSec(
   input: MobileAimInput,
   figure: MobileFigure,
@@ -493,33 +664,25 @@ function figurePeriodSec(
 ): number {
   const beatSec = beatPeriodSecOf(input.frame);
   const layer = activeLayer(input, layerOverride);
+  const factor = layer !== null ? Math.max(1, finiteOr(layer.cycleFactor, 1)) : 1;
+  const currentCycle = cycleBeatsFor(input.frame, figure) * factor;
   if (layer !== null && Number.isFinite(layer.phase)) {
     const stretch = Math.max(1, finiteOr(layer.cycleStretch, 1));
-    const layerBeats =
-      layer.cycleBeats !== undefined &&
-      Number.isFinite(layer.cycleBeats) &&
-      layer.cycleBeats > 0
-        ? layer.cycleBeats
-        : cycleBeatsFor(input.frame, figure);
-    return Math.max(TUNING.movementMinFigurePeriodSec, layerBeats * stretch * beatSec);
+    return Math.max(TUNING.movementMinFigurePeriodSec, currentCycle * stretch * beatSec);
   }
-  return Math.max(
-    TUNING.movementMinFigurePeriodSec,
-    cycleBeatsFor(input.frame, figure) * beatSec,
-  );
+  return Math.max(TUNING.movementMinFigurePeriodSec, currentCycle * beatSec);
 }
 
-function figureAim(
+function figureAimRaw(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
   kind: MovementKind,
   figure: MobileFigure,
-  beats: number,
-  phrase: number,
+  grid: MusicalGrid,
   forceScreen: boolean,
-  plan?: FigurePlan,
   cycleOverride?: number,
   layer?: CueMovementLayer | null,
+  extraStretch = 1,
 ): Point3 {
   if (input.frame.scene.role === "montee" && figure !== "saut" && !forceScreen) {
     const low = pathTarget(
@@ -527,45 +690,40 @@ function figureAim(
       pool,
       kind,
       figure,
-      beats,
-      phrase,
+      grid,
       false,
       ["zone"],
-      plan,
       cycleOverride,
       layer,
+      extraStretch,
     );
     const high = pathTarget(
       input,
       pool,
       kind,
       figure,
-      beats,
-      phrase,
+      grid,
       false,
       ["plafond", "ecran", "mur"],
-      plan,
       cycleOverride,
       layer,
+      extraStretch,
     );
-    const mixed = lerpPoint(low, high, 0.15 + 0.85 * clamp01(input.frame.build));
-    return scaleToPlan(mixed, plan);
+    return lerpPoint(low, high, 0.05 + 0.95 * clamp01(input.frame.build));
   }
   const point = pathTarget(
     input,
     pool,
     kind,
     figure,
-    beats,
-    phrase,
+    grid,
     forceScreen,
     undefined,
-    plan,
     cycleOverride,
     layer,
+    extraStretch,
   );
-  const shaped = forceScreen ? clampToScreen(point, input.patch) : point;
-  return scaleToPlan(shaped, plan);
+  return forceScreen ? clampToScreen(point, input.patch) : point;
 }
 
 function scaleToPlan(point: Point3, plan: FigurePlan | undefined): Point3 {
@@ -579,38 +737,57 @@ function scaleToPlan(point: Point3, plan: FigurePlan | undefined): Point3 {
   };
 }
 
+/** Grille minimale d'un duo : la mesure suffit à caler les échanges. */
+export interface DuoLeadGrid {
+  meterBeats?: number;
+}
+
 /**
  * Poids de meneur d'une tête dans un duo, avec passage de main progressif.
  *
- * Le duo fonctionne par cycle de 16 temps : la première tête mène six temps,
- * les deux temps suivants font passer la main à la seconde, qui mène six temps,
- * puis deux temps de passage inversent les rôles. Le changement est donc une
- * transition douce de deux temps au lieu d'un basculement brutal.
+ * Chaque meneur tient deux mesures (8 temps en 4/4, 6 en 3/4, une demi-phrase
+ * dans les deux cas) puis la main passe en fondu sur le dernier quart de la
+ * durée tenue, pour arriver sur la frontière de mesure suivante. Les échanges
+ * tombent donc sur la grille réelle, jamais sur un cycle fixe de 16 temps.
  */
-export function duoLeadWeight(deviceIndex: number, beats: number): number {
-  const phase = wrap16(beats);
+export function duoLeadWeight(
+  deviceIndex: number,
+  beats: number,
+  grid?: DuoLeadGrid,
+): number {
+  const meter =
+    grid?.meterBeats !== undefined &&
+    Number.isFinite(grid.meterBeats) &&
+    grid.meterBeats >= 1
+      ? Math.max(1, Math.round(grid.meterBeats))
+      : 4;
+  const unit = 2 * meter;
+  const span = 2 * unit;
+  const transition = Math.min(meter, Math.max(1, unit * 0.25));
+  const phase = modulo(beats, span);
   let first: number;
-  if (phase < 6) first = 1;
-  else if (phase < 8) first = 1 - smootherstep((phase - 6) / 2);
-  else if (phase < 14) first = 0;
-  else first = smootherstep((phase - 14) / 2);
+  if (phase < unit - transition) first = 1;
+  else if (phase < unit) first = 1 - smootherstep((phase - (unit - transition)) / transition);
+  else if (phase < span - transition) first = 0;
+  else first = smootherstep((phase - (span - transition)) / transition);
   return deviceIndex % 2 === 0 ? first : 1 - first;
 }
 
 function duoResponderTarget(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
-  phrase: number,
+  grid: MusicalGrid,
   kind: MovementKind,
+  layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const { patch, frame } = input;
   const screenMode =
     patchHasScreen(input) &&
     (frame.scene.role === "refrain" || (frame.chorus ?? 0) > 0.35);
-  const lane = input.deviceIndex % 2 === 0 ? -1 : 1;
+  const side = sideOf(input, layerOverride);
   if (screenMode) {
     const yaw = (patch.screen.yawDeg * Math.PI) / 180;
-    const offset = lane * patch.screen.width * TUNING.showSpreadRatio * 0.25;
+    const offset = side * patch.screen.width * TUNING.showSpreadRatio * 0.25;
     return {
       x: patch.screen.center.x + Math.cos(yaw) * offset,
       y: patch.screen.center.y,
@@ -622,22 +799,86 @@ function duoResponderTarget(
     const sorted = [...group].sort(
       (a, b) => a.point.position.x - b.point.position.x || compareId(a.point.id, b.point.id),
     );
-    const chosen = lane < 0 ? sorted[sorted.length - 1]! : sorted[0]!;
-    return { ...chosen.point.position };
+    const first = sorted[0]!.point.position;
+    const last = sorted[sorted.length - 1]!.point.position;
+    const primary = side < 0 ? last : first;
+    const secondary = side < 0 ? first : last;
+    // Le répondeur tient une phrase puis échange sur le dernier quart de la
+    // phrase suivante : le mouvement reste lent et calé sur la phrase.
+    return alternateBetween(primary, secondary, grid.phraseIndex, grid.phrasePhase);
   }
   const anchor = anchorPoint(input);
-  const reach = patch.zone.area.radius * 0.55;
-  const direction = phrase % 2 === 0 ? 1 : -1;
+  const reach = patch.zone.area.radius * 0.45;
   return {
-    x: clamp(anchor.x + lane * reach * direction, -patch.room.width / 2 + 0.1, patch.room.width / 2 - 0.1),
+    x: clamp(
+      anchor.x + side * reach,
+      -patch.room.width / 2 + 0.1,
+      patch.room.width / 2 - 0.1,
+    ),
     y: anchor.y,
     z: anchor.z,
   };
 }
 
-function mobileFigure(kind: MovementKind, frame: FrameState, accent = false): MobileFigure {
+/**
+ * Cible tenue sur un créneau, glissée vers la suivante sur le dernier quart.
+ *
+ * Le glissement se termine exactement à la frontière du créneau : au passage
+ * de créneau, la cible de départ est déjà celle d'arrivée, sans saut.
+ */
+function alternateBetween(
+  first: Point3,
+  second: Point3,
+  slotIndex: number,
+  slotPhase: number,
+  holdShare = 0.75,
+): Point3 {
+  const even = Math.abs(slotIndex % 2) === 0;
+  const from = even ? first : second;
+  const to = even ? second : first;
+  const local = clamp01(slotPhase);
+  if (local <= holdShare) return { ...from };
+  const travel = smootherstep((local - holdShare) / (1 - holdShare));
+  return lerpPoint(from, to, travel);
+}
+
+/**
+ * Troupe : les équipes se partagent deux pôles complémentaires, le meneur
+ * garde la figure complète et ses partenaires se replient vers leur pôle.
+ */
+function troupeTarget(
+  input: MobileAimInput,
+  pool: readonly ReachablePoint[],
+  kind: MovementKind,
+  figure: MobileFigure,
+  target: Point3,
+  layerOverride?: CueMovementLayer | null,
+): Point3 {
+  const layer = activeLayer(input, layerOverride);
+  const group = pickGroup(pool, preferredKinds(input, kind, figure, false));
+  if (group.length < 2) return target;
+  const sorted = [...group].sort(
+    (a, b) => a.point.position.x - b.point.position.x || compareId(a.point.id, b.point.id),
+  );
+  const physical = sideOf(input, layerOverride);
+  const teamSide =
+    layer === null
+      ? physical
+      : layer.team === 1
+        ? (layer.mirrored ? -1 : 1)
+        : (layer.mirrored ? 1 : -1);
+  const pole = teamSide < 0 ? sorted[sorted.length - 1]!.point.position : sorted[0]!.point.position;
+  const leader = layer === null ? input.deviceIndex === 0 : layer.leader;
+  const followerPull = 0.38;
+  const pull =
+    layer !== null && leader
+      ? followerPull - (followerPull - 0.06) * leaderPulse(layer)
+      : followerPull;
+  return lerpPoint(target, pole, pull);
+}
+
+function mobileFigure(kind: MovementKind, _frame: FrameState, accent = false): MobileFigure {
   if (accent) return "saut";
-  if (frame.scene.role === "drop" && (kind === "balayage" || kind === "vague")) return "saut";
   switch (kind) {
     case "balayage":
       return "traversee";
@@ -648,7 +889,7 @@ function mobileFigure(kind: MovementKind, frame: FrameState, accent = false): Mo
     case "cercle":
       return "orbite";
     case "plafond":
-      return "orbite";
+      return "plafond";
   }
 }
 
@@ -680,13 +921,12 @@ function pathTarget(
   pool: readonly ReachablePoint[],
   kind: MovementKind,
   figure: MobileFigure,
-  beats: number,
-  phrase: number,
+  grid: MusicalGrid,
   forceScreen: boolean,
   overrideKinds?: readonly AimPointKind[],
-  plan?: FigurePlan,
   cycleOverride?: number,
   layer?: CueMovementLayer | null,
+  extraStretch = 1,
 ): Point3 {
   if (pool.length === 0) return zoneCenterPoint(input.patch.zone);
   const kinds = overrideKinds ?? preferredKinds(input, kind, figure, forceScreen);
@@ -694,18 +934,20 @@ function pathTarget(
   const cycle =
     cycleOverride !== undefined
       ? cycleOverride
-      : cycleFor(input, figure, beats, plan?.cycleStretch ?? 1, layer);
+      : cycleFor(input, figure, grid, extraStretch, layer);
   switch (figure) {
     case "traversee":
-      return traversePoint(input, group, cycle, phrase, layer);
+      return traversePoint(input, group, cycle, grid, layer);
     case "vague":
-      return wavePoint(input, group, cycle, layer);
+      return wavePoint(input, group, cycle, grid, layer);
     case "croisement":
-      return crossPoint(input, group, cycle, layer);
+      return crossPoint(input, group, cycle, grid, layer);
     case "orbite":
-      return orbitPoint(input, group, cycle);
+      return orbitPoint(input, group, cycle, grid, layer);
+    case "plafond":
+      return ceilingPoint(input, group, cycle, grid, layer);
     case "saut":
-      return snapPoint(input, pool, beats, phrase);
+      return snapPoint(input, pool, grid);
   }
 }
 
@@ -716,9 +958,9 @@ function preferredKinds(
   forceScreen: boolean,
 ): AimPointKind[] {
   if (forceScreen) return ["ecran", "zone"];
-  if (kind === "plafond") return ["plafond", "ecran", "mur"];
-  const role = input.frame.scene.role;
   if (figure === "saut") return ["ecran", "zone", "plafond", "mur"];
+  if (figure === "plafond" || kind === "plafond") return ["plafond", "ecran", "mur"];
+  const role = input.frame.scene.role;
   if (role === "refrain") return ["ecran", "zone"];
   if (role === "drop") return ["zone", "ecran"];
   if (role === "montee") return ["plafond", "ecran", "mur", "zone"];
@@ -740,31 +982,61 @@ function pickGroup(pool: readonly ReachablePoint[], kinds: readonly AimPointKind
 
 function cycleBeatsFor(frame: FrameState, figure: MobileFigure): number {
   const role = frame.scene.role;
-  const base = TUNING.movementCycleBeats;
+  const meter =
+    frame.meterBeats !== undefined &&
+    Number.isFinite(frame.meterBeats) &&
+    frame.meterBeats >= 1
+      ? Math.max(1, Math.round(frame.meterBeats))
+      : 4;
   if (figure === "saut") return 1;
-  if (role === "intro" || role === "finale") return base * 2;
-  if (role === "montee") return base * 2;
-  if (role === "drop") return Math.max(2, base * 0.75);
-  return base;
+  if (role === "intro" || role === "finale") return meter * 2;
+  if (role === "montee" || role === "drop") return Math.max(1, meter / 2);
+  return meter;
+}
+
+interface FigureEvolution {
+  amplitude: number;
+  drift: number;
+}
+
+/**
+ * Évolution lente d'une figure, continue sur deux phrases.
+ *
+ * La phase avance avec les temps musicaux réels : deux phrases voisines ne
+ * rejouent pas la même amplitude ni la même phase, sans jamais sauter à la
+ * frontière de phrase.
+ */
+function figureEvolution(input: MobileAimInput, grid: MusicalGrid): FigureEvolution {
+  const key = stableDeviceKey(input);
+  const seedPhase =
+    hash01(key, 2203, Math.max(0, Math.floor(input.frame.scene.index ?? 0))) * Math.PI * 2;
+  const angle =
+    (2 * Math.PI * grid.beats) / (Math.max(1, grid.phraseBeats) * 2) + seedPhase;
+  return {
+    amplitude: 1 + TUNING.mobileFigureEvolution * Math.sin(angle),
+    drift: TUNING.mobileFigureDriftRad * Math.sin(angle * 0.5 + 1.1),
+  };
 }
 
 function traversePoint(
   input: MobileAimInput,
   group: readonly ReachablePoint[],
   cycle: number,
-  _phrase: number,
+  grid: MusicalGrid,
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
+  const evolution = figureEvolution(input, grid);
   const rows = rowsByHeight(group);
   const rowIndex = Math.floor(
     hash01(stableDeviceKey(input), 71, input.deviceIndex) * rows.length,
   );
   const row = rows[Math.min(rows.length - 1, rowIndex)] ?? group;
   const pair = widestPair(row);
-  const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * cycle);
+  const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * (cycle + evolution.drift));
   const layer = activeLayer(input, layerOverride);
-  const oddSide = layer !== null ? layer.team === 1 : input.deviceIndex % 2 === 1;
-  const direction = input.deviceCount > 1 && oddSide ? 1 - wave : wave;
+  const oddSide = layer !== null ? layer.team === 1 : sideOf(input, layer) > 0;
+  const raw = input.deviceCount > 1 && oddSide ? 1 - wave : wave;
+  const direction = clamp01(0.5 + (raw - 0.5) * evolution.amplitude);
   const path = lerpPoint(pair.first.point.position, pair.second.point.position, direction);
   return liftLane(path, input, group);
 }
@@ -773,13 +1045,15 @@ function wavePoint(
   input: MobileAimInput,
   group: readonly ReachablePoint[],
   cycle: number,
+  grid: MusicalGrid,
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
+  const evolution = figureEvolution(input, grid);
   const box = boundsOf(group);
-  const phase = 2 * Math.PI * cycle + spreadPhase(input, layerOverride);
-  const xNorm = Math.sin(phase);
-  const yNorm = Math.sin(2 * phase + 0.4);
-  const zNorm = Math.sin(phase + 1.1);
+  const phase = 2 * Math.PI * (cycle + evolution.drift) + spreadPhase(input, layerOverride);
+  const xNorm = Math.sin(phase) * evolution.amplitude;
+  const yNorm = Math.sin(2 * phase + 0.4) * evolution.amplitude;
+  const zNorm = Math.sin(phase + 1.1) * evolution.amplitude;
   const x = box.center.x + (box.halfX || 0.8) * xNorm;
   const minY = Math.min(box.minY, box.center.y);
   const halfY = Math.max(box.halfY, input.patch.room.height * 0.22);
@@ -792,17 +1066,21 @@ function crossPoint(
   input: MobileAimInput,
   group: readonly ReachablePoint[],
   cycle: number,
+  grid: MusicalGrid,
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
+  const evolution = figureEvolution(input, grid);
   const pair = widestPair(group);
   const first = pair.first.point.position;
   const second = pair.second.point.position;
   const side = sideOf(input, layerOverride);
-  const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * cycle);
+  const raw = 0.5 - 0.5 * Math.cos(2 * Math.PI * (cycle + evolution.drift));
+  const wave = clamp01(0.5 + (raw - 0.5) * evolution.amplitude);
   const from = side < 0 ? first : second;
   const to = side < 0 ? second : first;
   const base = lerpPoint(from, to, wave);
-  const arc = Math.sin(Math.PI * wave) * input.patch.room.height * 0.18;
+  const arc =
+    Math.sin(Math.PI * wave) * input.patch.room.height * 0.18 * evolution.amplitude;
   return {
     x: base.x,
     y: clamp(base.y + arc, 0.2, input.patch.room.height - 0.1),
@@ -810,38 +1088,67 @@ function crossPoint(
   };
 }
 
-function orbitPoint(input: MobileAimInput, group: readonly ReachablePoint[], cycle: number): Point3 {
+function orbitPoint(
+  input: MobileAimInput,
+  group: readonly ReachablePoint[],
+  cycle: number,
+  grid: MusicalGrid,
+  layerOverride?: CueMovementLayer | null,
+): Point3 {
+  const evolution = figureEvolution(input, grid);
   const box = boundsOf(group);
-  const count = Math.max(1, input.deviceCount);
-  const offset = count === 1 ? 0 : (input.deviceIndex / count) * Math.PI;
-  const phase = 2 * Math.PI * cycle + offset;
+  const offset = input.deviceCount <= 1 ? 0 : sideOf(input, layerOverride) * Math.PI * 0.5;
+  const phase = 2 * Math.PI * (cycle + evolution.drift) + offset;
   const halfY = Math.max(box.halfY, input.patch.room.height * 0.25);
   const centerY = clamp(
     (box.minY + box.maxY) / 2,
     halfY + 0.2,
     input.patch.room.height - halfY - 0.1,
   );
-  const x = box.center.x + (box.halfX || 0.8) * Math.cos(phase);
-  const y = centerY + halfY * Math.sin(phase);
-  const z = box.center.z - (box.halfZ || 0.5) * Math.cos(phase) * 0.4;
+  const x = box.center.x + (box.halfX || 0.8) * Math.cos(phase) * evolution.amplitude;
+  const y = centerY + halfY * Math.sin(phase) * evolution.amplitude;
+  const z =
+    box.center.z -
+    (box.halfZ || 0.5) * Math.cos(phase) * 0.7 * evolution.amplitude;
+  return { x, y, z };
+}
+
+function ceilingPoint(
+  input: MobileAimInput,
+  group: readonly ReachablePoint[],
+  cycle: number,
+  grid: MusicalGrid,
+  layerOverride?: CueMovementLayer | null,
+): Point3 {
+  const evolution = figureEvolution(input, grid);
+  const box = boundsOf(group);
+  const phase = 2 * Math.PI * (cycle + evolution.drift) + spreadPhase(input, layerOverride);
+  const x = box.center.x + (box.halfX || 0.8) * Math.sin(phase) * evolution.amplitude;
+  const z =
+    box.center.z + (box.halfZ || 0.8) * Math.sin(2 * phase + 0.6) * 0.55 * evolution.amplitude;
+  const top = Math.max(box.maxY, input.patch.room.height * 0.7);
+  const y = clamp(
+    top - 0.25 + 0.3 * Math.sin(phase + 0.8) * evolution.amplitude,
+    0.2,
+    input.patch.room.height - 0.1,
+  );
   return { x, y, z };
 }
 
 function snapPoint(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
-  beats: number,
-  _phrase: number,
+  grid: MusicalGrid,
 ): Point3 {
-  const step = Math.floor(beats);
-  const local = beats - step;
+  const step = Math.floor(grid.beats + 1e-9);
+  const local = grid.beats - step;
   const sequence = snapSequence(input, pool);
   const tour =
     sequence.length <= 2
       ? sequence
       : [...sequence, ...sequence.slice(1, -1).reverse()];
-  const move = 0.7;
-  const moveSec = move * beatPeriodSecOf(input.frame);
+  const moveBeats = clamp(TUNING.mobileSnapMoveBeats, 0.1, 1);
+  const moveSec = moveBeats * beatPeriodSecOf(input.frame);
   const anchor = anchorPoint(input);
   const planned = fitSnapSequenceToKinematics(
     input.fixture,
@@ -850,11 +1157,16 @@ function snapPoint(
     moveSec,
     TUNING.mobilePointMarginDeg,
   );
-  const index = step % planned.length;
+  if (planned.length === 0) return zoneCenterPoint(input.patch.zone);
+  const index = modulo(step, planned.length);
   const current = planned[index]!;
-  const previous = planned[(index - 1 + planned.length) % planned.length]!;
-  const ease = local < move ? smootherstep(local / move) : 1;
-  return lerpPoint(previous, current, ease);
+  const next = planned[(index + 1) % planned.length]!;
+  // La cible s'installe sur le temps puis tient : le déplacement occupe la fin
+  // du temps courant et arrive exactement sur le temps suivant, au lieu
+  // d'arriver en retard à 70 % du temps.
+  const start = 1 - moveBeats;
+  const ease = local <= start ? 0 : smootherstep((local - start) / moveBeats);
+  return lerpPoint(current, next, ease);
 }
 
 function snapSequence(
@@ -863,27 +1175,29 @@ function snapSequence(
 ): ReachablePoint[] {
   // La séquence ne dépend ni de la phrase, ni de l'énergie, ni du cue, ni de
   // la graine : ces grandeurs peuvent changer en cours de trajectoire sans
-  // remplacer les points de saut déjà parcourus.
+  // remplacer les points de saut déjà parcourus. Les points sont étalés sur le
+  // pool trié puis reliés dans l'ordre, et le tour revient par le même chemin :
+  // pas d'amas local ni de bouclage qui traverse la salle.
   const stableKey = stableDeviceKey(input);
-  const sequenceLength = Math.min(pool.length, 8);
+  const sorted = [...pool].sort(
+    (a, b) =>
+      a.point.position.x - b.point.position.x ||
+      a.point.position.z - b.point.position.z ||
+      a.point.position.y - b.point.position.y ||
+      compareId(a.point.id, b.point.id),
+  );
+  const length = Math.min(sorted.length, 6);
+  if (length <= 1) return sorted;
+  const stride = sorted.length / length;
+  const maxStart = Math.max(0, Math.floor(sorted.length - (length - 1) * stride));
+  const start = Math.floor(hash01(stableKey, 911, input.deviceIndex) * (maxStart + 1));
   const sequence: ReachablePoint[] = [];
-  const startIndex = Math.floor(hash01(stableKey, 911, input.deviceIndex) * pool.length);
-  sequence.push(pool[startIndex % pool.length]!);
-  for (let index = 1; index < sequenceLength; index += 1) {
-    const current = sequence[sequence.length - 1]!;
-    const candidates = pool
-      .filter((entry) => entry !== current)
-      .map((entry) => ({
-        entry,
-        distance: distance3(current.point.position, entry.point.position),
-      }))
-      .sort((a, b) => a.distance - b.distance || compareId(a.entry.point.id, b.entry.point.id))
-      .slice(0, Math.min(4, Math.max(1, pool.length - 1)));
-    const pick = Math.floor(
-      hash01(stableKey, 1301 + index, input.deviceIndex) * candidates.length,
-    );
-    sequence.push((candidates[pick] ?? candidates[0]!).entry);
+  for (let index = 0; index < length; index += 1) {
+    const position = Math.min(sorted.length - 1, Math.floor(start + index * stride));
+    const entry = sorted[position]!;
+    if (sequence[sequence.length - 1] !== entry) sequence.push(entry);
   }
+  if (hash01(stableKey, 977, input.deviceIndex) > 0.5) sequence.reverse();
   return sequence;
 }
 
@@ -903,18 +1217,129 @@ function beatPeriodSecOf(frame: FrameState): number {
   return clamp(gap, TUNING.movementMinBeatSec, TUNING.movementMaxBeatSec);
 }
 
-function shapeTarget(point: Point3, input: MobileAimInput, figure: MobileFigure): Point3 {
+/** Vrai si la frame appartient à un drop, par son rôle ou sa raison (scène ou cue). */
+function isDropContext(frame: FrameState): boolean {
+  const sceneDrop = frame.scene.role === "drop" || frame.scene.reason === "drop";
+  const cue = frame.cue;
+  const cueDrop =
+    cue !== undefined &&
+    (cue.role === "drop" || cue.reason === "drop");
+  return sceneDrop || cueDrop;
+}
+
+/** Instant de départ du drop courant, ou `null` s'il n'est pas encore daté. */
+function dropOnsetSec(frame: FrameState): number | null {
+  let onset: number | null = null;
+  const add = (value: number | undefined): void => {
+    if (value === undefined || !Number.isFinite(value) || value > frame.t + 1e-6) return;
+    onset = onset === null ? value : Math.max(onset, value);
+  };
+  if (frame.scene.role === "drop" || frame.scene.reason === "drop") add(frame.scene.start);
+  const cue = frame.cue;
+  if (cue !== undefined && (cue.role === "drop" || cue.reason === "drop")) add(cue.start);
+  return onset;
+}
+
+function dropElapsedBeats(input: MobileAimInput): number | null {
+  const frame = input.frame;
+  if (!isDropContext(frame)) return null;
+  const onset = dropOnsetSec(frame);
+  if (onset === null) return null;
+  const beatSec = beatPeriodSecOf(frame);
+  return (frame.t - onset) / beatSec;
+}
+
+/** Poids du snap bref en tête de drop, 1 pendant le snap puis 0 après retour. */
+function dropSnapWeight(input: MobileAimInput): number {
+  const elapsed = dropElapsedBeats(input);
+  if (elapsed === null || elapsed < -1e-6) return 0;
+  if (elapsed <= TUNING.mobileDropSnapBeats) return 1;
+  const release = Math.max(1e-6, TUNING.mobileDropSnapReleaseBeats);
+  if (elapsed >= TUNING.mobileDropSnapBeats + release) return 0;
+  return 1 - smootherstep((elapsed - TUNING.mobileDropSnapBeats) / release);
+}
+
+/** Afterglow qui prolonge le drop après son snap initial, de 1 à 0. */
+function dropAfterglow(input: MobileAimInput): number {
+  const elapsed = dropElapsedBeats(input);
+  if (elapsed === null) return 0;
+  if (elapsed <= TUNING.mobileDropSnapBeats) return 0;
+  const remaining =
+    1 - (elapsed - TUNING.mobileDropSnapBeats) / Math.max(1e-6, TUNING.mobileDropAfterglowBeats);
+  return smootherstep(clamp01(remaining));
+}
+
+/**
+ * Enveloppe d'un transitoire : réagit dès l'attaque mais monte en douceur sur
+ * quelques dizaines de millisecondes. Une attaque brute de 0 à 1 ferait sauter
+ * la tête d'un cran incompatible avec la vitesse maximale du moteur.
+ */
+function transientGate(age: number | undefined): number {
+  if (age === undefined || !Number.isFinite(age)) return 1;
+  const ramp = Math.max(1e-3, TUNING.mobileTransientRampSec);
+  return TUNING.mobileTransientFloor +
+    (1 - TUNING.mobileTransientFloor) * clamp01(age / ramp);
+}
+
+function shapeTarget(
+  point: Point3,
+  input: MobileAimInput,
+  figure: MobileFigure,
+  grid: MusicalGrid,
+): Point3 {
   const { frame, patch } = input;
   const room = patch.room;
   const build = clamp01(frame.build);
   const drop = clamp01(frame.drop);
   const rest = clamp01(frame.rest ?? 0);
   const withdrawal = clamp01(frame.withdrawal ?? 0);
-  const lift = build * room.height * (frame.scene.role === "montee" ? 0.04 : 0.16);
+  const afterglow = figure === "saut" ? 0 : dropAfterglow(input);
+  const snapPose = figure === "saut";
+  const surge = clamp01(frame.surge ?? 0);
+  const onScreen =
+    prefersScreen(input) ||
+    (frame.chorus !== undefined && frame.chorus >= 0.999 && patchHasScreen(input));
+  const accentPose = snapPose || onScreen;
+  const hat = accentPose
+    ? 0
+    : clamp01(frame.hat ?? 0) * transientGate(frame.hatAge);
+  const snare = accentPose
+    ? 0
+    : clamp01(frame.snare ?? 0) * transientGate(frame.snareAge);
+  const profile =
+    1 +
+    (frame.hard === true ? 0.12 : 0) +
+    (frame.dynamic === true ? 0.08 : 0);
+  const beatPulse = 0.5 + 0.5 * Math.cos(2 * Math.PI * grid.beatPhase);
+  const beatGain = accentPose ? 0 : beatPulse * (0.45 + 0.55 * clamp01(frame.beat));
+  const lift =
+    build * room.height * (frame.scene.role === "montee" ? TUNING.mobileBuildLiftShare : 0.16) +
+    afterglow * room.height * TUNING.mobileDropAfterglowLiftShare +
+    beatGain * room.height * TUNING.mobileBeatAccentShare +
+    snare * TUNING.mobileSnareAccentM * 0.5;
   const anchor = anchorPoint(input);
-  const motionScale = 1 - (1 - TUNING.withdrawalMotionScale) * withdrawal;
-  let x = anchor.x + (point.x - anchor.x) * motionScale;
-  let y = anchor.y + (point.y + lift - anchor.y) * motionScale;
+  const motionScale =
+    (1 - (1 - TUNING.withdrawalMotionScale) * withdrawal) *
+    profile *
+    (1 + TUNING.mobileSurgeSwell * surge) *
+    (1 + TUNING.mobileDropAfterglowSwell * afterglow);
+  const side = sideOf(input, null);
+  const snareShift = side * snare * TUNING.mobileSnareAccentM;
+  const impactWindow = TUNING.mobileDropImpactWindowSec;
+  const impact =
+    Number.isFinite(frame.dropAge) &&
+    frame.dropAge >= 0 &&
+    frame.dropAge <= impactWindow
+      ? (1 - frame.dropAge / impactWindow) *
+        drop *
+        transientGate(frame.dropAge)
+      : 0;
+  let x = anchor.x + (point.x - anchor.x) * motionScale + snareShift + side * impact * 0.08;
+  let y =
+    anchor.y +
+    (point.y + lift - anchor.y) * motionScale +
+    hat * TUNING.mobileHatAccentM +
+    impact * room.height * 0.06;
   let z = anchor.z + (point.z - anchor.z) * motionScale;
   if (drop > 0 && figure !== "saut") {
     const horizontal = Math.hypot(
@@ -950,9 +1375,13 @@ function shapeTarget(point: Point3, input: MobileAimInput, figure: MobileFigure)
 function anchorPoint(input: MobileAimInput): Point3 {
   const frame = input.frame;
   const role = frame.scene.role;
+  const withdrawal =
+    frame.withdrawal !== undefined && Number.isFinite(frame.withdrawal)
+      ? clamp01(frame.withdrawal)
+      : 0;
   if (
     patchHasScreen(input) &&
-    (role === "refrain" || (frame.chorus ?? 0) > 0.35)
+    (role === "refrain" || (frame.chorus ?? 0) > 0.35 || withdrawal > 0.05)
   ) {
     return {
       x: input.patch.screen.center.x,
@@ -965,9 +1394,12 @@ function anchorPoint(input: MobileAimInput): Point3 {
 
 function liftLane(point: Point3, input: MobileAimInput, _group: readonly ReachablePoint[]): Point3 {
   if (input.deviceCount <= 1) return point;
-  const lane = (input.deviceIndex / Math.max(1, input.deviceCount - 1)) * 2 - 1;
+  const lateral =
+    input.lateral !== undefined && Number.isFinite(input.lateral)
+      ? clamp(input.lateral, -1, 1)
+      : (input.deviceIndex / Math.max(1, input.deviceCount - 1)) * 2 - 1;
   const halfDepth = input.patch.room.depth / 2 - 0.1;
-  const z = clamp(point.z + lane * 0.3, -halfDepth, halfDepth);
+  const z = clamp(point.z + lateral * 0.3, -halfDepth, halfDepth);
   return { x: point.x, y: point.y, z };
 }
 
@@ -1105,18 +1537,16 @@ function lerpPoint(a: Point3, b: Point3, t: number): Point3 {
   };
 }
 
-function distance3(a: Point3, b: Point3): number {
-  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-}
-
 function compareId(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
   return 0;
 }
 
-function wrap16(value: number): number {
-  return ((value % 16) + 16) % 16;
+function modulo(value: number, divisor: number): number {
+  if (!Number.isFinite(value) || !Number.isFinite(divisor) || divisor === 0) return 0;
+  const remainder = value % divisor;
+  return remainder < 0 ? remainder + divisor : remainder;
 }
 
 function wrap01(value: number): number {
@@ -1132,6 +1562,10 @@ function smootherstep(value: number): number {
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
+}
+
+function lerp(from: number, to: number, mix: number): number {
+  return from + (to - from) * mix;
 }
 
 function clamp(value: number, min: number, max: number): number {

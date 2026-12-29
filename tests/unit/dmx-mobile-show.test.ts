@@ -91,26 +91,21 @@ describe("chorégraphie mobile sur points de visée", () => {
     expect(maxPan - minPan).toBeGreaterThan(25);
   });
 
-  test("un accent mobile se déplace par sauts plutôt qu'en balayage continu", () => {
+  test("un accent mobile tient sa cible sur le temps puis saute au suivant", () => {
     const { patch, fixture } = sideWash();
     fixture.role = "accent";
-    const a = mobileAimTarget({
-      patch,
-      fixture,
-      frame: frameOf({ beatIndex: 4, beatPhase: 0.8 }),
-      figure: "balayage",
-      deviceIndex: 0,
-      deviceCount: 1,
-    });
-    const b = mobileAimTarget({
-      patch,
-      fixture,
-      frame: frameOf({ beatIndex: 4, beatPhase: 0.9 }),
-      figure: "balayage",
-      deviceIndex: 0,
-      deviceCount: 1,
-    });
-    expect(a).toEqual(b);
+    const at = (beatIndex: number, beatPhase: number) =>
+      mobileAimTarget({
+        patch,
+        fixture,
+        frame: frameOf({ beatIndex, beatPhase }),
+        figure: "balayage",
+        deviceIndex: 0,
+        deviceCount: 1,
+      });
+    const held = at(4, 0.1);
+    expect(at(4, 0.4)).toEqual(held);
+    expect(at(5, 0.1)).not.toEqual(held);
   });
 
   test("deux têtes en traversée gardent chacune le balayage complet", () => {
