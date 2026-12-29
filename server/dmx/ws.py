@@ -18,6 +18,7 @@ import json
 import logging
 import secrets
 import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
@@ -167,6 +168,8 @@ class DmxSession:
         self._source = "show"
         # Sortie absente ou débranchée : boucle de réouverture automatique.
         self._retry_task: asyncio.Task[None] | None = None
+        # Instants de fin des écritures récentes, pour mesurer la cadence réelle.
+        self._write_times: deque[float] = deque(maxlen=DMX_FPS)
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._send_loop())
@@ -458,6 +461,16 @@ class DmxSession:
             except Exception:  # noqa: BLE001 - un client parti n'arrête pas le serveur
                 self._closed = True
 
+    def _measured_fps(self) -> float:
+        """Cadence réelle des écritures récentes, ou la cadence nominale au début."""
+        times = self._write_times
+        if len(times) < 2:
+            return float(DMX_FPS)
+        span = times[-1] - times[0]
+        if span <= 0:
+            return float(DMX_FPS)
+        return round((len(times) - 1) / span, 1)
+
     def _status(self) -> dict[str, Any]:
         output = self._output
         connected = output is not None and bool(getattr(output, "is_open", False))
@@ -466,7 +479,7 @@ class DmxSession:
             "connected": connected,
             "protocol": self._protocol,
             "device": self._device,
-            "fps": DMX_FPS,
+            "fps": self._measured_fps(),
             "ageSec": round(self._universe.age_seconds(time.monotonic()), 3),
             "error": self._error,
         }
@@ -477,11 +490,19 @@ class DmxSession:
             # sinon, sur une machine lente (Windows en CI), elle peut partir
             # avant même que le client n'ait envoyé son `configure`.
             self._last_status_at = time.monotonic()
+            next_deadline = time.monotonic()
             while not self._closed:
                 await self._tick()
                 if self._closed:
                     break
-                await asyncio.sleep(SEND_INTERVAL_SEC)
+                now = time.monotonic()
+                next_deadline += SEND_INTERVAL_SEC
+                if next_deadline <= now:
+                    # Une écriture plus longue qu'une période a mangé une ou
+                    # plusieurs échéances : on recale sur l'instant présent,
+                    # sans rattraper les trames manquées en rafale.
+                    next_deadline = now
+                await asyncio.sleep(max(0.0, next_deadline - now))
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - aucune exception ne sort de la boucle
@@ -507,6 +528,7 @@ class DmxSession:
                     self._fail_output(f"écriture impossible : {exc}")
                     failed = True
                 else:
+                    self._write_times.append(time.monotonic())
                     reported = getattr(output, "error", "")
                     if reported:
                         self._fail_output(reported)

@@ -264,7 +264,7 @@ describe("chorégraphie de drop du couple fixe + mobile (seed 7)", () => {
   test("le groove de strobe tient après 2 s et claque sur les temps", () => {
     const patch = pairPatch();
     const rig = rigProfile(patch);
-    expect(rig.mode).toBe("solo");
+    expect(rig.mode).toBe("couple");
     expect(rig.mobileCount).toBe(1);
 
     const states = DROP_FRAMES.map((sample) => ({

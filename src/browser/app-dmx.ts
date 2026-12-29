@@ -33,8 +33,6 @@ import { TUNING } from "../core/dmx/tuning";
 import { DmxTransport } from "../core/dmx/transport";
 import type { ChannelSlot, Fixture, Patch, TransportConfig } from "../core/dmx/types";
 
-/** Cadence de calcul du directeur : 40 Hz, comme le transport. */
-const COMPUTE_INTERVAL_MS = 25;
 /** Au-delà, un à-coup du navigateur ne doit pas faire sauter les faisceaux. */
 const MAX_STEP_SEC = 0.1;
 /** Fondu d'entrée d'un effet manuel, en secondes. */
@@ -204,9 +202,14 @@ export class AppDmx {
         return;
       }
 
+      // Le directeur suit chaque image réellement rendue : on ne saute plus
+      // une image sur une grille fixe de 25 ms, qui décalait les états du
+      // strobe quand le navigateur rendait à 20 ou 30 Hz. Le transport garde
+      // son propre plafond de 40 trames par seconde. Le pas de lissage est le
+      // temps réel écoulé entre deux calculs, borné pour absorber un à-coup.
       const now = this.now();
-      if (now - this.lastComputeAt < COMPUTE_INTERVAL_MS) return;
-      const dt = Math.min(MAX_STEP_SEC, (now - this.lastComputeAt) / 1000);
+      const elapsed = Math.max(0, now - this.lastComputeAt);
+      const dt = Math.min(MAX_STEP_SEC, elapsed / 1000);
       this.lastComputeAt = now;
 
       const settings = this.readSettings();

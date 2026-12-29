@@ -14,10 +14,12 @@ import { PATCH_STORAGE_KEY, UNIVERSE_SIZE, loadPatch, universeExtent } from "../
 import { DmxTransport } from "../core/dmx/transport";
 import type { Fixture, Patch } from "../core/dmx/types";
 import {
+  STROBE_FADER_NOTE,
   createConsoleState,
   setChannel,
   setFixtureLevel,
   setMaster,
+  strobeFaderLabel,
   writeUniverse,
   type ConsoleChannel,
   type ConsoleState,
@@ -288,6 +290,7 @@ function renderFader(fixtureId: string, fixtureName: string, channel: ConsoleCha
   label.className = "fader";
   label.dataset.fn = channel.fn;
 
+  const isStrobe = channel.fn === "strobe";
   const head = document.createElement("span");
   head.className = "fader-name";
   head.textContent = FUNCTION_LABELS[channel.fn];
@@ -295,6 +298,12 @@ function renderFader(fixtureId: string, fixtureName: string, channel: ConsoleCha
   address.className = "fader-address";
   address.textContent = `CH ${channel.address}`;
   head.append(address);
+  if (isStrobe) {
+    const note = document.createElement("span");
+    note.className = "fader-note";
+    note.textContent = "vitesse";
+    head.append(note);
+  }
 
   const body = document.createElement("span");
   body.className = "fader-body";
@@ -314,17 +323,24 @@ function renderFader(fixtureId: string, fixtureName: string, channel: ConsoleCha
   input.value = String(channel.value);
   input.setAttribute(
     "aria-label",
-    `${FUNCTION_LABELS[channel.fn]} du canal ${channel.address}, ${fixtureName}`,
+    isStrobe
+      ? `${FUNCTION_LABELS[channel.fn]} du canal ${channel.address}, ${fixtureName}, vitesse en hertz, 0 à 7 allumé fixe`
+      : `${FUNCTION_LABELS[channel.fn]} du canal ${channel.address}, ${fixtureName}`,
   );
   body.append(rail, fill, input);
 
   const output = document.createElement("output");
-  output.textContent = String(channel.value);
+  output.textContent = isStrobe ? strobeFaderLabel(channel.value) : String(channel.value);
+  if (isStrobe) {
+    output.title = STROBE_FADER_NOTE;
+    label.title = STROBE_FADER_NOTE;
+  }
 
   const key = `${fixtureId}:${channel.address}`;
   input.addEventListener("input", () => {
-    output.textContent = input.value;
-    if (setChannel(state, fixtureId, channel.address, Number(input.value))) {
+    const value = Number(input.value);
+    output.textContent = isStrobe ? strobeFaderLabel(value) : input.value;
+    if (setChannel(state, fixtureId, channel.address, value)) {
       setFill(fill, channelPercent(channel));
       dirty = true;
       ensureControl();
@@ -356,7 +372,10 @@ function syncInputs(): void {
       const input = channelInputs.get(key);
       if (input !== undefined) input.value = String(channel.value);
       const output = channelOutputs.get(key);
-      if (output !== undefined) output.textContent = String(channel.value);
+      if (output !== undefined) {
+        output.textContent =
+          channel.fn === "strobe" ? strobeFaderLabel(channel.value) : String(channel.value);
+      }
       const fill = channelFills.get(key);
       if (fill !== undefined) setFill(fill, channelPercent(channel));
     }

@@ -157,6 +157,7 @@ export interface CueStrobeLayer {
   intensity: number;
   /** Expression normalisée, 0..1, sans le plafond du cue. */
   weight: number;
+  /** Fréquence indicative du plan, pour le débogage : le canal réel suit le tirage tenu de la frame. */
   frequencyHz: number;
   hardware: boolean;
   leader: boolean;
@@ -312,7 +313,9 @@ export function cueVariantFor(patch: Patch): CueVariant {
     if (patch.fixtures.length <= 1) return "mono";
     return patch.fixtures.length === 2 ? "duo" : "troupe";
   }
-  return rig.mode === "solo" ? "mono" : rig.mode;
+  if (rig.mode === "solo") return "mono";
+  if (rig.mode === "couple") return "duo";
+  return rig.mode;
 }
 
 /** Intentions déduites d'un cue, dans l'ordre stable du vocabulaire. */

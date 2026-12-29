@@ -175,7 +175,7 @@ describe("couple fixe + mobile : ponctuation blanche", () => {
     const combined = punctuationShare(base.observations, "combined");
 
     expect(rigProfile(base.patch)).toEqual({
-      mode: "solo",
+      mode: "couple",
       mobileCount: 1,
       hasLeft: false,
       hasRight: true,
@@ -190,6 +190,15 @@ describe("couple fixe + mobile : ponctuation blanche", () => {
   test("le blanc global reste contenu, surtout pendant le drop", () => {
     expect(globalWhiteShare(base.observations)).toBeLessThan(0.25);
     expect(dropWhiteShare(base.observations)).toBeLessThan(0.25);
+  });
+
+  test("le couple ne déclenche pas la pointe blanche réservée au solo", () => {
+    const frames = monolightFrames({ seed: 7 });
+    const sample = frames.find((entry) => Math.abs(entry.time - 37.5) < 0.02)!;
+    const rig = rigProfile(base.patch);
+    expect(rig.mode).toBe("couple");
+    expect(strobeFor(sample.frame, DEFAULT_SETTINGS, rig.mode).color).toBe("couleur");
+    expect(strobeFor(sample.frame, DEFAULT_SETTINGS, "solo").color).toBe("blanc");
   });
 
   test("chaque teinte reste dans la palette ou son accent, sans derive hors palette", () => {
@@ -438,12 +447,12 @@ describe("couple fixe + mobile : témoins des autres salles inchangés", () => {
 
   test("mono, duo de mobiles et troupe restent octet pour octet identiques", () => {
     const frames = monolightFrames({ seed: 7 });
-    // Empreintes mises à jour le 2026-12-29 avec la planification cinématique
-    // des figures de lyres, puis la chorégraphie et le calage musical des lyres.
+    // Empreintes mises à jour le 2026-12-29 avec la planification cinématique,
+    // la chorégraphie et le calage musical des lyres, et la bascule latérale du strobe.
     const expected: Record<string, string> = {
-      mono: "ad3f7af738d9348b90dee0b8d6c43e292ac05c4c563c395fb8902fb6bec621e6",
-      duo: "14dfd3d7341a76ed9aa6da888f9fb1df0d5b71c713341fa0ce63b2a756800366",
-      troupe: "f7b0078192ebd138ed05129ede9adecc15587fafb9791bdce807f77b3566d6ca",
+      mono: "d6cfe9ba16e60a75a377e39ac1a0012c7d04b506d6af8ef655fc1d62bd6fe34d",
+      duo: "85f78a6868fbc7035046bf96b972b9b9eba7122d1c85e4232ff4faf6cda905ab",
+      troupe: "52e6f057e9921adca39b123a574c5468f87e3e4edb980a84afab04093edafbb2",
     };
     for (const [name, patch] of Object.entries(witnessPatches())) {
       const hash = new Bun.CryptoHasher("sha256");

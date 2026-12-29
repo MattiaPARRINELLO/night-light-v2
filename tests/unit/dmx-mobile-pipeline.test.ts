@@ -394,7 +394,7 @@ describe("pipeline unifié : le cue pilote les moteurs des lyres", () => {
     expect(rigProfile(patch).mode).toBe("duo");
     expect(cueVariantFor(patch)).toBe("duo");
     expect(realisticPatch(1).fixtures.length).toBe(5);
-    expect(cueVariantFor(realisticPatch(1))).toBe("mono");
+    expect(cueVariantFor(realisticPatch(1))).toBe("troupe");
     expect(cueVariantFor(realisticPatch(3))).toBe("troupe");
   });
 

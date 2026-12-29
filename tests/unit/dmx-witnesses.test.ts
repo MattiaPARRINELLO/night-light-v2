@@ -71,7 +71,8 @@ function troupePatch(): Patch {
 // strobe, le 2026-12-28 pour le pipeline unifié de mouvement et la plage de
 // tilt signée avec le pool de points étendu, puis le 2026-12-29 pour la
 // chorégraphie et le calage musical des lyres (grille de mesure, sauts sur le
-// temps, évolution par phrase, duo et troupe) : le mono reste figé.
+// temps, évolution par phrase, duo et troupe) et la bascule latérale du strobe :
+// le mono reste figé.
 const MONO = new Map<number, string>([
   [2, "7cc246f7b32e75d5bbbd92f37e88f5077f221fc4a5ea41dfe9b778eaf176425c"],
   [10, "51ac8fc711e661cf4125a8b017abdbe2f7687a9d4416b99d86d6e8dcfab9df3c"],
@@ -80,18 +81,18 @@ const MONO = new Map<number, string>([
   [44, "9b8179fd8ab7f2bd01a55fc01665a0b3b6c42b947b8f6607e625c729c2a4204c"],
 ]);
 const DUO = new Map<number, string>([
-  [2, "2f14431e056fed36b05b306e6b992e6b008d27aaef0b358fa2016feb384deea3"],
-  [10, "3f6965e6f411bdace88b354425a77909671b8230ab4fff77e2a37330b61f1ba0"],
-  [28, "4a73bc219905a4c944eaa8d07410a92e482ad2bcc76dea68b37f5d15a0d634e9"],
-  [35, "8fcbd9f7f01e254f727c6d384d3ab9863a8df062b96cb68174b20bfb1359e362"],
-  [44, "990a1e8ad5f3a8f77eeb2f752ace3535d5df45d54f61991596f2ff5e5e3fa941"],
+  [2, "4e086384fc2796d868f5503829f3759f36ef5d82d65c391744cbbabad59f1888"],
+  [10, "f88047c3068623da7b1c89736c01487b4ca47f35a252ad9d3e001e8888cd93f2"],
+  [28, "232310435faa95b1fd579a2420d01fcb7821977774c949ffe9d69c288467a97d"],
+  [35, "5be32eaeda855dfa095e2e9d22c980e7cf74819493bab50d21ed49838b5ca592"],
+  [44, "c7084c74856d1a501216aa1b86ceae3ec0102ebfa2500e13e60813078a24c978"],
 ]);
 const TROUPE = new Map<number, string>([
-  [2, "1ae1f7f2bbc7bbce2d0392b1c6592cf4272ecc6f94fbc459db3cc1ba56f15161"],
-  [10, "b44fe13762f64f601835e50b4ac917f9ad3617a36568bb795f8d01ed61c6194d"],
-  [28, "df330d7c1a4805db7ed6d6d5880b4ccbc5e46eda029f458c71db47246268b197"],
-  [35, "c7c063ebe4730b09972221030db93a4cc508df000d5fde094ade12a450f30152"],
-  [44, "4ec4d43a4c6fc19cc4e79ab9c823fcc7de69091e4eb7c8bd60e9e70b5be2e80f"],
+  [2, "5bc6666280d116ee8f54fcb438c7ec797b777abef8f35ccaa3cf3478dd0ef253"],
+  [10, "44c7d8eea1bbd8709daa633139ffed516ca7529e1190496ddffac2836111e2a2"],
+  [28, "3e2a75e5d7e5522cde91b47000ae99a90cd8edcc4ae8b8de4f1aa8e809080774"],
+  [35, "bc7147d4b66f4a493b40f97e6e06679dec8ce0dc1a1b659477f5351d3dadf3aa"],
+  [44, "d83f5ece0511b3a259976faac8089fd90f3ba645268ea1502a6619aa126a79a2"],
 ]);
 
 function verifyWitness(patch: Patch, expected: Map<number, string>): void {

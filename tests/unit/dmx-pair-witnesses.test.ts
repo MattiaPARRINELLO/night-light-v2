@@ -10,8 +10,9 @@
  * plafond et le mouvement continu autour de l'écran, le 2026-12-28 pour la
  * plage de tilt signée et le pool de points étendu, le 2026-12-29 pour la
  * planification cinématique des figures de lyres (vitesse et cône atteignable),
- * puis le même jour pour la chorégraphie et le calage musical des lyres : le
- * mono reste figé, seuls les canaux pan et tilt des têtes mobiles changent.
+ * puis le même jour pour la chorégraphie et le calage musical des lyres, et
+ * pour la bascule gauche-droite du strobe latéral calée sur la mesure : le
+ * mono reste figé, seuls les canaux pan, tilt et strobe latéral changent.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -63,24 +64,24 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     name: "duo de 2 mobiles",
     patch: DUO,
     hashes: [
-      "01e85cdc8669f43efed5be7653ffb3c3937b111bb706633758dbef6ebfce31d1",
-      "4b698005dc4ce9af3cc65ddebb7277a36f85e5f6f40f0ac82df104b5df04f335",
-      "d2e1e4572af089d81e24be02ca4c2ad9b381cd1fc0b1c391c654e6b0a0b922a7",
-      "8d64c4e516632d92a4cd7eacd54793240e74bd7d30caba17abf8199429d1064a",
-      "7761524abf679af5633c3ad02cfaa957f3b08d6af07b163e469f0d4f63863b0c",
-      "5c2ef6bffa3887c0f5e11ecf650745e86350cd898079eb5fc06e119a3700e361",
+      "a31ea8c4a4152bbf3c2146981c2d2c6f91355397d5fc2caa0d6afbf6ba9e3146",
+      "60e6a20da83d4ac3874de37e5be0d3ec0752f227254fe2df49b3fab806ca52be",
+      "944b510435198aa8c5247298b7d532441506d5be95afb567f60943e126eb0bc2",
+      "0c1d74a8003867ade2e0c6cfaa701e9039a262d4098d69b60ae14a86652cd694",
+      "a987ab9b2aaea7428f184a2978a94344f67c16f4dadc8a7a1b8279c1c2e79fcc",
+      "f254e225df0ce51d9fbe297b37b1ad7cdfa09b5685e607da667892347b346f66",
     ],
   },
   {
     name: "troupe 4 fixtures",
     patch: TROUPE,
     hashes: [
-      "1a595bc919799c40ffa410de21c78a77218b51791697a443659433ff751b34dd",
-      "44139606f6bf6099201df013db24ad2f04b842242eb67a62269b7bcbae2efdb1",
-      "3938cd6f1229f00bd664c56e8929144b1e66716841672c1785c3485ad0112781",
-      "2752f5ce32d117bbf3e8f3d488707382ed82faca8054bd4b8483fff080f9a562",
-      "3a6a858fd01d915103879635741b9f85cadab7f2094c0c1d352b5c106ab0c7b8",
-      "23388dbfabb60da76d739e45e4b2091fc303638fcaec0dc45339e36f7528cbbe",
+      "cb3b76291e20234f447e1398a461182adb9a48b6700e2946cabccbff473f0261",
+      "dd17fcc02ae3ea4ea3b7d8ebc0ac11b704f3e8aba0bfcd90ec874df110df9f01",
+      "fde2e4e45c7b8dcfe3296d4fc7b62f576a9fd823c61b098d6776fa984599f1cd",
+      "8c1a5eebb755159d75a9e151dd9fd262b6573d0c13047abb6ac9f2bc99172983",
+      "f09313a0cdbfb518ddfd8038fed2f3369ff9f2c7154e827291d14ee93305a90c",
+      "ab34db28f9766ebce24f969ddf25c79c2c9668ebb74e9f95d71a36cdc8f0285c",
     ],
   },
 ];

@@ -135,13 +135,14 @@ describe("multi-appareils inchangé par l'enrichissement mono", () => {
   const frames = monolightFrames({ seed: 7 });
 
   test("les octets duo de référence sont identiques avant et après", () => {
-    // Référence relevée sur la branche de départ (HEAD 05410a4), puis mise à
-    // jour le 2026-12-16 pour la tenue globale du strobe logiciel, qui change
-    // l'ouverture du hachage au drop à 35 s. Tout autre écart est une régression.
+    // Référence relevée sur la branche de départ (HEAD 05410a4), mise à jour le
+    // 2026-12-16 pour la tenue globale du strobe logiciel, puis le 2026-12-28
+    // pour la bascule gauche-droite calée sur la mesure (33,25 s et 35 s, strobe latéral).
+    // Tout autre écart est une régression.
     const attendu = new Map<number, string>([
       [10, "3,9,8,1,61|3,10,9,1,63"],
-      [33.25, "226,104,175,18,141|226,104,175,18,141"],
-      [35, "226,104,175,18,0|77,25,56,4,137"],
+      [33.25, "226,104,175,18,141|41,14,30,2,78"],
+      [35, "226,104,175,18,0|226,104,175,18,0"],
       [37.5, "226,104,175,18,166|34,14,25,2,128"],
       [44, "22,68,29,5,129|32,13,42,3,99"],
     ]);
@@ -156,6 +157,7 @@ describe("multi-appareils inchangé par l'enrichissement mono", () => {
   test("la pointe blanche de groove est réservée au mode solo", () => {
     const sample = frames.find((entry) => Math.abs(entry.time - 37.5) < 0.02)!;
     expect(strobeFor(sample.frame, DEFAULT_SETTINGS, "solo").color).toBe("blanc");
+    expect(strobeFor(sample.frame, DEFAULT_SETTINGS, "couple").color).toBe("couleur");
     expect(strobeFor(sample.frame, DEFAULT_SETTINGS, "duo").color).toBe("couleur");
     expect(strobeFor(sample.frame, DEFAULT_SETTINGS, "troupe").color).toBe("couleur");
   });

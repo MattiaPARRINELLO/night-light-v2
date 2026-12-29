@@ -9,7 +9,7 @@
 import { spatialRoom } from "./spatial";
 import type { Fixture, Patch } from "./types";
 
-export type RigMode = "solo" | "duo" | "troupe";
+export type RigMode = "solo" | "couple" | "duo" | "troupe";
 
 export interface RigProfile {
   mode: RigMode;
@@ -31,13 +31,28 @@ export function rigProfile(patch: Patch): RigProfile {
   const hasLeft = mobile.some((entry) => entry.side === "gauche");
   const hasRight = mobile.some((entry) => entry.side === "droite");
   const count = mobile.length;
+  const total = patch.fixtures.length;
 
   return {
-    mode: count === 1 ? "solo" : count === 2 ? "duo" : "troupe",
+    mode: rigMode(count, total),
     mobileCount: count,
     hasLeft,
     hasRight,
   };
+}
+
+/**
+ * Mode de jeu de la salle.
+ *
+ * Le solo est réservé à l'appareil unique (une seule tête mobile, rien
+ * d'autre) : une salle à deux émetteurs dont un seul mobile forme un couple,
+ * pas un solo. Deux têtes mobiles font un duo, le reste une troupe.
+ */
+function rigMode(mobileCount: number, totalFixtures: number): RigMode {
+  if (mobileCount === 1 && totalFixtures === 1) return "solo";
+  if (mobileCount === 1 && totalFixtures === 2) return "couple";
+  if (mobileCount === 2) return "duo";
+  return "troupe";
 }
 
 /** Vrai si l'appareil est une tête mobile. */

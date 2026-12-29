@@ -9,10 +9,13 @@
 import { describe, expect, test } from "bun:test";
 
 import { hash01 } from "../../src/core/dmx/hash";
+import { planRhythm } from "../../src/core/dmx/patterns";
 import { TUNING } from "../../src/core/dmx/tuning";
 import {
   heldStrobeFrequency,
   quantizeSoftwareFrequency,
+  SOFTWARE_STROBE_SPEEDS,
+  softwareStrobeSpeed,
   strobeChannelDmx,
   strobeDmxFrequencyHz,
   strobeFor,
@@ -22,6 +25,7 @@ import {
   type StrobeStyle,
 } from "../../src/core/dmx/strobe";
 import type { FrameState } from "../../src/core/families/types";
+import type { ScoreCue } from "../../src/core/score";
 import { buildShowPlan, type DropSignature, type Palette, type Scene } from "../../src/core/show";
 import type { Analysis } from "../../src/types";
 import { DEFAULT_SETTINGS, type RenderSettings } from "../../src/types";
@@ -91,6 +95,28 @@ function drop(overrides: Partial<FrameState> = {}): FrameState {
     scene: scene({ role: "drop", reason: "drop", mood: "explosif" }),
     ...overrides,
   });
+}
+
+function cue(overrides: Partial<ScoreCue> = {}): ScoreCue {
+  return {
+    index: 0,
+    start: 0,
+    end: 20,
+    section: null,
+    group: null,
+    role: "drop",
+    mood: "explosif",
+    reason: "drop",
+    intent: { energy: 0.8, contrast: 0.6, focus: "salle", color: "track" },
+    colors: [{ start: 0, end: 20, role: "dominante" }],
+    gestures: [],
+    looks: [],
+    safety: { flash: 1, strobe: 1, white: true, motion: true },
+    rhythm: { theme: "couplet", motifs: [], startBar: 0 },
+    rests: [],
+    sceneIndex: 0,
+    ...overrides,
+  };
 }
 
 describe("strobeFor : sources", () => {
@@ -252,6 +278,26 @@ describe("strobeGate et canal strobe", () => {
     expect(strobeHoldBlock({ ...court, phraseIndex: 5 })).toBe(1);
   });
 
+  test("un changement de scène dans le même bloc ne change pas la fréquence tenue", () => {
+    const base = frame({
+      beatGap: 0.5,
+      beatGapAverage: 0.5,
+      phraseBeats: 16,
+      phraseIndex: 0,
+      t: 2,
+      seed: 7,
+      scene: scene({ role: "couplet", reason: "section" }),
+    });
+    const reference = heldStrobeFrequency(base);
+    expect(heldStrobeFrequency({ ...base, scene: scene({ role: "drop", reason: "drop" }) })).toBe(
+      reference,
+    );
+    expect(
+      heldStrobeFrequency({ ...base, scene: { ...base.scene, index: base.scene.index + 1 } }),
+    ).toBe(reference);
+    expect(strobeHoldBlock({ ...base, scene: { ...base.scene, index: 3 } })).toBe(0);
+  });
+
   test("la fréquence tenue reste dans la plage franche [10, 19,7] Hz", () => {
     for (let seed = 1; seed <= 30; seed += 1) {
       for (let block = 0; block < 6; block += 1) {
@@ -410,6 +456,297 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(horsDrop.active).toBe(false);
   });
 
+  test("la première seconde du drop reste pleine malgré la respiration", () => {
+    const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
+    for (const seed of [1, 7, 11, 23]) {
+      for (let step = 0; step < 20; step += 1) {
+        const dropAge = 0.1 + step * 0.045;
+        const state = strobeFor(
+          drop({
+            t: 10 + dropAge,
+            seed,
+            drop: 1,
+            dropAge,
+            scene: sceneDrop,
+            beat: 1,
+            beatInBar: Math.floor(dropAge / 0.5) % 4,
+            beatPhase: (dropAge / 0.5) % 1,
+          }),
+          settings({ flashes: 1.5 }),
+        );
+        expect(state.active).toBe(true);
+      }
+    }
+  });
+
+  test("la respiration borne la durée d'une salve continue sur plusieurs graines", () => {
+    const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
+    const barSec = 2;
+    // Deux blocs consécutifs peuvent placer leur repos aux extrémités
+    // opposées : le trou maximal vaut alors 2 × période - 2 mesures.
+    const maxRunBars = Math.max(
+      TUNING.dropGrooveRestStartBars + TUNING.dropGrooveRestPeriodBars - 1,
+      2 * TUNING.dropGrooveRestPeriodBars - 2,
+    );
+    for (const seed of [1, 7, 11, 23, 42]) {
+      let run = 0;
+      let maxRun = 0;
+      let restWindows = 0;
+      for (let bar = 0; bar < 32; bar += 1) {
+        let barActive = false;
+        for (let quarter = 0; quarter < 8; quarter += 1) {
+          const dropAge = bar * barSec + quarter * (barSec / 8);
+          const state = strobeFor(
+            drop({
+              t: dropAge + 1,
+              seed,
+              drop: 0,
+              dropAge,
+              scene: sceneDrop,
+              beat: 0,
+              beatAge: Infinity,
+              high: 0.5,
+              barIndex: bar,
+              beatInBar: Math.floor(quarter / 2),
+              beatPhase: (quarter % 2) * 0.5,
+            }),
+            settings({ flashes: 1.5 }),
+          );
+          if (state.active) {
+            barActive = true;
+            run += 1;
+            maxRun = Math.max(maxRun, run);
+          } else {
+            run = 0;
+          }
+        }
+        if (!barActive && bar >= TUNING.dropGrooveRestStartBars) restWindows += 1;
+      }
+      expect(restWindows).toBeGreaterThanOrEqual(1);
+      expect(maxRun / 8).toBeLessThanOrEqual(maxRunBars);
+    }
+  });
+
+  test("la respiration borne la salve continue du drop sur plusieurs seeds", () => {
+    const maxRun = Math.max(
+      TUNING.dropGrooveRestStartBars + TUNING.dropGrooveRestPeriodBars - 1,
+      2 * TUNING.dropGrooveRestPeriodBars - 2,
+    );
+    for (const seed of [1, 7, 11, 23, 42]) {
+      const planCue: ScoreCue = {
+        index: 0,
+        start: 0,
+        end: 48,
+        section: null,
+        group: null,
+        role: "drop",
+        mood: "explosif",
+        reason: "drop",
+        intent: { energy: 0.8, contrast: 0.6, focus: "salle", color: "track" },
+        colors: [{ start: 0, end: 48, role: "dominante" }],
+        gestures: [],
+        looks: [],
+        safety: { flash: 1, strobe: 1, white: true, motion: true },
+        rhythm: { theme: "drop", motifs: planRhythm("drop", seed, 0, 24), startBar: 0 },
+        rests: [],
+        sceneIndex: 0,
+      };
+      let run = 0;
+      let longest = 0;
+      let restBars = 0;
+      for (let bar = 0; bar < 24; bar += 1) {
+        let activeInBar = false;
+        for (let beatInBar = 0; beatInBar < 4 && !activeInBar; beatInBar += 1) {
+          for (const beatPhase of [0, 0.75]) {
+            const dropAge = bar * 2 + beatInBar * 0.5 + beatPhase * 0.5;
+            const state = strobeFor(
+              drop({
+                t: dropAge,
+                seed,
+                beat: 0,
+                beatAge: Infinity,
+                high: 0.5,
+                drop: 0,
+                dropAge,
+                barIndex: bar,
+                beatInBar,
+                beatPhase,
+                cue: planCue,
+              }),
+              settings({ flashes: 1.5 }),
+            );
+            if (state.active) activeInBar = true;
+          }
+        }
+        if (!activeInBar) {
+          restBars += 1;
+          run = 0;
+        } else {
+          run += 1;
+          longest = Math.max(longest, run);
+        }
+      }
+      expect(longest).toBeGreaterThan(0);
+      expect(longest).toBeLessThanOrEqual(maxRun);
+      expect(restBars).toBeGreaterThan(0);
+    }
+  });
+
+  test("la respiration ne répète pas le même décalage d'un bloc au suivant", () => {
+    const planCue: ScoreCue = {
+      index: 0,
+      start: 0,
+      end: 64,
+      section: null,
+      group: null,
+      role: "drop",
+      mood: "explosif",
+      reason: "drop",
+      intent: { energy: 0.8, contrast: 0.6, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 64, role: "dominante" }],
+      gestures: [],
+      looks: [],
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "drop", motifs: ["croches"], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
+    };
+    const startBar = TUNING.dropGrooveRestStartBars;
+    const period = TUNING.dropGrooveRestPeriodBars;
+    const offsetsFor = (seed: number): number[] => {
+      const offsets: number[] = [];
+      for (let block = 0; block < 6; block += 1) {
+        let restOffset = -1;
+        for (let position = 0; position < period; position += 1) {
+          const bar = startBar + block * period + position;
+          const state = strobeFor(
+            drop({
+              t: bar * 2,
+              seed,
+              beat: 0,
+              beatAge: Infinity,
+              high: 0.5,
+              drop: 0,
+              dropAge: bar * 2,
+              barIndex: bar,
+              beatInBar: 0,
+              beatPhase: 0,
+              cue: planCue,
+            }),
+            settings({ flashes: 1.5 }),
+          );
+          if (!state.active) restOffset = position;
+        }
+        expect(restOffset).toBeGreaterThanOrEqual(0);
+        offsets.push(restOffset);
+      }
+      return offsets;
+    };
+    for (const seed of [1, 7, 11, 23, 42]) {
+      const offsets = offsetsFor(seed);
+      for (let block = 1; block < offsets.length; block += 1) {
+        expect(offsets[block]).not.toBe(offsets[block - 1]);
+      }
+      expect(offsetsFor(seed)).toEqual(offsets);
+    }
+  });
+
+  test("la mesure locale du drop reste calée quand beatGapAverage vaut zéro", () => {
+    const planCue: ScoreCue = {
+      index: 0,
+      start: 0,
+      end: 64,
+      section: null,
+      group: null,
+      role: "drop",
+      mood: "explosif",
+      reason: "drop",
+      intent: { energy: 0.8, contrast: 0.6, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 64, role: "dominante" }],
+      gestures: [],
+      looks: [],
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "drop", motifs: ["croches"], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
+    };
+    const beatSec = 0.3;
+    const barSec = beatSec * 4;
+    for (const seed of [1, 7, 23]) {
+      let restBars = 0;
+      for (let bar = 0; bar < 12; bar += 1) {
+        const actives: boolean[] = [];
+        for (const beat of [0, 0.5, 1, 1.5]) {
+          const dropAge = bar * barSec + beat * beatSec;
+          const state = strobeFor(
+            drop({
+              t: dropAge,
+              seed,
+              beat: 0,
+              beatAge: Infinity,
+              high: 0.5,
+              drop: 0,
+              dropAge,
+              beatGapAverage: 0,
+              beatGap: beatSec,
+              meterBeats: 4,
+              barIndex: bar,
+              beatInBar: Math.floor(beat),
+              beatPhase: beat % 1,
+              cue: planCue,
+            }),
+            settings({ flashes: 1.5 }),
+          );
+          actives.push(state.active);
+        }
+        // Une mesure est soit entièrement active, soit entièrement au repos :
+        // un découpage en deux ne coupe jamais au milieu d'une mesure.
+        const activeCount = actives.filter(Boolean).length;
+        expect(activeCount === 0 || activeCount === actives.length).toBe(true);
+        if (activeCount === 0 && bar >= TUNING.dropGrooveRestStartBars) restBars += 1;
+      }
+      expect(restBars).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  test("le groove sans partition reste robuste sans tempo", () => {
+    const sceneDrop = scene({ role: "drop", reason: "drop", mood: "explosif" });
+    for (const overrides of [
+      { beatGapAverage: 0, beatGap: undefined, meterBeats: undefined },
+      { beatGapAverage: undefined, beatGap: undefined, meterBeats: Number.NaN },
+    ]) {
+      const base = drop({
+        t: 10,
+        seed: 7,
+        dropAge: 5,
+        beat: 0,
+        beatAge: Infinity,
+        high: 0.5,
+        drop: 0,
+        scene: sceneDrop,
+        ...overrides,
+      });
+      const states = Array.from({ length: 8 }, (_, beatIndex) =>
+        strobeFor(
+          { ...base, barIndex: Math.floor(beatIndex / 4), beatIndex, beatInBar: beatIndex % 4 },
+          settings({ flashes: 1.5 }),
+        ),
+      );
+      expect(states.some((state) => state.active)).toBe(true);
+      for (const state of states) {
+        expect(Number.isFinite(state.intensity)).toBe(true);
+      }
+      expect(states).toEqual(
+        Array.from({ length: 8 }, (_, beatIndex) =>
+          strobeFor(
+            { ...base, barIndex: Math.floor(beatIndex / 4), beatIndex, beatInBar: beatIndex % 4 },
+            settings({ flashes: 1.5 }),
+          ),
+        ),
+      );
+    }
+  });
+
   test("le groove de drop varie avec le rang et la force", () => {
     const signature = (overrides: Partial<DropSignature>): DropSignature => ({
       plateau: "pont",
@@ -503,6 +840,57 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(horsDernierTemps).toBe(0);
   });
 
+  test("un strobe latéral tient son côté sur une mesure et bascule au temps fort suivant", () => {
+    const signature: DropSignature = {
+      plateau: "pont",
+      lyres: "convergence",
+      barres: "rideau",
+      blinders: "tous",
+      strobes: "double",
+      hue: "accent",
+      rank: 0,
+      strength: 1,
+    };
+    const sideAt = (
+      barIndex: number | undefined,
+      beatInBar: number,
+      beatGap: number,
+      beatIndex = (barIndex ?? 0) * 4 + beatInBar,
+    ): number => {
+      const frameDrop: FrameState = drop({
+        t: 5 + beatGap * beatIndex,
+        seed: 7,
+        beat: 0,
+        beatAge: Infinity,
+        beatGap,
+        beatGapAverage: beatGap,
+        high: 0.5,
+        drop: 1,
+        dropAge: 0.05,
+        beatIndex,
+        barIndex,
+        beatInBar,
+        scene: scene({ role: "drop", reason: "drop", mood: "explosif", drop: signature }),
+      });
+      const state = strobeFor(frameDrop, settings({ flashes: 1.5 }), "troupe");
+      expect(state.style).toBe("cotes");
+      return state.side;
+    };
+    // Même mesure à 90, 120 et 180 BPM : le côté ne bouge pas dans la mesure.
+    for (const beatGap of [60 / 90, 0.5, 60 / 180]) {
+      const first = sideAt(0, 0, beatGap);
+      expect([-1, 1]).toContain(first);
+      for (const beatInBar of [1, 2, 3]) {
+        expect(sideAt(0, beatInBar, beatGap)).toBe(first);
+      }
+      expect(sideAt(1, 0, beatGap)).toBe(-first);
+      expect(sideAt(1, 3, beatGap)).toBe(-first);
+    }
+    // Sans barIndex explicite, la frontière de mesure se déduit des temps.
+    expect(sideAt(undefined, 3, 0.5, 3)).toBe(-1);
+    expect(sideAt(undefined, 0, 0.5, 4)).toBe(1);
+  });
+
   test("le groove de drop ne tombe pas dans la fenêtre de repos", () => {
     const repos = (() => {
       for (let essai = 0; essai < 240; essai += 1) {
@@ -551,7 +939,7 @@ describe("strobeFor : aigus, montée et cadence", () => {
     expect(monte.frequencyHz).toBe(heldStrobeFrequency({ ...base, surge: 1 }));
   });
 
-  test("la fréquence logicielle tombe sur la grille 40 Hz", () => {
+  test("la fréquence logicielle tombe sur la table de la grille 40 Hz", () => {
     for (const demande of [4, 6, 9.7, 11, 14, 18, 25]) {
       const frequence = quantizeSoftwareFrequency(demande);
       const trames = TUNING.dmxRefreshHz / frequence;
@@ -561,23 +949,128 @@ describe("strobeFor : aigus, montée et cadence", () => {
       expect(Math.abs(trames - Math.round(trames))).toBeLessThan(1e-9);
     }
 
+    expect(SOFTWARE_STROBE_SPEEDS.map((speed) => speed.framesPerCycle)).toEqual([5, 4, 3]);
+    expect(quantizeSoftwareFrequency(8)).toBeCloseTo(TUNING.dmxRefreshHz / 5, 6);
+    expect(quantizeSoftwareFrequency(10)).toBeCloseTo(TUNING.dmxRefreshHz / 4, 6);
     expect(quantizeSoftwareFrequency(14)).toBeCloseTo(TUNING.dmxRefreshHz / 3, 6);
     expect(quantizeSoftwareFrequency(0)).toBe(0);
   });
 
-  test("le hachage respecte le rapport cyclique sur la grille", () => {
+  test("le shutter reste stable autour d'une échéance non multiple de 25 ms", () => {
     const frequence = quantizeSoftwareFrequency(10);
-    let ouverts = 0;
 
-    for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
-      ouverts += strobeGate(trame / TUNING.dmxRefreshHz, frequence);
+    // Autour du tick 3 (75 ms), une arrivée à 73 ou 77 ms doit donner le même
+    // état : la gigue de rendu ne fait plus basculer le shutter.
+    expect(strobeGate(0.073, frequence)).toBe(strobeGate(0.077, frequence));
+    expect(strobeGate(0.073, frequence)).toBe(strobeGate(0.075, frequence));
+    // Le tick 1 (25 ms) est ouvert, le tick 2 (50 ms) est fermé.
+    expect(strobeGate(0.025, frequence)).toBe(1);
+    expect(strobeGate(0.05, frequence)).toBe(0);
+  });
+
+  test("un rendu à 20 Hz garde des salves stables malgré la gigue", () => {
+    const frequence = quantizeSoftwareFrequency(12);
+    const exact: number[] = [];
+    const gigue: number[] = [];
+
+    for (let index = 0; index < 80; index += 1) {
+      const t = index * 0.05;
+      const jitter = index % 2 === 0 ? -0.008 : 0.008;
+      exact.push(strobeGate(t, frequence));
+      gigue.push(strobeGate(t + jitter, frequence));
     }
 
-    const framesPerCycle = Math.round(TUNING.dmxRefreshHz / frequence);
-    const openPerCycle = Math.ceil(framesPerCycle * TUNING.strobeDutyCycle);
-    expect(ouverts).toBe(
-      Math.round((TUNING.dmxRefreshHz / framesPerCycle) * openPerCycle),
+    // Le motif échantillonné à 20 Hz est identique à celui de la grille exacte
+    // et alterne bien ouvert/fermé au lieu de sauter irrégulièrement.
+    expect(gigue).toEqual(exact);
+    expect(new Set(exact)).toEqual(new Set([0, 1]));
+  });
+
+  test("deux fréquences tenues distinctes produisent deux vitesses et deux motifs", () => {
+    // Les deux fréquences sortent du tirage tenu réel, pas de constantes posées
+    // à la main : la plage 10 à 19,7 Hz doit atteindre deux vitesses de table.
+    const frequencesParVitesse = new Map<number, number>();
+    for (let seed = 1; seed <= 400 && frequencesParVitesse.size < 2; seed += 1) {
+      const frequence = heldStrobeFrequency(drop({ seed }));
+      const vitesse = softwareStrobeSpeed(frequence)?.frequencyHz ?? 0;
+      if (vitesse > 0 && !frequencesParVitesse.has(vitesse)) {
+        frequencesParVitesse.set(vitesse, frequence);
+      }
+    }
+
+    expect(frequencesParVitesse.size).toBeGreaterThanOrEqual(2);
+    const [lente, rapide] = [...frequencesParVitesse.values()];
+    expect(lente).toBeDefined();
+    expect(rapide).toBeDefined();
+    expect(quantizeSoftwareFrequency(lente!)).not.toBeCloseTo(
+      quantizeSoftwareFrequency(rapide!),
+      3,
     );
+
+    let difference = 0;
+    for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
+      const t = trame / TUNING.dmxRefreshHz;
+      if (strobeGate(t, lente!) !== strobeGate(t, rapide!)) difference += 1;
+    }
+    expect(difference).toBeGreaterThan(0);
+  });
+
+  test("chaque vitesse ouvre le nombre de trames fixé par la table", () => {
+    for (const speed of SOFTWARE_STROBE_SPEEDS) {
+      let ouverts = 0;
+      for (let trame = 0; trame < speed.framesPerCycle; trame += 1) {
+        ouverts += strobeGate(trame / TUNING.dmxRefreshHz, speed.frequencyHz);
+      }
+      expect(ouverts).toBe(speed.openFrames);
+      expect(speed.openFrames).toBeGreaterThan(0);
+      expect(speed.openFrames).toBeLessThan(speed.framesPerCycle);
+
+      let ouvertsParSeconde = 0;
+      for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
+        ouvertsParSeconde += strobeGate(trame / TUNING.dmxRefreshHz, speed.frequencyHz);
+      }
+      expect(ouvertsParSeconde).toBe(
+        Math.round((TUNING.dmxRefreshHz / speed.framesPerCycle) * speed.openFrames),
+      );
+    }
+  });
+
+  test("le motif logiciel est périodique sur la durée d'un cycle", () => {
+    for (const speed of SOFTWARE_STROBE_SPEEDS) {
+      const periode = speed.framesPerCycle / TUNING.dmxRefreshHz;
+      for (const t of [0, 0.0123, 0.037, 0.5, 1.234]) {
+        const reference = strobeGate(t, speed.frequencyHz);
+        expect(strobeGate(t + periode, speed.frequencyHz)).toBe(reference);
+        expect(strobeGate(t + 2 * periode, speed.frequencyHz)).toBe(reference);
+      }
+    }
+  });
+
+  test("la voie logicielle suit le motif de table même avec un cue actif", () => {
+    const etat = strobeFor(
+      drop({ seed: 7, t: 0.3, cue: cue({ safety: { flash: 1, strobe: 1, white: true, motion: true } }) }),
+      settings({ flashes: 1.5 }),
+    );
+    expect(etat.active).toBe(true);
+    expect(etat.style).not.toBe("coupe");
+
+    const frequence = quantizeSoftwareFrequency(etat.frequencyHz);
+    expect(frequence).toBeGreaterThan(0);
+    const periode = 1 / frequence;
+    for (let trame = 0; trame < TUNING.dmxRefreshHz; trame += 1) {
+      const t = trame / TUNING.dmxRefreshHz;
+      const attendu = strobeGate(t, etat.frequencyHz);
+      const suivant = strobeFor(
+        drop({
+          seed: 7,
+          t: t + periode,
+          cue: cue({ safety: { flash: 1, strobe: 1, white: true, motion: true } }),
+        }),
+        settings({ flashes: 1.5 }),
+      );
+      expect(suivant.gate).toBe(attendu);
+    }
+    expect(etat.gate).toBe(strobeGate(0.3, etat.frequencyHz));
   });
 
   test("le garde-fou impose des fenêtres de repos déterministes", () => {

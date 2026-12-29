@@ -346,12 +346,14 @@ export function strobeFrequencyHz(fixture: Fixture, universe: Uint8Array): numbe
 }
 
 /**
- * Facteur d'ouverture du shutter à un instant donné, entre 0 et 1.
+ * Facteur d'ouverture du shutter d'un strobe matériel simulé, entre 0 et 1.
  *
  * Un appareil sans canal strobe, ou dont le canal vaut zéro, laisse passer son
  * dimmer sans clignotement. Avec un canal actif, le shutter s'ouvre sur une
  * fraction fixe de chaque période : c'est cette fraction qui rend un flash
- * perceptible au lieu d'un scintillement moyen.
+ * perceptible au lieu d'un scintillement moyen. C'est le canal strobe matériel
+ * de l'univers qui est simulé ici, pas le hachage logiciel de `strobe.ts` :
+ * un appareil sans canal matériel a son canal à zéro et ne passe pas par ici.
  */
 export function strobeGate(fixture: Fixture, universe: Uint8Array, timeSec: number): number {
   const frequency = strobeFrequencyHz(fixture, universe);
