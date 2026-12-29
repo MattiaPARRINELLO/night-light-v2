@@ -894,7 +894,9 @@ export function direct(input: DirectorInput): Uint8Array {
     }
 
     if (canApply(fixture, "mouvement") && isMobile(fixture)) {
-      const motionActive = planMovement === null || planMovement.active;
+      // En veilleuse, les têtes se parquent au centre au lieu de continuer à
+      // viser la chorégraphie d'un morceau éteint.
+      const motionActive = !veilleuseActive && (planMovement === null || planMovement.active);
       if (!motionActive) {
         // Mouvement coupé : la tête revient au centre de la zone au lieu de
         // rester sur des canaux pan/tilt jamais écrits, donc à zéro.

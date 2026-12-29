@@ -1515,6 +1515,34 @@ describe("sortie de fin de morceau", () => {
     expect(veille[strobeIndex]).toBe(0);
   });
 
+  test("la veilleuse parque les têtes mobiles au centre au lieu de les faire viser", () => {
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], {
+      placement: {
+        position: { x: 0, y: 3, z: -4 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+    const patch = patchWith(lyre);
+    const activeA = direct({ patch, settings: settings(), frame: frame({ beatIndex: 0, beatPhase: 0 }) });
+    const activeB = direct({ patch, settings: settings(), frame: frame({ beatIndex: 2, beatPhase: 0.5 }) });
+    const standbyA = direct({
+      patch,
+      settings: settings(),
+      frame: frame({ beatIndex: 0, beatPhase: 0, outro: 0, veilleuse: 0.12 }),
+    });
+    const standbyB = direct({
+      patch,
+      settings: settings(),
+      frame: frame({ beatIndex: 2, beatPhase: 0.5, outro: 0, veilleuse: 0.12 }),
+    });
+    expect([activeA[0], activeA[1]]).not.toEqual([activeB[0], activeB[1]]);
+    expect([standbyA[0], standbyA[1]]).toEqual([standbyB[0], standbyB[1]]);
+  });
+
   test("la veilleuse coupe le strobe logiciel d'un appareil sans canal strobe", () => {
     const wash = rgbwWash("ambiance", 1);
     const patch = patchWith(wash);
