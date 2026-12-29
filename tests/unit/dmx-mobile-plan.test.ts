@@ -13,6 +13,7 @@ import { mobileAim } from "../../src/core/dmx/mobileShow";
 import {
   fitPointToReach,
   planMobileTrajectory,
+  projectAnchorToReach,
 } from "../../src/core/dmx/mobilePlan";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { panRelativeDeg, tiltRelativeDeg } from "../../src/core/dmx/reach";
@@ -248,5 +249,30 @@ describe("planification cinématique mobile", () => {
     expect(angles.tiltRel).toBeGreaterThanOrEqual(-halfTilt + MARGIN - 1e-2);
     expect(angles.tiltRel).toBeLessThanOrEqual(halfTilt - MARGIN + 1e-2);
     expect(fitted).not.toEqual({ x: 8, y: 5, z: 8 });
+  });
+
+  test("une ancre hors cône est projetée dans la zone atteignable avant planification", () => {
+    const fixture = fixtureAt(
+      { x: 5, z: 0 },
+      { panZeroDeg: 0, panRangeDeg: 120, tiltZeroDeg: 16.7, tiltRangeDeg: 180 },
+    );
+    const anchor: Point3 = { x: 0, y: 1.6, z: 0 };
+    const orientation = fixture.placement.orientation;
+    const halfTilt = orientation.tiltRangeDeg / 2;
+    const safe = projectAnchorToReach(fixture, anchor, MARGIN);
+    const safeAngles = anglesInCourse(fixture, safe);
+    expect(safeAngles.panRel).toBeGreaterThanOrEqual(MARGIN);
+    expect(safeAngles.panRel).toBeLessThanOrEqual(orientation.panRangeDeg - MARGIN);
+    expect(safeAngles.tiltRel).toBeGreaterThanOrEqual(-halfTilt + MARGIN);
+    expect(safeAngles.tiltRel).toBeLessThanOrEqual(halfTilt - MARGIN);
+
+    const plan = planMobileTrajectory(fixture, anchor, [anchor, { x: -1, y: 2, z: 1 }], 2, MARGIN);
+    expect(plan.anchor).toEqual(safe);
+    const fitted = fitPointToReach(fixture, { x: -4, y: 4, z: -4 }, anchor, MARGIN);
+    const fittedAngles = anglesInCourse(fixture, fitted);
+    expect(fittedAngles.panRel).toBeGreaterThanOrEqual(MARGIN - 1e-2);
+    expect(fittedAngles.panRel).toBeLessThanOrEqual(orientation.panRangeDeg - MARGIN + 1e-2);
+    expect(fittedAngles.tiltRel).toBeGreaterThanOrEqual(-halfTilt + MARGIN - 1e-2);
+    expect(fittedAngles.tiltRel).toBeLessThanOrEqual(halfTilt - MARGIN + 1e-2);
   });
 });

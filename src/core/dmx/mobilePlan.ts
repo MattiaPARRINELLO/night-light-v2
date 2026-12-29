@@ -15,8 +15,15 @@ import { panRelativeDeg, tiltRelativeDeg } from "./reach";
 import type { Fixture } from "./types";
 import { TUNING } from "./tuning";
 
-/** Plan cinématique d'une figure : échelle d'amplitude et étirement de période. */
+/** Plan cinématique d'une figure : ancre projetée, amplitude et période. */
 export interface MobileTrajectoryPlan {
+  /** Ancre réellement utilisée, ramenée dans le cône avec marge si besoin. */
+  anchor: Point3;
+  amplitudeScale: number;
+  cycleStretch: number;
+}
+
+interface AxisPlan {
   amplitudeScale: number;
   cycleStretch: number;
 }
@@ -52,9 +59,12 @@ export function planMobileTrajectory(
   periodSec: number,
   marginDeg: number = TUNING.mobilePointMarginDeg,
 ): MobileTrajectoryPlan {
-  if (samples.length === 0) return { amplitudeScale: 1, cycleStretch: 1 };
+  const safeAnchor = projectAnchorToReach(fixture, anchor, marginDeg);
+  if (samples.length === 0) {
+    return { anchor: safeAnchor, amplitudeScale: 1, cycleStretch: 1 };
+  }
   const position = fixture.placement.position;
-  const anchorAngles = aimAngles(position, anchor);
+  const anchorAngles = aimAngles(position, safeAnchor);
   const pan = axisBudget(fixture, anchorAngles, samples, "pan", marginDeg);
   const tilt = axisBudget(fixture, anchorAngles, samples, "tilt", marginDeg);
 
@@ -78,8 +88,58 @@ export function planMobileTrajectory(
   );
 
   return {
+    anchor: safeAnchor,
     amplitudeScale: Math.min(panPlan.amplitudeScale, tiltPlan.amplitudeScale),
     cycleStretch: Math.max(panPlan.cycleStretch, tiltPlan.cycleStretch),
+  };
+}
+
+/**
+ * Projette une ancre hors cône vers la direction atteignable la plus proche.
+ *
+ * On garde la distance et on borne pan et tilt avec la marge de butée, puis on
+ * reconstruit le point sur ce rayon. L'ancre projetée sert de centre
+ * d'homothétie sûr : une figure repliée dessus ne colle jamais une butée.
+ */
+export function projectAnchorToReach(
+  fixture: Fixture,
+  anchor: Point3,
+  marginDeg: number = TUNING.mobilePointMarginDeg,
+): Point3 {
+  if (reachesWithMargin(fixture, anchor, marginDeg)) return anchor;
+  const position = fixture.placement.position;
+  const distance = Math.hypot(
+    anchor.x - position.x,
+    anchor.y - position.y,
+    anchor.z - position.z,
+  );
+  if (distance <= 1e-6) return anchor;
+  const angles = aimAngles(position, anchor);
+  const { panZeroDeg, panRangeDeg, tiltZeroDeg, tiltRangeDeg } =
+    fixture.placement.orientation;
+  const margin = Math.max(0, marginDeg) + 1e-6;
+  const tiltHalf = tiltRangeDeg / 2;
+  const tiltRaw = tiltRelativeDeg(angles.tiltDeg, tiltZeroDeg, tiltRangeDeg);
+  const tiltRel =
+    tiltRangeDeg > 2 * margin
+      ? clamp(tiltRaw, -tiltHalf + margin, tiltHalf - margin)
+      : 0;
+  const tiltAbsDeg = clamp(tiltZeroDeg + tiltRel, -90, 90);
+  let panAbsDeg = angles.panDeg;
+  if (panRangeDeg < 360) {
+    const panRaw = panRelativeDeg(angles.panDeg, panZeroDeg, panRangeDeg);
+    const panRel =
+      panRangeDeg > 2 * margin
+        ? clamp(panRaw, margin, panRangeDeg - margin)
+        : panRangeDeg / 2;
+    panAbsDeg = panZeroDeg + panRel;
+  }
+  const panRad = (panAbsDeg * Math.PI) / 180;
+  const tiltRad = (tiltAbsDeg * Math.PI) / 180;
+  return {
+    x: position.x + distance * Math.cos(tiltRad) * Math.sin(panRad),
+    y: position.y + distance * Math.sin(tiltRad),
+    z: position.z + distance * Math.cos(tiltRad) * Math.cos(panRad),
   };
 }
 
@@ -98,17 +158,18 @@ export function fitPointToReach(
   marginDeg: number = TUNING.mobilePointMarginDeg,
 ): Point3 {
   if (reachesWithMargin(fixture, point, marginDeg)) return point;
-  if (!reachesWithMargin(fixture, anchor, marginDeg)) return point;
+  const safeAnchor = projectAnchorToReach(fixture, anchor, marginDeg);
+  if (!reachesWithMargin(fixture, safeAnchor, marginDeg)) return point;
 
   let low = 0;
   let high = 1;
   for (let iteration = 0; iteration < 20; iteration += 1) {
     const mid = (low + high) / 2;
-    const candidate = lerpPoint(anchor, point, mid);
+    const candidate = lerpPoint(safeAnchor, point, mid);
     if (reachesWithMargin(fixture, candidate, marginDeg)) low = mid;
     else high = mid;
   }
-  return lerpPoint(anchor, point, low);
+  return lerpPoint(safeAnchor, point, low);
 }
 
 /**
@@ -127,6 +188,7 @@ export function fitSnapSequenceToKinematics(
   marginDeg: number = TUNING.mobilePointMarginDeg,
 ): Point3[] {
   if (points.length === 0) return [];
+  const safeAnchor = projectAnchorToReach(fixture, anchor, marginDeg);
   if (points.length === 1) return [points[0]!];
   const peakSlope = 1.875;
   const maxPanStep =
@@ -136,13 +198,13 @@ export function fitSnapSequenceToKinematics(
     (TUNING.tiltMaxSpeedDegPerSec * TUNING.mobileSpeedSafety * Math.max(0, moveSec)) /
     peakSlope;
   const position = fixture.placement.position;
-  const anchorAngles = aimAngles(position, anchor);
+  const anchorAngles = aimAngles(position, safeAnchor);
   const panHalf = panAllowedHalf(fixture, anchorAngles, marginDeg);
   const tiltHalf = tiltAllowedHalf(fixture, anchorAngles, marginDeg);
 
   let scale = 1;
   for (let iteration = 0; iteration < 32; iteration += 1) {
-    const scaled = points.map((entry) => lerpPoint(anchor, entry, scale));
+    const scaled = points.map((entry) => lerpPoint(safeAnchor, entry, scale));
     const offsets = scaled.map((entry) => relativeOffsets(fixture, anchorAngles, entry));
     let ratio = 1;
     for (const entry of offsets) {
@@ -163,12 +225,12 @@ export function fitSnapSequenceToKinematics(
     }
     if (ratio >= 1 - 1e-9) return scaled;
     scale *= ratio * 0.995;
-    if (scale <= 1e-5) return points.map(() => ({ ...anchor }));
+    if (scale <= 1e-5) return points.map(() => ({ ...safeAnchor }));
   }
-  return points.map((entry) => lerpPoint(anchor, entry, scale));
+  return points.map((entry) => lerpPoint(safeAnchor, entry, scale));
 }
 
-function planAxis(input: AxisPlannerInput): MobileTrajectoryPlan {
+function planAxis(input: AxisPlannerInput): AxisPlan {
   if (!(input.amplitudeDeg > 1e-6)) return { amplitudeScale: 1, cycleStretch: 1 };
   const periodSec = Math.max(input.periodSec, TUNING.movementMinFigurePeriodSec);
   const sinusPeak = (2 * Math.PI * input.amplitudeDeg) / periodSec;
@@ -316,4 +378,8 @@ function lerpPoint(a: Point3, b: Point3, t: number): Point3 {
     y: a.y + (b.y - a.y) * t,
     z: a.z + (b.z - a.z) * t,
   };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }

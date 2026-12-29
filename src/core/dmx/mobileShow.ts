@@ -426,7 +426,11 @@ function planFigure(
     figurePeriodSec(input, figure, layer),
     TUNING.mobilePointMarginDeg,
   );
-  return { ...trajectory, anchor };
+  return {
+    anchor: trajectory.anchor,
+    amplitudeScale: trajectory.amplitudeScale,
+    cycleStretch: trajectory.cycleStretch,
+  };
 }
 
 function figureAnchor(input: MobileAimInput, forceScreen: boolean): Point3 {
