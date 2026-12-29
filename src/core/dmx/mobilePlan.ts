@@ -106,7 +106,6 @@ export function projectAnchorToReach(
   anchor: Point3,
   marginDeg: number = TUNING.mobilePointMarginDeg,
 ): Point3 {
-  if (reachesWithMargin(fixture, anchor, marginDeg)) return anchor;
   const position = fixture.placement.position;
   const distance = Math.hypot(
     anchor.x - position.x,
@@ -120,19 +119,38 @@ export function projectAnchorToReach(
   const margin = Math.max(0, marginDeg) + 1e-6;
   const tiltHalf = tiltRangeDeg / 2;
   const tiltRaw = tiltRelativeDeg(angles.tiltDeg, tiltZeroDeg, tiltRangeDeg);
+  const tiltUsableHalf = Math.max(0, tiltHalf - margin);
+  const tiltFloor = Math.min(TUNING.mobileAnchorMinHalfDeg, tiltUsableHalf);
+  const tiltLow = -tiltHalf + margin + tiltFloor;
+  const tiltHigh = tiltHalf - margin - tiltFloor;
   const tiltRel =
     tiltRangeDeg > 2 * margin
-      ? clamp(tiltRaw, -tiltHalf + margin, tiltHalf - margin)
+      ? tiltLow <= tiltHigh
+        ? clamp(tiltRaw, tiltLow, tiltHigh)
+        : 0
       : 0;
   const tiltAbsDeg = clamp(tiltZeroDeg + tiltRel, -90, 90);
+
   let panAbsDeg = angles.panDeg;
+  let panChanged = false;
   if (panRangeDeg < 360) {
     const panRaw = panRelativeDeg(angles.panDeg, panZeroDeg, panRangeDeg);
+    const panUsableHalf = Math.max(0, panRangeDeg / 2 - margin);
+    const panFloor = Math.min(TUNING.mobileAnchorMinHalfDeg, panUsableHalf);
+    const panLow = margin + panFloor;
+    const panHigh = panRangeDeg - margin - panFloor;
     const panRel =
       panRangeDeg > 2 * margin
-        ? clamp(panRaw, margin, panRangeDeg - margin)
+        ? panLow <= panHigh
+          ? clamp(panRaw, panLow, panHigh)
+          : panRangeDeg / 2
         : panRangeDeg / 2;
+    panChanged = Math.abs(panRel - panRaw) > 1e-9;
     panAbsDeg = panZeroDeg + panRel;
+  }
+  const tiltChanged = Math.abs(tiltRel - tiltRaw) > 1e-9;
+  if (!panChanged && !tiltChanged && reachesWithMargin(fixture, anchor, marginDeg)) {
+    return anchor;
   }
   const panRad = (panAbsDeg * Math.PI) / 180;
   const tiltRad = (tiltAbsDeg * Math.PI) / 180;
@@ -141,6 +159,45 @@ export function projectAnchorToReach(
     y: position.y + distance * Math.sin(tiltRad),
     z: position.z + distance * Math.cos(tiltRad) * Math.cos(panRad),
   };
+}
+
+/**
+ * Ancre de frontière stable, écartée du joint moteur du pan sur une course
+ * d'un tour : viser exactement le zéro mécanique ferait basculer la
+ * représentation 0/360 d'une image à l'autre.
+ */
+export function stableBoundaryAnchor(
+  fixture: Fixture,
+  anchor: Point3,
+  marginDeg: number = TUNING.mobilePointMarginDeg,
+): Point3 {
+  const projected = projectAnchorToReach(fixture, anchor, marginDeg);
+  const orientation = fixture.placement.orientation;
+  if (orientation.panRangeDeg < 360) return projected;
+  const position = fixture.placement.position;
+  const distance = Math.hypot(
+    projected.x - position.x,
+    projected.y - position.y,
+    projected.z - position.z,
+  );
+  if (distance <= 1e-6) return projected;
+  const angles = aimAngles(position, projected);
+  const panRel = panRelativeDeg(
+    angles.panDeg,
+    orientation.panZeroDeg,
+    orientation.panRangeDeg,
+  );
+  if (panRel > 5 && panRel < orientation.panRangeDeg - 5) return projected;
+  const panAbsDeg = orientation.panZeroDeg + 5;
+  const tiltAbsDeg = clamp(angles.tiltDeg, -90, 90);
+  const panRad = (panAbsDeg * Math.PI) / 180;
+  const tiltRad = (tiltAbsDeg * Math.PI) / 180;
+  const nudged = {
+    x: position.x + distance * Math.cos(tiltRad) * Math.sin(panRad),
+    y: position.y + distance * Math.sin(tiltRad),
+    z: position.z + distance * Math.cos(tiltRad) * Math.cos(panRad),
+  };
+  return projectAnchorToReach(fixture, nudged, marginDeg);
 }
 
 /**
@@ -159,8 +216,17 @@ export function fitPointToReach(
 ): Point3 {
   if (reachesWithMargin(fixture, point, marginDeg)) return point;
   const safeAnchor = projectAnchorToReach(fixture, anchor, marginDeg);
-  if (!reachesWithMargin(fixture, safeAnchor, marginDeg)) return point;
+  return fitTowardAnchor(fixture, point, safeAnchor, marginDeg);
+}
 
+function fitTowardAnchor(
+  fixture: Fixture,
+  point: Point3,
+  safeAnchor: Point3,
+  marginDeg: number,
+): Point3 {
+  if (reachesWithMargin(fixture, point, marginDeg)) return point;
+  if (!reachesWithMargin(fixture, safeAnchor, marginDeg)) return point;
   let low = 0;
   let high = 1;
   for (let iteration = 0; iteration < 20; iteration += 1) {
@@ -189,7 +255,9 @@ export function fitSnapSequenceToKinematics(
 ): Point3[] {
   if (points.length === 0) return [];
   const safeAnchor = projectAnchorToReach(fixture, anchor, marginDeg);
-  if (points.length === 1) return [points[0]!];
+  if (points.length === 1) {
+    return [fitTowardAnchor(fixture, points[0]!, safeAnchor, marginDeg)];
+  }
   const peakSlope = 1.875;
   const maxPanStep =
     (TUNING.panMaxSpeedDegPerSec * TUNING.mobileSpeedSafety * Math.max(0, moveSec)) /

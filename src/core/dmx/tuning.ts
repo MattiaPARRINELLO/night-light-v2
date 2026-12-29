@@ -333,6 +333,10 @@ export const TUNING = {
   mobileSpeedSafety: 0.9,
   /** Nombre d'échantillons par cycle pour planifier la cinématique d'une figure. */
   mobilePlanSamples: 24,
+  /** Demi-largeur minimale laissée à l'ancre pour qu'une figure garde du débattement. */
+  mobileAnchorMinHalfDeg: 15,
+  /** Durée du fondu de cible aux frontières de cue ou de scène, en temps forts. */
+  mobileBoundaryFadeBeats: 4,
   /** Niveau lumineux (0..255) sous lequel une tête est considérée dans le noir. */
   moveInBlackThreshold: 4,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */

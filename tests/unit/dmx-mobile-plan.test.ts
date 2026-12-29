@@ -12,6 +12,7 @@ import { aimAngles, angularDeltaDeg, type Point3 } from "../../src/core/dmx/aim"
 import { mobileAim } from "../../src/core/dmx/mobileShow";
 import {
   fitPointToReach,
+  fitSnapSequenceToKinematics,
   planMobileTrajectory,
   projectAnchorToReach,
 } from "../../src/core/dmx/mobilePlan";
@@ -113,6 +114,23 @@ function anglesInCourse(fixture: Fixture, point: Point3): { panRel: number; tilt
       orientation.tiltZeroDeg,
       orientation.tiltRangeDeg,
     ),
+  };
+}
+
+function pointAtAngles(
+  fixture: Fixture,
+  distance: number,
+  panRelDeg: number,
+  tiltRelDeg: number,
+): Point3 {
+  const orientation = fixture.placement.orientation;
+  const panRad = ((orientation.panZeroDeg + panRelDeg) * Math.PI) / 180;
+  const tiltRad = ((orientation.tiltZeroDeg + tiltRelDeg) * Math.PI) / 180;
+  const position = fixture.placement.position;
+  return {
+    x: position.x + distance * Math.cos(tiltRad) * Math.sin(panRad),
+    y: position.y + distance * Math.sin(tiltRad),
+    z: position.z + distance * Math.cos(tiltRad) * Math.cos(panRad),
   };
 }
 
@@ -266,13 +284,52 @@ describe("planification cinématique mobile", () => {
     expect(safeAngles.tiltRel).toBeGreaterThanOrEqual(-halfTilt + MARGIN);
     expect(safeAngles.tiltRel).toBeLessThanOrEqual(halfTilt - MARGIN);
 
-    const plan = planMobileTrajectory(fixture, anchor, [anchor, { x: -1, y: 2, z: 1 }], 2, MARGIN);
+    const samples = [
+      pointAtAngles(fixture, 5.25, 5, -2),
+      pointAtAngles(fixture, 5.25, 45, 2),
+      pointAtAngles(fixture, 5.25, 20, 10),
+    ];
+    const plan = planMobileTrajectory(fixture, anchor, samples, 2, MARGIN);
     expect(plan.anchor).toEqual(safe);
+    expect(plan.amplitudeScale).toBeGreaterThan(0.1);
+    const scaled = samples.map((sample) => ({
+      x: plan.anchor.x + (sample.x - plan.anchor.x) * plan.amplitudeScale,
+      y: plan.anchor.y + (sample.y - plan.anchor.y) * plan.amplitudeScale,
+      z: plan.anchor.z + (sample.z - plan.anchor.z) * plan.amplitudeScale,
+    }));
+    const scaledAngles = scaled.map((sample) => anglesInCourse(fixture, sample));
+    const panAmplitude =
+      Math.max(...scaledAngles.map((entry) => entry.panRel)) -
+      Math.min(...scaledAngles.map((entry) => entry.panRel));
+    expect(panAmplitude).toBeGreaterThan(5);
+    for (const entry of scaledAngles) {
+      expect(entry.panRel).toBeGreaterThanOrEqual(MARGIN - 1e-2);
+      expect(entry.panRel).toBeLessThanOrEqual(orientation.panRangeDeg - MARGIN + 1e-2);
+      expect(entry.tiltRel).toBeGreaterThanOrEqual(-halfTilt + MARGIN - 1e-2);
+      expect(entry.tiltRel).toBeLessThanOrEqual(halfTilt - MARGIN + 1e-2);
+    }
     const fitted = fitPointToReach(fixture, { x: -4, y: 4, z: -4 }, anchor, MARGIN);
     const fittedAngles = anglesInCourse(fixture, fitted);
     expect(fittedAngles.panRel).toBeGreaterThanOrEqual(MARGIN - 1e-2);
     expect(fittedAngles.panRel).toBeLessThanOrEqual(orientation.panRangeDeg - MARGIN + 1e-2);
     expect(fittedAngles.tiltRel).toBeGreaterThanOrEqual(-halfTilt + MARGIN - 1e-2);
     expect(fittedAngles.tiltRel).toBeLessThanOrEqual(halfTilt - MARGIN + 1e-2);
+  });
+
+  test("une séquence de saut à un seul point est repliée dans le cône", () => {
+    const fixture = fixtureAt(
+      { x: 5, z: 0 },
+      { panZeroDeg: 0, panRangeDeg: 120, tiltZeroDeg: 16.7, tiltRangeDeg: 180 },
+    );
+    const anchor: Point3 = { x: 0, y: 1.6, z: 0 };
+    const outside: Point3 = { x: -4, y: 4, z: -4 };
+    const [fitted] = fitSnapSequenceToKinematics(fixture, anchor, [outside], 0.35, MARGIN);
+    const angles = anglesInCourse(fixture, fitted!);
+    const orientation = fixture.placement.orientation;
+    const halfTilt = orientation.tiltRangeDeg / 2;
+    expect(angles.panRel).toBeGreaterThanOrEqual(MARGIN - 1e-2);
+    expect(angles.panRel).toBeLessThanOrEqual(orientation.panRangeDeg - MARGIN + 1e-2);
+    expect(angles.tiltRel).toBeGreaterThanOrEqual(-halfTilt + MARGIN - 1e-2);
+    expect(angles.tiltRel).toBeLessThanOrEqual(halfTilt - MARGIN + 1e-2);
   });
 });
