@@ -390,6 +390,35 @@ describe("lissage moteur des courses d'un tour et plus", () => {
     expect(new Set(trace.map((value) => value.toFixed(1))).size).toBeGreaterThan(10);
   });
 
+  test("une cible 16 bits à la borne haute de pan est rejointe sans saut ni repli", () => {
+    const zero = 40;
+    const range = 360;
+    const dt = 0.025;
+    const tau = 0.12;
+    const maxSpeed = 180;
+    let state = smoothMotorAxis(zero + 359.95, undefined, dt, tau, maxSpeed, zero, range);
+    for (let frame = 0; frame < 30; frame += 1) {
+      const next = smoothMotorAxis(zero + range, state, dt, tau, maxSpeed, zero, range);
+      expect(next.motorDeg).toBeGreaterThanOrEqual(zero - 1e-9);
+      expect(next.motorDeg).toBeLessThanOrEqual(zero + range + 1e-9);
+      expect(Math.abs(next.motorDeg - state.motorDeg)).toBeLessThanOrEqual(
+        maxSpeed * dt + 1e-6,
+      );
+      state = next;
+    }
+    expect(state.motorDeg).toBeGreaterThan(zero + range - 0.05);
+
+    let fromZero = smoothMotorAxis(zero, undefined, dt, tau, maxSpeed, zero, range);
+    for (let frame = 0; frame < 200; frame += 1) {
+      const next = smoothMotorAxis(zero + range, fromZero, dt, tau, maxSpeed, zero, range);
+      expect(Math.abs(next.motorDeg - fromZero.motorDeg)).toBeLessThanOrEqual(
+        maxSpeed * dt + 1e-6,
+      );
+      fromZero = next;
+    }
+    expect(fromZero.motorDeg).toBeGreaterThan(zero + range - 0.05);
+  });
+
   test("une course de 540 choisit l'équivalent le plus proche dans la plage", () => {
     const zero = 0;
     const range = 540;
