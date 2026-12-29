@@ -1153,7 +1153,7 @@ describe("stress 16 bits : profils, tempos, transitoires et drop court", () => {
               0,
               100,
             );
-            const duration = Math.max(1.5, config.beatGap * config.meter * 1.25);
+            const duration = 12;
             const result = stressScan(patch, duration, (t) => frameAtTempo(cue, t, config));
             expect(result.maxPanSpeed, config.name).toBeLessThanOrEqual(170);
             expect(result.maxTiltSpeed, config.name).toBeLessThanOrEqual(110);
