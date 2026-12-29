@@ -469,12 +469,24 @@ export function smoothMotorAxis(
   const reference = previous?.targetPhaseDeg ?? previous?.phaseDeg ?? targetDeg;
 
   if (Math.abs(rangeDeg - 360) <= 1e-6) {
-    const targetPhase = reference + angularDeltaDeg(reference, targetDeg);
+    let delta = angularDeltaDeg(reference, targetDeg);
+    // Une cible exactement à la borne haute (preset 16 bits max) et égale à la
+    // référence modulo 360 doit viser le tour complet, pas rester au zéro.
+    if (
+      Math.abs(delta) <= 1e-9 &&
+      Math.abs(targetDeg - maxDeg) <= 1e-6 &&
+      Math.abs(reference - maxDeg) > 1e-6
+    ) {
+      delta = 360;
+    }
+    const targetPhase = reference + delta;
+    const motorOf = (phase: number): number =>
+      Math.abs(phase - maxDeg) <= 0.02 ? maxDeg : zeroDeg + wrapPositive(phase - zeroDeg, 360);
     if (previous === undefined) {
       return {
         phaseDeg: targetPhase,
         targetPhaseDeg: targetPhase,
-        motorDeg: zeroDeg + wrapPositive(targetPhase - zeroDeg, 360),
+        motorDeg: motorOf(targetPhase),
       };
     }
     const lead = advancePhaseTarget(
@@ -494,7 +506,7 @@ export function smoothMotorAxis(
     return {
       phaseDeg: next,
       targetPhaseDeg: targetPhase,
-      motorDeg: zeroDeg + wrapPositive(next - zeroDeg, 360),
+      motorDeg: motorOf(next),
     };
   }
 
