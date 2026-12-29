@@ -8,7 +8,6 @@
  * patch corrompu ne doit jamais empêcher l'application de démarrer.
  */
 
-import { degreesToDmx, degreesToDmx16 } from "./aim";
 import { persistDmx } from "./persist";
 import { defaultTrussHeight } from "./placement";
 import type {
@@ -204,120 +203,61 @@ export function migratePatch(value: unknown): unknown {
     const fixtures = Array.isArray(value.fixtures)
       ? value.fixtures.map((fixture) => migrateFixture(fixture, height))
       : value.fixtures;
-    return migrateCenteredTiltSamples(
+    return migrateCenteredTiltOrientation(
       withDefaultPoints(withDefaultScreen({ ...value, room, fixtures })),
     );
   }
 
   if (value.version === 2) {
-    return migrateCenteredTiltSamples(withDefaultPoints(withDefaultScreen(value)));
+    return migrateCenteredTiltOrientation(withDefaultPoints(withDefaultScreen(value)));
   }
   if (value.version === 3 || value.version === 4 || value.version === 5) {
-    return migrateCenteredTiltSamples(withDefaultPoints(value));
+    return migrateCenteredTiltOrientation(withDefaultPoints(value));
   }
   return value;
 }
 
 /**
- * Réencode les relevés de tilt des versions 1 à 5 dans la plage centrée.
+ * Fait passer les orientations des versions 1 à 5 à la plage de tilt centrée.
  *
- * Un ancien relevé stockait l'octet tilt pour une plage `[tiltZeroDeg,
- * tiltZeroDeg + tiltRangeDeg]`. On décode d'abord l'angle physique avec cette
- * convention, en respectant l'inversion de placement et les canaux (min, max,
- * inversion, 16 bits), puis on le réencode autour du zéro médian. Un relevé
- * hors de la nouvelle plage est désactivé explicitement plutôt que décalé.
+ * Avant, `tiltZeroDeg` désignait la direction de la valeur DMX 0 et la course
+ * allait de `tiltZeroDeg` à `tiltZeroDeg + tiltRangeDeg`. Désormais
+ * `tiltZeroDeg` est le milieu de la course : on décale le zéro de la demi-course
+ * pour que la direction physique de chaque valeur DMX reste exactement la même.
+ * Les octets des relevés de calibrage ne changent donc pas.
  */
-function migrateCenteredTiltSamples(patch: Record<string, unknown>): Record<string, unknown> {
+function migrateCenteredTiltOrientation(
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
   if (!Array.isArray(patch.fixtures)) return patch;
   return {
     ...patch,
-    fixtures: patch.fixtures.map((fixture) => migrateFixtureTiltSamples(fixture)),
+    fixtures: patch.fixtures.map((fixture) => migrateFixtureTiltOrientation(fixture)),
   };
 }
 
-function migrateFixtureTiltSamples(value: unknown): unknown {
-  if (!isRecord(value) || !Array.isArray(value.calibrationSamples)) return value;
-  return {
-    ...value,
-    calibrationSamples: value.calibrationSamples.map((sample) =>
-      migrateSampleTiltBytes(value, sample),
-    ),
-  };
-}
-
-function migrateSampleTiltBytes(fixture: Record<string, unknown>, value: unknown): unknown {
-  if (!isRecord(value)) return value;
-  const converted = convertLegacyTiltBytes(fixture, value);
-  if (converted === null) return { ...value, enabled: false };
-  const next: Record<string, unknown> = { ...value, tilt: converted.tilt };
-  if (converted.tiltFine === undefined) delete next.tiltFine;
-  else next.tiltFine = converted.tiltFine;
-  return next;
-}
-
-function convertLegacyTiltBytes(
-  fixture: Record<string, unknown>,
-  sample: Record<string, unknown>,
-): { tilt: number; tiltFine?: number } | null {
-  const placement = fixture.placement;
-  if (!isRecord(placement) || !isRecord(placement.orientation)) return null;
+function migrateFixtureTiltOrientation(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.placement)) return value;
+  const placement = value.placement;
+  if (!isRecord(placement.orientation)) return value;
   const orientation = placement.orientation;
   const zero = orientation.tiltZeroDeg;
   const range = orientation.tiltRangeDeg;
-  if (!isFiniteNumber(zero) || !isFiniteNumber(range) || range <= 0) return null;
-  if (!isIntegerByte(sample.tilt)) return null;
-
-  const channels = Array.isArray(fixture.channels) ? fixture.channels : [];
-  const slot = channels.find((channel) => isRecord(channel) && channel.fn === "tilt");
-  if (!isRecord(slot)) return null;
-  const fineSlot = channels.find((channel) => isRecord(channel) && channel.fn === "tilt-fin");
-  const invertPlacement = isRecord(placement.invert) && placement.invert.tilt === true;
-
-  let oldRelative: number;
-  if (isRecord(fineSlot)) {
-    const fine = sample.tiltFine === undefined ? 0 : sample.tiltFine;
-    if (!isIntegerByte(fine)) return null;
-    const raw = sample.tilt * 256 + fine;
-    const k = invertPlacement ? 65535 - raw : raw;
-    oldRelative = (k / 65535) * range;
-  } else {
-    const min = isFiniteNumber(slot.min) ? slot.min : 0;
-    const max = isFiniteNumber(slot.max) ? slot.max : 255;
-    const span = max - min;
-    if (!(span > 0)) return null;
-    const scaled = slot.invert === true ? 255 - sample.tilt : sample.tilt;
-    const raw = clamp(((scaled - min) / span) * 255, 0, 255);
-    const k = invertPlacement ? 255 - raw : raw;
-    oldRelative = (k / 255) * range;
-  }
-  const physicalAngle = zero + oldRelative;
-  const lower = zero - range / 2;
-  if (range < 360 && (physicalAngle < lower - 1e-6 || physicalAngle > zero + range / 2 + 1e-6)) {
-    return null;
-  }
-
-  if (isRecord(fineSlot)) {
-    const pair = degreesToDmx16(physicalAngle, lower, range, invertPlacement);
-    return { tilt: pair.coarse, tiltFine: pair.fine };
-  }
-  const min = isFiniteNumber(slot.min) ? slot.min : 0;
-  const max = isFiniteNumber(slot.max) ? slot.max : 255;
-  const raw = degreesToDmx(physicalAngle, lower, range, invertPlacement);
-  const scaled = Math.round(min + ((max - min) * raw) / 255);
-  const output = slot.invert === true ? 255 - scaled : scaled;
-  return { tilt: clamp(Math.round(output), 0, 255) };
+  if (!isFiniteNumber(zero) || !isFiniteNumber(range) || range <= 0) return value;
+  return {
+    ...value,
+    placement: {
+      ...placement,
+      orientation: {
+        ...orientation,
+        tiltZeroDeg: zero + range / 2,
+      },
+    },
+  };
 }
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
-}
-
-function isIntegerByte(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 255;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 /** Ajoute les champs optionnels manquants et passe le patch en version courante. */

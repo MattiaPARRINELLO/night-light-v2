@@ -322,7 +322,7 @@ describe("relevé enregistré réutilisable", () => {
 });
 
 
-describe("migration des relevés de tilt vers la plage centrée", () => {
+describe("migration des orientations de tilt vers la plage centrée", () => {
   function legacyPatch(fixture: Fixture): Record<string, unknown> {
     return {
       ...createEmptyPatch(),
@@ -331,7 +331,7 @@ describe("migration des relevés de tilt vers la plage centrée", () => {
     };
   }
 
-  test("un relevé v5 au centre (tilt 0) est réencodé au milieu du canal", () => {
+  test("un relevé v5 au centre (tilt 0) garde son octet et la même direction physique", () => {
     const fixture = washFixture();
     fixture.calibrationSamples = [
       {
@@ -352,12 +352,13 @@ describe("migration des relevés de tilt vers la plage centrée", () => {
     const migrated = parsed.patch.fixtures[0]!;
     const sample = migrated.calibrationSamples![0]!;
     expect(sample.enabled).toBe(true);
-    expect(sample.tilt).toBe(128);
-    expect(calibrationDmxForSample(sample)).toEqual({ pan: 0, tilt: 128 });
+    expect(sample.tilt).toBe(0);
+    expect(migrated.placement.orientation.tiltZeroDeg).toBeCloseTo(106.7, 5);
+    expect(calibrationDmxForSample(sample)).toEqual({ pan: 0, tilt: 0 });
     const targetDmx = calibrationDmxForTarget(migrated, { x: 0, y: 1.5, z: 0 });
     expect(Math.abs(sample.tilt - targetDmx.tilt)).toBeLessThanOrEqual(1);
     const solution = solveMultiCalibration(migrated, [sample]);
-    expect(Math.abs(solution.orientation.tiltZeroDeg - 16.7)).toBeLessThan(1);
+    expect(Math.abs(solution.orientation.tiltZeroDeg - 106.7)).toBeLessThan(1);
     expect(solution.rmsDeg).toBeLessThan(1);
   });
 
@@ -386,14 +387,14 @@ describe("migration des relevés de tilt vers la plage centrée", () => {
     const migrated = parsed.patch.fixtures[0]!;
     const sample = migrated.calibrationSamples![0]!;
     expect(sample.enabled).toBe(true);
-    expect(sample.tilt).toBe(145);
+    expect(sample.tilt).toBe(55);
     expect(
       Math.abs(
         sample.tilt - calibrationDmxForTarget(migrated, { x: 0, y: 1.5, z: 0 }).tilt,
       ),
     ).toBeLessThanOrEqual(1);
     const solution = solveMultiCalibration(migrated, [sample]);
-    expect(Math.abs(solution.orientation.tiltZeroDeg - 16.7)).toBeLessThan(1);
+    expect(Math.abs(solution.orientation.tiltZeroDeg - 106.7)).toBeLessThan(1);
   });
 
   test("migre aussi un relevé 16 bits", () => {
@@ -422,26 +423,26 @@ describe("migration des relevés de tilt vers la plage centrée", () => {
     const migrated = parsed.patch.fixtures[0]!;
     const sample = migrated.calibrationSamples![0]!;
     expect(sample.enabled).toBe(true);
-    expect(sample.tilt).toBe(128);
+    expect(sample.tilt).toBe(0);
     expect(sample.tiltFine).toBe(0);
     const targetDmx = calibrationDmxForTarget(migrated, target);
     expect(Math.abs(sample.tilt - targetDmx.tilt)).toBeLessThanOrEqual(1);
     const solution = solveMultiCalibration(migrated, [sample]);
     expect(
       Math.abs(
-        solution.orientation.tiltZeroDeg - fixture.placement.orientation.tiltZeroDeg,
+        solution.orientation.tiltZeroDeg - migrated.placement.orientation.tiltZeroDeg,
       ),
     ).toBeLessThan(1);
     expect(solution.rmsDeg).toBeLessThan(1);
   });
 
-  test("désactive un relevé hors de la nouvelle plage au lieu de le décaler", () => {
+  test("conserve un relevé legacy hors du demi-tour sans le désactiver", () => {
     const fixture = washFixture();
     fixture.calibrationSamples = [
       {
-        id: "hors-plage",
+        id: "legacy",
         pointId: "auto-zone-centre",
-        label: "Hors plage",
+        label: "Legacy",
         target: { x: 0, y: 1.5, z: 0 },
         pan: 0,
         tilt: 200,
@@ -452,10 +453,13 @@ describe("migration des relevés de tilt vers la plage centrée", () => {
 
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    const sample = parsed.patch.fixtures[0]!.calibrationSamples![0]!;
-    expect(sample.enabled).toBe(false);
+    const migrated = parsed.patch.fixtures[0]!;
+    const sample = migrated.calibrationSamples![0]!;
+    expect(sample.enabled).toBe(true);
     expect(sample.tilt).toBe(200);
-    expect(recordedSampleForPoint(parsed.patch.fixtures[0]!, "auto-zone-centre")).toBeNull();
+    expect(calibrationDmxForSample(sample)).toEqual({ pan: 0, tilt: 200 });
+    expect(migrated.placement.orientation.tiltZeroDeg).toBeCloseTo(106.7, 5);
+    expect(recordedSampleForPoint(migrated, "auto-zone-centre")).not.toBeNull();
   });
 });
 
