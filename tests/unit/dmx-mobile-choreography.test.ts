@@ -561,6 +561,25 @@ describe("sauts calés sur le temps et drop", () => {
     // Un cycle de montée dure deux temps contre quatre au couplet : après une
     // seconde il est refermé, alors que le couplet est à mi-cycle.
     expect(risingCycle).toBeLessThan(calmCycle * 0.5);
+
+    const track = (cue: ShowCue, build: number) => {
+      let previous: { pan: number; tilt: number } | null = null;
+      let travel = 0;
+      let tiltSum = 0;
+      let count = 0;
+      for (let step = 0; step <= 20; step += 1) {
+        const pose = poseAt(cue, step * 0.1, build);
+        if (previous !== null) travel += gap(previous, pose);
+        previous = pose;
+        tiltSum += pose.tilt;
+        count += 1;
+      }
+      return { angularSpeed: travel / 2, meanTilt: tiltSum / count };
+    };
+    const calmTrack = track(couplet, 0);
+    const risingTrack = track(montee, 1);
+    expect(risingTrack.angularSpeed).toBeGreaterThan(calmTrack.angularSpeed * 0.9);
+    expect(risingTrack.meanTilt).toBeGreaterThan(calmTrack.meanTilt + 4);
   });
 
   test("la montée accélère la figure et lève réellement les faisceaux", () => {
@@ -955,4 +974,245 @@ describe("vitesses 16 bits sur 32 s multi-phrases et transitions", () => {
     expect(maxTiltSpeed).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
     expect(boundFrames).toBe(0);
   });
+});
+
+describe("stress 16 bits : profils, tempos, transitoires et drop court", () => {
+  type Profile = "standard" | "dynamic" | "hard";
+
+  interface StressConfig {
+    name: string;
+    meter: number;
+    beatGap: number;
+    mobiles: 2 | 3;
+    profile: Profile;
+    surge: number;
+    roles: readonly ("montee" | "couplet" | "drop" | "refrain")[];
+  }
+
+  function frameAtTempo(
+    cue: ShowCue,
+    t: number,
+    config: StressConfig,
+  ): FrameState {
+    const phraseBeats = config.meter * 4;
+    const beat = t / config.beatGap;
+    const beatIndex = Math.floor(beat + 1e-9);
+    const beatPhase = Math.max(0, beat - beatIndex);
+    const phraseIndex = Math.max(0, Math.floor(beatIndex / phraseBeats));
+    const beatInPhrase = beatIndex % phraseBeats;
+    const progress = (beatInPhrase + beatPhase) / phraseBeats;
+    const hatAge = t % Math.min(0.25, config.beatGap / 2);
+    const snareAge = t % config.beatGap;
+    const beatAge = t % config.beatGap;
+    const hat = 0.9 * Math.exp(-hatAge / 0.09);
+    const snare = 0.8 * Math.exp(-snareAge / 0.14);
+    return frameOf(cue, t, {
+      meterBeats: config.meter,
+      phraseBeats,
+      beatIndex,
+      beatPhase,
+      phraseIndex,
+      beatInPhrase,
+      barIndex: Math.floor(beatIndex / config.meter),
+      beatInBar: beatIndex % config.meter,
+      beatGap: config.beatGap,
+      beatGapAverage: config.beatGap,
+      beat: Math.exp(-beatAge / 0.12),
+      beatAge,
+      hat,
+      hatAge,
+      snare,
+      snareAge,
+      surge: config.surge,
+      dynamic: config.profile === "dynamic",
+      hard: config.profile === "hard",
+      build: cue.role === "montee" ? progress : 0,
+      drop: cue.role === "drop" ? 0.6 : 0,
+      dropAge: cue.role === "drop" ? Math.max(0, t - cue.start) : Infinity,
+    });
+  }
+
+  function stressScan(
+    patch: Patch,
+    duration: number,
+    frameAt: (t: number) => FrameState,
+  ): { maxPanSpeed: number; maxTiltSpeed: number; boundFrames: number } {
+    const mobiles = patch.fixtures.filter((entry) => entry.category === "lyre");
+    const previous = new Map<string, { pan: number; tilt: number }>();
+    let maxPanSpeed = 0;
+    let maxTiltSpeed = 0;
+    let boundFrames = 0;
+    const dt = 1 / 60;
+    for (let t = 0; t < duration; t += dt) {
+      const univers = direct({
+        frame: frameAt(t),
+        settings: DEFAULT_SETTINGS,
+        patch,
+      });
+      for (const mobile of mobiles) {
+        const angles = angles16(univers, mobile);
+        const before = previous.get(mobile.id);
+        if (before !== undefined) {
+          maxPanSpeed = Math.max(
+            maxPanSpeed,
+            Math.abs(angularDeltaDeg(before.pan, angles.pan)) / dt,
+          );
+          maxTiltSpeed = Math.max(
+            maxTiltSpeed,
+            Math.abs(angles.tilt - before.tilt) / dt,
+          );
+        }
+        previous.set(mobile.id, angles);
+        const orientation = mobile.placement.orientation;
+        const halfTilt = orientation.tiltRangeDeg / 2;
+        const tiltRel = angles.tilt - orientation.tiltZeroDeg;
+        if (Math.abs(Math.abs(tiltRel) - halfTilt) <= 0.5) boundFrames += 1;
+      }
+    }
+    return { maxPanSpeed, maxTiltSpeed, boundFrames };
+  }
+
+  test("4/4 duo et 3/4 troupe tiennent 180/120 à 60 i/s sur profils et tempos stressés", () => {
+    const configs: StressConfig[] = [
+      {
+        name: "4/4 duo 150 BPM standard surge 1",
+        meter: 4,
+        beatGap: 0.4,
+        mobiles: 2,
+        profile: "standard",
+        surge: 1,
+        roles: ["montee", "couplet", "refrain", "drop"],
+      },
+      {
+        name: "4/4 duo 120 BPM dynamic surge 1",
+        meter: 4,
+        beatGap: 0.5,
+        mobiles: 2,
+        profile: "dynamic",
+        surge: 1,
+        roles: ["montee", "couplet", "refrain", "drop"],
+      },
+      {
+        name: "4/4 duo 80 BPM hard surge 1",
+        meter: 4,
+        beatGap: 0.75,
+        mobiles: 2,
+        profile: "hard",
+        surge: 1,
+        roles: ["montee", "couplet", "refrain", "drop"],
+      },
+      {
+        name: "3/4 troupe 150 BPM dynamic surge 1",
+        meter: 3,
+        beatGap: 0.4,
+        mobiles: 3,
+        profile: "dynamic",
+        surge: 1,
+        roles: ["montee", "couplet", "refrain", "drop"],
+      },
+      {
+        name: "3/4 troupe 171 BPM standard surge 1",
+        meter: 3,
+        beatGap: 60 / 171,
+        mobiles: 3,
+        profile: "standard",
+        surge: 1,
+        roles: ["montee", "couplet", "refrain", "drop"],
+      },
+      {
+        name: "3/4 troupe 120 BPM hard surge 1",
+        meter: 3,
+        beatGap: 0.5,
+        mobiles: 3,
+        profile: "hard",
+        surge: 1,
+        roles: ["montee", "couplet", "refrain", "drop"],
+      },
+    ];
+    const figures = ["balayage", "vague", "croisement", "cercle", "plafond"] as const;
+    for (const config of configs) {
+      const patch = realisticPatch(config.mobiles, true);
+      const phraseBeats = config.meter * 4;
+      const phraseSec = phraseBeats * config.beatGap;
+      const count = Math.ceil(12 / phraseSec) + 1;
+      const cues = Array.from({ length: count }, (_, index) =>
+        makeCue(
+          figures[index % figures.length]!,
+          {
+            index,
+            role: config.roles[index % config.roles.length]!,
+            reason: config.roles[index % config.roles.length] === "montee" ? "build" : "section",
+            mood: config.roles[index % config.roles.length] === "montee" ? "explosif" : "pulse",
+          },
+          index * phraseSec,
+          (index + 1) * phraseSec,
+        ),
+      );
+      const duration = 12;
+      const result = stressScan(patch, duration, (t) => {
+        const beat = t / config.beatGap;
+        const phraseIndex = Math.min(
+          cues.length - 1,
+          Math.floor(Math.floor(beat + 1e-9) / phraseBeats),
+        );
+        const cue = cues[phraseIndex]!;
+        return frameAtTempo(cue, t, config);
+      });
+      expect(result.maxPanSpeed, config.name).toBeLessThanOrEqual(
+        TUNING.panMaxSpeedDegPerSec,
+      );
+      expect(result.maxTiltSpeed, config.name).toBeLessThanOrEqual(
+        TUNING.tiltMaxSpeedDegPerSec,
+      );
+      expect(result.boundFrames, config.name).toBe(0);
+    }
+  }, 30000);
+
+  test("un cue drop de 1,5 s et un drop en fin de cue restent sous 180/120 à 60 i/s", () => {
+    for (const beatGap of [0.4, 0.5]) {
+      for (const profile of ["standard", "dynamic", "hard"] as const) {
+        const patch = realisticPatch(3, true);
+        const config: StressConfig = {
+          name: `drop court ${beatGap} ${profile}`,
+          meter: 4,
+          beatGap,
+          mobiles: 3,
+          profile,
+          surge: 1,
+          roles: ["drop"],
+        };
+        const shortCue = makeCue("balayage", {
+          role: "drop",
+          reason: "drop",
+          mood: "explosif",
+        }, 0, 1.5);
+        const short = stressScan(patch, 1.5, (t) => frameAtTempo(shortCue, t, config));
+        expect(short.maxPanSpeed, config.name).toBeLessThanOrEqual(
+          TUNING.panMaxSpeedDegPerSec,
+        );
+        expect(short.maxTiltSpeed, config.name).toBeLessThanOrEqual(
+          TUNING.tiltMaxSpeedDegPerSec,
+        );
+        expect(short.boundFrames, config.name).toBe(0);
+
+        const calmCue = makeCue("balayage", { role: "couplet", reason: "section" }, 0, 6.5);
+        const endDropCue = makeCue(
+          "croisement",
+          { index: 1, role: "drop", reason: "drop", mood: "explosif" },
+          6.5,
+          8,
+        );
+        const endDrop = stressScan(patch, 8, (t) =>
+          frameAtTempo(t < 6.5 ? calmCue : endDropCue, t, config),
+        );
+        expect(endDrop.maxPanSpeed, `${config.name} fin de cue`).toBeLessThanOrEqual(
+          TUNING.panMaxSpeedDegPerSec,
+        );
+        expect(endDrop.maxTiltSpeed, `${config.name} fin de cue`).toBeLessThanOrEqual(
+          TUNING.tiltMaxSpeedDegPerSec,
+        );
+        expect(endDrop.boundFrames, `${config.name} fin de cue`).toBe(0);
+      }
+    }
+  }, 30000);
 });
