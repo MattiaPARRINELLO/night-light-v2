@@ -1128,6 +1128,42 @@ describe("stress 16 bits : profils, tempos, transitoires et drop court", () => {
     }
   }, 30000);
 
+  test("couplet+cercle et couplet+vague tiennent 170/110 sur toute la matrice", () => {
+    const figures = ["cercle", "vague"] as const;
+    for (const [meter, mobiles, family] of [
+      [4, 2, "4/4 duo"],
+      [3, 3, "3/4 troupe"],
+    ] as const) {
+      for (const bpm of [80, 120, 150, 171]) {
+        for (const profile of ["standard", "dynamic", "hard"] as const) {
+          for (const figure of figures) {
+            const config: StressConfig = {
+              name: `${family} ${Math.round(bpm * 10) / 10} BPM ${profile} couplet+${figure}`,
+              meter,
+              beatGap: 60 / bpm,
+              mobiles,
+              profile,
+              surge: 1,
+              roles: ["couplet"],
+            };
+            const patch = realisticPatch(config.mobiles, true);
+            const cue = makeCue(
+              figure,
+              { index: 0, role: "couplet", reason: "section" },
+              0,
+              100,
+            );
+            const duration = Math.max(1.5, config.beatGap * config.meter * 1.25);
+            const result = stressScan(patch, duration, (t) => frameAtTempo(cue, t, config));
+            expect(result.maxPanSpeed, config.name).toBeLessThanOrEqual(170);
+            expect(result.maxTiltSpeed, config.name).toBeLessThanOrEqual(110);
+            expect(result.boundFrames, config.name).toBe(0);
+          }
+        }
+      }
+    }
+  }, 60000);
+
   test("un cue drop de 1,5 s et un drop en fin de cue restent sous 180/120 à 60 i/s", () => {
     for (const beatGap of [0.75, 0.5, 0.4, 60 / 171]) {
       for (const profile of ["standard", "dynamic", "hard"] as const) {
