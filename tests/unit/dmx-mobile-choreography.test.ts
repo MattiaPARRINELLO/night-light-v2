@@ -15,6 +15,7 @@ import {
   dmxToDegrees16,
   type Point3,
 } from "../../src/core/dmx/aim";
+import { compileCue } from "../../src/core/dmx/compiler";
 import { direct } from "../../src/core/dmx/director";
 import { lookByName, lookNameForRole, ROLE_LOOKBOOKS } from "../../src/core/dmx/looks";
 import { ROLE_MOVEMENTS } from "../../src/core/dmx/movements";
@@ -83,7 +84,15 @@ function fixedPar(id: string, address: number, x: number, z: number): Fixture {
   return fixture;
 }
 
-/** Salle réelle à deux washes mobiles ; option 16 bits pour mesurer la vitesse. */
+/**
+ * Gabarit 16 bits à positions et orientations réelles.
+ *
+ * La lyre `lyre-spot-13ch` reprend exactement les positions, zéros, courses et
+ * vitesses des washes `wash-rgbw-9ch` de la salle, mais ajoute les canaux fins
+ * `pan-fin` et `tilt-fin` nécessaires pour mesurer les vitesses sans la
+ * quantification 8 bits. Les washes 9 canaux restent couverts par les scans
+ * 8 bits du pipeline.
+ */
 function realisticPatch(
   mobileCount: 1 | 2 | 3 = 2,
   sixteenBit = false,
@@ -291,6 +300,26 @@ describe("grille musicale réelle des lyres", () => {
     expect(duoLeadWeight(0, 12, { meterBeats: 3 })).toBe(1);
   });
 
+  test("le meneur compilé du duo suit la mesure réelle en 3/4 comme en 4/4", () => {
+    const patch = realisticPatch(2);
+    const cue = makeCue("balayage");
+    const leadersAt = (meterBeats: number, beat: number) =>
+      compileCue(cue, {
+        patch,
+        beatIndex: beat,
+        beatPhase: 0,
+        beatPeriodSec: 0.5,
+        meterBeats,
+        time: beat * 0.5,
+        seed: 3,
+      })
+        .devices.map((device) => `${device.fixtureId}:${device.layers.accent.leader}`)
+        .sort();
+    expect(leadersAt(3, 5)).toEqual(leadersAt(3, 5));
+    expect(leadersAt(3, 5)).not.toEqual(leadersAt(3, 6));
+    expect(leadersAt(4, 5)).toEqual(leadersAt(4, 6));
+  });
+
   test("le saut suit les temps de la grille 3/4 et 4/4, pas une constante 16", () => {
     const patch = realisticPatch(1);
     const fixture = patch.fixtures.find((entry) => entry.category === "wash-mobile")!;
@@ -461,6 +490,77 @@ describe("sauts calés sur le temps et drop", () => {
       lateral: -1,
     });
     expect(distance(dropTarget, lateOther)).toBeGreaterThan(0.1);
+  });
+
+  test("le snap de drop reste net quand le cue ou la scène démarre après t=0", () => {
+    const patch = realisticPatch(2, true);
+    const mobile = patch.fixtures.find((entry) => entry.category === "lyre")!;
+    const angularGap = (a: { pan: number; tilt: number }, b: { pan: number; tilt: number }) =>
+      Math.abs(angularDeltaDeg(a.pan, b.pan)) + Math.abs(a.tilt - b.tilt);
+    const dropCue = makeCue("balayage", { role: "drop", reason: "drop" }, 12, 24);
+    const coupletCue = makeCue(
+      "balayage",
+      { role: "couplet", reason: "section" },
+      12,
+      24,
+    );
+    const dropUnivers = direct({
+      frame: frameOf(dropCue, 12.05),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    const coupletUnivers = direct({
+      frame: frameOf(coupletCue, 12.05),
+      settings: DEFAULT_SETTINGS,
+      patch,
+    });
+    expect(
+      angularGap(angles16(dropUnivers, mobile), angles16(coupletUnivers, mobile)),
+    ).toBeGreaterThan(2);
+
+    const cueLong = makeCue("balayage", { role: "couplet", reason: "section" }, 0, 24);
+    const dropScene = frameOf(cueLong, 12.05, {
+      scene: {
+        ...frameOf(cueLong, 12.05).scene,
+        role: "drop",
+        reason: "drop",
+        start: 12,
+        end: 24,
+      },
+    });
+    const calmScene = frameOf(cueLong, 12.05, {
+      scene: {
+        ...frameOf(cueLong, 12.05).scene,
+        start: 12,
+        end: 24,
+      },
+    });
+    const dropMid = direct({ frame: dropScene, settings: DEFAULT_SETTINGS, patch });
+    const calmMid = direct({ frame: calmScene, settings: DEFAULT_SETTINGS, patch });
+    expect(angularGap(angles16(dropMid, mobile), angles16(calmMid, mobile))).toBeGreaterThan(1);
+  });
+
+  test("la montée accélère aussi à travers un cue compilé avec sa couche", () => {
+    const patch = realisticPatch(2, true);
+    const mobile = patch.fixtures.find((entry) => entry.category === "lyre")!;
+    const couplet = makeCue("balayage", { role: "couplet", reason: "section" }, -20, 20);
+    const montee = makeCue("balayage", { role: "montee", reason: "build" }, -20, 20);
+    const poseAt = (cue: ShowCue, t: number, build: number) =>
+      angles16(
+        direct({
+          frame: frameOf(cue, t, { build }),
+          settings: DEFAULT_SETTINGS,
+          patch,
+        }),
+        mobile,
+      );
+    const gap = (a: { pan: number; tilt: number }, b: { pan: number; tilt: number }) =>
+      Math.abs(angularDeltaDeg(a.pan, b.pan)) + Math.abs(a.tilt - b.tilt);
+    const calmCycle = gap(poseAt(couplet, 0, 0), poseAt(couplet, 1, 0));
+    const risingCycle = gap(poseAt(montee, 0, 1), poseAt(montee, 1, 1));
+    // Un cycle de montée dure deux temps contre quatre au couplet : après une
+    // seconde il est refermé, alors que le couplet est à mi-cycle.
+    expect(risingCycle).toBeLessThan(calmCycle * 0.5);
   });
 
   test("la montée accélère la figure et lève réellement les faisceaux", () => {
@@ -769,6 +869,88 @@ describe("vitesses 16 bits sur 32 s multi-phrases et transitions", () => {
       }
     }
     expect(maxPhraseIndex).toBeGreaterThanOrEqual(3);
+    expect(maxPanSpeed).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
+    expect(maxTiltSpeed).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
+    expect(boundFrames).toBe(0);
+  });
+
+  test("3/4 en troupe avec transitoires, plafond et changements de rôle reste borné", () => {
+    const patch = realisticPatch(3, true);
+    const mobiles = patch.fixtures.filter((entry) => entry.category === "lyre");
+    const figures = ["balayage", "plafond", "croisement", "cercle", "vague", "plafond"] as const;
+    const roles = ["couplet", "montee", "drop", "refrain", "couplet", "montee"] as const;
+    const phraseSec = 6;
+    const cues = roles.map((role, index) =>
+      makeCue(figures[index % figures.length]!, {
+        index,
+        role,
+        reason: role === "montee" ? "build" : role === "drop" ? "drop" : "section",
+        mood: role === "montee" || role === "drop" ? "explosif" : "pulse",
+      }, index * phraseSec, (index + 1) * phraseSec),
+    );
+    const previous = new Map<string, { pan: number; tilt: number }>();
+    let maxPanSpeed = 0;
+    let maxTiltSpeed = 0;
+    let boundFrames = 0;
+    let maxPhraseIndex = 0;
+    const dt = 0.01;
+    for (let t = 0; t < 32; t += dt) {
+      const beat = t * 2;
+      const beatIndex = Math.floor(beat + 1e-9);
+      const beatPhase = beat - beatIndex;
+      const phraseIndex = Math.min(5, Math.floor(beatIndex / 12));
+      maxPhraseIndex = Math.max(maxPhraseIndex, phraseIndex);
+      const cue = cues[phraseIndex]!;
+      const progressInPhrase = (beatIndex % 12) + beatPhase;
+      const hatAge = t % 0.25;
+      const snareAge = t % 1;
+      const beatAge = t % 0.5;
+      const frame = frameOf(cue, t, {
+        meterBeats: 3,
+        phraseBeats: 12,
+        phraseIndex,
+        beatInPhrase: beatIndex % 12,
+        barIndex: Math.floor(beatIndex / 3),
+        beatInBar: beatIndex % 3,
+        build: cue.role === "montee" ? progressInPhrase / 12 : 0,
+        drop: cue.role === "drop" ? 0.6 : 0,
+        dropAge: cue.role === "drop" ? Math.max(0, t - cue.start) : Infinity,
+        beat: Math.exp(-beatAge / 0.12),
+        beatAge,
+        hat: 0.9 * Math.exp(-hatAge / 0.07),
+        hatAge,
+        snare: 0.8 * Math.exp(-snareAge / 0.12),
+        snareAge,
+        surge: 0.35,
+        dynamic: cue.role === "refrain",
+        scene: {
+          ...frameOf(cue, t).scene,
+          role: cue.role,
+          reason: cue.reason,
+        },
+      });
+      const univers = direct({ frame, settings: DEFAULT_SETTINGS, patch });
+      for (const mobile of mobiles) {
+        const angles = angles16(univers, mobile);
+        const before = previous.get(mobile.id);
+        if (before !== undefined) {
+          maxPanSpeed = Math.max(
+            maxPanSpeed,
+            Math.abs(angularDeltaDeg(before.pan, angles.pan)) / dt,
+          );
+          maxTiltSpeed = Math.max(
+            maxTiltSpeed,
+            Math.abs(angles.tilt - before.tilt) / dt,
+          );
+        }
+        previous.set(mobile.id, angles);
+        const orientation = mobile.placement.orientation;
+        const halfTilt = orientation.tiltRangeDeg / 2;
+        const tiltRel = angles.tilt - orientation.tiltZeroDeg;
+        if (Math.abs(Math.abs(tiltRel) - halfTilt) <= 0.5) boundFrames += 1;
+      }
+    }
+    expect(maxPhraseIndex).toBeGreaterThanOrEqual(5);
     expect(maxPanSpeed).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
     expect(maxTiltSpeed).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
     expect(boundFrames).toBe(0);
