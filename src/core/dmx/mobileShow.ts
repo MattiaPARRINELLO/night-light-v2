@@ -18,6 +18,7 @@ import {
   fitPointToReach,
   fitSnapSequenceToKinematics,
   planMobileTrajectory,
+  stableBoundaryAnchor,
 } from "./mobilePlan";
 import { spatialTargetPoint } from "./primitives";
 import { aimReach, solveAimPose } from "./reach";
@@ -128,12 +129,59 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
     );
     target = lerpPoint(previous, target, smootherstep(mix));
   }
+  const fade = boundaryEnvelope(frame);
+  if (fade < 1 - 1e-9) {
+    const boundaryAnchor = stableBoundaryAnchor(
+      input.fixture,
+      zoneCenterPoint(input.patch.zone),
+      TUNING.mobilePointMarginDeg,
+    );
+    target = lerpPoint(boundaryAnchor, target, fade);
+  }
   return fitPointToReach(
     input.fixture,
     target,
     anchorPoint(input),
     TUNING.mobilePointMarginDeg,
   );
+}
+
+/**
+ * Fondu déterministe aux frontières de cue ou de scène.
+ *
+ * La cible converge vers une ancre commune de la zone au début et à la fin
+ * d'un cue : un changement de cue, de rôle, de morceau ou de séquence ne peut
+ * donc pas produire de saut angulaire à la frontière. La chanson commence sans
+ * fondu d'entrée pour ne pas figer son ouverture.
+ */
+function boundaryEnvelope(frame: FrameState): number {
+  const time = frame.t;
+  if (!Number.isFinite(time)) return 1;
+  const cue = frame.cue;
+  if (cue === undefined) return 1;
+  const start = cue.start;
+  const end = cue.end;
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    !(end > start) ||
+    time > end + 1e-9
+  ) {
+    return 1;
+  }
+  const fadeSec = TUNING.mobileBoundaryFadeBeats * beatPeriodSecOf(frame);
+  let factor = 1;
+  if (start > 1e-6) factor = Math.min(factor, (time - start) / fadeSec);
+  factor = Math.min(factor, (end - time) / fadeSec);
+  const sceneStart = frame.scene.start;
+  if (
+    Number.isFinite(sceneStart) &&
+    sceneStart > start + 1e-6 &&
+    sceneStart < end - 1e-6
+  ) {
+    factor = Math.min(factor, (time - sceneStart) / fadeSec);
+  }
+  return smootherstep(clamp01(factor));
 }
 
 /**
@@ -704,11 +752,13 @@ function traversePoint(
   input: MobileAimInput,
   group: readonly ReachablePoint[],
   cycle: number,
-  phrase: number,
+  _phrase: number,
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const rows = rowsByHeight(group);
-  const rowIndex = Math.floor(hash01(input.frame.seed, phrase, 71 + input.deviceIndex) * rows.length);
+  const rowIndex = Math.floor(
+    hash01(stableDeviceKey(input), 71, input.deviceIndex) * rows.length,
+  );
   const row = rows[Math.min(rows.length - 1, rowIndex)] ?? group;
   const pair = widestPair(row);
   const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * cycle);
@@ -811,15 +861,13 @@ function snapSequence(
   input: MobileAimInput,
   pool: readonly ReachablePoint[],
 ): ReachablePoint[] {
-  const eagerness = input.frame.energy >= 0.75 ? 0 : 1;
-  // La séquence est stable sur le cue ou la scène : un changement de phrase ne
-  // doit pas remplacer les points de saut en cours de trajectoire.
-  const stableKey = input.frame.cue?.index ?? input.frame.scene.index ?? 0;
+  // La séquence ne dépend ni de la phrase, ni de l'énergie, ni du cue, ni de
+  // la graine : ces grandeurs peuvent changer en cours de trajectoire sans
+  // remplacer les points de saut déjà parcourus.
+  const stableKey = stableDeviceKey(input);
   const sequenceLength = Math.min(pool.length, 8);
   const sequence: ReachablePoint[] = [];
-  const startIndex = Math.floor(
-    hash01(input.frame.seed, stableKey, 911 + input.deviceIndex + eagerness * 13) * pool.length,
-  );
+  const startIndex = Math.floor(hash01(stableKey, 911, input.deviceIndex) * pool.length);
   sequence.push(pool[startIndex % pool.length]!);
   for (let index = 1; index < sequenceLength; index += 1) {
     const current = sequence[sequence.length - 1]!;
@@ -831,10 +879,21 @@ function snapSequence(
       }))
       .sort((a, b) => a.distance - b.distance || compareId(a.entry.point.id, b.entry.point.id))
       .slice(0, Math.min(4, Math.max(1, pool.length - 1)));
-    const pick = Math.floor(hash01(input.frame.seed, stableKey, 1301 + index) * candidates.length);
+    const pick = Math.floor(
+      hash01(stableKey, 1301 + index, input.deviceIndex) * candidates.length,
+    );
     sequence.push((candidates[pick] ?? candidates[0]!).entry);
   }
   return sequence;
+}
+
+/** Clé stable d'un appareil dans la salle, indépendante du morceau et du cue. */
+function stableDeviceKey(input: MobileAimInput): number {
+  const lateral =
+    input.lateral !== undefined && Number.isFinite(input.lateral)
+      ? Math.round(input.lateral * 100)
+      : 0;
+  return input.deviceIndex * 131 + lateral + 17;
 }
 
 /** Durée d'un temps, bornée pour qu'une mesure aberrante ne fige pas la figure. */

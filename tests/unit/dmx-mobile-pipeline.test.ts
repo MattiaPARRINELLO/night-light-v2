@@ -881,6 +881,8 @@ describe("planification cinématique des figures sur la salle réelle", () => {
       ["saut", cue()],
     ];
     for (const [name, source] of sources) {
+      source.end = 32;
+      source.looks = source.looks.map((step) => ({ ...step, end: 32 }));
       const result = scan(patch, source, 32);
       expect(result.maxPhraseIndex, name).toBeGreaterThanOrEqual(2);
       expect(result.maxPanSpeed, name).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
@@ -924,6 +926,118 @@ describe("planification cinématique des figures sur la salle réelle", () => {
     expect(result.maxPanSpeed).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
     expect(result.maxTiltSpeed).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
     expect(result.boundFrames).toBe(0);
+  });
+
+  function scanBoundaries(
+    patch: Patch,
+    frameAt: (t: number) => FrameState,
+    readAngles: (univers: Uint8Array, fixture: Fixture) => { pan: number; tilt: number },
+  ): { maxPanSpeed: number; maxTiltSpeed: number; boundFrames: number } {
+    const mobiles = mobilesOf(patch);
+    const previous = new Map<string, { pan: number; tilt: number }>();
+    let maxPanSpeed = 0;
+    let maxTiltSpeed = 0;
+    let boundFrames = 0;
+    for (let t = 0; t <= 32 + 1e-9; t += DT) {
+      const univers = direct({ frame: frameAt(t), settings: DEFAULT_SETTINGS, patch });
+      for (const fixture of mobiles) {
+        const angles = readAngles(univers, fixture);
+        const before = previous.get(fixture.id);
+        if (before !== undefined) {
+          maxPanSpeed = Math.max(
+            maxPanSpeed,
+            Math.abs(angularDeltaDeg(before.pan, angles.pan)) / DT,
+          );
+          maxTiltSpeed = Math.max(
+            maxTiltSpeed,
+            Math.abs(angles.tilt - before.tilt) / DT,
+          );
+        }
+        previous.set(fixture.id, angles);
+        const orientation = fixture.placement.orientation;
+        const halfTilt = orientation.tiltRangeDeg / 2;
+        const tiltRel = angles.tilt - orientation.tiltZeroDeg;
+        if (Math.abs(Math.abs(tiltRel) - halfTilt) <= 1) boundFrames += 1;
+      }
+    }
+    return { maxPanSpeed, maxTiltSpeed, boundFrames };
+  }
+
+  function boundaryFrame(
+    source: ShowCue,
+    t: number,
+    extra: Partial<FrameState> = {},
+  ): FrameState {
+    const beat = t * 2;
+    const beatIndex = Math.floor(beat + 1e-9);
+    const beatPhase = beat - beatIndex;
+    const phraseIndex = Math.floor(beatIndex / 16);
+    return frameOf(source, beatIndex, {
+      beatPhase,
+      phraseIndex,
+      beatInPhrase: beatIndex % 16,
+      t,
+      ...extra,
+    });
+  }
+
+  test("les frontières d'énergie, de cue, de rôle et de graine restent bornées en 16 bits", () => {
+    const patch = realisticPatch16();
+    const dropCue = cue({
+      start: 0,
+      end: 32,
+      looks: [{ ...cue().looks[0]!, start: 0, end: 32, movement: "balayage" }],
+    });
+    const dropFirst = {
+      ...dropCue,
+      end: 16,
+      looks: [{ ...dropCue.looks[0]!, start: 0, end: 16 }],
+    };
+    const cueNext = {
+      ...dropCue,
+      index: 1,
+      start: 16,
+      end: 32,
+      looks: [{ ...dropCue.looks[0]!, start: 16, end: 32 }],
+    };
+    const refrainNext = {
+      ...cueNext,
+      role: "refrain" as const,
+      mood: "pulse" as const,
+      reason: "section" as const,
+      sceneIndex: 1,
+    };
+    const scenarios: Array<[string, (t: number) => FrameState]> = [
+      [
+        "rampe d'énergie autour de 0,75",
+        (t) => boundaryFrame(dropCue, t, { energy: 0.74 + 0.02 * (t / 32) }),
+      ],
+      [
+        "changement de graine",
+        (t) => boundaryFrame(dropCue, t, { seed: t < 16 ? 3 : 4 }),
+      ],
+      [
+        "changement de cue",
+        (t) => boundaryFrame(t < 16 ? dropFirst : cueNext, t),
+      ],
+      [
+        "changement de rôle et de scène",
+        (t) => {
+          if (t < 16) return boundaryFrame(dropFirst, t);
+          const current = boundaryFrame(refrainNext, t);
+          return {
+            ...current,
+            scene: { ...current.scene, start: 16, end: 32 },
+          };
+        },
+      ],
+    ];
+    for (const [name, frameAt] of scenarios) {
+      const result = scanBoundaries(patch, frameAt, anglesOf16);
+      expect(result.maxPanSpeed, name).toBeLessThanOrEqual(TUNING.panMaxSpeedDegPerSec);
+      expect(result.maxTiltSpeed, name).toBeLessThanOrEqual(TUNING.tiltMaxSpeedDegPerSec);
+      expect(result.boundFrames, name).toBe(0);
+    }
   });
 
   test("la sortie reste déterministe sur le patch réel", () => {
