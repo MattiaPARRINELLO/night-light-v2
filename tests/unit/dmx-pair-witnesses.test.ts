@@ -7,8 +7,12 @@
  * avant les règles du couple, sur six instants couvrant intro, couplet,
  * montée, drop et refrain, puis mises à jour le 2026-12-16 pour la
  * calibration et la tenue globales du strobe, le 2026-12-21 pour la figure
- * plafond et le mouvement continu autour de l'écran, et le 2026-12-28 pour la
- * bascule gauche-droite du strobe latéral calée sur la mesure (34,5 s).
+ * plafond et le mouvement continu autour de l'écran, le 2026-12-28 pour la
+ * plage de tilt signée et le pool de points étendu, le 2026-12-29 pour la
+ * planification cinématique des figures de lyres (vitesse et cône atteignable),
+ * puis le même jour pour la chorégraphie et le calage musical des lyres, et
+ * pour la bascule gauche-droite du strobe latéral calée sur la mesure : le
+ * mono reste figé, seuls les canaux pan, tilt et strobe latéral changent.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -60,24 +64,24 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     name: "duo de 2 mobiles",
     patch: DUO,
     hashes: [
-      "7d7aaf7ed549484d69c9f6ab5f1dd6c1fe6106026bfed57352bd68d64217a89f",
-      "2724e356328f813a8bd0d705e7fc5cf0fdb583654e98bef3e942a91f67c01239",
-      "4eb5f6f1d9fb4dc155d3505d82e6a15016aef6393f1caa3ee167b6bea804275c",
-      "c9a24c9699b3d3ca3298788edb83c41a4cc18847d69f0e4187756188991a7d74",
-      "ddf7890d61926bc5f470d6e49b352ceba00407d49bd7513d640b085a900087cc",
-      "1af84daaa34658a55a6267a49a80d93423f3858bb060131dbc1d09aea795bcac",
+      "a31ea8c4a4152bbf3c2146981c2d2c6f91355397d5fc2caa0d6afbf6ba9e3146",
+      "60e6a20da83d4ac3874de37e5be0d3ec0752f227254fe2df49b3fab806ca52be",
+      "944b510435198aa8c5247298b7d532441506d5be95afb567f60943e126eb0bc2",
+      "0c1d74a8003867ade2e0c6cfaa701e9039a262d4098d69b60ae14a86652cd694",
+      "a987ab9b2aaea7428f184a2978a94344f67c16f4dadc8a7a1b8279c1c2e79fcc",
+      "f254e225df0ce51d9fbe297b37b1ad7cdfa09b5685e607da667892347b346f66",
     ],
   },
   {
     name: "troupe 4 fixtures",
     patch: TROUPE,
     hashes: [
-      "8f2032dcb35d0f874b1ea48ddf8c952046f7cd0954a0d45c0f10a8e88ea21d95",
-      "58182498b518b4a546dba6f60c0602f4013ade4052d489217f0145edac47053b",
-      "b9a200b17e36296afa3e11673cb0267ae683d85b0f85e95606993cd5f12784eb",
-      "26e9b5221d407856d8e8bef4e528e4f8d095e3e58b7008e133cb4fa8ff1d528d",
-      "698bd966cadf0a79a11d5c8b5a0b9d47ebe5a432a845b081d604f7f51b65949f",
-      "28e39e643a321d70e89d32851ba441348e4204dc83f989d32e948735b93dd46e",
+      "cb3b76291e20234f447e1398a461182adb9a48b6700e2946cabccbff473f0261",
+      "dd17fcc02ae3ea4ea3b7d8ebc0ac11b704f3e8aba0bfcd90ec874df110df9f01",
+      "fde2e4e45c7b8dcfe3296d4fc7b62f576a9fd823c61b098d6776fa984599f1cd",
+      "8c1a5eebb755159d75a9e151dd9fd262b6573d0c13047abb6ac9f2bc99172983",
+      "f09313a0cdbfb518ddfd8038fed2f3369ff9f2c7154e827291d14ee93305a90c",
+      "ab34db28f9766ebce24f969ddf25c79c2c9668ebb74e9f95d71a36cdc8f0285c",
     ],
   },
 ];

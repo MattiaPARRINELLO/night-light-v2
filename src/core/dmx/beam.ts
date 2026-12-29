@@ -12,7 +12,13 @@
  * public, origine au sol au centre de la salle, tout en mètres.
  */
 
-import { aimAngles, angularDeltaDeg, dmxToDegrees, dmxToDegrees16 } from "./aim";
+import {
+  aimAngles,
+  angularDeltaDeg,
+  axisMotorBounds,
+  dmxToDegrees,
+  dmxToDegrees16,
+} from "./aim";
 import { strobeDmxFrequencyHz } from "./strobe";
 import type { ChannelFunction, Fixture, Patch, Room } from "./types";
 import { TUNING } from "./tuning";
@@ -154,32 +160,23 @@ function axisDegrees(
   if (coarse === null) return null;
 
   const { orientation, invert } = fixture.placement;
+  const bounds = axisMotorBounds(orientation, axis);
   const fine = channelValue(universe, fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
+  const inverted = axis === "pan" ? invert.pan : invert.tilt;
   if (fine !== null) {
-    return dmxToDegrees16(
-      coarse,
-      fine,
-      axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg,
-      axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg,
-      axis === "pan" ? invert.pan : invert.tilt,
-    );
+    return dmxToDegrees16(coarse, fine, bounds.minDeg, bounds.spanDeg, inverted);
   }
 
-  return dmxToDegrees(
-    coarse,
-    axis === "pan" ? orientation.panZeroDeg : orientation.tiltZeroDeg,
-    axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg,
-    axis === "pan" ? invert.pan : invert.tilt,
-  );
+  return dmxToDegrees(coarse, bounds.minDeg, bounds.spanDeg, inverted);
 }
 
 /**
  * Angle de l'axe, interpolé entre deux trames quand un mélange est fourni.
  *
- * L'interpolation se fait dans le domaine angulaire : sur une course de plus
- * d'un tour, une valeur qui passe de 359° à 1° avance de 2° et non de 358°.
- * Sans cela, le faisceau ferait un tour complet en sens inverse à chaque
- * franchissement du zéro.
+ * Sur une course finie, on interpole la coordonnée moteur réelle : sur une
+ * lyre 540°, passer de 359° à 0° fait bien parcourir 359° au moteur, pas 1°.
+ * Seule une course d'exactement un tour est périodique, et prend alors le
+ * plus court chemin à travers la couture du zéro.
  */
 function blendedAxisDegrees(
   universe: Uint8Array,
@@ -193,8 +190,13 @@ function blendedAxisDegrees(
   const previous = axisDegrees(blend.previous, fixture, axis);
   if (previous === null) return current;
 
+  const { orientation } = fixture.placement;
+  const rangeDeg = axis === "pan" ? orientation.panRangeDeg : orientation.tiltRangeDeg;
   const mix = clamp(blend.mix, 0, 1);
-  return previous + angularDeltaDeg(previous, current) * mix;
+  if (Math.abs(rangeDeg - 360) <= 1e-6) {
+    return previous + angularDeltaDeg(previous, current) * mix;
+  }
+  return previous + (current - previous) * mix;
 }
 
 

@@ -66,7 +66,7 @@ describe("instantiateTemplate", () => {
       orientation: {
         panZeroDeg: 0,
         tiltZeroDeg: 0,
-        panRangeDeg: 540,
+        panRangeDeg: 360,
         tiltRangeDeg: 180,
       },
       invert: { pan: false, tilt: false },
@@ -131,6 +131,18 @@ describe("PAR RGBW 4 canaux", () => {
       "bleu",
       "blanc",
     ]);
+  });
+});
+
+describe("Wash RGBW 9 canaux", () => {
+  test("déclare la course réelle de pan 360° et de tilt 180°", () => {
+    const wash = TEMPLATES.find((template) => template.id === "wash-rgbw-9ch");
+    if (wash === undefined) throw new Error("gabarit wash 9 canaux absent");
+
+    const fixture = instantiateTemplate(wash, 1, "wash-9ch");
+
+    expect(fixture.placement.orientation.panRangeDeg).toBe(360);
+    expect(fixture.placement.orientation.tiltRangeDeg).toBe(180);
   });
 });
 

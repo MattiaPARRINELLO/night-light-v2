@@ -135,7 +135,7 @@ function referencePatch(): Patch {
     fixture.placement.orientation = {
       panZeroDeg: 0,
       tiltZeroDeg: 13.8,
-      panRangeDeg: 540,
+      panRangeDeg: 360,
       tiltRangeDeg: 180,
     };
     fixture.role = corner.role;
@@ -152,7 +152,7 @@ function referencePatch(): Patch {
     fixture.placement.orientation = {
       panZeroDeg: wash.x < 0 ? 90 : -90,
       tiltZeroDeg: 16.7,
-      panRangeDeg: 540,
+      panRangeDeg: 360,
       tiltRangeDeg: 180,
     };
     fixtures.push(fixture);

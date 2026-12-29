@@ -19,7 +19,12 @@ import {
   solveMultiCalibration,
 } from "../../src/core/dmx/calibration";
 import { cloneFixture } from "../../src/core/dmx/fixtures";
-import { createEmptyPatch, validatePatch } from "../../src/core/dmx/patch";
+import {
+  createEmptyPatch,
+  PATCH_VERSION,
+  parsePatch,
+  validatePatch,
+} from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
 import { zoneCenterPoint } from "../../src/core/dmx/zone";
@@ -51,7 +56,7 @@ function lyreFixture(): Fixture {
     orientation: {
       panZeroDeg: -90,
       tiltZeroDeg: -30,
-      panRangeDeg: 540,
+      panRangeDeg: 360,
       tiltRangeDeg: 180,
     },
     invert: { pan: false, tilt: false },
@@ -142,6 +147,18 @@ describe("calibrage multi-points", () => {
 
     expect(solution.orientation).toEqual(before);
     expect(solution.residuals).toEqual([]);
+  });
+});
+
+describe("plage de tilt centrée dans le calibrage", () => {
+  test("le tilt au zéro tombe au milieu du canal et le bas reste atteignable", () => {
+    const fixture = washFixture();
+    const center = calibrationDmxForTarget(fixture, { x: 0, y: 1.5, z: 0 });
+    const low = calibrationDmxForTarget(fixture, { x: 0, y: 0.7, z: 0 });
+
+    expect(center.tilt).toBeGreaterThanOrEqual(127);
+    expect(center.tilt).toBeLessThanOrEqual(128);
+    expect(low.tilt).toBeLessThan(center.tilt);
   });
 });
 
@@ -304,6 +321,143 @@ describe("relevé enregistré réutilisable", () => {
   });
 });
 
+
+describe("migration des relevés de tilt vers la plage centrée", () => {
+  function legacyPatch(fixture: Fixture): Record<string, unknown> {
+    return {
+      ...createEmptyPatch(),
+      version: 5,
+      fixtures: [fixture],
+    };
+  }
+
+  test("un relevé v5 au centre (tilt 0) est réencodé au milieu du canal", () => {
+    const fixture = washFixture();
+    fixture.calibrationSamples = [
+      {
+        id: "centre",
+        pointId: "auto-zone-centre",
+        label: "Zone centre",
+        target: { x: 0, y: 1.5, z: 0 },
+        pan: 0,
+        tilt: 0,
+        enabled: true,
+      },
+    ];
+    const parsed = parsePatch(JSON.stringify(legacyPatch(fixture)));
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.patch.version).toBe(PATCH_VERSION);
+    const migrated = parsed.patch.fixtures[0]!;
+    const sample = migrated.calibrationSamples![0]!;
+    expect(sample.enabled).toBe(true);
+    expect(sample.tilt).toBe(128);
+    expect(calibrationDmxForSample(sample)).toEqual({ pan: 0, tilt: 128 });
+    const targetDmx = calibrationDmxForTarget(migrated, { x: 0, y: 1.5, z: 0 });
+    expect(Math.abs(sample.tilt - targetDmx.tilt)).toBeLessThanOrEqual(1);
+    const solution = solveMultiCalibration(migrated, [sample]);
+    expect(Math.abs(solution.orientation.tiltZeroDeg - 16.7)).toBeLessThan(1);
+    expect(solution.rmsDeg).toBeLessThan(1);
+  });
+
+  test("respecte l'inversion de placement et min, max, inversion du canal tilt", () => {
+    const fixture = washFixture();
+    fixture.placement.invert.tilt = true;
+    const tilt = fixture.channels.find((channel) => channel.fn === "tilt")!;
+    tilt.min = 20;
+    tilt.max = 200;
+    tilt.invert = true;
+    fixture.calibrationSamples = [
+      {
+        id: "centre",
+        pointId: "auto-zone-centre",
+        label: "Zone centre",
+        target: { x: 0, y: 1.5, z: 0 },
+        pan: 0,
+        tilt: 55,
+        enabled: true,
+      },
+    ];
+    const parsed = parsePatch(JSON.stringify(legacyPatch(fixture)));
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const migrated = parsed.patch.fixtures[0]!;
+    const sample = migrated.calibrationSamples![0]!;
+    expect(sample.enabled).toBe(true);
+    expect(sample.tilt).toBe(145);
+    expect(
+      Math.abs(
+        sample.tilt - calibrationDmxForTarget(migrated, { x: 0, y: 1.5, z: 0 }).tilt,
+      ),
+    ).toBeLessThanOrEqual(1);
+    const solution = solveMultiCalibration(migrated, [sample]);
+    expect(Math.abs(solution.orientation.tiltZeroDeg - 16.7)).toBeLessThan(1);
+  });
+
+  test("migre aussi un relevé 16 bits", () => {
+    const fixture = lyreFixture();
+    const target = { x: 0, y: 1.5, z: 0 };
+    fixture.placement.orientation.tiltZeroDeg = calibrationAnglesForTarget(
+      fixture,
+      target,
+    ).tiltDeg;
+    fixture.calibrationSamples = [
+      {
+        id: "lyre-centre",
+        pointId: "auto-zone-centre",
+        label: "Zone centre",
+        target,
+        pan: 85,
+        tilt: 0,
+        tiltFine: 0,
+        enabled: true,
+      },
+    ];
+    const parsed = parsePatch(JSON.stringify(legacyPatch(fixture)));
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const migrated = parsed.patch.fixtures[0]!;
+    const sample = migrated.calibrationSamples![0]!;
+    expect(sample.enabled).toBe(true);
+    expect(sample.tilt).toBe(128);
+    expect(sample.tiltFine).toBe(0);
+    const targetDmx = calibrationDmxForTarget(migrated, target);
+    expect(Math.abs(sample.tilt - targetDmx.tilt)).toBeLessThanOrEqual(1);
+    const solution = solveMultiCalibration(migrated, [sample]);
+    expect(
+      Math.abs(
+        solution.orientation.tiltZeroDeg - fixture.placement.orientation.tiltZeroDeg,
+      ),
+    ).toBeLessThan(1);
+    expect(solution.rmsDeg).toBeLessThan(1);
+  });
+
+  test("désactive un relevé hors de la nouvelle plage au lieu de le décaler", () => {
+    const fixture = washFixture();
+    fixture.calibrationSamples = [
+      {
+        id: "hors-plage",
+        pointId: "auto-zone-centre",
+        label: "Hors plage",
+        target: { x: 0, y: 1.5, z: 0 },
+        pan: 0,
+        tilt: 200,
+        enabled: true,
+      },
+    ];
+    const parsed = parsePatch(JSON.stringify(legacyPatch(fixture)));
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const sample = parsed.patch.fixtures[0]!.calibrationSamples![0]!;
+    expect(sample.enabled).toBe(false);
+    expect(sample.tilt).toBe(200);
+    expect(recordedSampleForPoint(parsed.patch.fixtures[0]!, "auto-zone-centre")).toBeNull();
+  });
+});
 
 describe("cohérence des relevés", () => {
   test("accepte des relevés géométriquement cohérents", () => {

@@ -23,6 +23,48 @@ export interface AimAngles {
   tiltDeg: number;
 }
 
+/** Orientation mécanique minimale d'un appareil, lue dans le patch. */
+export interface AxisOrientation {
+  panZeroDeg: number;
+  panRangeDeg: number;
+  tiltZeroDeg: number;
+  tiltRangeDeg: number;
+}
+
+/** Bornes angulaires d'un axe moteur dans le repère de la salle. */
+export interface AxisBounds {
+  /** Angle correspondant à la valeur DMX 0. */
+  minDeg: number;
+  /** Angle correspondant à la valeur DMX 255. */
+  maxDeg: number;
+  /** Course totale entre les deux butées, en degrés. */
+  spanDeg: number;
+}
+
+/**
+ * Bornes physiques d'un axe mécanique.
+ *
+ * Le pan part de son zéro vers le positif, comme avant. Le tilt est une plage
+ * signée centrée sur son zéro : `tiltZeroDeg` est la visée médiane et la course
+ * s'étend de `-range/2` à `+range/2` autour d'elle. Le DMX 0 tombe donc sur la
+ * butée basse et le milieu de canal sur le zéro, ce qui utilise toute la
+ * course d'un côté comme de l'autre de la ligne de visée.
+ */
+export function axisMotorBounds(orientation: AxisOrientation, axis: "pan" | "tilt"): AxisBounds {
+  if (axis === "pan") {
+    const minDeg = orientation.panZeroDeg;
+    const spanDeg = orientation.panRangeDeg;
+    return { minDeg, maxDeg: minDeg + spanDeg, spanDeg };
+  }
+  const spanDeg = orientation.tiltRangeDeg;
+  const half = spanDeg / 2;
+  return {
+    minDeg: orientation.tiltZeroDeg - half,
+    maxDeg: orientation.tiltZeroDeg + half,
+    spanDeg,
+  };
+}
+
 /** Direction du regard depuis `from` vers `target`. */
 export function aimAngles(from: Point3, target: Point3): AimAngles {
   const dx = target.x - from.x;
@@ -38,21 +80,58 @@ export function aimAngles(from: Point3, target: Point3): AimAngles {
   return { panDeg, tiltDeg };
 }
 
+/**
+ * Coordonnée moteur équivalente d'un angle, dans la plage physique autorisée.
+ *
+ * Sur une course d'au moins un tour, une même direction physique possède
+ * plusieurs coordonnées moteur séparées de 360°. On retient celle la plus
+ * proche de `referenceDeg` (par défaut le milieu décalé de la course, ce qui
+ * place la couture à l'opposé du zéro) pour ne jamais sauter de joint. Une
+ * course plus courte qu'un tour borne simplement l'angle.
+ */
+export function equivalentMotorDeg(
+  deg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  referenceDeg: number = zeroDeg + rangeDeg - 180,
+): number {
+  if (!(rangeDeg > 0)) return zeroDeg;
+  if (rangeDeg < 360) return clamp(deg, zeroDeg, zeroDeg + rangeDeg);
+
+  const maxDeg = zeroDeg + rangeDeg;
+  const base = zeroDeg + wrapPositive(deg - zeroDeg, 360);
+  let best = base;
+  let bestDistance = Math.abs(base - referenceDeg);
+  for (let candidate = base + 360; candidate <= maxDeg + 1e-9; candidate += 360) {
+    const distance = Math.abs(candidate - referenceDeg);
+    if (distance < bestDistance - 1e-9) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
 /** Conversion angle vers valeur DMX, avec zéro mécanique, amplitude et inversion. */
 export function degreesToDmx(
   deg: number,
   zeroDeg: number,
   rangeDeg: number,
   invert: boolean,
+  referenceDeg?: number,
 ): number {
   if (rangeDeg <= 0) throw new Error("rangeDeg doit être strictement positif");
 
   // Une course d'au moins un tour peut atteindre n'importe quelle direction :
   // on ramène l'angle dans le tour, sinon un pan négatif (viser à gauche du
-  // zéro) serait borné à 0 et le faisceau partirait du mauvais côté.
+  // zéro) serait borné à 0 et le faisceau partirait du mauvais côté. Avec une
+  // référence de position précédente, on choisit l'équivalent le plus proche
+  // dans la plage pour rester continu autour du zéro.
   const relative =
     rangeDeg >= 360
-      ? wrapPositive(deg - zeroDeg, 360)
+      ? referenceDeg === undefined
+        ? wrapPositive(deg - zeroDeg, 360)
+        : equivalentMotorDeg(deg, zeroDeg, rangeDeg, referenceDeg) - zeroDeg
       : clamp(deg - zeroDeg, 0, rangeDeg);
   const raw = (relative / rangeDeg) * 255;
   const value = Math.round(clamp(raw, 0, 255));
@@ -89,12 +168,15 @@ export function degreesToDmx16(
   zeroDeg: number,
   rangeDeg: number,
   invert: boolean,
+  referenceDeg?: number,
 ): DmxPair {
   if (rangeDeg <= 0) throw new Error("rangeDeg doit être strictement positif");
 
   const relative =
     rangeDeg >= 360
-      ? wrapPositive(deg - zeroDeg, 360)
+      ? referenceDeg === undefined
+        ? wrapPositive(deg - zeroDeg, 360)
+        : equivalentMotorDeg(deg, zeroDeg, rangeDeg, referenceDeg) - zeroDeg
       : clamp(deg - zeroDeg, 0, rangeDeg);
   const raw = Math.round(clamp((relative / rangeDeg) * 65535, 0, 65535));
   const value = invert ? 65535 - raw : raw;
@@ -163,9 +245,21 @@ export function motorDegreesToDmx(
  * butées : c'est cette marge symétrique que la figure peut utiliser sans se
  * coller en butée.
  */
-export function usableSpanDeg(angleDeg: number, zeroDeg: number, rangeDeg: number): number {
+export function usableSpanDeg(
+  angleDeg: number,
+  zeroDeg: number,
+  rangeDeg: number,
+  centered = false,
+): number {
   if (!(rangeDeg > 0)) return 0;
   if (rangeDeg >= 360) return 360;
+
+  if (centered) {
+    const half = rangeDeg / 2;
+    const relative = angleDeg - zeroDeg;
+    if (Math.abs(relative) > half) return 0;
+    return 2 * Math.min(half + relative, half - relative);
+  }
 
   const relative = wrapPositive(angleDeg - zeroDeg, 360);
   if (relative > rangeDeg) return 0;
@@ -335,6 +429,135 @@ export function leadCoordinateDeg(
   const velocity = (targetDeg - previousTargetDeg) / dtSec;
   const limited = clamp(velocity, -maxSpeedDegPerSec, maxSpeedDegPerSec);
   return clamp(targetDeg + limited * tauSec, minDeg, maxDeg);
+}
+
+/** État continu d'un axe lissé, pour dérouler les courses d'un tour et plus. */
+export interface AxisSmoothingState {
+  /** Coordonnée continue suivie par le filtre. */
+  phaseDeg: number;
+  /** Dernière cible continue, utilisée comme référence au tour suivant. */
+  targetPhaseDeg: number;
+}
+
+/** Résultat d'un pas de lissage : phase conservée et coordonnée physique émise. */
+export interface SmoothedAxis extends AxisSmoothingState {
+  /** Coordonnée dans la plage physique, prête à être encodée en DMX. */
+  motorDeg: number;
+}
+
+/**
+ * Fait avancer le lissage d'un axe mécanique d'une image.
+ *
+ * Une course d'un tour exact est périodique : on déroule la cible par le plus
+ * court chemin puis on replie la phase seulement à l'encodage, pour ne jamais
+ * bloquer le moteur sur la borne haute. Une course de plus d'un tour laisse
+ * plusieurs coordonnées valables pour une même direction : on retient la plus
+ * proche de la cible précédente dans la plage physique. Une course plus courte
+ * reste un segment borné classique.
+ */
+export function smoothMotorAxis(
+  targetDeg: number,
+  previous: AxisSmoothingState | undefined,
+  dtSec: number,
+  tauSec: number,
+  maxSpeedDegPerSec: number,
+  zeroDeg: number,
+  rangeDeg: number,
+): SmoothedAxis {
+  const minDeg = zeroDeg;
+  const maxDeg = zeroDeg + rangeDeg;
+  const reference = previous?.targetPhaseDeg ?? previous?.phaseDeg ?? targetDeg;
+
+  if (Math.abs(rangeDeg - 360) <= 1e-6) {
+    let delta = angularDeltaDeg(reference, targetDeg);
+    // Une cible exactement à la borne haute (preset 16 bits max) et égale à la
+    // référence modulo 360 doit viser le tour complet, pas rester au zéro.
+    if (
+      Math.abs(delta) <= 1e-9 &&
+      Math.abs(targetDeg - maxDeg) <= 1e-6 &&
+      Math.abs(reference - maxDeg) > 1e-6
+    ) {
+      delta = 360;
+    }
+    const targetPhase = reference + delta;
+    const motorOf = (phase: number): number =>
+      Math.abs(phase - maxDeg) <= 0.02 ? maxDeg : zeroDeg + wrapPositive(phase - zeroDeg, 360);
+    if (previous === undefined) {
+      return {
+        phaseDeg: targetPhase,
+        targetPhaseDeg: targetPhase,
+        motorDeg: motorOf(targetPhase),
+      };
+    }
+    const lead = advancePhaseTarget(
+      targetPhase,
+      previous.targetPhaseDeg,
+      dtSec,
+      tauSec,
+      maxSpeedDegPerSec,
+    );
+    const next = stepSmoothedCoordinate(
+      previous.phaseDeg,
+      lead,
+      dtSec,
+      tauSec,
+      maxSpeedDegPerSec,
+    );
+    return {
+      phaseDeg: next,
+      targetPhaseDeg: targetPhase,
+      motorDeg: motorOf(next),
+    };
+  }
+
+  const targetPhase =
+    rangeDeg > 360
+      ? equivalentMotorDeg(targetDeg, zeroDeg, rangeDeg, reference)
+      : clamp(targetDeg, minDeg, maxDeg);
+  if (previous === undefined) {
+    return { phaseDeg: targetPhase, targetPhaseDeg: targetPhase, motorDeg: targetPhase };
+  }
+  const lead = leadCoordinateDeg(
+    targetPhase,
+    previous.targetPhaseDeg,
+    dtSec,
+    tauSec,
+    maxSpeedDegPerSec,
+    minDeg,
+    maxDeg,
+  );
+  const next = clamp(
+    stepSmoothedCoordinate(previous.phaseDeg, lead, dtSec, tauSec, maxSpeedDegPerSec),
+    minDeg,
+    maxDeg,
+  );
+  return { phaseDeg: next, targetPhaseDeg: targetPhase, motorDeg: next };
+}
+
+/** Avance une cible linéaire de la distance parcourue pendant la constante de temps. */
+function advancePhaseTarget(
+  targetDeg: number,
+  previousTargetDeg: number,
+  dtSec: number,
+  tauSec: number,
+  maxSpeedDegPerSec: number,
+): number {
+  if (!Number.isFinite(previousTargetDeg) || dtSec <= 0 || tauSec <= 0) return targetDeg;
+  const velocity = (targetDeg - previousTargetDeg) / dtSec;
+  const limited = clamp(velocity, -maxSpeedDegPerSec, maxSpeedDegPerSec);
+  return targetDeg + limited * tauSec;
+}
+
+/** Filtre exponentiel puis limite de vitesse d'une coordonnée continue. */
+function stepSmoothedCoordinate(
+  previousDeg: number,
+  targetDeg: number,
+  dtSec: number,
+  tauSec: number,
+  maxSpeedDegPerSec: number,
+): number {
+  const eased = smoothCoordinate(previousDeg, targetDeg, dtSec, tauSec);
+  return limitCoordinateStep(previousDeg, eased, maxSpeedDegPerSec, dtSec);
 }
 
 /**

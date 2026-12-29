@@ -69,7 +69,7 @@ function fixture(
     placement: {
       position,
       mount: category === "lyre" ? "pont" : "sol",
-      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 540, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -463,6 +463,24 @@ describe("limites mécaniques", () => {
       amplitudeScale: 1,
       cycleStretch: 1,
     });
+  });
+
+  test("une course de tilt dégénérée ne fait pas sauter l'amplitude autour de zéro", () => {
+    const limits = {
+      distanceM: 5,
+      verticalM: 1.5,
+      panSpanDeg: 360,
+      tiltSpanDeg: 0,
+      panMaxSpeedDegPerSec: 600,
+      tiltMaxSpeedDegPerSec: 600,
+      beatPeriodSec: 0.5,
+    };
+    const center = fitSpatialTargetToLimits({ x: 0, z: 0 }, 2, limits, 4);
+    const tiny = fitSpatialTargetToLimits({ x: 1e-4, z: 0 }, 2, limits, 4);
+    const full = fitSpatialTargetToLimits({ x: 0.5, z: -0.25 }, 2, limits, 4);
+    expect(center.amplitudeScale).toBe(1);
+    expect(tiny.amplitudeScale).toBeCloseTo(1, 6);
+    expect(full.amplitudeScale).toBeCloseTo(1, 6);
   });
 
   test("chaque primitive peut être pliée aux limites sans sortir de la cible", () => {

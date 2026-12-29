@@ -19,8 +19,8 @@ export const GRID_STEP_M = 0.5;
 /** Tolérance d'accrochage aux parois, au sol et au pont, en mètres. */
 export const SNAP_TOLERANCE_M = 0.25;
 
-/** Amplitude mécanique par défaut, en degrés, quand rien n'est connu. */
-export const DEFAULT_PAN_RANGE_DEG = 540;
+/** Amplitude mécanique par défaut du pan, en degrés, quand rien n'est connu. */
+export const DEFAULT_PAN_RANGE_DEG = 360;
 export const DEFAULT_TILT_RANGE_DEG = 180;
 
 export interface SnapOptions {
@@ -169,9 +169,12 @@ function snapVertical(
 /**
  * Orientation qui regarde `target` depuis `position`.
  *
- * Le zéro mécanique est placé sur la cible : à valeur DMX nulle, l'appareil
- * éclaire déjà le centre de la salle. Les amplitudes sont conservées, avec les
- * valeurs par défaut quand elles sont absentes ou invalides.
+ * Le zéro est placé sur la cible : le pan y trouve son origine, et le tilt y
+ * est le milieu de sa plage signée (`±tiltRangeDeg/2`). Un appareil neuf vise
+ * donc le centre de la salle au milieu de sa course de tilt, et peut monter
+ * comme descendre sans buter sur la ligne de visée. Les amplitudes sont
+ * conservées, avec les valeurs par défaut quand elles sont absentes ou
+ * invalides.
  */
 export function orientationTowards(
   position: Point3,

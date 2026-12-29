@@ -30,7 +30,7 @@ function fixture(
     channels: [{ address: 1, fn: "dimmer" }],
     placement: {
       position,
-      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 540, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };

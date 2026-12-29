@@ -62,6 +62,7 @@ describe("defaultPlacement", () => {
 
     expect(lyre.orientation.panZeroDeg).toBe(0);
     expect(lyre.orientation.tiltZeroDeg).toBeLessThan(0);
+    expect(DEFAULT_PAN_RANGE_DEG).toBe(360);
     expect(lyre.orientation.panRangeDeg).toBe(DEFAULT_PAN_RANGE_DEG);
     expect(lyre.orientation.tiltRangeDeg).toBe(DEFAULT_TILT_RANGE_DEG);
     expect(lyre.invert).toEqual({ pan: false, tilt: false });

@@ -44,8 +44,10 @@ import {
   fitSpatialTargetToLimits,
   neutralDirective,
   spatialDirectives,
+  type SpatialDirective,
   type SpatialPrimitive,
 } from "./primitives";
+import { rigProfile } from "./rig";
 import { spatialRoom, type SpatialFixture, type SpatialRole, type SpatialSide } from "./spatial";
 import { TUNING } from "./tuning";
 import type { Fixture, FixtureRole, Patch } from "./types";
@@ -131,6 +133,8 @@ export interface CueMovementLayer {
   amplitudeScale: number;
   cycleStretch: number;
   cycleBeats: number;
+  /** Multiple de la durée d'une mesure appliqué au cycle, 1 par défaut. */
+  cycleFactor?: number;
 }
 
 /** Couche d'accent d'impact : flash de dimmer et blanc ponctuel. */
@@ -186,6 +190,8 @@ export interface CueDevicePlan {
   /** Budget effectivement accordé à cet appareil après capacités et mode réduit. */
   safety: CueSafety;
   layers: CueDeviceLayers;
+  /** Couche de mouvement de l'étape précédente pendant un fondu de look. */
+  previousMovement: CueMovementLayer | null;
   /** Vrai pour la variante mono. */
   solo: boolean;
   /** Look multi-appareils retenu. */
@@ -223,6 +229,8 @@ export interface CompileCueOptions {
   beatIndex?: number;
   beatPhase?: number;
   beatPeriodSec?: number;
+  /** Nombre de temps par mesure (3 ou 4) pour aligner les cycles sur la mesure. */
+  meterBeats?: number;
   /** Instant dans le cue pour choisir l'étape de look courante. */
   time?: number;
   /** Graine du morceau, pour les replis qui n'ont pas de partition. */
@@ -291,12 +299,23 @@ const INTENTION_MOTION: Record<
   fin: { kind: "croisement", primitive: "symetrie", cycleFactor: 2 },
 };
 
-/** Variante imposée par le nombre d'appareils du patch. */
+/**
+ * Variante imposée par la salle, lue sur le même profil que le directeur.
+ *
+ * Dès qu'une tête mobile est installée, le mode de la salle (solo, duo, troupe)
+ * décide de la variante, comme pour les moteurs, les kicks et les strobes. Une
+ * salle sans tête mobile garde la distribution historique selon son nombre
+ * d'appareils fixes.
+ */
 export function cueVariantFor(patch: Patch): CueVariant {
-  const count = patch.fixtures.length;
-  if (count <= 1) return "mono";
-  if (count === 2) return "duo";
-  return "troupe";
+  const rig = rigProfile(patch);
+  if (rig.mobileCount === 0) {
+    if (patch.fixtures.length <= 1) return "mono";
+    return patch.fixtures.length === 2 ? "duo" : "troupe";
+  }
+  if (rig.mode === "solo") return "mono";
+  if (rig.mode === "couple") return "duo";
+  return rig.mode;
 }
 
 /** Intentions déduites d'un cue, dans l'ordre stable du vocabulaire. */
@@ -393,6 +412,14 @@ function compileResolved(
 ): CompiledCuePlan {
   const patch = options.patch;
   const variant = cueVariantFor(patch);
+  // Le vocabulaire solo ne s'applique qu'à une salle d'un seul appareil : une
+  // tête mobile entourée de PAR fixes garde les motifs multi-appareils.
+  const soloRoom = variant === "mono" && patch.fixtures.length <= 1;
+  // Une tête mobile seule dans une salle de plusieurs appareils garde le
+  // vocabulaire mono pour son mouvement, mais les autres couches se répartissent
+  // comme sur plusieurs appareils : les PAR fixes ne doivent pas s'éteindre.
+  const groupVariant: CueVariant =
+    variant === "mono" && patch.fixtures.length > 1 ? "duo" : variant;
   const spatial = spatialRoom(patch);
   const fixtureById = new Map(patch.fixtures.map((fixture) => [fixture.id, fixture]));
   const beatIndex = finiteOr(options.beatIndex, 0);
@@ -404,10 +431,13 @@ function compileResolved(
   const flags = intentionFlags(intentions);
   const energy = clamp01(cue.intent.energy);
   const time = finiteOr(options.time, cue.start);
-  const lookStep = currentLookStep(cue.looks ?? [], time, cue.start);
+  const looks = cue.looks ?? [];
+  const lookStep = currentLookStep(looks, time, cue.start);
+  const lookIndex = lookStep === null ? -1 : looks.indexOf(lookStep);
+  const previousLookStep = lookIndex > 0 ? looks[lookIndex - 1]! : null;
   const look = resolveLook(cue, lookStep, options.seed ?? 0, cue.index ?? 0);
   const soloLook =
-    variant === "mono" ? resolveSoloLook(cue, lookStep, options.seed ?? 0, cue.index ?? 0) : null;
+    soloRoom ? resolveSoloLook(cue, lookStep, options.seed ?? 0, cue.index ?? 0) : null;
   const colorRole = currentColorRole(cue.colors, time);
   const motion = INTENTION_MOTION[primary];
   const movementKind = lookStep?.movement ?? motion.kind;
@@ -423,22 +453,28 @@ function compileResolved(
   const emitDevices = ordered.filter((entry) => canEmit(fixtureById.get(entry.fixtureId)!));
 
   const washIds = new Set(
-    distributionFor(washDevicesFor(colorDevices, fixtureById, variant), variant),
+    distributionFor(washDevicesFor(colorDevices, fixtureById, groupVariant), groupVariant),
   );
   const accentIds = new Set(
     distributionFor(
-      accentDevicesFor(colorDevices, fixtureById, variant, beatIndex),
-      variant,
+      accentDevicesFor(colorDevices, fixtureById, groupVariant, beatIndex),
+      groupVariant,
     ),
   );
   const strobeIds = new Set(
     distributionFor(
-      strobeDevicesFor(emitDevices, fixtureById, variant, beatIndex),
-      variant,
+      strobeDevicesFor(emitDevices, fixtureById, groupVariant, beatIndex),
+      groupVariant,
     ),
   );
 
-  const cycleBeats = TUNING.movementCycleBeats * motion.cycleFactor;
+  const meterBeats =
+    options.meterBeats !== undefined &&
+    Number.isFinite(options.meterBeats) &&
+    options.meterBeats >= 1
+      ? Math.round(options.meterBeats)
+      : 4;
+  const cycleBeats = meterBeats * motion.cycleFactor;
   // Le repos éteint la lumière, pas les moteurs : une tête continue sa figure
   // dans le noir et se replace ainsi avant le moment suivant. Seule une
   // sécurité de mouvement coupée l'immobilise.
@@ -446,6 +482,24 @@ function compileResolved(
   const movementDirectives = movementWanted
     ? spatialDirectives({
         primitive: movementPrimitive,
+        devices: motionDevices,
+        beatIndex,
+        beatPhase,
+        cycleBeats,
+      })
+    : new Map();
+  const transitionActive =
+    lookStep !== null &&
+    previousLookStep !== null &&
+    time - lookStep.start < TUNING.lookTransitionBeats * beatPeriodSec;
+  const previousMovementWanted =
+    movementWanted &&
+    transitionActive &&
+    previousLookStep !== null &&
+    previousLookStep.movement !== movementKind;
+  const previousMovementDirectives = previousMovementWanted
+    ? spatialDirectives({
+        primitive: PRIMITIVE_BY_MOVEMENT[previousLookStep!.movement],
         devices: motionDevices,
         beatIndex,
         beatPhase,
@@ -477,8 +531,8 @@ function compileResolved(
             ? 0.75
             : 0.75 + 0.25 * energy;
 
-  const accentSide = accentSideFor(cue, variant, beatIndex, lookStep, colorRole, 1);
-  const leaderSide = leaderSideFor(variant, beatIndex, accentSide);
+  const accentSide = accentSideFor(cue, groupVariant, beatIndex, lookStep, colorRole, 1);
+  const leaderSide = leaderSideFor(groupVariant, beatIndex, meterBeats, accentSide);
   const devices: CueDevicePlan[] = [];
   const coverage: CueLayerCoverage = { wash: [], movement: [], accent: [], strobe: [] };
 
@@ -501,7 +555,7 @@ function compileResolved(
     const washDirective = washDirectives.get(fixture.id) ?? neutralDirective(0);
     const washActive = washIds.has(fixture.id) && caps.color;
     const washColor = washColorFor(
-      variant,
+      groupVariant,
       cue.intent.color,
       flags,
       safety,
@@ -519,8 +573,8 @@ function compileResolved(
       active: washActive,
       level: washLevel,
       color: washColor,
-      pattern: variant === "mono" ? (soloLook ?? "pose") : lookAmbient(look),
-      solo: variant === "mono",
+      pattern: soloRoom ? (soloLook ?? "pose") : lookAmbient(look),
+      solo: soloRoom,
       weight: clamp01(washDirective.weight),
       phase: washDirective.phase,
       side: washDirective.direction,
@@ -573,12 +627,35 @@ function compileResolved(
       amplitudeScale: fitted.amplitudeScale,
       cycleStretch: fitted.cycleStretch,
       cycleBeats,
+      cycleFactor: motion.cycleFactor,
     };
+    const previousMovement = previousMovementWanted
+      ? buildPreviousMovementLayer({
+          fixture,
+          patch,
+          entry,
+          deviceCount: motionDevices.length,
+          kind: previousLookStep!.movement,
+          primitive: PRIMITIVE_BY_MOVEMENT[previousLookStep!.movement],
+          directive: previousMovementDirectives.get(fixture.id) ?? neutralDirective(0),
+          active: movementActive,
+          variant,
+          limits,
+          reachScale,
+          beatIndex,
+          beatPhase,
+          energy,
+          seed: options.seed ?? 0,
+          cue,
+          cycleBeats,
+        })
+      : null;
 
     const accentAssigned = accentIds.has(fixture.id);
     const accentActive =
       accentAssigned && caps.color && safety.flash > 0 && !flags.repos;
-    const accentLeader = accentActive && (variant !== "duo" || sideSign(entry.side) === leaderSide);
+    const accentLeader =
+      accentActive && (groupVariant !== "duo" || sideSign(entry.side) === leaderSide);
     // Un impact nommé pèse 1, un accent de fond 0,65 ; le reste suit l'énergie.
     const accentExpression = clamp01(
       (flags.frapper || flags.blanc ? 1 : 0.65) * (0.55 + 0.45 * energy),
@@ -611,14 +688,14 @@ function compileResolved(
       weight: accentWeight,
       color: accentColor,
       leader: accentLeader,
-      side: accentSideForDevice(accentSide, entry, variant),
+      side: accentSideForDevice(accentSide, entry, groupVariant),
     };
 
     const strobeAssigned = strobeIds.has(fixture.id);
     const strobeActive =
       strobeAssigned && caps.emits && safety.strobe > 0 && !flags.repos;
     const strobeLeader =
-      strobeActive && (variant !== "duo" || sideSign(entry.side) === leaderSide);
+      strobeActive && (groupVariant !== "duo" || sideSign(entry.side) === leaderSide);
     // Le meneur claque à pleine expression, son répondant garde 55 %.
     const strobeExpression = clamp01(
       (flags.frapper || flags.blanc ? 1 : 0.65) * (strobeLeader ? 1 : 0.55),
@@ -642,7 +719,7 @@ function compileResolved(
       ),
       hardware: caps.hardwareStrobe,
       leader: strobeLeader,
-      side: accentSideForDevice(accentSide, entry, variant),
+      side: accentSideForDevice(accentSide, entry, groupVariant),
     };
 
     devices.push({
@@ -655,7 +732,8 @@ function compileResolved(
       capabilities: caps,
       safety: deviceSafety,
       layers: { wash, movement, accent, strobe },
-      solo: variant === "mono",
+      previousMovement,
+      solo: soloRoom,
       look: look.name,
       soloLook,
     });
@@ -862,7 +940,7 @@ function currentLookStep(
   if (looks.length === 0) return null;
   let selected = looks[0]!;
   for (const step of looks) {
-    if (step.start <= time + 1e-6) selected = step;
+    if (step.start <= time) selected = step;
     else break;
   }
   if (time < cueStart) return looks[0]!;
@@ -928,9 +1006,8 @@ function sideSubset(
 
 function distributionFor(
   devices: readonly SpatialFixture[],
-  variant: CueVariant,
+  _variant: CueVariant,
 ): string[] {
-  if (variant === "mono") return devices.length > 0 ? [devices[0]!.fixtureId] : [];
   return devices.map((entry) => entry.fixtureId);
 }
 
@@ -987,10 +1064,14 @@ function accentSideFor(
 function leaderSideFor(
   variant: CueVariant,
   beatIndex: number,
+  meterBeats: number,
   accentSide: -1 | 0 | 1,
 ): -1 | 0 | 1 {
   if (variant === "mono") return 0;
-  if (variant === "duo") return Math.floor(beatIndex / 8) % 2 === 0 ? -1 : 1;
+  if (variant === "duo") {
+    const unit = Math.max(1, meterBeats) * 2;
+    return Math.floor(beatIndex / unit) % 2 === 0 ? -1 : 1;
+  }
   return accentSide;
 }
 
@@ -1016,6 +1097,75 @@ function canEmit(fixture: Fixture): boolean {
   return canApply(fixture, "couleur");
 }
 
+interface PreviousMovementInput {
+  fixture: Fixture;
+  patch: Patch;
+  entry: SpatialFixture;
+  deviceCount: number;
+  kind: MovementKind;
+  primitive: SpatialPrimitive;
+  directive: SpatialDirective;
+  active: boolean;
+  variant: CueVariant;
+  limits: MovementLimits;
+  reachScale: number;
+  beatIndex: number;
+  beatPhase: number;
+  energy: number;
+  seed: number;
+  cue: CueCompileSource;
+  cycleBeats: number;
+}
+
+/** Couche de mouvement de l'étape précédente, pour un fondu de look continu. */
+function buildPreviousMovementLayer(input: PreviousMovementInput): CueMovementLayer {
+  const { patch, entry, directive, active } = input;
+  const normalizedTarget = active
+    ? input.variant === "mono"
+      ? monoMovementTarget(
+          patch,
+          entry,
+          input.deviceCount,
+          input.kind,
+          input.beatIndex,
+          input.beatPhase,
+          input.energy,
+          input.reachScale,
+          input.seed,
+          input.cue,
+        )
+      : directive.target
+    : { x: 0, z: 0 };
+  const fitted = active
+    ? fitSpatialTargetToLimits(
+        normalizedTarget,
+        TUNING.movementReach * patch.zone.area.radius * input.reachScale,
+        input.limits,
+        input.cycleBeats,
+      )
+    : { target: { x: 0, z: 0 }, amplitudeScale: 0, cycleStretch: 1 };
+  const target =
+    active && input.kind === "plafond" && fitted.amplitudeScale > 0
+      ? { ...fitted.target, lift: fitted.amplitudeScale }
+      : fitted.target;
+  return {
+    active,
+    kind: input.kind,
+    primitive: input.primitive,
+    phase: directive.phase,
+    weight: active ? clamp01(directive.weight) : 0,
+    direction: directive.direction,
+    leader: active && directive.leader,
+    mirrored: directive.mirrored,
+    team: directive.team,
+    target,
+    amplitudeScale: fitted.amplitudeScale,
+    cycleStretch: fitted.cycleStretch,
+    cycleBeats: input.cycleBeats,
+    cycleFactor: 1,
+  };
+}
+
 function movementLimitsFor(
   fixture: Fixture,
   patch: Patch,
@@ -1034,7 +1184,7 @@ function movementLimitsFor(
     distanceM: Math.hypot(center.x - position.x, center.z - position.z),
     verticalM: center.y - position.y,
     panSpanDeg: usableSpanDeg(centerAngles.panDeg, panZeroDeg, panRangeDeg),
-    tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg),
+    tiltSpanDeg: usableSpanDeg(centerAngles.tiltDeg, tiltZeroDeg, tiltRangeDeg, true),
     ceilingTiltDeg: Math.abs(ceilingAngles.tiltDeg - centerAngles.tiltDeg),
     panMaxSpeedDegPerSec: TUNING.panMaxSpeedDegPerSec,
     tiltMaxSpeedDegPerSec: TUNING.tiltMaxSpeedDegPerSec,

@@ -309,6 +309,9 @@ export function soloLookAtCue(
 function lookForStep(step: CueLookStep): Look {
   const base = lookByName(step.look);
   if (base.movement === step.movement) return base;
+  // La figure portée par l'étape reste explicite : une partition générée la
+  // déduit du look (cohérence), mais un cue manuel ou un outil peut imposer une
+  // figure différente pour chorégraphier un plan précis.
   return { ...base, movement: step.movement };
 }
 
@@ -534,14 +537,16 @@ function drawIndexAt(
   count: number,
 ): number {
   const phrase = Math.max(0, Math.floor(finiteOr(phraseIndex, 0)));
-  let index = rawLookIndex(seed, sceneIndex, 0, count);
-
-  for (let current = 1; current <= phrase; current += 1) {
+  let previous = -1;
+  let before = -1;
+  for (let current = 0; current <= phrase; current += 1) {
     const raw = rawLookIndex(seed, sceneIndex, current, count);
-    index = raw === index ? (raw + 1) % count : raw;
+    const index = avoidRecent(raw, previous, before, count);
+    before = previous;
+    previous = index;
   }
 
-  return index;
+  return Math.max(0, previous);
 }
 
 /** Tirage brut d'une phrase, avant correction de répétition. */
@@ -564,10 +569,28 @@ function sequenceIndexAt(
   salt: number,
 ): number {
   const phrase = Math.max(0, Math.floor(finiteOr(phraseIndex, 0)));
-  let index = rawSequenceIndex(seed, cueIndex, 0, count, salt);
-  for (let current = 1; current <= phrase; current += 1) {
+  let previous = -1;
+  let before = -1;
+  for (let current = 0; current <= phrase; current += 1) {
     const raw = rawSequenceIndex(seed, cueIndex, current, count, salt);
-    index = raw === index ? (raw + 1) % count : raw;
+    const index = avoidRecent(raw, previous, before, count);
+    before = previous;
+    previous = index;
+  }
+  return Math.max(0, previous);
+}
+
+/**
+ * Écarte un tirage de la répétition immédiate et, dès trois choix possibles,
+ * de l'alternance A-B-A-B : deux phrases voisines ne suffisent plus à faire
+ * tourner la salle en boucle courte.
+ */
+function avoidRecent(raw: number, previous: number, before: number, count: number): number {
+  let index = raw;
+  if (index === previous) index = (index + 1) % count;
+  if (count >= 3 && index === before) {
+    index = (index + 1) % count;
+    if (index === previous) index = (index + 1) % count;
   }
   return index;
 }

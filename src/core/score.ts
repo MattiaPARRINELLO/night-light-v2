@@ -16,11 +16,11 @@
 import type { Analysis, PhraseMeasures } from "../types";
 import { patchSupports } from "./dmx/capabilities";
 import {
+  lookByName,
   lookNameForRole,
   soloLookNameForRole,
   type CueLookStep,
 } from "./dmx/looks";
-import { movementForRole } from "./dmx/movements";
 import {
   planRhythm,
   rhythmThemeFor,
@@ -762,26 +762,28 @@ function cueLooksFor(
       cueIndex,
       phraseIndex: index,
     };
+    const look = lookNameForRole(choice);
     steps.push({
       start: round3(from),
       end: round3(to),
       phraseIndex: globalPhraseIndexAt(from, phraseStarts),
-      look: lookNameForRole(choice),
+      look,
       solo: soloLookNameForRole(choice),
-      movement: movementForRole(choice),
+      movement: lookByName(look).movement,
     });
   }
   if (steps.length === 0) {
     const start = bounds[0] ?? 0;
     const end = bounds[bounds.length - 1] ?? start;
     const choice = { role: scene.role, mood: scene.mood, seed, cueIndex, phraseIndex: 0 };
+    const look = lookNameForRole(choice);
     steps.push({
       start: round3(start),
       end: round3(end),
       phraseIndex: globalPhraseIndexAt(start, phraseStarts),
-      look: lookNameForRole(choice),
+      look,
       solo: soloLookNameForRole(choice),
-      movement: movementForRole(choice),
+      movement: lookByName(look).movement,
     });
   }
   return steps;
@@ -1570,7 +1572,7 @@ export function buildShowScore(
           phraseIndex: 0,
           look: lookNameForRole(fallbackChoice),
           solo: soloLookNameForRole(fallbackChoice),
-          movement: movementForRole(fallbackChoice),
+          movement: lookByName(lookNameForRole(fallbackChoice)).movement,
         },
       ],
       variation: null,

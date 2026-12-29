@@ -29,7 +29,7 @@ function pairPatch(parWithoutWhite = false): Patch {
   par.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   par.role = "ambiance";
@@ -41,7 +41,7 @@ function pairPatch(parWithoutWhite = false): Patch {
   wash.placement.orientation = {
     panZeroDeg: -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [par, wash] };

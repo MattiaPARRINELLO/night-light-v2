@@ -113,7 +113,7 @@ function symmetricPairPatch(): Patch {
     ],
     placement: {
       position: { x: 0, y: 0, z: 0 },
-      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 540, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -122,7 +122,7 @@ function symmetricPairPatch(): Patch {
   mobile.placement.orientation = {
     panZeroDeg: -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [fixed, mobile] };
@@ -139,7 +139,7 @@ function pairPatch(rgbFixed: boolean): Patch {
   par.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   par.role = "ambiance";
@@ -148,7 +148,7 @@ function pairPatch(rgbFixed: boolean): Patch {
   wash.placement.orientation = {
     panZeroDeg: -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [par, wash] };

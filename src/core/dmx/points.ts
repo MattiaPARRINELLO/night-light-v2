@@ -132,9 +132,17 @@ function screenPoints(screen: ProjectionScreen): AimPoint[] {
 function wallPoints(room: Room): AimPoint[] {
   const x = Math.max(0, room.width / 2 - 0.15);
   const y = clamp(room.height * 0.55, 0.2, room.height);
+  // Les murs latéraux sont balayés en profondeur : de face, tous les points
+  // d'un même mur resteraient alignés sur un seul azimut et le pan ne
+  // bougerait pas depuis une tête posée sur un mur latéral.
+  const z = room.depth * 0.28;
   return [
     point("auto-mur-gauche", "Mur gauche", { x: -x, y, z: 0 }, "mur"),
+    point("auto-mur-gauche-avant", "Mur gauche avant", { x: -x, y, z }, "mur"),
+    point("auto-mur-gauche-arriere", "Mur gauche arrière", { x: -x, y, z: -z }, "mur"),
     point("auto-mur-droit", "Mur droit", { x, y, z: 0 }, "mur"),
+    point("auto-mur-droit-avant", "Mur droit avant", { x, y, z }, "mur"),
+    point("auto-mur-droit-arriere", "Mur droit arrière", { x, y, z: -z }, "mur"),
   ];
 }
 
@@ -145,10 +153,13 @@ function ceilingPoints(room: Room, zoneHeight: number): AimPoint[] {
     room.height,
   );
   const x = room.width * 0.28;
+  const z = room.depth * 0.28;
   return [
     point("auto-plafond-gauche", "Plafond gauche", { x: -x, y, z: 0 }, "plafond"),
     point("auto-plafond-centre", "Plafond centre", { x: 0, y, z: 0 }, "plafond"),
     point("auto-plafond-droite", "Plafond droite", { x, y, z: 0 }, "plafond"),
+    point("auto-plafond-avant", "Plafond avant", { x: 0, y, z }, "plafond"),
+    point("auto-plafond-arriere", "Plafond arrière", { x: 0, y, z: -z }, "plafond"),
   ];
 }
 

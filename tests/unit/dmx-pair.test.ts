@@ -27,7 +27,7 @@ function pairPatch(removeWhite = false): Patch {
   par.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   par.role = "ambiance";
@@ -36,7 +36,7 @@ function pairPatch(removeWhite = false): Patch {
   wash.placement.orientation = {
     panZeroDeg: -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [par, wash] };
@@ -447,12 +447,12 @@ describe("couple fixe + mobile : témoins des autres salles inchangés", () => {
 
   test("mono, duo de mobiles et troupe restent octet pour octet identiques", () => {
     const frames = monolightFrames({ seed: 7 });
-    // Empreintes mises à jour le 2026-12-28 pour la bascule gauche-droite
-    // calée sur la mesure (duo et troupe latéraux), le mono restant identique.
+    // Empreintes mises à jour le 2026-12-29 avec la planification cinématique,
+    // la chorégraphie et le calage musical des lyres, et la bascule latérale du strobe.
     const expected: Record<string, string> = {
-      mono: "87213b8b2d2a7dd54024c47b690a4d51fdfcf00864ec98568d101963a3357c99",
-      duo: "50abdb35ecb6717ea3222093af68833a630a1583a9cb38c6038ba81b6fc23f65",
-      troupe: "bd96e19cdba520674b36905a13c3c3ecc49383fa3dfa622390635086e8310212",
+      mono: "d6cfe9ba16e60a75a377e39ac1a0012c7d04b506d6af8ef655fc1d62bd6fe34d",
+      duo: "85f78a6868fbc7035046bf96b972b9b9eba7122d1c85e4232ff4faf6cda905ab",
+      troupe: "52e6f057e9921adca39b123a574c5468f87e3e4edb980a84afab04093edafbb2",
     };
     for (const [name, patch] of Object.entries(witnessPatches())) {
       const hash = new Bun.CryptoHasher("sha256");

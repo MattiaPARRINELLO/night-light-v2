@@ -27,7 +27,7 @@ function placement(): FixturePlacement {
     orientation: {
       panZeroDeg: 0,
       tiltZeroDeg: 0,
-      panRangeDeg: 540,
+      panRangeDeg: 360,
       tiltRangeDeg: 180,
     },
     invert: { pan: false, tilt: false },

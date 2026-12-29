@@ -177,7 +177,7 @@ export function fitSpatialTargetToLimits(
   const z = clamp(finiteOr(target.z, 0), -1, 1);
   const reach = Math.max(0, finiteOr(reachM, 0));
 
-  if (reach <= 0 || (Math.abs(x) <= 1e-9 && Math.abs(z) <= 1e-9)) {
+  if (reach <= 0) {
     return { target: { x, z }, amplitudeScale: 1, cycleStretch: 1 };
   }
 
@@ -186,6 +186,8 @@ export function fitSpatialTargetToLimits(
       Math.max(1, cycleBeats),
     TUNING.movementMinFigurePeriodSec,
   );
+  const panSpan = positiveSpan(limits.panSpanDeg);
+  const tiltSpan = positiveSpan(limits.tiltSpanDeg);
   // L'angle dépend de la cible par une tangente, pas linéairement : réduire la
   // cible d'un facteur k réduit l'angle de moins que k. On itère donc le plan
   // jusqu'à ce que la cible réellement atteinte tienne dans les limites.
@@ -202,13 +204,13 @@ export function fitSpatialTargetToLimits(
       panAngle,
       periodSec,
       limits.panMaxSpeedDegPerSec,
-      limits.panSpanDeg,
+      panSpan,
     );
     const tilt = planSwing(
       tiltAngle,
       periodSec,
       limits.tiltMaxSpeedDegPerSec,
-      limits.tiltSpanDeg,
+      tiltSpan,
     );
     cycleStretch = Math.max(cycleStretch, pan.cycleStretch, tilt.cycleStretch);
     const reduction = Math.min(pan.amplitudeScale, tilt.amplitudeScale);
@@ -437,6 +439,19 @@ function split(cycle: number, index: number, floor: number): SpatialDirective {
     target: { x: activeTeam === 0 ? -0.6 : 0.6, z: 0 },
     team,
   };
+}
+
+/**
+ * Course mécanique utilisable, ouverte si elle est dégénérée.
+ *
+ * Un zéro de tilt arrondi au dixième peut placer le repos exactement sur une
+ * butée et donner une course nulle. La traiter comme une contrainte nulle
+ * ferait sauter l'amplitude à zéro dès que la cible quitte le centre ; on
+ * l'ignore pour que l'amplitude reste continue autour de zéro.
+ */
+function positiveSpan(spanDeg: number): number {
+  if (!Number.isFinite(spanDeg) || spanDeg <= 1e-3) return Infinity;
+  return spanDeg;
 }
 
 /** Position relative 0..1 de l'appareil sur la largeur, ou rang si empilés. */

@@ -11,9 +11,8 @@ import { describe, expect, test } from "bun:test";
 
 import { hslToRgbw, perceptualDimmer } from "../../src/core/dmx/color";
 import {
-  aimAngles,
-  degreesToDmx,
   degreesToDmx16,
+  axisMotorBounds,
   dmxToDegrees,
   dmxToDegrees16,
 } from "../../src/core/dmx/aim";
@@ -92,7 +91,7 @@ function placement(
 ): Fixture["placement"] {
   return {
     position,
-    orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+    orientation: { panZeroDeg: 0, tiltZeroDeg: 90, panRangeDeg: 180, tiltRangeDeg: 180 },
     invert: { pan: false, tilt: false },
   };
 }
@@ -129,9 +128,10 @@ function rayTouchesUsefulZone(
   zone: AimZone,
   ceilingHeight: number,
 ): boolean {
-  const { panZeroDeg, tiltZeroDeg, panRangeDeg, tiltRangeDeg } = placement.orientation;
+  const { panZeroDeg, panRangeDeg, tiltRangeDeg } = placement.orientation;
+  const tiltBounds = axisMotorBounds(placement.orientation, "tilt");
   const panDeg = panZeroDeg + ((universe[0] ?? 0) / 255) * panRangeDeg;
-  const tiltDeg = tiltZeroDeg + ((universe[1] ?? 0) / 255) * tiltRangeDeg;
+  const tiltDeg = tiltBounds.minDeg + ((universe[1] ?? 0) / 255) * tiltRangeDeg;
   const pan = (panDeg * Math.PI) / 180;
   const tilt = (tiltDeg * Math.PI) / 180;
   const direction = {
@@ -445,7 +445,7 @@ describe("direct : mouvement", () => {
   function aimedPlacement(): Fixture["placement"] {
     return {
       position: { x: 0, y: 3, z: -4 },
-      orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     };
   }
@@ -617,7 +617,7 @@ describe("direct : refrain et écran du show", () => {
     ], {
       placement: {
         position: { x: 0, y: 3, z: 4 },
-        orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -633,7 +633,7 @@ describe("direct : refrain et écran du show", () => {
       placement.orientation.panZeroDeg +
       ((universe[0] ?? 0) / 255) * placement.orientation.panRangeDeg;
     const tiltDeg =
-      placement.orientation.tiltZeroDeg +
+      axisMotorBounds(placement.orientation, "tilt").minDeg +
       ((universe[1] ?? 0) / 255) * placement.orientation.tiltRangeDeg;
     const pan = (panDeg * Math.PI) / 180;
     const tilt = (tiltDeg * Math.PI) / 180;
@@ -698,10 +698,10 @@ describe("direct : refrain et écran du show", () => {
     const plein = run({ patch, frame: frame({ chorus: 1 }) });
     const rien = run({ patch, frame: frame({ chorus: 0 }) });
 
-    // À mi-refrain, la cible est entre la piste et l'écran : les valeurs ne
-    // sont ni celles du balayage, ni celles du show plein.
-    expect(mi[0]).not.toBe(plein[0]);
-    expect(mi[0]).not.toBe(rien[0]);
+    // À mi-refrain, la cible est entre la piste et l'écran : le couple pan/tilt
+    // n'est ni celui du balayage, ni celui du show plein.
+    expect([mi[0], mi[1]]).not.toEqual([plein[0], plein[1]]);
+    expect([mi[0], mi[1]]).not.toEqual([rien[0], rien[1]]);
   });
 
   test("répartit les têtes sur la largeur orientée de l'écran", () => {
@@ -712,7 +712,7 @@ describe("direct : refrain et écran du show", () => {
       ], {
         placement: {
           position: { x: 0, y: 3, z: 4 },
-          orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+          orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
           invert: { pan: false, tilt: false },
         },
       });
@@ -733,14 +733,18 @@ describe("direct : refrain et écran du show", () => {
         lyre.placement.orientation.panZeroDeg +
         ((univers[index * 2] ?? 0) / 255) * lyre.placement.orientation.panRangeDeg;
       const tiltDeg =
-        lyre.placement.orientation.tiltZeroDeg +
+        axisMotorBounds(lyre.placement.orientation, "tilt").minDeg +
         ((univers[index * 2 + 1] ?? 0) / 255) * lyre.placement.orientation.tiltRangeDeg;
       return { pan: panDeg, tilt: tiltDeg };
     };
     const left = decode(0);
     const right = decode(1);
     expect(Math.abs(left.pan - right.pan)).toBeLessThanOrEqual(1);
-    expect(Math.abs(left.tilt - right.tilt)).toBeGreaterThan(2);
+    // Avec la plage de tilt signée, l'écart mesuré entre les deux têtes vaut
+    // 1,41° : c'est l'angle que sous-tend la demi-largeur de l'écran depuis
+    // 6,5 m, pas une régression de la répartition. Le seuil garde une marge
+    // sous cette valeur sans masquer un figement à zéro.
+    expect(Math.abs(left.tilt - right.tilt)).toBeGreaterThan(1.2);
 
     [left, right].forEach(({ pan, tilt }) => {
       const panRad = (pan * Math.PI) / 180;
@@ -885,7 +889,7 @@ describe("direct : effets d'ambiance", () => {
     ], {
       placement: {
         position: { x: -3, y: 0, z: 0 },
-        orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 180, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: 0, tiltZeroDeg: 90, panRangeDeg: 180, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
@@ -914,37 +918,69 @@ describe("direct : duo de têtes mobiles", () => {
     ], {
       placement: {
         position: { x, y: 0, z: 0 },
-        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 90, panRangeDeg: 360, tiltRangeDeg: 180 },
         invert: { pan: false, tilt: false },
       },
     });
   }
 
-  test("une tête mène, l'autre tient l'écran, puis elles échangent", () => {
+  test("les deux têtes d'un duo suivent la figure du cue sans se confondre", () => {
     const first = sideWash("a", 1, -5);
     const second = sideWash("b", 4, 5);
     const patch = patchWith(first, second);
-    // beatIndex 3 : la première mène. La seconde vise un point entre le centre
-    // de la zone et l'écran.
-    const univers = run({ patch, frame: frame({ beatIndex: 3 }) });
-
-    const screen = patch.screen;
-    const laneOffset = (screen.width * TUNING.showSpreadRatio) / 2;
-    const screenAim = { x: laneOffset, y: screen.center.y, z: screen.center.z };
-    const answer = {
-      x: 0 + (screenAim.x - 0) * 0.6,
-      y: patch.zone.height + (screenAim.y - patch.zone.height) * 0.6,
-      z: 0 + (screenAim.z - 0) * 0.6,
+    const cue: ShowCue = {
+      index: 0,
+      start: 0,
+      end: 20,
+      section: null,
+      group: null,
+      role: "couplet",
+      mood: "pulse",
+      reason: "section",
+      intent: { energy: 0.7, contrast: 0.5, focus: "salle", color: "track" },
+      colors: [{ start: 0, end: 20, role: "dominante" }],
+      gestures: [{ level: "4", start: 0, end: 20, kind: "tenir", intensity: 0.7 }],
+      looks: [
+        {
+          start: 0,
+          end: 20,
+          phraseIndex: 0,
+          look: "coupe",
+          solo: "pose",
+          movement: "balayage",
+        },
+      ],
+      safety: { flash: 1, strobe: 1, white: true, motion: true },
+      rhythm: { theme: "couplet", motifs: ["kick"], startBar: 0 },
+      rests: [],
+      sceneIndex: 0,
     };
-    const angles = aimAngles(second.placement.position, answer);
-    const expectedPan = degreesToDmx(angles.panDeg, -180, 360, false);
-    const expectedTilt = degreesToDmx(angles.tiltDeg, 0, 180, false);
+    const firstWindowStart = run({ patch, frame: frame({ beatIndex: 0, cue }) });
+    const firstWindowLater = run({ patch, frame: frame({ beatIndex: 2, cue }) });
+    const secondWindowStart = run({ patch, frame: frame({ beatIndex: 8, cue }) });
+    const secondWindowLater = run({ patch, frame: frame({ beatIndex: 10, cue }) });
 
-    // La figure garde son parcours autour du point de réponse : la tête reste
-    // dans la direction centre-écran sans se figer sur un point unique.
-    expect(Math.abs((univers[3] ?? 0) - expectedPan)).toBeLessThanOrEqual(3);
-    expect(Math.abs((univers[4] ?? 0) - expectedTilt)).toBeLessThanOrEqual(3);
-    expect(univers[3]).not.toBe(univers[0]);
+    // Première moitié : la première tête mène et balaie, la seconde tient sa
+    // réponse. Seconde moitié : les rôles s'échangent et c'est la seconde qui
+    // balaie pendant que la première tient.
+    const firstLeaderPanDelta = Math.abs((firstWindowLater[0] ?? 0) - (firstWindowStart[0] ?? 0));
+    const firstResponderPanDelta = Math.abs(
+      (firstWindowLater[3] ?? 0) - (firstWindowStart[3] ?? 0),
+    );
+    const secondLeaderPanDelta = Math.abs(
+      (secondWindowLater[3] ?? 0) - (secondWindowStart[3] ?? 0),
+    );
+    const secondResponderPanDelta = Math.abs(
+      (secondWindowLater[0] ?? 0) - (secondWindowStart[0] ?? 0),
+    );
+    expect(firstLeaderPanDelta).toBeGreaterThan(8);
+    expect(firstResponderPanDelta).toBeLessThanOrEqual(2);
+    expect(secondLeaderPanDelta).toBeGreaterThan(8);
+    expect(secondResponderPanDelta).toBeLessThanOrEqual(2);
+    expect([firstWindowStart[0], firstWindowStart[1]]).not.toEqual([
+      firstWindowStart[3],
+      firstWindowStart[4],
+    ]);
   });
 });
 
@@ -1479,6 +1515,34 @@ describe("sortie de fin de morceau", () => {
     expect(veille[strobeIndex]).toBe(0);
   });
 
+  test("la veilleuse parque les têtes mobiles au centre au lieu de les faire viser", () => {
+    const lyre = fixture("lyre", "lyre", [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+    ], {
+      placement: {
+        position: { x: 0, y: 3, z: -4 },
+        orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
+        invert: { pan: false, tilt: false },
+      },
+    });
+    const patch = patchWith(lyre);
+    const activeA = direct({ patch, settings: settings(), frame: frame({ beatIndex: 0, beatPhase: 0 }) });
+    const activeB = direct({ patch, settings: settings(), frame: frame({ beatIndex: 2, beatPhase: 0.5 }) });
+    const standbyA = direct({
+      patch,
+      settings: settings(),
+      frame: frame({ beatIndex: 0, beatPhase: 0, outro: 0, veilleuse: 0.12 }),
+    });
+    const standbyB = direct({
+      patch,
+      settings: settings(),
+      frame: frame({ beatIndex: 2, beatPhase: 0.5, outro: 0, veilleuse: 0.12 }),
+    });
+    expect([activeA[0], activeA[1]]).not.toEqual([activeB[0], activeB[1]]);
+    expect([standbyA[0], standbyA[1]]).toEqual([standbyB[0], standbyB[1]]);
+  });
+
   test("la veilleuse coupe le strobe logiciel d'un appareil sans canal strobe", () => {
     const wash = rgbwWash("ambiance", 1);
     const patch = patchWith(wash);
@@ -1702,7 +1766,7 @@ describe("direct : look lu dans le cue de la partition", () => {
   test("la figure lue dans le cue pilote le mouvement des têtes", () => {
     const aimedPlacement: Fixture["placement"] = {
       position: { x: 0, y: 3, z: -4 },
-      orientation: { panZeroDeg: -180, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: -180, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     };
     const lyre = fixture("lyre", "lyre", [

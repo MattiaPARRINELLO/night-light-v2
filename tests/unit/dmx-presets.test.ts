@@ -39,7 +39,7 @@ function placement(): Fixture["placement"] {
     orientation: {
       panZeroDeg: 0,
       tiltZeroDeg: 0,
-      panRangeDeg: 540,
+      panRangeDeg: 360,
       tiltRangeDeg: 180,
     },
     invert: { pan: false, tilt: false },
@@ -508,10 +508,10 @@ describe("AppDmx et effet manuel", () => {
     scene.advance(150);
     const second = scene.lastFrame()[0] ?? 0;
 
-    // 180°/s sur 540° de course valent environ 2 unités DMX en 25 ms. Le saut
+    // 180°/s sur 360° de course valent environ 3 unités DMX en 25 ms. Le saut
     // vers 255 ne doit pas traverser la salle en une image, et le moteur suit
     // le chemin court : le premier pas peut donc descendre au lieu de monter.
-    const pasMax = Math.ceil((TUNING.panMaxSpeedDegPerSec * 0.025 * 255) / 540);
+    const pasMax = Math.ceil((TUNING.panMaxSpeedDegPerSec * 0.025 * 255) / 360);
     expect(premier).not.toBe(depart);
     expect(Math.abs(premier - depart)).toBeLessThanOrEqual(pasMax);
     expect(Math.abs(second - premier)).toBeLessThanOrEqual(pasMax);
@@ -533,11 +533,11 @@ describe("AppDmx et effet manuel", () => {
     // Position de repos du directeur, puis saut vers le preset.
     scene.release();
     scene.advance(0);
-    const depart = dmxToDegrees16(scene.lastFrame()[0] ?? 0, scene.lastFrame()[1] ?? 0, 0, 540, false);
+    const depart = dmxToDegrees16(scene.lastFrame()[0] ?? 0, scene.lastFrame()[1] ?? 0, 0, 360, false);
 
     scene.retrigger(target);
     scene.advance(25);
-    const premier = dmxToDegrees16(scene.lastFrame()[0] ?? 0, scene.lastFrame()[1] ?? 0, 0, 540, false);
+    const premier = dmxToDegrees16(scene.lastFrame()[0] ?? 0, scene.lastFrame()[1] ?? 0, 0, 360, false);
 
     // Le lissage 16 bits passe par les degrés : la borne de vitesse s'applique
     // au couple entier, pas à chaque octet séparément.
@@ -578,7 +578,7 @@ describe("AppDmx et effet manuel", () => {
     expect(scene.lastFrame()[3]).toBe(64);
   });
 
-  test("un preset conserve la position maximale d'une course de 540°", () => {
+  test("un preset conserve la position maximale de la course de pan", () => {
     const lyre = fixture("a", "lyre", [
       { address: 1, fn: "pan" },
       { address: 2, fn: "pan-fin" },
@@ -593,7 +593,7 @@ describe("AppDmx et effet manuel", () => {
       patchWith(lyre),
     );
 
-    // 540° demandés en 16 bits ne doivent pas être ramenés à 180°.
+    // Le maximum demandé en 16 bits ne doit pas être replié dans un tour.
     for (let at = 0; at <= 4000; at += 25) scene.advance(at);
 
     expect(scene.lastFrame()[0]).toBe(255);

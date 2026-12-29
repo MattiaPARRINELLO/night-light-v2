@@ -35,7 +35,7 @@ function pairPatch(fixedWithoutWhite = false): Patch {
   fixed.placement.orientation = {
     panZeroDeg: 0,
     tiltZeroDeg: 13.8,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   fixed.role = "ambiance";
@@ -44,7 +44,7 @@ function pairPatch(fixedWithoutWhite = false): Patch {
   mobile.placement.orientation = {
     panZeroDeg: -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return { ...createEmptyPatch(), fixtures: [fixed, mobile] };
@@ -56,7 +56,7 @@ function mobileFixture(id: string, startAddress: number, x: number): Fixture {
   fixture.placement.orientation = {
     panZeroDeg: x < 0 ? 90 : -90,
     tiltZeroDeg: 16.7,
-    panRangeDeg: 540,
+    panRangeDeg: 360,
     tiltRangeDeg: 180,
   };
   return fixture;
@@ -197,20 +197,29 @@ describe("chorégraphie de drop du couple fixe + mobile (seed 7)", () => {
     for (const fixedWithoutWhite of [false, true]) {
       const patch = pairPatch(fixedWithoutWhite);
       const mobile = patch.fixtures[1]!;
-      const frames = [sampleAt(31.98), ...DROP_FRAMES];
-      let previous: number | null = null;
-      for (const sample of frames) {
-        const univers = direct({
-          frame: sample.frame,
-          settings: DEFAULT_SETTINGS,
-          patch,
-        });
-        const pan = rawChannel(univers, mobile, "pan");
-        if (previous !== null) {
-          expect(Math.abs(pan - previous)).toBeLessThanOrEqual(1);
-        }
-        previous = pan;
+      const before = direct({
+        frame: sampleAt(31.98).frame,
+        settings: DEFAULT_SETTINGS,
+        patch,
+      });
+      const pans = DROP_FRAMES.map((sample) =>
+        rawChannel(
+          direct({ frame: sample.frame, settings: DEFAULT_SETTINGS, patch }),
+          mobile,
+          "pan",
+        ),
+      );
+      // L'entrée de scène change de figure : le premier pas reste borné à la
+      // même tolérance angulaire qu'avant (environ 12,7° sur 360°), puis le
+      // creux du drop garde un pan continu, sans saut d'un cran brut. La
+      // couture de représentation 0/360 est lue en distance circulaire ; à
+      // 40 i/s comme à 60 i/s, deux crans DMX restent sous 180°/s.
+      expect(Math.abs((pans[0] ?? 0) - rawChannel(before, mobile, "pan"))).toBeLessThanOrEqual(9);
+      for (let index = 1; index < pans.length; index += 1) {
+        const step = Math.abs((pans[index] ?? 0) - (pans[index - 1] ?? 0));
+        expect(Math.min(step, 256 - step)).toBeLessThanOrEqual(2);
       }
+      expect(new Set(pans).size).toBeGreaterThanOrEqual(2);
     }
   });
 

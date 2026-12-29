@@ -323,6 +323,77 @@ export const TUNING = {
   movementMinFigurePeriodSec: 0.2,
   /** Marge en degrés entre une cible et les butées mécaniques d'une tête mobile. */
   mobilePointMarginDeg: 2,
+  /**
+   * Marge de sécurité de la planification de vitesse des lyres.
+   *
+   * La vitesse mesurée sur un cycle échantillonné reste ainsi un peu sous la
+   * limite du moteur, ce qui absorbe la quantification DMX et le pas des
+   * images sans rogner l'amplitude utile des figures.
+   */
+  /**
+   * Budget de vitesse des lyres : la planification ne voit qu'une partie des
+   * modulations temporelles (cible et poids de la couche primitive, pouls de
+   * temps, transitoires et retour de snap). 0,52 laisse une marge réelle sous
+   * les 170°/s pan et 110°/s tilt visés sur toute la matrice de profils et
+   * tempos, y compris sur les scans longs de plusieurs phrases.
+   */
+  mobileSpeedSafety: 0.52,
+  /** Durée minimale d'un fondu de frontière, pour qu'un cue court ne saute pas. */
+  mobileBoundaryMinFadeSec: 1.2,
+  /**
+   * Seize échantillons par cycle suffisent pour les figures lisses de lyres :
+   * la marge de vitesse et la conversion continue de l'étirement en amplitude
+   * absorbent l'écart entre deux échantillons, tout en gardant le plan sous le
+   * budget de calcul d'une image (plusieurs têtes et plusieurs figures).
+   */
+  mobilePlanSamples: 16,
+  /** Demi-largeur minimale laissée à l'ancre pour qu'une figure garde du débattement. */
+  mobileAnchorMinHalfDeg: 15,
+  /** Durée du fondu de cible aux frontières de cue ou de scène, en temps forts. */
+  mobileBoundaryFadeBeats: 4,
+  /** Part maximale de la durée d'un cue ou d'une scène occupée par un fondu de frontière. */
+  mobileBoundaryFadeMaxShare: 0.25,
+  /** Durée du snap bref au début d'un drop, en temps forts. */
+  mobileDropSnapBeats: 1,
+  /** Descente de l'afterglow après le snap de drop, en temps forts. */
+  mobileDropAfterglowBeats: 8,
+  /** Retour progressif de la figure normale après le snap de drop, en temps forts. */
+  mobileDropSnapReleaseBeats: 2,
+  /** Fenêtre d'accent après un impact de drop, en secondes. */
+  mobileDropImpactWindowSec: 0.35,
+  /** Marge de vitesse du saut, resserrée pour absorber la quantification 8 bits. */
+  mobileSnapSpeedSafety: 0.5,
+  /** Rayon angulaire maximal des points de saut autour de l'ancre, en degrés. */
+  mobileSnapMaxPanDeg: 5,
+  mobileSnapMaxTiltDeg: 3,
+  /** Attaque du snap de drop quand un fondu de frontière est actif, en secondes. */
+  mobileDropSnapAttackSec: 0.07,
+  /** Part du temps d'un saut consacrée au déplacement, le reste tient la cible. */
+  mobileSnapMoveBeats: 0.45,
+  /** Part de la hauteur de salle levée par une montée complète. */
+  mobileBuildLiftShare: 0.45,
+  /** Part de la profondeur de salle balayée par une montée complète. */
+  mobileBuildPanShare: 0.15,
+  /** Levée verticale de l'afterglow de drop, en part de la hauteur de salle. */
+  mobileDropAfterglowLiftShare: 0.16,
+  /** Élargissement du parcours pendant l'afterglow de drop, en part du parcours. */
+  mobileDropAfterglowSwell: 0.22,
+  /** Profondeur de l'évolution lente des figures au fil des phrases, 0..1. */
+  mobileFigureEvolution: 0.12,
+  /** Dérive de phase lente des figures, en radians. */
+  mobileFigureDriftRad: 0.1,
+  /** Levée verticale d'un pouls de temps, en part de la hauteur de salle. */
+  mobileBeatAccentShare: 0.035,
+  /** Décalage vertical d'une attaque de charleston, en mètres. */
+  mobileHatAccentM: 0.08,
+  /** Décalage latéral d'une caisse claire, en mètres. */
+  mobileSnareAccentM: 0.1,
+  /** Durée d'attaque lissée d'un transitoire avant son plein effet, en secondes. */
+  mobileTransientRampSec: 0.08,
+  /** Part immédiate d'un transitoire à l'attaque, pour rester réactif sans sauter. */
+  mobileTransientFloor: 0.1,
+  /** Élargissement du parcours quand l'énergie monte (`surge`), 0..1. */
+  mobileSurgeSwell: 0.2,
   /** Niveau lumineux (0..255) sous lequel une tête est considérée dans le noir. */
   moveInBlackThreshold: 4,
   /** Durée d'un effet d'ambiance (couleur, chenillard), en temps forts. */
@@ -350,20 +421,30 @@ export const TUNING = {
   chorusShowBlend: 1,
   /** Part de la largeur d'écran couverte par les têtes réparties, 0..1. */
   showSpreadRatio: 0.8,
-  /** Part du chemin vers l'écran que garde une tête seule au focus écran. */
-  soloFocusScreenAnchor: 0.55,
-  /** Part du parcours conservée autour de l'écran au focus écran solo. */
-  soloFocusScreenMotionScale: 0.85,
-  /** Part du parcours conservée quand le focus calme ramène la tête au centre. */
-  soloFocusSolMotionScale: 0.25,
+  /** Part minimale du parcours conservée quand l'arc de mouvement est au repos. */
+  arcMotionFloor: 0.45,
+  /**
+   * Part maximale du parcours remplacée par la cible de la couche compilée.
+   *
+   * La cible primitive dérive à chaque temps musical sans être échantillonnée
+   * dans le plan ; la garder minoritaire empêche cette dérive de s'ajouter à la
+   * vitesse de la figure tout en gardant la couche lisible et testable.
+   */
+  mobileLayerMix: 0.3,
+  /** Part minimale du parcours conservée quand l'amplitude compilée est nulle. */
+  mobileLayerAmplitudeFloor: 0.4,
+  /** Part du chemin vers l'écran prise par une tête au focus écran. */
+  arcFocusScreenBlend: 0.55,
+  /** Part du parcours conservée autour de l'écran au focus écran. */
+  arcFocusScreenMotionScale: 0.85,
+  /** Part du parcours conservée quand le focus sol ramène la tête au centre. */
+  arcFocusSolMotionScale: 0.25,
   /** Part du parcours conservée quand le refrain ancre la tête sur l'écran. */
   chorusMotionScale: 0.65,
   /** Part du parcours horizontal projetée sur la largeur de l'écran, 0..1. */
   screenMotionHorizontalScale: 0.65,
   /** Part du parcours conservée pendant un retrait avant un grand moment. */
   withdrawalMotionScale: 0.5,
-  /** Élévation du tilt pendant une montée, en degrés. */
-  tiltLiftDeg: 20,
   /** Abaissement du tilt pendant un impact, en degrés. */
   tiltDropDeg: 10,
   /** Constante de temps du lissage mécanique, en secondes. */
@@ -666,32 +747,4 @@ export const TUNING = {
    * autour de la palette de la section sans inventer de couleur hors palette.
    */
   pairHueAccentMix: 1,
-  /**
-   * Couple fixe + mobile : balayage angulaire borne de la tête mobile laterale.
-   *
-   * Le pan du wash ne tient que deux valeurs DMX (zéro mécanique puis écran),
-   * ce qui produit un saut de plus de 300° et presque aucune amplitude réelle.
-   * En couple, la tête mobile vise les bords élargis de l'écran, convertis en
-   * repères pan relatifs au zéro du moteur, et balaie cette plage par un
-   * sinus calé sur le temps. Clés `pairMove*` réservées au couple exact.
-   */
-  pairMoveScreenSpread: 1.15,
-  /** Période du balayage pan du couple mobile, en temps forts. */
-  pairMoveCycleBeats: 4,
-  /** Demi-écart maximal entre les deux repères pan visés, en degrés. */
-  pairMoveMaxHalfSpanDeg: 20,
-  /**
-   * Marge minimale du pan relatif vis-à-vis du zéro mécanique et du repli
-   * de tour, en degrés. La plage utile reste dans (0°, 360°) sans le traverser.
-   */
-  pairMovePanFloorDeg: 90,
-  /** Marge haute équivalente avant le repli de tour, en degrés. */
-  pairMovePanCeilDeg: 340,
-  /** Demi-amplitude de repli quand les bords d'écran traversent le zéro, en degrés. */
-  pairMovePanHalfSpanDeg: 17,
-  /**
-   * Levée de tilt supplémentaire de la tête mobile du couple pendant la
-   * montée, en degrés. S'ajoute à `tiltLiftDeg` pour creuser le build.
-   */
-  pairMoveTiltLiftDeg: 22,
 } as const;

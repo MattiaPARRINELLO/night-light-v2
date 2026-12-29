@@ -10,7 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { aimAngles, degreesToDmx, dmxToDegrees } from "../../src/core/dmx/aim";
+import { aimAngles, axisMotorBounds, degreesToDmx, dmxToDegrees } from "../../src/core/dmx/aim";
 import { canApply } from "../../src/core/dmx/capabilities";
 import {
   COMPILED_PLAN_VERSION,
@@ -32,6 +32,7 @@ import {
   type DmxSide,
 } from "../../src/core/dmx/metrics";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { rigProfile } from "../../src/core/dmx/rig";
 import { spatialRoom } from "../../src/core/dmx/spatial";
 import { heldStrobeFrequency, strobeChannelDmx } from "../../src/core/dmx/strobe";
 import { zoneCenterPoint } from "../../src/core/dmx/zone";
@@ -74,7 +75,7 @@ function lyre(id: string, x: number, base: number, role?: Fixture["role"]): Fixt
     placement: {
       position: { x, y: 3.5, z: -2 },
       mount: "pont",
-      orientation: { panZeroDeg: 0, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -96,7 +97,7 @@ function fixedWash(id: string, x: number, base: number, role?: Fixture["role"]):
     placement: {
       position: { x, y: 0, z: -3.5 },
       mount: "sol",
-      orientation: { panZeroDeg: 0, tiltZeroDeg: -90, panRangeDeg: 360, tiltRangeDeg: 180 },
+      orientation: { panZeroDeg: 0, tiltZeroDeg: 0, panRangeDeg: 360, tiltRangeDeg: 180 },
       invert: { pan: false, tilt: false },
     },
   };
@@ -167,6 +168,35 @@ describe("compilateur d'intentions : variantes et sémantique", () => {
     expect(cueVariantFor(patchOf(2))).toBe("duo");
     expect(cueVariantFor(patchOf(4))).toBe("troupe");
     expect(cueVariantFor(patchOf(6))).toBe("troupe");
+  });
+
+  test("la variante suit le même profil de salle que le directeur", () => {
+    const fixed = [
+      fixedWash("par-1", -4, 1),
+      fixedWash("par-2", 4, 11),
+      fixedWash("par-3", -4, 21),
+      fixedWash("par-4", 4, 31),
+    ];
+    const build = (mobileCount: number): Patch => ({
+      ...createEmptyPatch(),
+      room: { ...ROOM },
+      fixtures: [
+        ...fixed,
+        ...Array.from({ length: mobileCount }, (_, index) =>
+          lyre(`mobile-${index}`, index % 2 === 0 ? -3 : 3, 40 + index * 10),
+        ),
+      ],
+    });
+    for (const [mobileCount, mode, variant] of [
+      [1, "troupe", "troupe"],
+      [2, "duo", "duo"],
+      [3, "troupe", "troupe"],
+    ] as const) {
+      const patch = build(mobileCount);
+      expect(rigProfile(patch).mode).toBe(mode);
+      expect(cueVariantFor(patch)).toBe(variant);
+    }
+    expect(cueVariantFor({ ...createEmptyPatch(), fixtures: fixed })).toBe("troupe");
   });
 
   test("les dix intentions sont reconnues et l'ordre reste stable", () => {
@@ -595,7 +625,7 @@ function readingOf(patch: Patch, fixture: Fixture, universe: Uint8Array): DmxFix
     ),
     tiltDeg: dmxToDegrees(
       value("tilt"),
-      orientation.tiltZeroDeg,
+      axisMotorBounds(orientation, "tilt").minDeg,
       orientation.tiltRangeDeg,
       fixture.placement.invert.tilt,
     ),
@@ -745,7 +775,7 @@ describe("compilateur d'intentions : simulation et métriques sur 1, 2, 4 et 6 a
       );
       const expectedTilt = degreesToDmx(
         expected.tiltDeg,
-        orientation.tiltZeroDeg,
+        axisMotorBounds(orientation, "tilt").minDeg,
         orientation.tiltRangeDeg,
         fixture.placement.invert.tilt,
       );
@@ -858,7 +888,7 @@ describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", 
     expect(immobileUnivers[tilt.address - 1]).toBe(
       degreesToDmx(
         center.tiltDeg,
-        orientation.tiltZeroDeg,
+        axisMotorBounds(orientation, "tilt").minDeg,
         orientation.tiltRangeDeg,
         fixture.placement.invert.tilt,
       ),
@@ -953,5 +983,87 @@ describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", 
       cuePlan: off,
     });
     expect(offUnivers[strobe.address - 1]).toBe(0);
+  });
+});
+
+describe("couche de mouvement précédente pendant un fondu de look", () => {
+  test("le compilateur expose la figure précédente quand elle diffère", () => {
+    const patch = patchOf(2);
+    const source = cue({
+      looks: [
+        {
+          start: 0,
+          end: 10,
+          phraseIndex: 0,
+          look: "coupe",
+          solo: "bascule",
+          movement: "balayage",
+        },
+        {
+          start: 10,
+          end: 20,
+          phraseIndex: 1,
+          look: "coupe",
+          solo: "bascule",
+          movement: "croisement",
+        },
+      ],
+    });
+    const plan = compileCue(source, {
+      patch,
+      beatIndex: 20,
+      beatPhase: 0,
+      beatPeriodSec: 0.5,
+      time: 10,
+    });
+    for (const device of plan.devices) {
+      expect(device.layers.movement.kind).toBe("croisement");
+      expect(device.previousMovement?.kind).toBe("balayage");
+      expect(device.previousMovement?.active).toBe(true);
+    }
+    const afterFade = compileCue(source, {
+      patch,
+      beatIndex: 22,
+      beatPhase: 0,
+      beatPeriodSec: 0.5,
+      time: 11,
+    });
+    for (const device of afterFade.devices) {
+      expect(device.previousMovement).toBeNull();
+    }
+  });
+
+  test("aucune couche précédente quand la figure ne change pas", () => {
+    const patch = patchOf(2);
+    const source = cue({
+      looks: [
+        {
+          start: 0,
+          end: 10,
+          phraseIndex: 0,
+          look: "coupe",
+          solo: "bascule",
+          movement: "vague",
+        },
+        {
+          start: 10,
+          end: 20,
+          phraseIndex: 1,
+          look: "coupe",
+          solo: "bascule",
+          movement: "vague",
+        },
+      ],
+    });
+    const plan = compileCue(source, {
+      patch,
+      beatIndex: 20,
+      beatPhase: 0,
+      beatPeriodSec: 0.5,
+      time: 10,
+    });
+    for (const device of plan.devices) {
+      expect(device.previousMovement).toBeNull();
+    }
   });
 });

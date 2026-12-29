@@ -86,11 +86,17 @@ export interface FixturePlacement {
   orientation: {
     /** Angle pan correspondant à la valeur DMX 0. */
     panZeroDeg: number;
-    /** Angle tilt correspondant à la valeur DMX 0. */
+    /**
+     * Zéro mécanique du tilt, au milieu de sa plage signée.
+     *
+     * Le DMX 0 correspond à `tiltZeroDeg - tiltRangeDeg / 2` et le DMX 255 à
+     * `tiltZeroDeg + tiltRangeDeg / 2` : la visée de repos tombe au milieu du
+     * canal et la course physique est utilisée des deux côtés.
+     */
     tiltZeroDeg: number;
     /** Amplitude mécanique du pan, en degrés. */
     panRangeDeg: number;
-    /** Amplitude mécanique du tilt, en degrés. */
+    /** Amplitude mécanique du tilt, en degrés, répartie de part et d'autre du zéro. */
     tiltRangeDeg: number;
   };
   /** Inversions mécaniques. */
@@ -213,7 +219,7 @@ export interface TransportConfig {
 }
 
 export interface Patch {
-  version: 5;
+  version: 6;
   room: Room;
   fixtures: Fixture[];
   transport: TransportConfig;
