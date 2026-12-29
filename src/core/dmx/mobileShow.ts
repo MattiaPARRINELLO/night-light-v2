@@ -195,6 +195,9 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
     normal = lerpPoint(previous.normal, normal, eased);
     snap = lerpPoint(previous.snap, snap, eased);
   }
+  const bias = monteeBuildBias(input);
+  normal = { x: normal.x + bias.x, y: normal.y, z: normal.z + bias.z };
+  snap = { x: snap.x + bias.x, y: snap.y, z: snap.z + bias.z };
   const fade = boundaryEnvelope(frame);
   let boundaryAnchor: Point3 | null = null;
   if (fade < 1 - 1e-9) {
@@ -224,6 +227,14 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
   );
 }
 
+/** Décalage de montée, appliqué après le repli du plan de vitesse. */
+function monteeBuildBias(input: MobileAimInput): { x: number; z: number } {
+  if (input.frame.scene.role !== "montee") return { x: 0, z: 0 };
+  const build = clamp01(input.frame.build);
+  const side = sideOf(input, null);
+  return { x: 0, z: side * build * input.patch.room.depth * TUNING.mobileBuildPanShare };
+}
+
 /**
  * Fondu déterministe aux frontières de cue ou de scène.
  *
@@ -250,9 +261,12 @@ function boundaryEnvelope(frame: FrameState): number {
     ) {
       return 1;
     }
-    const fadeSec = Math.min(
-      baseFadeSec,
-      Math.max(1e-6, end - start) * TUNING.mobileBoundaryFadeMaxShare,
+    const fadeSec = Math.max(
+      TUNING.mobileBoundaryMinFadeSec,
+      Math.min(
+        baseFadeSec,
+        Math.max(1e-6, end - start) * TUNING.mobileBoundaryFadeMaxShare,
+      ),
     );
     let factor = start > 1e-6 ? Math.min(1, (time - start) / fadeSec) : 1;
     factor = Math.min(factor, (end - time) / fadeSec);
@@ -270,9 +284,12 @@ function boundaryEnvelope(frame: FrameState): number {
   }
   // Un cue ou une scène court ne doit pas être entièrement mangé par un fondu
   // de quatre temps : le fondu est plafonné à un quart de sa durée.
-  const cueFadeSec = Math.min(
-    baseFadeSec,
-    Math.max(1e-6, end - start) * TUNING.mobileBoundaryFadeMaxShare,
+  const cueFadeSec = Math.max(
+    TUNING.mobileBoundaryMinFadeSec,
+    Math.min(
+      baseFadeSec,
+      Math.max(1e-6, end - start) * TUNING.mobileBoundaryFadeMaxShare,
+    ),
   );
   // Un cue qui démarre après le début du morceau ou après un autre cue reçoit
   // son fondu d'entrée depuis l'ancre commune. Le tout premier instant du
@@ -288,9 +305,12 @@ function boundaryEnvelope(frame: FrameState): number {
       ? sceneEnd - sceneStart
       : NaN;
   const sceneFadeSec = Number.isFinite(sceneDuration)
-    ? Math.min(
-        baseFadeSec,
-        Math.max(1e-6, sceneDuration) * TUNING.mobileBoundaryFadeMaxShare,
+    ? Math.max(
+        TUNING.mobileBoundaryMinFadeSec,
+        Math.min(
+          baseFadeSec,
+          Math.max(1e-6, sceneDuration) * TUNING.mobileBoundaryFadeMaxShare,
+        ),
       )
     : cueFadeSec;
   if (
@@ -630,7 +650,9 @@ function applyArc(point: Point3, input: MobileAimInput, figure: MobileFigure): P
 function arcScreenWeight(input: MobileAimInput, arc: LightArc): number {
   if (!patchHasScreen(input) || prefersScreen(input)) return 0;
   if (input.frame.scene.role === "montee") {
-    return smootherstep(clamp01((clamp01(input.frame.build) - 0.45) / 0.4));
+    // Une montée avancée vise un peu l'écran, sans écraser le geste de salle
+    // qui porte l'accélération du cycle demi-mesure.
+    return 0.15 * smootherstep(clamp01((clamp01(input.frame.build) - 0.45) / 0.4));
   }
   return arc.focus === "ecran" ? 1 : 0;
 }
@@ -1390,7 +1412,11 @@ function shapeTarget(
         drop *
         transientGate(frame.dropAge)
       : 0;
-  let x = anchor.x + (point.x - anchor.x) * motionScale + snareShift + side * impact * 0.08;
+  let x =
+    anchor.x +
+    (point.x - anchor.x) * motionScale +
+    snareShift +
+    side * impact * 0.08;
   let y =
     anchor.y +
     (point.y + lift - anchor.y) * motionScale +

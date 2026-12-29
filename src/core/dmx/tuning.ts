@@ -330,8 +330,15 @@ export const TUNING = {
    * limite du moteur, ce qui absorbe la quantification DMX et le pas des
    * images sans rogner l'amplitude utile des figures.
    */
-  mobileSpeedSafety: 0.9,
-  /** Nombre d'échantillons par cycle pour planifier la cinématique d'une figure. */
+  /**
+   * Budget de vitesse des lyres : la planification ne voit qu'une partie des
+   * modulations temporelles (cible et poids de la couche primitive, pouls de
+   * temps, transitoires et retour de snap). 0,75 laisse ainsi 25 % de marge
+   * sous les 180°/s pan et 120°/s tilt, y compris à 171 BPM et en montée.
+   */
+  mobileSpeedSafety: 0.75,
+  /** Durée minimale d'un fondu de frontière, pour qu'un cue court ne saute pas. */
+  mobileBoundaryMinFadeSec: 1.2,
   /**
    * Seize échantillons par cycle suffisent pour les figures lisses de lyres :
    * la marge de vitesse et la conversion continue de l'étirement en amplitude
@@ -364,6 +371,8 @@ export const TUNING = {
   mobileSnapMoveBeats: 0.45,
   /** Part de la hauteur de salle levée par une montée complète. */
   mobileBuildLiftShare: 0.45,
+  /** Part de la profondeur de salle balayée par une montée complète. */
+  mobileBuildPanShare: 0.15,
   /** Levée verticale de l'afterglow de drop, en part de la hauteur de salle. */
   mobileDropAfterglowLiftShare: 0.16,
   /** Élargissement du parcours pendant l'afterglow de drop, en part du parcours. */
