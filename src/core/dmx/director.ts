@@ -276,6 +276,7 @@ export function direct(input: DirectorInput): Uint8Array {
             beatIndex: input.frame.beatIndex,
             beatPhase: input.frame.beatPhase,
             beatPeriodSec: beatPeriodSec(input.frame),
+            meterBeats: input.frame.meterBeats,
             time: input.frame.t,
             seed: input.frame.seed,
             reduced: input.settings.reduced || input.frame.reduced === true,
