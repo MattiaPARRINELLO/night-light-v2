@@ -2301,7 +2301,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   let activeCollection: ActiveCollection | null = null;
   let activeCollectionTracks: DeezerPlaylistTrack[] = [];
   let activeCollectionTotal = 0;
-  const COLLECTION_CACHE_MS = 60_000;
+  const COLLECTION_CACHE_MS = 300_000;
   const collectionPageCache = new Map<
     string,
     { at: number; items: DeezerPlaylistTrack[]; total: number }
@@ -2412,7 +2412,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     playlistsEmpty.hidden = true;
     playlistsRefresh.disabled = true;
     try {
-      playlists = await fetchPlaylists(token);
+      playlists = await fetchPlaylists(token, force);
       playlistsLoaded = true;
       playlistsMessage.textContent = "";
       renderPlaylists();

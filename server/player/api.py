@@ -738,10 +738,17 @@ def attach_player_api(
         return HTTPException(status_code=502, detail="Deezer injoignable.")
 
     @app.get("/api/player/playlists")
-    async def player_playlists(_: None = Depends(require_operator)) -> dict[str, Any]:
+    async def player_playlists(
+        refresh: bool = Query(False),
+        _: None = Depends(require_operator),
+    ) -> dict[str, Any]:
         arl = getattr(manager.settings, "deezer_arl", "")
         try:
-            items = await asyncio.to_thread(list_playlists, arl)
+            items = (
+                await asyncio.to_thread(list_playlists, arl, refresh=True)
+                if refresh
+                else await asyncio.to_thread(list_playlists, arl)
+            )
         except DeezerAccountError as error:
             raise deezer_failure(error) from None
         return {"items": items}

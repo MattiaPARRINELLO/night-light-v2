@@ -703,6 +703,12 @@ def test_playlist_all_tracks_une_seule_session(monkeypatch) -> None:
     assert opened == ["arl"]
     assert calls == [(2, 0)]
     assert reused["items"][0]["deezerId"] == "0"
+
+    calls.clear()
+    cached = deezer_account.playlist_all_tracks("arl", "42", 4)
+    assert cached == page
+    assert calls == []
+    assert opened == ["arl"]
     deezer_account._drop_session("arl")
 
 

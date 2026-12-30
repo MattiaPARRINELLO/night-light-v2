@@ -705,8 +705,9 @@ async function requestPage<T>(
 }
 
 /** Playlists Deezer de l'utilisateur connecté (cookie ARL côté serveur). */
-export async function fetchPlaylists(token?: string): Promise<DeezerPlaylist[]> {
-  const page = await requestPage<DeezerPlaylist>("/api/player/playlists", token);
+export async function fetchPlaylists(token?: string, refresh = false): Promise<DeezerPlaylist[]> {
+  const path = refresh ? "/api/player/playlists?refresh=1" : "/api/player/playlists";
+  const page = await requestPage<DeezerPlaylist>(path, token);
   return page.items;
 }
 

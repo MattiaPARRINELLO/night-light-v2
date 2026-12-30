@@ -136,6 +136,30 @@ def _require_arl(arl: str | None) -> str:
 _SESSION_TTL_SEC = 600.0
 _SESSION_CACHE: dict[str, tuple[_Session, threading.Lock, float]] = {}
 _SESSION_CACHE_LOCK = threading.Lock()
+_PAYLOAD_TTL_SEC = 300.0
+_PAYLOAD_CACHE: dict[tuple[Any, ...], tuple[float, Any]] = {}
+_PAYLOAD_CACHE_LOCK = threading.Lock()
+
+
+def _cached_payload(key: tuple[Any, ...], load: Any, *, refresh: bool = False) -> Any:
+    if not refresh:
+        with _PAYLOAD_CACHE_LOCK:
+            hit = _PAYLOAD_CACHE.get(key)
+        if hit is not None and hit[0] > time.monotonic():
+            return hit[1]
+    payload = load()
+    with _PAYLOAD_CACHE_LOCK:
+        _PAYLOAD_CACHE[key] = (time.monotonic() + _PAYLOAD_TTL_SEC, payload)
+    return payload
+
+
+def _drop_payloads(arl: str | None) -> None:
+    cleaned = (arl or "").strip()
+    if cleaned == "":
+        return
+    with _PAYLOAD_CACHE_LOCK:
+        for key in [entry for entry in _PAYLOAD_CACHE if entry[0] == cleaned]:
+            _PAYLOAD_CACHE.pop(key, None)
 
 
 def _open_session(arl: str | None) -> tuple[_Session, threading.Lock]:
@@ -160,16 +184,26 @@ def _drop_session(arl: str | None) -> None:
         return
     with _SESSION_CACHE_LOCK:
         _SESSION_CACHE.pop(cleaned, None)
+    _drop_payloads(cleaned)
 
 
-def list_playlists(arl: str | None) -> list[dict[str, Any]]:
+def list_playlists(arl: str | None, refresh: bool = False) -> list[dict[str, Any]]:
     """Playlists suivies ou créées par l'utilisateur, les siennes d'abord."""
-    session, lock = _open_session(arl)
+    cleaned = _require_arl(arl)
+    return _cached_payload(
+        ("playlists", cleaned),
+        lambda: _fetch_playlists(cleaned),
+        refresh=refresh,
+    )
+
+
+def _fetch_playlists(cleaned: str) -> list[dict[str, Any]]:
+    session, lock = _open_session(cleaned)
     try:
         with lock:
             raw_items = session.page_profile_playlists()
     except DeezerAccountError:
-        _drop_session(arl)
+        _drop_session(cleaned)
         raise
     items: list[dict[str, Any]] = []
     for raw in raw_items:
@@ -220,17 +254,27 @@ def playlist_tracks(
     arl: str | None, playlist_id: str, limit: int = 100, offset: int = 0
 ) -> dict[str, Any]:
     """Page de morceaux d'une playlist, avec le total pour la pagination."""
+    cleaned = _require_arl(arl)
     cleaned_id = playlist_id.strip()
     if cleaned_id == "" or not cleaned_id.isdigit():
         raise DeezerAccountError("playlist_inconnue")
-    session, lock = _open_session(arl)
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
+    return _cached_payload(
+        ("tracks", cleaned, cleaned_id, bounded, start),
+        lambda: _fetch_playlist_tracks(cleaned, cleaned_id, bounded, start),
+    )
+
+
+def _fetch_playlist_tracks(
+    cleaned: str, cleaned_id: str, bounded: int, start: int
+) -> dict[str, Any]:
+    session, lock = _open_session(cleaned)
     try:
         with lock:
             raw_items, total = session.playlist_songs(cleaned_id, bounded, start)
     except DeezerAccountError:
-        _drop_session(arl)
+        _drop_session(cleaned)
         raise
     tracks = [item for raw in raw_items if (item := _playlist_track_item(raw)) is not None]
     return {"items": tracks, "total": total, "offset": start, "limit": bounded}
@@ -238,11 +282,19 @@ def playlist_tracks(
 
 def playlist_all_tracks(arl: str | None, playlist_id: str, limit: int = 5000) -> dict[str, Any]:
     """Toute une playlist en une fois : une seule session Deezer, pages enchaînées."""
+    cleaned = _require_arl(arl)
     cleaned_id = playlist_id.strip()
     if cleaned_id == "" or not cleaned_id.isdigit():
         raise DeezerAccountError("playlist_inconnue")
-    session, lock = _open_session(arl)
     bounded = max(1, min(limit, 5000))
+    return _cached_payload(
+        ("all-tracks", cleaned, cleaned_id, bounded),
+        lambda: _fetch_playlist_all_tracks(cleaned, cleaned_id, bounded),
+    )
+
+
+def _fetch_playlist_all_tracks(cleaned: str, cleaned_id: str, bounded: int) -> dict[str, Any]:
+    session, lock = _open_session(cleaned)
     tracks: list[dict[str, Any]] = []
     seen: set[str] = set()
     offset = 0
@@ -253,7 +305,7 @@ def playlist_all_tracks(arl: str | None, playlist_id: str, limit: int = 5000) ->
             with lock:
                 raw_items, total = session.playlist_songs(cleaned_id, page_size, offset)
         except DeezerAccountError:
-            _drop_session(arl)
+            _drop_session(cleaned)
             raise
         if not raw_items:
             break
