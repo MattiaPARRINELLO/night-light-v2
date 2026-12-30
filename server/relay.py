@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import time
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
@@ -150,6 +151,15 @@ def attach_control_relay(
                 # contrôle : un proxy local peut la laisser passer après
                 # l'avoir déjà authentifiée, on ne la rediffuse pas.
                 if _frame_token(text) is not None:
+                    continue
+                try:
+                    control = json.loads(text)
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    control = None
+                if isinstance(control, dict) and control.get("type") == "ping":
+                    await websocket.send_text(
+                        json.dumps({"type": "pong", "at": time.time()}, ensure_ascii=False)
+                    )
                     continue
                 await relay.broadcast(websocket, text)
         except WebSocketDisconnect:

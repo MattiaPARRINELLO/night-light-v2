@@ -323,12 +323,14 @@ async function requestQueue(
   method: string,
   body: unknown,
   token: string | undefined,
+  keepalive = false,
 ): Promise<QueueState> {
   const headers: Record<string, string> = { ...ownerHeaders() };
   const bearer = normalizedToken(token);
   if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const init: RequestInit = { method, headers };
+  if (keepalive) init.keepalive = true;
   if (body !== undefined) init.body = JSON.stringify(body);
   const response = await fetch(apiUrl(path), init);
   const payload = await readJson(response);
@@ -447,8 +449,12 @@ export function clearQueue(token?: string): Promise<QueueState> {
   return requestQueue("/api/player/queue/clear", "POST", undefined, token);
 }
 
-export function reportPlayback(report: PlaybackReport, token?: string): Promise<QueueState> {
-  return requestQueue("/api/player/playback", "POST", report, token);
+export function reportPlayback(
+  report: PlaybackReport,
+  token?: string,
+  keepalive = false,
+): Promise<QueueState> {
+  return requestQueue("/api/player/playback", "POST", report, token, keepalive);
 }
 
 export interface QueueLinkOptions {
@@ -465,6 +471,9 @@ export interface QueueLinkOptions {
  * Se reconnecte seul avec un délai exponentiel (400 ms plafonné à 5 s) ; le
  * jeton, s'il existe, voyage dans la première trame `auth`, jamais dans l'URL.
  */
+const QUEUE_HEARTBEAT_MS = 10_000;
+const QUEUE_STALE_MS = 25_000;
+
 export class QueueLink {
   private readonly token: string | undefined;
   private readonly stageFrames: boolean;
@@ -476,11 +485,21 @@ export class QueueLink {
   private closed = false;
   private retry = 0;
   private retryTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
+  private lastState: QueueState | null = null;
+  private lastMessageAt = 0;
+  private readonly handleOnline = (): void => this.reconnectIfNeeded();
+  private readonly handleVisibility = (): void => {
+    if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+    const stale = Date.now() - this.lastMessageAt > QUEUE_STALE_MS;
+    if (stale || this.socket === null || this.socket.readyState !== 1) this.reconnectNow();
+  };
 
   constructor(options: QueueLinkOptions = {}) {
     this.token = normalizedToken(options.token);
     this.stageFrames = options.stageFrames === true;
     this.authErrorHandler = options.onAuthError;
+    this.bindLifecycle();
     this.connect();
   }
 
@@ -495,10 +514,78 @@ export class QueueLink {
 
   close(): void {
     this.closed = true;
+    this.unbindLifecycle();
+    this.stopHeartbeat();
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.socket?.close();
     this.socket = null;
+  }
+
+  private bindLifecycle(): void {
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("online", this.handleOnline);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", this.handleVisibility);
+    }
+  }
+
+  private unbindLifecycle(): void {
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("online", this.handleOnline);
+    }
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", this.handleVisibility);
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    if (typeof window === "undefined" || typeof window.setInterval !== "function") return;
+    this.heartbeatTimer = window.setInterval(() => {
+      const socket = this.socket;
+      if (socket === null || socket.readyState !== 1) return;
+      if (Date.now() - this.lastMessageAt > QUEUE_STALE_MS) {
+        this.reconnectNow();
+        return;
+      }
+      try {
+        socket.send(JSON.stringify({ type: "ping" }));
+      } catch {
+        this.reconnectNow();
+      }
+    }, QUEUE_HEARTBEAT_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+
+  private reconnectIfNeeded(): void {
+    if (this.closed) return;
+    if (this.socket === null || this.socket.readyState !== 1) this.reconnectNow();
+  }
+
+  private reconnectNow(): void {
+    if (this.closed) return;
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    const previous = this.socket;
+    this.socket = null;
+    this.stopHeartbeat();
+    if (previous !== null) {
+      try {
+        previous.close();
+      } catch {
+        // Socket déjà mort : la reconnexion repart de toute façon.
+      }
+    }
+    this.retry = 0;
+    this.connect();
   }
 
   private setStatus(status: QueueLinkStatus): void {
@@ -521,20 +608,26 @@ export class QueueLink {
           socket.send(JSON.stringify({ type: "auth", token: this.token }));
         }
         this.retry = 0;
+        this.lastMessageAt = Date.now();
         this.setStatus("open");
+        this.startHeartbeat();
       });
       socket.addEventListener("message", (event: MessageEvent<unknown>) => {
+        if (this.socket !== socket) return;
+        this.lastMessageAt = Date.now();
         if (typeof event.data !== "string") return;
         this.receive(event.data);
       });
       const drop = (event: CloseEvent): void => {
         if (this.socket !== socket) return;
         this.socket = null;
+        this.stopHeartbeat();
         this.setStatus("offline");
         if (event.code === 1008) {
           // Jeton refusé : inutile de marteler le serveur, il faut rescanner.
           // On annule aussi toute reconnexion déjà armée pour ne jamais boucler.
           this.closed = true;
+          this.unbindLifecycle();
           this.setStatus("denied");
           if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
           this.retryTimer = null;
@@ -572,9 +665,32 @@ export class QueueLink {
       tickStageFrames();
       return;
     }
+    if (message.type === "playback") {
+      const playback = parseQueuePlayback(message.playback);
+      if (
+        playback === null ||
+        this.lastState === null ||
+        !isFiniteNumber(message.revision) ||
+        message.revision < this.lastState.revision
+      ) {
+        return;
+      }
+      const state: QueueState = {
+        ...this.lastState,
+        revision: message.revision,
+        updatedAt: isFiniteNumber(message.updatedAt)
+          ? message.updatedAt
+          : this.lastState.updatedAt,
+        playback,
+      };
+      this.lastState = state;
+      this.stateHandler?.(state);
+      return;
+    }
     if (message.type !== "state") return;
     const state = parseQueueState(message.state);
     if (state === null) return;
+    this.lastState = state;
     this.stateHandler?.(state);
   }
 }
@@ -619,8 +735,9 @@ async function requestPage<T>(
 }
 
 /** Playlists Deezer de l'utilisateur connecté (cookie ARL côté serveur). */
-export async function fetchPlaylists(token?: string): Promise<DeezerPlaylist[]> {
-  const page = await requestPage<DeezerPlaylist>("/api/player/playlists", token);
+export async function fetchPlaylists(token?: string, refresh = false): Promise<DeezerPlaylist[]> {
+  const path = refresh ? "/api/player/playlists?refresh=1" : "/api/player/playlists";
+  const page = await requestPage<DeezerPlaylist>(path, token);
   return page.items;
 }
 

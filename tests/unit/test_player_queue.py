@@ -314,6 +314,35 @@ def test_persistance_et_rechargement(tmp_path: Path) -> None:
     assert [entry["title"] for entry in restored["queue"]] == ["D"]
 
 
+def test_tick_de_position_allege_persistance_et_diffusion(tmp_path: Path) -> None:
+    manager, settings, _ = build_manager(tmp_path)
+    snapshot = manager.add_entry(source="deezer", title="Titre", artist="A", deezer_id="1")
+    entry_id = snapshot["queue"][0]["id"]
+    manager.play_entry(entry_id)
+    content_revision = manager.content_revision
+
+    first = manager.report_playback(entry_id, 10.0, "playing")
+    assert manager.content_revision == content_revision
+    queue_file = Path(settings.data_dir) / "player-queue.json"
+    stored_first = json.loads(queue_file.read_text(encoding="utf-8"))["revision"]
+    assert stored_first == first["revision"]
+
+    second = manager.report_playback(entry_id, 11.0, "playing")
+    assert second["revision"] == first["revision"] + 1
+    assert manager.content_revision == content_revision
+    stored_second = json.loads(queue_file.read_text(encoding="utf-8"))["revision"]
+    assert stored_second == stored_first
+    update = manager.playback_update()
+    assert update["revision"] == second["revision"]
+    assert update["playback"]["positionSec"] == 11.0
+
+    paused = manager.report_playback(entry_id, 12.0, "paused")
+    assert manager.content_revision == content_revision
+    stored_paused = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert stored_paused["revision"] == paused["revision"]
+    assert stored_paused["playback"]["positionSec"] == 12.0
+
+
 def test_fichier_absent_ou_illisible_ignore(tmp_path: Path) -> None:
     manager, settings, state = build_manager(tmp_path)
     assert manager.snapshot()["queue"] == []
@@ -691,11 +720,25 @@ def test_playlist_all_tracks_une_seule_session(monkeypatch) -> None:
             )
 
     monkeypatch.setattr(deezer_account, "_Session", FakeSession)
+    deezer_account._drop_session("arl")
     page = deezer_account.playlist_all_tracks("arl", "42", 4)
 
     assert opened == ["arl"]
     assert calls == [(4, 0), (2, 2)]
     assert [item["deezerId"] for item in page["items"]] == ["0", "1", "2", "3"]
+
+    calls.clear()
+    reused = deezer_account.playlist_tracks("arl", "42", 2, 0)
+    assert opened == ["arl"]
+    assert calls == [(2, 0)]
+    assert reused["items"][0]["deezerId"] == "0"
+
+    calls.clear()
+    cached = deezer_account.playlist_all_tracks("arl", "42", 4)
+    assert cached == page
+    assert calls == []
+    assert opened == ["arl"]
+    deezer_account._drop_session("arl")
 
 
 def test_cover_url_entree_persistee(tmp_path: Path) -> None:

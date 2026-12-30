@@ -102,6 +102,7 @@ describe("décisions pures de l'écran lecteur", () => {
     expect(queuePlaybackAction("playing", true, true)).toBe("play");
     expect(queuePlaybackAction("playing", true, false)).toBe("none");
     expect(queuePlaybackAction("playing", false, true)).toBe("none");
+    expect(queuePlaybackAction("playing", true, true, true)).toBe("none");
     expect(queuePlaybackAction("idle", true, true)).toBe("none");
   });
 
@@ -399,6 +400,75 @@ describe("nouvelle tentative du rapport de fin", () => {
     await flush();
     expect(called).toBe(0);
     expect(app.queuePendingEndReport).toBeNull();
+  });
+});
+
+describe("QueueLink diff de lecture", () => {
+  test("fusionne un message playback allégé sans renvoyer toute la file", async () => {
+    const { QueueLink } = await import("../../src/shared/queue");
+    const originalWebSocket = globalThis.WebSocket;
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    class FakeSocket {
+      listeners = new Map<string, Array<(event: unknown) => void>>();
+      addEventListener(type: string, listener: (event: unknown) => void): void {
+        const list = this.listeners.get(type) ?? [];
+        list.push(listener);
+        this.listeners.set(type, list);
+      }
+      send(): void {}
+      close(): void {}
+      emit(type: string, event: unknown = {}): void {
+        for (const listener of this.listeners.get(type) ?? []) listener(event);
+      }
+    }
+    Object.defineProperty(globalThis, "WebSocket", {
+      value: FakeSocket,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        setTimeout: () => 0,
+        clearTimeout: () => undefined,
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const link = new QueueLink();
+      const received: QueueState[] = [];
+      link.onState((value) => received.push(value));
+      const socket = (link as unknown as { socket: FakeSocket }).socket;
+      socket.emit("open");
+      socket.emit("message", {
+        data: JSON.stringify({ type: "state", state: state(entry("a"), "playing") }),
+      });
+      socket.emit("message", {
+        data: JSON.stringify({
+          type: "playback",
+          revision: 2,
+          playback: { status: "playing", positionSec: 12, updatedAt: 2 },
+          updatedAt: 2,
+        }),
+      });
+      expect(received).toHaveLength(2);
+      expect(received[1]?.queue).toEqual([]);
+      expect(received[1]?.current?.id).toBe("a");
+      expect(received[1]?.revision).toBe(2);
+      expect(received[1]?.playback.positionSec).toBe(12);
+      link.close();
+    } finally {
+      Object.defineProperty(globalThis, "WebSocket", {
+        value: originalWebSocket,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });
 

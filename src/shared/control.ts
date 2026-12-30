@@ -388,6 +388,9 @@ function controlSocketUrl(): string {
  * écoute les deux : chaque page ignore de toute façon les messages qu'elle ne
  * sait pas traiter.
  */
+const CONTROL_HEARTBEAT_MS = 10_000;
+const CONTROL_STALE_MS = 25_000;
+
 export class ControlLink {
   private readonly channel: BroadcastChannel;
   private readonly token: string | undefined;
@@ -397,23 +400,100 @@ export class ControlLink {
   private closed = false;
   private retry = 0;
   private retryTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
+  private lastMessageAt = 0;
   private pending: ControlMessage[] = [];
+  private readonly handleOnline = (): void => this.reconnectIfNeeded();
+  private readonly handleVisibility = (): void => {
+    if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+    const stale = Date.now() - this.lastMessageAt > CONTROL_STALE_MS;
+    if (stale || this.socket === null || this.socket.readyState !== 1) this.reconnectNow();
+  };
 
   constructor(options: ControlLinkOptions = {}) {
     const token = options.token?.trim();
     this.token = token === undefined || token === "" ? undefined : token;
     this.channel = new BroadcastChannel(CONTROL_CHANNEL);
     this.channel.onmessage = (event: MessageEvent<ControlMessage>) => this.receive(event.data);
+    this.bindLifecycle();
     this.connect();
   }
 
   close(): void {
     this.closed = true;
+    this.unbindLifecycle();
+    this.stopHeartbeat();
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.socket?.close();
     this.socket = null;
     this.channel.close();
+  }
+
+  private bindLifecycle(): void {
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("online", this.handleOnline);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", this.handleVisibility);
+    }
+  }
+
+  private unbindLifecycle(): void {
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("online", this.handleOnline);
+    }
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", this.handleVisibility);
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    if (typeof window === "undefined" || typeof window.setInterval !== "function") return;
+    this.heartbeatTimer = window.setInterval(() => {
+      const socket = this.socket;
+      if (socket === null || socket.readyState !== 1) return;
+      if (Date.now() - this.lastMessageAt > CONTROL_STALE_MS) {
+        this.reconnectNow();
+        return;
+      }
+      try {
+        socket.send(JSON.stringify({ type: "ping" }));
+      } catch {
+        this.reconnectNow();
+      }
+    }, CONTROL_HEARTBEAT_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+
+  private reconnectIfNeeded(): void {
+    if (this.closed) return;
+    if (this.socket === null || this.socket.readyState !== 1) this.reconnectNow();
+  }
+
+  private reconnectNow(): void {
+    if (this.closed) return;
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    const previous = this.socket;
+    this.socket = null;
+    this.stopHeartbeat();
+    if (previous !== null) {
+      try {
+        previous.close();
+      } catch {
+        // Socket déjà mort : la reconnexion repart de toute façon.
+      }
+    }
+    this.retry = 0;
+    this.connect();
   }
 
   onMessage(handler: (message: ControlMessage) => void): void {
@@ -440,12 +520,16 @@ export class ControlLink {
           socket.send(JSON.stringify({ type: "auth", token: this.token }));
         }
         this.retry = 0;
+        this.lastMessageAt = Date.now();
         this.statusHandler?.("open");
+        this.startHeartbeat();
         const pending = this.pending;
         this.pending = [];
         for (const message of pending) socket.send(JSON.stringify(message));
       });
       socket.addEventListener("message", (event: MessageEvent<unknown>) => {
+        if (this.socket !== socket) return;
+        this.lastMessageAt = Date.now();
         if (typeof event.data !== "string") return;
         try {
           this.receive(JSON.parse(event.data) as ControlMessage);
@@ -456,9 +540,11 @@ export class ControlLink {
       const drop = (event: CloseEvent): void => {
         if (this.socket !== socket) return;
         this.socket = null;
+        this.stopHeartbeat();
         this.statusHandler?.("offline");
         if (event.code === 1008) {
           this.closed = true;
+          this.unbindLifecycle();
           return;
         }
         this.scheduleReconnect();

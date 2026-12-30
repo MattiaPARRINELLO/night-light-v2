@@ -470,6 +470,11 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   const deezerLabel = el<HTMLElement>("rm-deezer-label");
   const deezerResults = el<HTMLUListElement>("rm-deezer-results");
   const searchMore = el<HTMLButtonElement>("rm-search-more");
+  const deezerMore = el<HTMLButtonElement>("rm-deezer-more");
+  const libMore = el<HTMLButtonElement>("rm-lib-more");
+  const albumsMore = el<HTMLButtonElement>("rm-albums-more");
+  const artistsMore = el<HTMLButtonElement>("rm-artists-more");
+  const playlistsSearchMore = el<HTMLButtonElement>("rm-playlists-search-more");
   const recentSection = el<HTMLElement>("rm-recent-section");
   const recentChips = el<HTMLElement>("rm-recent-chips");
   const recentClear = el<HTMLButtonElement>("rm-recent-clear");
@@ -1735,6 +1740,13 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   let searchDeezerItems: ResultItem[] = [];
   let searchLibraryTotal = 0;
   let searchDeezerTotal = 0;
+  let searchAlbums: CollectionCard[] = [];
+  let searchArtists: CollectionCard[] = [];
+  let searchPlaylists: CollectionCard[] = [];
+  let searchAlbumsTotal = 0;
+  let searchArtistsTotal = 0;
+  let searchPlaylistsTotal = 0;
+  const searchSectionLoading = new Set<string>();
 
   interface SearchPage {
     items: ResultItem[];
@@ -1893,22 +1905,28 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     kind: "album" | "artist" | "playlist",
     query: string,
     signal: AbortSignal,
-  ): Promise<CollectionCard[]> {
+    offset = 0,
+  ): Promise<{ items: CollectionCard[]; total: number }> {
     const params = new URLSearchParams({
       q: query,
       kind,
       limit: "6",
-      offset: "0",
+      offset: String(offset),
     });
     const response = await fetch(apiUrl(`/api/player/search/deezer?${params.toString()}`), {
       cache: "no-store",
       headers: authHeaders(token),
       signal,
     });
-    if (!response.ok) return [];
-    const payload = (await response.json()) as { items?: unknown };
-    if (!Array.isArray(payload.items)) return [];
-    return payload.items.filter((item) => isCollectionCard(item, kind));
+    if (!response.ok) return { items: [], total: offset };
+    const payload = (await response.json()) as { items?: unknown; total?: unknown };
+    if (!Array.isArray(payload.items)) return { items: [], total: offset };
+    const items = payload.items.filter((item) => isCollectionCard(item, kind));
+    const total =
+      typeof payload.total === "number" && payload.total >= offset + items.length
+        ? payload.total
+        : offset + items.length;
+    return { items, total };
   }
 
   interface DiscoverPayload {
@@ -2053,6 +2071,167 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     deezerSection.hidden = searchDeezerItems.length === 0;
   }
 
+  function updateSearchSectionButtons(): void {
+    const query = searchQueryText;
+    const deezerMoreAvailable =
+      query.length >= 2 && searchDeezerItems.length < searchDeezerTotal;
+    deezerMore.hidden = !deezerMoreAvailable;
+    deezerMore.disabled = searchSectionLoading.has("deezer");
+    deezerMore.textContent = searchSectionLoading.has("deezer")
+      ? "Chargement…"
+      : "Voir plus de morceaux";
+    const libMoreAvailable =
+      libraryAvailable && searchLibraryItems.length < searchLibraryTotal;
+    libMore.hidden = !libMoreAvailable;
+    libMore.disabled = searchSectionLoading.has("library");
+    libMore.textContent = searchSectionLoading.has("library")
+      ? "Chargement…"
+      : "Voir plus de morceaux";
+    albumsMore.hidden = !(
+      query.length >= 2 && searchAlbums.length < searchAlbumsTotal
+    );
+    albumsMore.disabled = searchSectionLoading.has("album");
+    albumsMore.textContent = searchSectionLoading.has("album")
+      ? "Chargement…"
+      : "Voir plus d'albums";
+    artistsMore.hidden = !(
+      query.length >= 2 && searchArtists.length < searchArtistsTotal
+    );
+    artistsMore.disabled = searchSectionLoading.has("artist");
+    artistsMore.textContent = searchSectionLoading.has("artist")
+      ? "Chargement…"
+      : "Voir plus d'artistes";
+    playlistsSearchMore.hidden = !(
+      query.length >= 2 && searchPlaylists.length < searchPlaylistsTotal
+    );
+    playlistsSearchMore.disabled = searchSectionLoading.has("playlist");
+    playlistsSearchMore.textContent = searchSectionLoading.has("playlist")
+      ? "Chargement…"
+      : "Voir plus de playlists";
+  }
+
+  async function loadMoreDeezerTracks(): Promise<void> {
+    const query = searchQueryText;
+    if (
+      query.length < 2 ||
+      searchSectionLoading.has("deezer") ||
+      searchDeezerItems.length >= searchDeezerTotal
+    ) {
+      return;
+    }
+    const generation = searchGeneration;
+    searchSectionLoading.add("deezer");
+    updateSearchSectionButtons();
+    try {
+      const controller = new AbortController();
+      const page = await fetchDeezer(query, searchDeezerItems.length, controller.signal);
+      if (generation !== searchGeneration) return;
+      const known = new Set(searchDeezerItems.map((item) => item.key));
+      const fresh = page.items.filter((item) => !known.has(item.key));
+      searchDeezerItems = [...searchDeezerItems, ...fresh];
+      searchDeezerTotal = Math.max(page.total, searchDeezerItems.length);
+      appendResults(deezerResults, fresh, searchDeezerItems.length - fresh.length);
+    } catch (error) {
+      if (generation === searchGeneration && !isAuthFailure(error)) {
+        searchMessage.textContent = errorMessage(error);
+      }
+    } finally {
+      if (generation === searchGeneration) {
+        searchSectionLoading.delete("deezer");
+        updateSearchSectionButtons();
+      }
+    }
+  }
+
+  async function loadMoreLibraryTracks(): Promise<void> {
+    const query = searchQueryText;
+    if (
+      !libraryAvailable ||
+      searchSectionLoading.has("library") ||
+      searchLibraryItems.length >= searchLibraryTotal
+    ) {
+      return;
+    }
+    const generation = searchGeneration;
+    searchSectionLoading.add("library");
+    updateSearchSectionButtons();
+    try {
+      const controller = new AbortController();
+      const page = await fetchLibrary(query, searchLibraryItems.length, controller.signal);
+      if (generation !== searchGeneration) return;
+      const known = new Set(searchLibraryItems.map((item) => item.key));
+      const fresh = page.items.filter((item) => !known.has(item.key));
+      searchLibraryItems = [...searchLibraryItems, ...fresh];
+      searchLibraryTotal = Math.max(page.total, searchLibraryItems.length);
+      appendResults(libraryResults, fresh, searchLibraryItems.length - fresh.length);
+    } catch (error) {
+      if (generation === searchGeneration) {
+        if (error instanceof LibraryUnavailableError) {
+          libraryAvailable = false;
+          librarySection.hidden = true;
+        } else if (isAuthFailure(error)) {
+          onAuthError?.("forbidden");
+          return;
+        } else {
+          searchMessage.textContent = errorMessage(error);
+        }
+      }
+    } finally {
+      if (generation === searchGeneration) {
+        searchSectionLoading.delete("library");
+        updateSearchSectionButtons();
+      }
+    }
+  }
+
+  async function loadMoreCollectionCards(kind: "album" | "artist" | "playlist"): Promise<void> {
+    const query = searchQueryText;
+    if (query.length < 2 || searchSectionLoading.has(kind)) return;
+    const items =
+      kind === "album" ? searchAlbums : kind === "artist" ? searchArtists : searchPlaylists;
+    const total =
+      kind === "album"
+        ? searchAlbumsTotal
+        : kind === "artist"
+          ? searchArtistsTotal
+          : searchPlaylistsTotal;
+    if (items.length >= total) return;
+    const generation = searchGeneration;
+    searchSectionLoading.add(kind);
+    updateSearchSectionButtons();
+    try {
+      const controller = new AbortController();
+      const page = await fetchCollectionCards(kind, query, controller.signal, items.length);
+      if (generation !== searchGeneration) return;
+      const known = new Set(items.map((card) => card.id));
+      const fresh = page.items.filter((card) => !known.has(card.id));
+      const next = [...items, ...fresh];
+      const nextTotal = Math.max(page.total, next.length);
+      if (kind === "album") {
+        searchAlbums = next;
+        searchAlbumsTotal = nextTotal;
+        paintCardSection(albumsSection, albumsResults, next);
+      } else if (kind === "artist") {
+        searchArtists = next;
+        searchArtistsTotal = nextTotal;
+        paintCardSection(artistsSection, artistsResults, next);
+      } else {
+        searchPlaylists = next;
+        searchPlaylistsTotal = nextTotal;
+        paintCardSection(playlistsSearchSection, playlistsSearchResults, next);
+      }
+    } catch (error) {
+      if (generation === searchGeneration && !isAuthFailure(error)) {
+        searchMessage.textContent = errorMessage(error);
+      }
+    } finally {
+      if (generation === searchGeneration) {
+        searchSectionLoading.delete(kind);
+        updateSearchSectionButtons();
+      }
+    }
+  }
+
   function paintSearchEmpty(): void {
     librarySection.hidden = !libraryAvailable || searchLibraryItems.length === 0;
     libraryEmpty.hidden = true;
@@ -2073,11 +2252,19 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     searchDeezerItems = [];
     searchLibraryTotal = 0;
     searchDeezerTotal = 0;
+    searchAlbums = [];
+    searchArtists = [];
+    searchPlaylists = [];
+    searchAlbumsTotal = 0;
+    searchArtistsTotal = 0;
+    searchPlaylistsTotal = 0;
+    searchSectionLoading.clear();
     libraryResults.replaceChildren();
     deezerResults.replaceChildren();
     deezerSection.hidden = true;
     libraryEmpty.hidden = true;
     searchMore.hidden = true;
+    updateSearchSectionButtons();
     searchClear.hidden = rawQuery === "";
     searchSpinner.hidden = false;
     searchMessage.textContent = "";
@@ -2097,15 +2284,15 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     const albumsPromise =
       query.length >= 2
         ? fetchCollectionCards("album", query, controller.signal)
-        : Promise.resolve<CollectionCard[]>([]);
+        : Promise.resolve({ items: [] as CollectionCard[], total: 0 });
     const artistsPromise =
       query.length >= 2
         ? fetchCollectionCards("artist", query, controller.signal)
-        : Promise.resolve<CollectionCard[]>([]);
+        : Promise.resolve({ items: [] as CollectionCard[], total: 0 });
     const playlistsPromise =
       query.length >= 2
         ? fetchCollectionCards("playlist", query, controller.signal)
-        : Promise.resolve<CollectionCard[]>([]);
+        : Promise.resolve({ items: [] as CollectionCard[], total: 0 });
     const discoverPromise = discover
       ? fetchDiscover(controller.signal)
       : Promise.resolve<DiscoverPayload | null>(null);
@@ -2141,17 +2328,17 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
       messages.push(errorMessage(libraryOutcome.reason));
     }
 
-    let albums: CollectionCard[] = [];
-    let artists: CollectionCard[] = [];
-    let playlists: CollectionCard[] = [];
     if (discover) {
       deezerLabel.textContent = "Suggestions";
       if (discoverOutcome.status === "fulfilled" && discoverOutcome.value !== null) {
         searchDeezerItems = discoverOutcome.value.tracks;
         searchDeezerTotal = searchDeezerItems.length;
-        albums = discoverOutcome.value.albums;
-        artists = discoverOutcome.value.artists;
-        playlists = discoverOutcome.value.playlists;
+        searchAlbums = discoverOutcome.value.albums;
+        searchArtists = discoverOutcome.value.artists;
+        searchPlaylists = discoverOutcome.value.playlists;
+        searchAlbumsTotal = searchAlbums.length;
+        searchArtistsTotal = searchArtists.length;
+        searchPlaylistsTotal = searchPlaylists.length;
         deezerLabel.textContent = discoverOutcome.value.theme?.label ?? "Suggestions";
       } else if (discoverOutcome.status === "rejected") {
         messages.push(errorMessage(discoverOutcome.reason));
@@ -2162,22 +2349,32 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
         searchDeezerItems = deezerOutcome.value.items;
         searchDeezerTotal = deezerOutcome.value.total;
       }
-      if (albumsOutcome.status === "fulfilled") albums = albumsOutcome.value;
-      if (artistsOutcome.status === "fulfilled") artists = artistsOutcome.value;
-      if (playlistsOutcome.status === "fulfilled") playlists = playlistsOutcome.value;
+      if (albumsOutcome.status === "fulfilled") {
+        searchAlbums = albumsOutcome.value.items;
+        searchAlbumsTotal = albumsOutcome.value.total;
+      }
+      if (artistsOutcome.status === "fulfilled") {
+        searchArtists = artistsOutcome.value.items;
+        searchArtistsTotal = artistsOutcome.value.total;
+      }
+      if (playlistsOutcome.status === "fulfilled") {
+        searchPlaylists = playlistsOutcome.value.items;
+        searchPlaylistsTotal = playlistsOutcome.value.total;
+      }
     }
     if (searchDeezerItems.length > 0) appendResults(deezerResults, searchDeezerItems, 0);
-    paintCardSection(albumsSection, albumsResults, albums);
-    paintCardSection(artistsSection, artistsResults, artists);
-    paintCardSection(playlistsSearchSection, playlistsSearchResults, playlists);
+    paintCardSection(albumsSection, albumsResults, searchAlbums);
+    paintCardSection(artistsSection, artistsResults, searchArtists);
+    paintCardSection(playlistsSearchSection, playlistsSearchResults, searchPlaylists);
     paintSearchEmpty();
     updateSearchMore();
+    updateSearchSectionButtons();
     const hasAnyResult =
       searchLibraryItems.length > 0 ||
       searchDeezerItems.length > 0 ||
-      albums.length > 0 ||
-      artists.length > 0 ||
-      playlists.length > 0;
+      searchAlbums.length > 0 ||
+      searchArtists.length > 0 ||
+      searchPlaylists.length > 0;
     if (query !== "" && !hasAnyResult && messages.length === 0) {
       messages.push("Aucun résultat.");
     }
@@ -2240,6 +2437,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     }
     paintSearchEmpty();
     updateSearchMore();
+    updateSearchSectionButtons();
     searchMessage.textContent = messages.join(" ");
     window.setTimeout(maybeLoadMoreSearch, 120);
   }
@@ -2255,6 +2453,11 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
 
   window.addEventListener("scroll", maybeLoadMoreSearch, { passive: true });
   searchMore.addEventListener("click", () => void loadMoreSearch());
+  deezerMore.addEventListener("click", () => void loadMoreDeezerTracks());
+  libMore.addEventListener("click", () => void loadMoreLibraryTracks());
+  albumsMore.addEventListener("click", () => void loadMoreCollectionCards("album"));
+  artistsMore.addEventListener("click", () => void loadMoreCollectionCards("artist"));
+  playlistsSearchMore.addEventListener("click", () => void loadMoreCollectionCards("playlist"));
 
   function scheduleSearch(): void {
     if (searchTimer !== null) window.clearTimeout(searchTimer);
@@ -2301,6 +2504,13 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   let activeCollection: ActiveCollection | null = null;
   let activeCollectionTracks: DeezerPlaylistTrack[] = [];
   let activeCollectionTotal = 0;
+  const COLLECTION_CACHE_MS = 300_000;
+  const collectionPageCache = new Map<
+    string,
+    { at: number; items: DeezerPlaylistTrack[]; total: number }
+  >();
+  const collectionCacheKey = (collection: ActiveCollection): string =>
+    `${collection.kind}:${collection.id}:${collection.account ? "account" : "public"}`;
 
   function switchAddView(view: "search" | "playlists"): void {
     stopPreview();
@@ -2405,7 +2615,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     playlistsEmpty.hidden = true;
     playlistsRefresh.disabled = true;
     try {
-      playlists = await fetchPlaylists(token);
+      playlists = await fetchPlaylists(token, force);
       playlistsLoaded = true;
       playlistsMessage.textContent = "";
       renderPlaylists();
@@ -2511,6 +2721,18 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     playlistAddAll.disabled = true;
     playlistShuffle.disabled = true;
     playlistMore.hidden = true;
+    const cached = collectionPageCache.get(collectionCacheKey(collection));
+    if (cached !== undefined && Date.now() - cached.at < COLLECTION_CACHE_MS) {
+      setPlaylistLoading(false);
+      activeCollectionTracks = cached.items;
+      activeCollectionTotal = Math.max(cached.total, cached.items.length);
+      playlistMessage.textContent = cached.items.length === 0 ? "Aucun morceau ici." : "";
+      playlistAddAll.disabled = cached.items.length === 0;
+      playlistShuffle.disabled = cached.items.length === 0;
+      appendCollectionTracks(cached.items);
+      paintCollectionMeta();
+      return;
+    }
     setPlaylistLoading(true);
     try {
       const page = await fetchCollectionTracks(collection, PLAYLIST_PAGE_SIZE, 0);
@@ -2518,6 +2740,11 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
       setPlaylistLoading(false);
       activeCollectionTracks = page.items;
       activeCollectionTotal = Math.max(page.total, page.items.length);
+      collectionPageCache.set(collectionCacheKey(collection), {
+        at: Date.now(),
+        items: page.items,
+        total: activeCollectionTotal,
+      });
       playlistMessage.textContent = page.items.length === 0 ? "Aucun morceau ici." : "";
       playlistAddAll.disabled = page.items.length === 0;
       playlistShuffle.disabled = page.items.length === 0;
@@ -2573,6 +2800,11 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
       const fresh = page.items.filter((track) => !known.has(track.deezerId));
       activeCollectionTracks = [...activeCollectionTracks, ...fresh];
       activeCollectionTotal = Math.max(page.total, activeCollectionTracks.length);
+      collectionPageCache.set(collectionCacheKey(collection), {
+        at: Date.now(),
+        items: activeCollectionTracks,
+        total: activeCollectionTotal,
+      });
       playlistMessage.textContent =
         fresh.length === 0 && page.items.length === 0 ? "Fin de la liste." : "";
       appendCollectionTracks(fresh);

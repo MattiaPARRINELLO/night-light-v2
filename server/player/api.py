@@ -425,6 +425,7 @@ def attach_player_api(
 
     async def broadcast_loop() -> None:
         last_revision = manager.revision
+        last_content_revision = manager.content_revision
         last_emit = time.monotonic()
         while True:
             has_frames = bool(frame_clients)
@@ -435,9 +436,23 @@ def attach_player_api(
             revision = manager.revision
             if revision != last_revision:
                 last_revision = revision
-                message = json.dumps(
-                    {"type": "state", "state": manager.snapshot()}, ensure_ascii=False
-                )
+                content_revision = manager.content_revision
+                if content_revision != last_content_revision:
+                    last_content_revision = content_revision
+                    message = json.dumps(
+                        {"type": "state", "state": manager.snapshot()}, ensure_ascii=False
+                    )
+                else:
+                    update = manager.playback_update()
+                    message = json.dumps(
+                        {
+                            "type": "playback",
+                            "revision": update["revision"],
+                            "playback": update["playback"],
+                            "updatedAt": update["updatedAt"],
+                        },
+                        ensure_ascii=False,
+                    )
                 await broadcast(message)
                 last_emit = now
             elif now - last_emit >= PING_INTERVAL_SEC:
@@ -738,10 +753,17 @@ def attach_player_api(
         return HTTPException(status_code=502, detail="Deezer injoignable.")
 
     @app.get("/api/player/playlists")
-    async def player_playlists(_: None = Depends(require_operator)) -> dict[str, Any]:
+    async def player_playlists(
+        refresh: bool = Query(False),
+        _: None = Depends(require_operator),
+    ) -> dict[str, Any]:
         arl = getattr(manager.settings, "deezer_arl", "")
         try:
-            items = await asyncio.to_thread(list_playlists, arl)
+            items = (
+                await asyncio.to_thread(list_playlists, arl, refresh=True)
+                if refresh
+                else await asyncio.to_thread(list_playlists, arl)
+            )
         except DeezerAccountError as error:
             raise deezer_failure(error) from None
         return {"items": items}
