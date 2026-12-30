@@ -428,15 +428,25 @@ export function installShow(Target: { prototype: App }): void {
 
   Target.prototype.togglePlay = async function (this: App): Promise<void> {
     if (this.view === null) return;
+    const inQueue = this.queueEntryId !== null && this.queueEntryId !== undefined;
     if (this.audio.paused) {
       if (this.audio.currentTime >= this.view.duration - 0.05) this.audio.seek(0);
       await this.audio.play();
       setPlaying(true);
       this.startLoop();
+      if (inQueue) {
+        this.queuePausedLocally = false;
+        void this.reportPlayback("playing", this.audio.currentTime);
+      }
     } else {
       this.audio.pause();
       setPlaying(false);
       this.stopLoop();
+      if (inQueue) {
+        this.queuePausedLocally = true;
+        this.queuePlaybackIntent = false;
+        void this.reportPlayback("paused", this.audio.currentTime);
+      }
     }
   };
 

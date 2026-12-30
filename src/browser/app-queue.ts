@@ -48,6 +48,8 @@ declare module "./app" {
     queuePlaybackIntent: boolean;
     /** Vrai dès que le WebSocket se rouvre après une coupure. */
     queueReconnectResume: boolean;
+    /** Vrai quand l'utilisateur a mis en pause depuis l'écran du show. */
+    queuePausedLocally: boolean;
     queuePrefetch: {
       entryId: string;
       controller: AbortController;
@@ -188,6 +190,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     this.queueReady = false;
     this.queuePlaybackIntent = false;
     this.queueReconnectResume = false;
+    this.queuePausedLocally = false;
     this.queuePrefetch = null;
     const token = this.queueToken;
     const link = new QueueLink({ ...(token === undefined ? {} : { token }), stageFrames: true });
@@ -422,6 +425,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
       this.queueEntryId = null;
       this.queueEndedReported = false;
       this.queueReady = false;
+      this.queuePausedLocally = false;
       clearPrefetch(this);
       return;
     }
@@ -447,6 +451,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
           : 0;
       this.queueReconnectResume = false;
       this.queuePlaybackIntent = false;
+      this.queuePausedLocally = false;
       const startPaused =
         state.playback.status === "paused" && state.playback.pausedByUser === true;
       this.startQueueEntry(current, resumeAt, startPaused);
@@ -456,7 +461,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
       this.queueReconnectResume = false;
       const wanted = this.queuePlaybackIntent;
       this.queuePlaybackIntent = false;
-      if (wanted) {
+      if (wanted && state.playback.status === "playing") {
         const saved = Number.isFinite(state.playback.positionSec)
           ? state.playback.positionSec
           : 0;
@@ -484,7 +489,9 @@ export function installPlayerQueue(Target: { prototype: App }): void {
         return;
       }
     }
+    if (state.playback.status === "paused") this.queuePausedLocally = false;
     const ending =
+      this.queuePausedLocally ||
       this.queueEndedReported ||
       (this.queuePendingEndReport ?? null) !== null ||
       this.audio.element.ended;
