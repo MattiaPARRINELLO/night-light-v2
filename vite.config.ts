@@ -62,6 +62,7 @@ export default defineConfig({
         dmx: "dmx.html",
         "controler-dmx": "controler-dmx.html",
         strobe: "strobe.html",
+        "strobe-ensemble": "strobe-ensemble.html",
         remote: "remote.html",
         diagnostic: "diagnostic.html",
       },

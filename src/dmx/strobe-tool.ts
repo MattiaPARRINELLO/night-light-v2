@@ -16,6 +16,42 @@ function channelByte(channel: ChannelSlot, value: number): number {
   return Math.max(0, Math.min(255, scaled));
 }
 
+/** Couple appareil et valeur strobe pour composer une trame de test. */
+export interface StrobeTestTarget {
+  fixture: Fixture;
+  strobeValue: number;
+}
+
+/**
+ * Trame de test commune à plusieurs appareils : chacun passe en blanc plein
+ * avec sa propre valeur strobe, le pan et le tilt restent à zéro.
+ */
+export function strobeEnsembleUniverse(targets: readonly StrobeTestTarget[]): Uint8Array {
+  const universe = new Uint8Array(512);
+  for (const target of targets) {
+    const value = Math.max(
+      0,
+      Math.min(255, Math.round(Number.isFinite(target.strobeValue) ? target.strobeValue : 0)),
+    );
+    for (const channel of target.fixture.channels) {
+      if (channel.fn === "strobe") {
+        universe[channel.address - 1] = channelByte(channel, value);
+        continue;
+      }
+      if (
+        channel.fn === "dimmer" ||
+        channel.fn === "blanc" ||
+        channel.fn === "rouge" ||
+        channel.fn === "vert" ||
+        channel.fn === "bleu"
+      ) {
+        universe[channel.address - 1] = channelByte(channel, 255);
+      }
+    }
+  }
+  return universe;
+}
+
 /**
  * Trame de test : appareil en blanc plein, seul le canal strobe varie.
  *
@@ -23,24 +59,7 @@ function channelByte(channel: ChannelSlot, value: number): number {
  * bouger la tête pendant la mesure, seulement observer son clignotement.
  */
 export function strobeTestUniverse(fixture: Fixture, strobeValue: number): Uint8Array {
-  const universe = new Uint8Array(512);
-  const value = Math.max(0, Math.min(255, Math.round(Number.isFinite(strobeValue) ? strobeValue : 0)));
-  for (const channel of fixture.channels) {
-    if (channel.fn === "strobe") {
-      universe[channel.address - 1] = channelByte(channel, value);
-      continue;
-    }
-    if (
-      channel.fn === "dimmer" ||
-      channel.fn === "blanc" ||
-      channel.fn === "rouge" ||
-      channel.fn === "vert" ||
-      channel.fn === "bleu"
-    ) {
-      universe[channel.address - 1] = channelByte(channel, 255);
-    }
-  }
-  return universe;
+  return strobeEnsembleUniverse([{ fixture, strobeValue }]);
 }
 
 /** Formate les points mesurés en table TypeScript collable dans strobe.ts. */
