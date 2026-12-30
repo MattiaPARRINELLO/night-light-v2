@@ -549,14 +549,12 @@ describe("show monolight mesuré", () => {
     expect(dimmerAt(mono, 80, 4)).toBeGreaterThan(dimmerAt(duo, 80, 4) * 2);
   });
 
-  test("le blackout garde une ambiance blanche stable", () => {
+  test("le blackout ramène tous les dimmers au minimum", () => {
     const blackout = measureMonolight({ seed: 7, settings: { blackout: true } });
 
-    expect(blackout.dimmer.mean).toBeCloseTo(0.45, 2);
+    expect(blackout.dimmer.mean).toBeCloseTo(0, 6);
     expect(blackout.dimmer.stdDev).toBeLessThan(1e-6);
-    expect(blackout.dimmer.min).toBeCloseTo(blackout.dimmer.max, 6);
-    expect(blackout.whiteShare).toBe(1);
-    expect(blackout.hue.meanDeg).toBeNull();
+    expect(blackout.dimmer.max).toBeCloseTo(0, 6);
     expect(blackout.flashEventCount).toBe(0);
     expect(blackout.strobeEventCount).toBe(0);
   });
