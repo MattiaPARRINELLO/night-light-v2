@@ -1541,14 +1541,8 @@ export function renderFrame(input: RenderInput): void {
   const reduced = settings.reduced || reducedMotion;
   // Blackout : coupe tout, y compris les flashs et la fumée. Le retour est
   // immédiat, sans reconstruire le plan : la prochaine image se redessine.
-  if (settings.blackout) {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.globalCompositeOperation = "source-over";
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, width, height);
-    return;
-  }
+  // Le blackout est appliqué plus bas, après l'observateur DMX, pour que la
+  // salle reçoive aussi la trame noire au lieu de rester sur la dernière image.
   // La qualité est ramenée à un palier connu ici, et pas seulement par
   // l'appelant : c'est ce qui garantit qu'une variation de fps ne change jamais
   // le nombre d'éléments d'une image à l'autre (voir QUALITY_STEPS).
@@ -1800,6 +1794,15 @@ export function renderFrame(input: RenderInput): void {
     } catch {
       frameObserver = null;
     }
+  }
+
+  if (settings.blackout) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, width, height);
+    return;
   }
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

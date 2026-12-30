@@ -2130,6 +2130,35 @@ describe("lumière de salle pendant un refrain", () => {
 });
 
 describe("observateur d'image (issue #149)", () => {
+  test("reçoit la frame même pendant un blackout", () => {
+    const data = analysis();
+    const plan = buildShowPlan(data, false);
+    const { ctx, operations } = fakeContext();
+    let vue: FrameState | null = null;
+    setFrameObserver((frame) => {
+      vue = frame;
+    });
+    try {
+      renderFrame({
+        ctx,
+        width: 1280,
+        height: 720,
+        dpr: 1,
+        time: 10,
+        view: new TrackView(data),
+        plan,
+        settings: { ...DEFAULT_SETTINGS, blackout: true },
+        reducedMotion: false,
+        quality: 1,
+        frame: 600,
+      });
+    } finally {
+      setFrameObserver(null);
+    }
+    expect(vue).not.toBeNull();
+    expect(operations).toContain("fillRect:0.0,0.0,1280.0,720.0");
+  });
+
   test("reçoit la frame sans changer une seule opération de dessin", () => {
     setFrameObserver(null);
     const sansObservateur = renderAt(3.5);
