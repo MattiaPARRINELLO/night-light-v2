@@ -38,6 +38,7 @@ GUESTS_FILE_NAME = "player-guests.json"
 # pendant une soirée, assez court pour ne pas peser dans le fichier d'état.
 RECENT_PLAYED_LIMIT = 120
 GUEST_MAX_TRACK_DURATION_SEC = 600.0
+POSITION_PERSIST_INTERVAL_SEC = 5.0
 
 
 def _safe_position(value: Any) -> float:
@@ -68,6 +69,8 @@ class PlayerQueueManager:
         # Propriétaire et heure d'ajout des entrées manuelles, persistés à
         # côté de la file pour que le quota invité survive à un redémarrage.
         self._owners: dict[str, tuple[str, float]] = self._load_owners()
+        self._content_revision = self._state.revision
+        self._last_playing_persist = float("-inf")
         self.preload = PreparationWorker(settings, state, self)
 
     def start(self) -> None:
@@ -84,9 +87,22 @@ class PlayerQueueManager:
         with self._lock:
             return self._state.revision
 
+    @property
+    def content_revision(self) -> int:
+        with self._lock:
+            return self._content_revision
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return self._state.to_dict()
+
+    def playback_update(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "revision": self._state.revision,
+                "playback": self._state.playback.to_dict(),
+                "updatedAt": self._state.updated_at,
+            }
 
     def _load(self) -> QueueState:
         now = time.time()
@@ -187,9 +203,16 @@ class PlayerQueueManager:
 
     def _commit_locked(self) -> None:
         self._state.revision += 1
+        self._content_revision = self._state.revision
         self._state.updated_at = time.time()
         self._persist_locked()
         self.preload.wake()
+
+    def _commit_playback_locked(self, *, persist: bool = False) -> None:
+        self._state.revision += 1
+        self._state.updated_at = time.time()
+        if persist:
+            self._persist_locked()
 
     def _remember_current_locked(self) -> None:
         current = self._state.current
@@ -768,7 +791,13 @@ class PlayerQueueManager:
             self._state.playback.paused_by_user = status == "paused"
             self._state.playback.position_sec = _safe_position(position_sec)
             self._state.playback.updated_at = time.time()
-            self._commit_locked()
+            now = time.monotonic()
+            persist = status == "paused" or (
+                now - self._last_playing_persist >= POSITION_PERSIST_INTERVAL_SEC
+            )
+            if persist:
+                self._last_playing_persist = now
+            self._commit_playback_locked(persist=persist)
             return self._state.to_dict()
 
     def record_probed_duration(self, entry_id: str, actual_duration_sec: Any) -> bool:

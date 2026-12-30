@@ -323,12 +323,14 @@ async function requestQueue(
   method: string,
   body: unknown,
   token: string | undefined,
+  keepalive = false,
 ): Promise<QueueState> {
   const headers: Record<string, string> = { ...ownerHeaders() };
   const bearer = normalizedToken(token);
   if (bearer !== undefined) headers.Authorization = `Bearer ${bearer}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const init: RequestInit = { method, headers };
+  if (keepalive) init.keepalive = true;
   if (body !== undefined) init.body = JSON.stringify(body);
   const response = await fetch(apiUrl(path), init);
   const payload = await readJson(response);
@@ -447,8 +449,12 @@ export function clearQueue(token?: string): Promise<QueueState> {
   return requestQueue("/api/player/queue/clear", "POST", undefined, token);
 }
 
-export function reportPlayback(report: PlaybackReport, token?: string): Promise<QueueState> {
-  return requestQueue("/api/player/playback", "POST", report, token);
+export function reportPlayback(
+  report: PlaybackReport,
+  token?: string,
+  keepalive = false,
+): Promise<QueueState> {
+  return requestQueue("/api/player/playback", "POST", report, token, keepalive);
 }
 
 export interface QueueLinkOptions {
@@ -480,6 +486,7 @@ export class QueueLink {
   private retry = 0;
   private retryTimer: number | null = null;
   private heartbeatTimer: number | null = null;
+  private lastState: QueueState | null = null;
   private lastMessageAt = 0;
   private readonly handleOnline = (): void => this.reconnectIfNeeded();
   private readonly handleVisibility = (): void => {
@@ -658,9 +665,32 @@ export class QueueLink {
       tickStageFrames();
       return;
     }
+    if (message.type === "playback") {
+      const playback = parseQueuePlayback(message.playback);
+      if (
+        playback === null ||
+        this.lastState === null ||
+        !isFiniteNumber(message.revision) ||
+        message.revision < this.lastState.revision
+      ) {
+        return;
+      }
+      const state: QueueState = {
+        ...this.lastState,
+        revision: message.revision,
+        updatedAt: isFiniteNumber(message.updatedAt)
+          ? message.updatedAt
+          : this.lastState.updatedAt,
+        playback,
+      };
+      this.lastState = state;
+      this.stateHandler?.(state);
+      return;
+    }
     if (message.type !== "state") return;
     const state = parseQueueState(message.state);
     if (state === null) return;
+    this.lastState = state;
     this.stateHandler?.(state);
   }
 }

@@ -227,13 +227,119 @@ export function installPlayerQueue(Target: { prototype: App }): void {
       if (!audioMatchesCurrentJob(this)) return;
       scheduleEndedReport(this, entryId, this.audio.element.currentTime);
     });
+    let recoveryTimer: number | null = null;
+    let recoveryPosition = 0;
+    let recovering = false;
+    const clearRecovery = (): void => {
+      if (recoveryTimer !== null) window.clearTimeout(recoveryTimer);
+      recoveryTimer = null;
+    };
+    const scheduleRecovery = (): void => {
+      if (recoveryTimer !== null || recovering) return;
+      const element = this.audio.element;
+      recoveryPosition = element.currentTime;
+      recoveryTimer = window.setTimeout(() => {
+        recoveryTimer = null;
+        if (recovering) return;
+        const entryId = this.queueEntryId ?? null;
+        const jobId = this.jobId;
+        const current = this.audio.element;
+        if (
+          entryId === null ||
+          typeof jobId !== "string" ||
+          jobId === "" ||
+          this.audio.paused ||
+          current.ended ||
+          Math.abs(current.currentTime - recoveryPosition) > 0.05
+        ) {
+          return;
+        }
+        recovering = true;
+        const resumeAt = current.currentTime;
+        void this.audio
+          .loadResilient(audioUrl(jobId))
+          .then(() => {
+            const resume = (): void => {
+              try {
+                this.audio.element.currentTime = Math.min(
+                  resumeAt,
+                  this.audio.duration || resumeAt,
+                );
+              } catch {
+                // Position non applicable : on reprend au début.
+              }
+              void this.audio.play().catch(() => undefined);
+              recovering = false;
+            };
+            if (this.audio.element.readyState >= 1) resume();
+            else this.audio.element.addEventListener("loadedmetadata", resume, { once: true });
+          })
+          .catch(() => {
+            recovering = false;
+          });
+      }, 1500);
+    };
+    this.audio.element.addEventListener("stalled", scheduleRecovery);
+    this.audio.element.addEventListener("waiting", scheduleRecovery);
+    this.audio.element.addEventListener("playing", clearRecovery);
+    this.audio.element.addEventListener("timeupdate", clearRecovery);
+
+    let fadeTimer: number | null = null;
+    let fadeBase = 1;
+    let fading = false;
+    const clearFade = (restore: boolean): void => {
+      if (fadeTimer !== null) window.clearInterval(fadeTimer);
+      fadeTimer = null;
+      if (restore && fading) this.audio.element.volume = fadeBase;
+      fading = false;
+    };
+    this.audio.element.addEventListener("timeupdate", () => {
+      const element = this.audio.element;
+      const remaining = (element.duration || 0) - element.currentTime;
+      if (
+        fading ||
+        element.paused ||
+        !Number.isFinite(remaining) ||
+        remaining <= 0 ||
+        remaining > 0.25
+      ) {
+        return;
+      }
+      fading = true;
+      fadeBase = element.volume;
+      const startedAt = Date.now();
+      fadeTimer = window.setInterval(() => {
+        const progress = Math.min(1, (Date.now() - startedAt) / 250);
+        element.volume = Math.max(0, fadeBase * (1 - progress));
+        if (progress >= 1) clearFade(false);
+      }, 20);
+    });
+    this.audio.element.addEventListener("ended", () => {
+      const base = fadeBase;
+      clearFade(false);
+      this.audio.element.volume = base;
+    });
+    this.audio.element.addEventListener("seeked", () => clearFade(true));
+    this.audio.element.addEventListener("pause", () => clearFade(true));
+    this.audio.element.addEventListener("emptied", () => clearFade(true));
+
+    const flushPendingOnHide = (): void => {
+      const pending = this.queuePendingEndReport ?? null;
+      if (pending === null) return;
+      void this.reportPlayback("ended", pending.positionSec, pending.entryId);
+    };
+    window.addEventListener("pagehide", flushPendingOnHide);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushPendingOnHide();
+    });
+
     if (this.queueProgressTimer !== null) window.clearInterval(this.queueProgressTimer);
     this.queueProgressTimer = window.setInterval(() => {
       if (this.queueEntryId === null || this.queueEntryId === undefined) return;
       if (this.audio.paused) return;
       if (this.queueEndedReported || (this.queuePendingEndReport ?? null) !== null) return;
       this.reportPlayback("playing", this.audio.element.currentTime);
-    }, 1000);
+    }, 4000);
   };
 
   Target.prototype.beginQueuePrefetch = function (
@@ -355,9 +461,9 @@ export function installPlayerQueue(Target: { prototype: App }): void {
           ? state.playback.positionSec
           : 0;
         const element = this.audio.element;
-        // Le flux audio a pu être coupé avec le serveur : on recharge le
-        // morceau et on reprend à la position sauvegardée par le serveur.
-        if (element.error !== null || this.audio.paused) {
+        // Un simple pause passager ne justifie pas de recharger le média :
+        // seule une vraie erreur du flux local relance le chargement.
+        if (element.error !== null) {
           const target = Math.max(0, saved > 0.001 ? saved : this.audio.currentTime);
           void this.audio.loadResilient(audioUrl(this.jobId)).then(() => {
             const resume = (): void => {
@@ -371,6 +477,8 @@ export function installPlayerQueue(Target: { prototype: App }): void {
             if (element.readyState >= 1) resume();
             else element.addEventListener("loadedmetadata", resume, { once: true });
           });
+        } else if (this.audio.paused) {
+          void this.audio.play().catch(() => undefined);
         }
         this.reportPlayback("playing", this.audio.paused ? saved : this.audio.currentTime);
         return;
@@ -501,7 +609,11 @@ export function installPlayerQueue(Target: { prototype: App }): void {
     entryId: string | null = this.queueEntryId ?? null,
   ): Promise<boolean> {
     if (entryId === null) return Promise.resolve(false);
-    return sendPlaybackReport({ entryId, positionSec, status }, this.queueToken)
+    return sendPlaybackReport(
+      { entryId, positionSec, status },
+      this.queueToken,
+      status === "ended",
+    )
       .then(() => true)
       .catch((error) => {
         this.debug("attention", "rapport de lecture non transmis", {

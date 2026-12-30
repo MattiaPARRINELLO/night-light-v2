@@ -425,6 +425,7 @@ def attach_player_api(
 
     async def broadcast_loop() -> None:
         last_revision = manager.revision
+        last_content_revision = manager.content_revision
         last_emit = time.monotonic()
         while True:
             has_frames = bool(frame_clients)
@@ -435,9 +436,23 @@ def attach_player_api(
             revision = manager.revision
             if revision != last_revision:
                 last_revision = revision
-                message = json.dumps(
-                    {"type": "state", "state": manager.snapshot()}, ensure_ascii=False
-                )
+                content_revision = manager.content_revision
+                if content_revision != last_content_revision:
+                    last_content_revision = content_revision
+                    message = json.dumps(
+                        {"type": "state", "state": manager.snapshot()}, ensure_ascii=False
+                    )
+                else:
+                    update = manager.playback_update()
+                    message = json.dumps(
+                        {
+                            "type": "playback",
+                            "revision": update["revision"],
+                            "playback": update["playback"],
+                            "updatedAt": update["updatedAt"],
+                        },
+                        ensure_ascii=False,
+                    )
                 await broadcast(message)
                 last_emit = now
             elif now - last_emit >= PING_INTERVAL_SEC:
