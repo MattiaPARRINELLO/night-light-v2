@@ -9,7 +9,6 @@
  */
 
 import type { FrameState } from "../families/types";
-import { smoothstep } from "../series";
 import type { Point3 } from "./aim";
 import { TUNING } from "./tuning";
 import type { Fixture, Patch } from "./types";
@@ -73,7 +72,10 @@ export function specialGestureTarget(
   const center = patch.zone.area.center;
   const bottom = bottomHeight(patch);
   const top = ceilHeight(patch);
-  const eased = smoothstep(0, 1, gesture.progress);
+  // Départ franc et rapide, arrivée qui se pose : le geste doit claquer avant
+  // le drop ou le refrain, pas démarrer mollement.
+  const rest = 1 - gesture.progress;
+  const eased = 1 - rest * rest * rest;
   if (gesture.kind === "eventail") {
     const side = fixture.placement.position.x >= center.x ? 1 : -1;
     const spread = Math.max(0, patch.room.width * TUNING.eventailSpreadShare);

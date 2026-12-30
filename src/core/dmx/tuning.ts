@@ -358,7 +358,7 @@ export const TUNING = {
   /** Hauteur visée au départ d'un geste spécial, au centre de la zone. */
   specialGestureLowHeightM: 0.2,
   /** Intensité blanche des gestes spéciaux, 0..1. */
-  specialGestureWhiteLevel: 1,
+  specialGestureWhiteLevel: 0.7,
   /** Demi-ouverture latérale de l'éventail, en part de la largeur de salle. */
   eventailSpreadShare: 0.3,
   /** Durée du snap bref au début d'un drop, en temps forts. */

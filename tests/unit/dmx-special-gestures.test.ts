@@ -4,6 +4,7 @@ import { specialGestureAt, specialGestureTarget } from "../../src/core/dmx/signa
 import { axisMotorBounds, dmxToDegrees } from "../../src/core/dmx/aim";
 import { direct } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
+import { TUNING } from "../../src/core/dmx/tuning";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
 import type { Patch } from "../../src/core/dmx/types";
 import type { FrameState } from "../../src/core/families/types";
@@ -155,14 +156,19 @@ describe("gestes blancs de transition", () => {
     expect(specialGestureAt(frameAt(8.8, before, drop))).toBeNull();
   });
 
-  test("la course du geste part et arrive à vitesse nulle", () => {
+  test("la course du geste part vite puis ralentit en arrivant", () => {
     const patch = patchOf();
     const fixture = patch.fixtures[1]!;
-    const mid = specialGestureTarget(patch, fixture, { kind: "eventail", progress: 0.5 });
-    const top = specialGestureTarget(patch, fixture, { kind: "eventail", progress: 1 });
-    const bottom = specialGestureTarget(patch, fixture, { kind: "eventail", progress: 0 });
-    expect(mid.y).toBeCloseTo((bottom.y + top.y) / 2, 6);
-    expect(mid.x).toBeCloseTo((bottom.x + top.x) / 2, 6);
+    const gesture = (progress: number) => ({ kind: "eventail" as const, progress });
+    const bottom = specialGestureTarget(patch, fixture, gesture(0));
+    const early = specialGestureTarget(patch, fixture, gesture(0.1));
+    const mid = specialGestureTarget(patch, fixture, gesture(0.5));
+    const late = specialGestureTarget(patch, fixture, gesture(0.9));
+    const top = specialGestureTarget(patch, fixture, gesture(1));
+    const startJump = Math.abs(early.y - bottom.y);
+    const endJump = Math.abs(top.y - late.y);
+    expect(startJump).toBeGreaterThan(endJump * 4);
+    expect(mid.y).toBeGreaterThan((bottom.y + top.y) / 2 + 0.1);
   });
 
   test("l'éventail ouvre les lyres en blanc vers le plafond avant un drop", () => {
@@ -170,11 +176,12 @@ describe("gestes blancs de transition", () => {
     const drop = scene(1, 10, 18, "explosif", "drop");
     const start = direct({ frame: frameAt(9, before, drop), settings: DEFAULT_SETTINGS, patch });
     const late = direct({ frame: frameAt(9.9, before, drop), settings: DEFAULT_SETTINGS, patch });
+    const level = Math.round(255 * TUNING.specialGestureWhiteLevel);
     for (const fixture of patch.fixtures) {
-      expect(channel(start, fixture, "dimmer")).toBe(255);
-      expect(channel(start, fixture, "blanc")).toBe(255);
-      expect(channel(late, fixture, "dimmer")).toBe(255);
-      expect(channel(late, fixture, "blanc")).toBe(255);
+      expect(channel(start, fixture, "dimmer")).toBe(level);
+      expect(channel(start, fixture, "blanc")).toBe(level);
+      expect(channel(late, fixture, "dimmer")).toBe(level);
+      expect(channel(late, fixture, "blanc")).toBe(level);
       expect(tiltDeg(late, fixture)).toBeGreaterThan(tiltDeg(start, fixture) + 4);
     }
   });
@@ -192,12 +199,13 @@ describe("gestes blancs de transition", () => {
       settings: DEFAULT_SETTINGS,
       patch,
     });
+    const level = Math.round(255 * TUNING.specialGestureWhiteLevel);
     for (const fixture of patch.fixtures) {
-      expect(channel(start, fixture, "dimmer")).toBe(255);
-      expect(channel(start, fixture, "blanc")).toBe(255);
-      expect(channel(late, fixture, "dimmer")).toBe(255);
-      expect(channel(late, fixture, "blanc")).toBe(255);
-      expect(tiltDeg(late, fixture)).toBeLessThan(tiltDeg(start, fixture) - 4);
+      expect(channel(start, fixture, "dimmer")).toBe(level);
+      expect(channel(start, fixture, "blanc")).toBe(level);
+      expect(channel(late, fixture, "dimmer")).toBe(level);
+      expect(channel(late, fixture, "blanc")).toBe(level);
+      expect(tiltDeg(late, fixture)).toBeLessThan(tiltDeg(start, fixture) - 2);
     }
   });
 
