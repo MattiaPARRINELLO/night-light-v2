@@ -656,6 +656,48 @@ def test_recherche_deezer_indisponible_renvoie_vide(tmp_path: Path, monkeypatch)
     assert search.search_deezer_tracks("one more time")["items"] == []
 
 
+def test_playlist_all_tracks_une_seule_session(monkeypatch) -> None:
+    from server.player import deezer_account
+
+    opened: list[str] = []
+    calls: list[tuple[int, int]] = []
+
+    class FakeSession:
+        def __init__(self, arl: str) -> None:
+            self.arl = arl
+
+        def open(self) -> None:
+            opened.append(self.arl)
+
+        def playlist_songs(
+            self, playlist_id: str, limit: int, offset: int
+        ) -> tuple[list[dict[str, object]], int]:
+            calls.append((limit, offset))
+            page_size = min(limit, 2)
+            ids = [str(index) for index in range(offset, min(offset + page_size, 5))]
+            return (
+                [
+                    {
+                        "SNG_ID": track_id,
+                        "SNG_TITLE": f"Titre {track_id}",
+                        "ART_NAME": "Artiste",
+                        "ALB_TITLE": "Album",
+                        "DURATION": 120,
+                        "ISRC": f"ISRC{track_id}",
+                    }
+                    for track_id in ids
+                ],
+                5,
+            )
+
+    monkeypatch.setattr(deezer_account, "_Session", FakeSession)
+    page = deezer_account.playlist_all_tracks("arl", "42", 4)
+
+    assert opened == ["arl"]
+    assert calls == [(4, 0), (2, 2)]
+    assert [item["deezerId"] for item in page["items"]] == ["0", "1", "2", "3"]
+
+
 def test_cover_url_entree_persistee(tmp_path: Path) -> None:
     manager, _, _ = build_manager(tmp_path)
     snapshot = manager.add_entry(
@@ -710,6 +752,26 @@ def test_routes_playlists_et_erreurs(tmp_path: Path, monkeypatch) -> None:
             "limit": limit,
         },
     )
+    monkeypatch.setattr(
+        player_api,
+        "playlist_all_tracks",
+        lambda arl, playlist_id, limit=5000: {
+            "items": [
+                {
+                    "deezerId": "9",
+                    "title": "Titre",
+                    "artist": "Artiste",
+                    "album": "Album",
+                    "durationSec": 120.0,
+                    "coverUrl": "https://example.test/c.jpg",
+                    "isrc": None,
+                }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": limit,
+        },
+    )
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
         playlists = client.get("/api/player/playlists")
         assert playlists.status_code == 200
@@ -717,6 +779,9 @@ def test_routes_playlists_et_erreurs(tmp_path: Path, monkeypatch) -> None:
         tracks = client.get("/api/player/playlists/1/tracks")
         assert tracks.status_code == 200
         assert tracks.json()["items"][0]["deezerId"] == "9"
+        all_tracks = client.get("/api/player/playlists/1/tracks/all")
+        assert all_tracks.status_code == 200
+        assert all_tracks.json()["items"][0]["deezerId"] == "9"
 
         def missing_arl(arl: Any) -> Any:
             raise DeezerAccountError("deezer_non_configure")
@@ -1573,6 +1638,65 @@ def test_radio_exclut_les_artistes_rejetes(monkeypatch) -> None:
     monkeypatch.setattr(radio, "_get_json", fake_get)
     tracks = radio.radio_tracks("Seed", "Artiste", "10", exclude_artists={"artiste"})
     assert all(track["artist"] != "Artiste" for track in tracks)
+
+
+def test_ajout_juste_apres_reserve_operateur(tmp_path: Path) -> None:
+    from fastapi import FastAPI
+
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    public = {"x-nightlight-public": "1"}
+    operator = {**public, "Authorization": "Bearer operateur"}
+    guest = {
+        **public,
+        "Authorization": "Bearer invite",
+        "X-Nightlight-Owner": "appareil-lea",
+    }
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        first = client.post(
+            "/api/player/queue/entries",
+            headers=operator,
+            json={"source": "deezer", "title": "Premier", "artist": "A", "deezerId": "1"},
+        )
+        second = client.post(
+            "/api/player/queue/entries",
+            headers=operator,
+            json={"source": "deezer", "title": "Deuxième", "artist": "A", "deezerId": "2"},
+        )
+        assert first.status_code == 200
+        assert second.status_code == 200
+        nxt = client.post(
+            "/api/player/queue/entries",
+            headers=operator,
+            json={
+                "source": "deezer",
+                "title": "Juste après",
+                "artist": "A",
+                "deezerId": "3",
+                "next": True,
+            },
+        )
+        assert nxt.status_code == 200
+        assert [entry["title"] for entry in nxt.json()["queue"]] == [
+            "Juste après",
+            "Premier",
+            "Deuxième",
+        ]
+        refused = client.post(
+            "/api/player/queue/entries",
+            headers=guest,
+            json={
+                "source": "deezer",
+                "title": "Pas pour invité",
+                "artist": "A",
+                "deezerId": "4",
+                "next": True,
+            },
+        )
+        assert refused.status_code == 403
 
 
 def test_operateur_liste_bloque_et_vide_les_invites(tmp_path: Path) -> None:

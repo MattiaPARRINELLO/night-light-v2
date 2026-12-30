@@ -7,6 +7,7 @@ import {
   addQueueEntry,
   clearAutoQueue,
   clearQueue,
+  fetchPlaylistAllTracks,
   fetchPlaylistTracks,
   fetchPlaylists,
   fetchQueueState,
@@ -380,8 +381,11 @@ describe("pochettes et playlists Deezer", () => {
     const page = await fetchPlaylistTracks("1", 25, 10, "jeton");
     expect(page.items[0]?.deezerId).toBe("9");
     expect(page.total).toBe(42);
+    const all = await fetchPlaylistAllTracks("1", 5000, "jeton");
+    expect(all.items[0]?.deezerId).toBe("9");
     expect(calls[0]?.url).toBe("/api/player/playlists");
     expect(calls[1]?.url).toBe("/api/player/playlists/1/tracks?limit=25&offset=10");
+    expect(calls[2]?.url).toBe("/api/player/playlists/1/tracks/all?limit=5000");
     expect((calls[0]?.init.headers as Record<string, string> | undefined)?.Authorization).toBe(
       "Bearer jeton",
     );

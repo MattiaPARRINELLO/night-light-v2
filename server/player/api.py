@@ -32,7 +32,13 @@ from ..remote_access import (
     websocket_origin_allowed,
 )
 from .covers import allowed_cover_url
-from .deezer_account import DeezerAccountError, list_playlists, playlist_tracks, proxy_cover_url
+from .deezer_account import (
+    DeezerAccountError,
+    list_playlists,
+    playlist_all_tracks,
+    playlist_tracks,
+    proxy_cover_url,
+)
 from .radio import radio_tracks
 from .search import (
     SEARCH_LIMIT,
@@ -582,8 +588,16 @@ def attach_player_api(
     async def add_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
         payload = await _read_body(request)
         fields = _entry_fields(payload)
+        insert_next = payload.get("next") is True
+        if insert_next and getattr(request.state, "player_role", "") != "operator":
+            raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         owner = check_guest_add(request, [fields])
-        state = manager.add_entry(owner_id=owner, owner_tag=owner_tag(owner), **fields)
+        state = manager.add_entry(
+            owner_id=owner,
+            owner_tag=owner_tag(owner),
+            insert_next=insert_next,
+            **fields,
+        )
         if owner is not None:
             guest_last_add[owner] = time.monotonic()
             save_guest_policy()
@@ -742,6 +756,18 @@ def attach_player_api(
         arl = getattr(manager.settings, "deezer_arl", "")
         try:
             return await asyncio.to_thread(playlist_tracks, arl, playlist_id, limit, offset)
+        except DeezerAccountError as error:
+            raise deezer_failure(error) from None
+
+    @app.get("/api/player/playlists/{playlist_id}/tracks/all")
+    async def player_playlist_all_tracks(
+        playlist_id: str,
+        limit: int = Query(5000, ge=1, le=5000),
+        _: None = Depends(require_operator),
+    ) -> dict[str, Any]:
+        arl = getattr(manager.settings, "deezer_arl", "")
+        try:
+            return await asyncio.to_thread(playlist_all_tracks, arl, playlist_id, limit)
         except DeezerAccountError as error:
             raise deezer_failure(error) from None
 

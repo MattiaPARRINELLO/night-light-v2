@@ -17,6 +17,7 @@ import {
   addQueueEntriesBulk,
   clearAutoQueue,
   clearQueue,
+  fetchPlaylistAllTracks,
   fetchPlaylistTracks,
   fetchPlaylists,
   fetchQueueState,
@@ -383,12 +384,15 @@ export function isOwnQueueEntry(
   return name !== "" && (entry.addedBy ?? "").trim().toLowerCase() === name;
 }
 
-function icon(kind: "play" | "pause" | "add" | "remove" | "handle"): string {
+function icon(kind: "play" | "pause" | "next" | "add" | "remove" | "handle"): string {
   if (kind === "play") {
     return '<svg class="rm-play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="rm-pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
   }
   if (kind === "pause") {
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
+  }
+  if (kind === "next") {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14l8-7zM16 5h2v14h-2z"/></svg>';
   }
   if (kind === "add") {
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>';
@@ -402,7 +406,7 @@ function icon(kind: "play" | "pause" | "add" | "remove" | "handle"): string {
 function makeIconButton(
   label: string,
   ariaLabel: string,
-  kind: "play" | "pause" | "add" | "remove" | "handle",
+  kind: "play" | "pause" | "next" | "add" | "remove" | "handle",
   className = "",
 ): HTMLButtonElement {
   const button = document.createElement("button");
@@ -518,6 +522,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   let lastQueueSignature = "";
   let queueDragging = false;
   let queueRefreshPending = false;
+  let queueRenderLimit = 200;
   let toastTimer: number | null = null;
   let toastHandler: (() => void) | null = null;
   let progressBase = 0;
@@ -588,11 +593,21 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     return changed;
   }
 
-  function rememberOwnEntry(id: string): void {
+  function rememberOwnEntries(ids: Iterable<string>): void {
     if (!isGuest) return;
     pruneOwnEntries();
-    ownEntries.set(id, Date.now());
-    saveOwnEntries();
+    const now = Date.now();
+    let changed = false;
+    for (const id of ids) {
+      if (ownEntries.has(id)) continue;
+      ownEntries.set(id, now);
+      changed = true;
+    }
+    if (changed) saveOwnEntries();
+  }
+
+  function rememberOwnEntry(id: string): void {
+    rememberOwnEntries([id]);
   }
 
   function forgetOwnEntry(id: string): void {
@@ -602,14 +617,15 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   function rememberNewOwnEntries(before: QueueState | null, next: QueueState): void {
     if (!isGuest || before === null) return;
     const known = new Set(before.queue.map((entry) => entry.id));
+    const added: string[] = [];
     for (const entry of next.queue) {
-      if (!known.has(entry.id)) rememberOwnEntry(entry.id);
+      if (!known.has(entry.id)) added.push(entry.id);
     }
+    rememberOwnEntries(added);
   }
 
   function isOwnRecent(entry: QueueEntry): boolean {
     if (!isGuest) return false;
-    pruneOwnEntries();
     const at = ownEntries.get(entry.id);
     if (at !== undefined && Date.now() - at <= OWN_WINDOW_MS) return true;
     if (!isOwnEntry(entry)) return false;
@@ -678,14 +694,18 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     return Math.max(0, current.current.durationSec - current.playback.positionSec);
   }
 
+  function waitText(seconds: number): string {
+    if (seconds <= 5) return "maintenant";
+    return `~${Math.max(1, Math.round(seconds / 60))} min`;
+  }
+
   function waitLabel(current: QueueState, entries: QueueEntry[], index: number): string {
     let seconds = currentRemainingSec(current);
     for (let i = 0; i < index; i += 1) {
       const duration = entries[i]?.durationSec ?? 0;
       seconds += duration > 0 ? duration : 180;
     }
-    if (seconds <= 5) return "maintenant";
-    return `~${Math.max(1, Math.round(seconds / 60))} min`;
+    return waitText(seconds);
   }
 
   function placementLabel(current: QueueState, identity: string): string {
@@ -1341,10 +1361,11 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   function paintQueue(current: QueueState): void {
     const entries = current.queue;
     const auto = current.autoQueue;
+    const ownRecentFlags = entries.map((entry) => isOwnRecent(entry));
     const signature = `${entries
       .map(
-        (entry) =>
-          `${entry.id}|${entry.preparation}|${entry.preparationError}|${entry.addedBy ?? ""}|${entry.durationSec}|${entry.coverUrl ?? ""}|${isOwnRecent(entry) ? "own" : ""}`,
+        (entry, index) =>
+          `${entry.id}|${entry.preparation}|${entry.preparationError}|${entry.addedBy ?? ""}|${entry.durationSec}|${entry.coverUrl ?? ""}|${ownRecentFlags[index] ? "own" : ""}`,
       )
       .join("|")}#${showMine ? "mine" : "all"}|${isGuest ? "g" : "o"}|${nickname().toLowerCase()}|${Math.floor((current.playback.positionSec ?? 0) / 15)}#${auto
       .map((entry) => `${entry.id}|${entry.preparation}|${entry.title}|${entry.artist}`)
@@ -1357,7 +1378,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     lastQueueSignature = signature;
     const mineOnly = isGuest && showMine;
     const visibleEntries = mineOnly
-      ? entries.filter((entry) => isOwnEntry(entry) || isOwnRecent(entry))
+      ? entries.filter((entry, index) => isOwnEntry(entry) || ownRecentFlags[index])
       : entries;
     queueMineButton.setAttribute("aria-pressed", String(mineOnly));
     const totalWaitSec =
@@ -1377,19 +1398,42 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
         : isGuest
           ? "Ta file est vide. Ouvre l'onglet Ajouter pour lancer la soirée."
           : "Ta file est vide.";
+    const waitPrefix = new Float64Array(entries.length);
+    let waitAcc = currentRemainingSec(current);
+    for (let index = 0; index < entries.length; index += 1) {
+      waitPrefix[index] = waitAcc;
+      const duration = entries[index]?.durationSec ?? 0;
+      waitAcc += duration > 0 ? duration : 180;
+    }
+    const realIndexById = new Map<string, number>();
+    if (mineOnly) {
+      entries.forEach((entry, index) => realIndexById.set(entry.id, index));
+    }
     queueList.replaceChildren();
-    visibleEntries.forEach((entry, index) => {
-      const realIndex = Math.max(0, entries.indexOf(entry));
-      queueList.append(
-        queueRow(
-          entry,
-          index,
-          realIndex,
-          entries.length,
-          waitLabel(current, entries, realIndex),
-        ),
-      );
-    });
+    const rendered = Math.min(visibleEntries.length, queueRenderLimit);
+    const fragment = document.createDocumentFragment();
+    for (let index = 0; index < rendered; index += 1) {
+      const entry = visibleEntries[index]!;
+      const realIndex = mineOnly ? (realIndexById.get(entry.id) ?? index) : index;
+      const wait = waitText(waitPrefix[realIndex] ?? 0);
+      fragment.append(queueRow(entry, index, realIndex, entries.length, wait));
+    }
+    const remaining = visibleEntries.length - rendered;
+    if (remaining > 0) {
+      const moreRow = document.createElement("li");
+      const moreButton = document.createElement("button");
+      moreButton.type = "button";
+      moreButton.className = "rm-btn rm-btn-subtle rm-playlist-more";
+      moreButton.textContent = `Afficher plus (${remaining} restant${remaining > 1 ? "s" : ""})`;
+      moreButton.addEventListener("click", () => {
+        queueRenderLimit += 200;
+        lastQueueSignature = "";
+        if (state !== null) paintQueue(state);
+      });
+      moreRow.append(moreButton);
+      fragment.append(moreRow);
+    }
+    queueList.append(fragment);
     autoList.replaceChildren();
     autoEmpty.hidden = auto.length > 0;
     auto.forEach((entry, index) => {
@@ -1481,6 +1525,14 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     const addButton = makeIconButton("Ajouter", `Ajouter ${item.track.title} à la file`, "add", "is-accent");
     addButton.addEventListener("click", () => void addResult(item, false, shell));
 
+    const nextButton = makeIconButton(
+      "Ensuite",
+      `Lire ${item.track.title} juste après`,
+      "next",
+      "is-accent",
+    );
+    nextButton.addEventListener("click", () => void addResult(item, false, shell, true));
+
     const playButton = makeIconButton(
       "Lire",
       `Lire ${item.track.title} maintenant`,
@@ -1489,7 +1541,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     playButton.addEventListener("click", () => void addResult(item, true, shell));
 
     if (!isGuest) {
-      actions.append(addButton, playButton);
+      actions.append(addButton, nextButton, playButton);
       row.append(art, info, actions);
     } else {
       actions.append(addButton);
@@ -1539,15 +1591,46 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     }
   }
 
-  async function addResult(item: ResultItem, playNow: boolean, shell: HTMLElement): Promise<void> {
+  async function addResult(
+    item: ResultItem,
+    playNow: boolean,
+    shell: HTMLElement,
+    insertNext = false,
+  ): Promise<void> {
     // Un extrait encore en cours ne doit pas se superposer au morceau qui
     // démarre sur l'écran de projection.
     stopPreview();
     if (searchQueryText.trim() !== "") rememberSearch(searchQueryText);
     const identity = resultIdentity(item);
     if (pendingAdds.has(identity)) return;
+    const wantNext = insertNext && !isGuest;
     const existing = state === null ? undefined : findEntryInState(state, identity);
     if (existing !== undefined && !playNow) {
+      if (wantNext && state !== null) {
+        const queued = state.queue.find((entry) => entryIdentity(entry) === identity);
+        if (queued !== undefined) {
+          if (state.queue.indexOf(queued) === 0) {
+            showToast("Déjà juste après.");
+            return;
+          }
+          pendingAdds.add(identity);
+          try {
+            const moved = await moveQueueEntry(queued.id, 0, token);
+            applyState(moved);
+            vibrate(8);
+            showToast(`Juste après : ${item.track.title}`);
+          } catch (error) {
+            if (isAuthFailure(error)) {
+              onAuthError?.("forbidden");
+              return;
+            }
+            showToast(errorMessage(error));
+          } finally {
+            pendingAdds.delete(identity);
+          }
+          return;
+        }
+      }
       const placement = state === null ? "" : placementLabel(state, identity);
       showToast(
         state?.current?.id === existing.id
@@ -1570,6 +1653,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
         showToast("Ajout en cours…");
         const before = state?.revision ?? 0;
         const input = inputForResult(item, nickname(), isGuest);
+        if (wantNext) input.next = true;
         if (!playNow && (state === null || state.current === null)) input.autostart = true;
         const next = await addQueueEntry(input, token);
         const entry = findEntryInState(next, identity);
@@ -1590,6 +1674,8 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
           vibrate(8);
           if (next.current !== null && next.current.id === entry.id) {
             showToast(`Lecture : ${item.track.title}`);
+          } else if (wantNext) {
+            showToast(`Juste après : ${item.track.title}`);
           } else {
             const placement = placementLabel(next, identity);
             if (isGuest) {
@@ -2484,24 +2570,56 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   async function fetchAllCollectionTracks(
     collection: ActiveCollection,
   ): Promise<DeezerPlaylistTrack[]> {
+    if (collection.account) {
+      const page = await fetchPlaylistAllTracks(collection.id, PLAYLIST_BULK_LIMIT, token);
+      return activeCollection === collection ? page.items.slice(0, PLAYLIST_BULK_LIMIT) : [];
+    }
     const collected: DeezerPlaylistTrack[] = [];
     const seen = new Set<string>();
-    let offset = 0;
-    let total = collection.trackCount;
-    while (collected.length < PLAYLIST_BULK_LIMIT) {
-      const page = await fetchCollectionTracks(collection, 500, offset);
-      if (activeCollection !== collection) return collected;
-      total = Math.max(page.total, total);
-      for (const track of page.items) {
+    const append = (items: DeezerPlaylistTrack[]) => {
+      for (const track of items) {
         if (seen.has(track.deezerId)) continue;
         seen.add(track.deezerId);
         collected.push(track);
-        if (collected.length >= PLAYLIST_BULK_LIMIT) break;
+        if (collected.length >= PLAYLIST_BULK_LIMIT) return;
       }
-      offset += page.items.length;
-      if (page.items.length === 0 || offset >= total || collected.length >= total) break;
+    };
+    const first = await fetchCollectionTracks(collection, 500, 0);
+    if (activeCollection !== collection) return [];
+    append(first.items);
+    const total = Math.min(
+      Math.max(first.total, first.items.length, collection.trackCount),
+      PLAYLIST_BULK_LIMIT,
+    );
+    const offsets: number[] = [];
+    for (let offset = first.items.length; offset < total; offset += 500) offsets.push(offset);
+    if (offsets.length === 0 || collected.length >= PLAYLIST_BULK_LIMIT) {
+      return collected.slice(0, PLAYLIST_BULK_LIMIT);
     }
-    return collected;
+    // Quatre pages en parallèle : divise le temps d'attente sans saturer Deezer.
+    const pages: Array<DeezerPlaylistTrack[] | null> = Array.from(
+      { length: offsets.length },
+      () => null,
+    );
+    let nextPage = 0;
+    const worker = async () => {
+      while (nextPage < offsets.length) {
+        const pageIndex = nextPage;
+        nextPage += 1;
+        const page = await fetchCollectionTracks(collection, 500, offsets[pageIndex]!);
+        if (activeCollection !== collection) return;
+        pages[pageIndex] = page.items;
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(4, offsets.length) }, () => worker()),
+    );
+    if (activeCollection !== collection) return [];
+    for (const page of pages) {
+      if (page !== null) append(page);
+      if (collected.length >= PLAYLIST_BULK_LIMIT) break;
+    }
+    return collected.slice(0, PLAYLIST_BULK_LIMIT);
   }
 
   async function runCollectionBulk(shuffle: boolean): Promise<void> {
@@ -2544,6 +2662,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
         token,
       );
       rememberNewOwnEntries(beforeState, next);
+      queueRenderLimit = 200;
       applyState(next);
       playlistMessage.textContent = "";
       vibrate(10);
@@ -2602,6 +2721,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     // Une réponse REST plus ancienne ne doit jamais écraser un état plus récent
     // arrivé par le WebSocket ou par une autre action lancée en parallèle.
     if (state !== null && next.revision < state.revision) return;
+    if (isGuest) pruneOwnEntries();
     state = next;
     progressBase = Math.max(0, next.playback.positionSec);
     progressAt = performance.now();
