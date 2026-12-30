@@ -14,7 +14,7 @@ import { lightArc } from "../../src/core/dmx/arc";
 import { perceptualDimmer } from "../../src/core/dmx/color";
 import { soloLookForPhrase } from "../../src/core/dmx/looks";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
-import { strobeChannelDmx, heldStrobeFrequency, strobeFor } from "../../src/core/dmx/strobe";
+import { LYRE_STROBE_CALIBRATION, strobeChannelDmx, heldStrobeFrequency, strobeFor } from "../../src/core/dmx/strobe";
 import type { ChannelSlot, Fixture, FixtureCategory, FixtureRole, Patch } from "../../src/core/dmx/types";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { FrameState } from "../../src/core/families/types";
@@ -151,7 +151,9 @@ describe("direct : strobes et impacts", () => {
     const impact = run({ patch, frame: frame({ dropAge: 0, beatAge: Infinity }) });
     const tempsFort = run({ patch, frame: frame({ dropAge: Infinity, beatAge: 0 }) });
 
-    expect(impact[1]).toBe(strobeChannelDmx(heldStrobeFrequency(frame({ dropAge: 0 }))));
+    expect(impact[1]).toBe(
+      strobeChannelDmx(heldStrobeFrequency(frame({ dropAge: 0 })), LYRE_STROBE_CALIBRATION),
+    );
     expect(impact[1]).toBeGreaterThan(0);
     expect(tempsFort[1]).toBe(0);
   });

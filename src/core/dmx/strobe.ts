@@ -184,24 +184,23 @@ export const STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
 ];
 
 /**
- * Courbe du canal strobe de la lyre.
+ * Courbe du canal strobe de la lyre, mesurée le 2026-12-30 à partir des
+ * vidéos ralenties x8 (capture 240 i/s, lecture 30 i/s).
  *
- * Provisoirement alignée sur celle du wash tant que la mesure réelle de la
- * lyre n'a pas été saisie, avec le seuil bas propre à la lyre : 0 à 9 restent
- * allumés fixes et le strobe démarre à 10. L'outil `/strobe` permet de
- * débrancher DMX, de balayer les valeurs et de générer cette table à remplacer.
+ * Comme le wash, 0 à 9 restent allumés fixes et le strobe démarre à 10, mais
+ * la plage est bien plus basse : environ 0,97 Hz à 10 puis 13,88 Hz à 255.
  */
 export const LYRE_STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
-  { dmx: 10, hz: 2.2933 },
-  { dmx: 16, hz: 2.4238 },
-  { dmx: 32, hz: 2.5863 },
-  { dmx: 64, hz: 2.9820 },
-  { dmx: 96, hz: 3.5174 },
-  { dmx: 128, hz: 4.3003 },
-  { dmx: 160, hz: 5.5602 },
-  { dmx: 192, hz: 7.7998 },
-  { dmx: 224, hz: 13.1095 },
-  { dmx: 255, hz: 19.7046 },
+  { dmx: 10, hz: 0.9654 },
+  { dmx: 16, hz: 0.9884 },
+  { dmx: 32, hz: 1.0538 },
+  { dmx: 64, hz: 1.2185 },
+  { dmx: 96, hz: 1.4431 },
+  { dmx: 128, hz: 1.7666 },
+  { dmx: 160, hz: 2.2800 },
+  { dmx: 192, hz: 3.2199 },
+  { dmx: 224, hz: 5.4595 },
+  { dmx: 255, hz: 13.8815 },
 ];
 
 /** Courbe applicable à un appareil selon sa catégorie. */
