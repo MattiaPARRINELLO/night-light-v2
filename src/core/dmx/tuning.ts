@@ -359,8 +359,8 @@ export const TUNING = {
   specialGestureLowHeightM: 0.2,
   /** Intensité blanche des gestes spéciaux, 0..1. */
   specialGestureWhiteLevel: 0.7,
-  /** Demi-ouverture latérale de l'éventail et du ciseau, en part de la largeur de salle. */
-  eventailSpreadShare: 0.3,
+  /** Demi-ouverture latérale du ciseau, en part de la largeur de salle. */
+  ciseauSpreadShare: 0.3,
   /** Demi-balayage horizontal du geste panoramique, en part de la largeur de salle. */
   balayageSpanShare: 0.35,
   /** Hauteur visée par le balayage, en part de la hauteur entre bas et plafond. */

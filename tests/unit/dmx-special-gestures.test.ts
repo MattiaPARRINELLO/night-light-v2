@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
 import { specialGestureAt, specialGestureTarget } from "../../src/core/dmx/signatures";
-import { axisMotorBounds, dmxToDegrees } from "../../src/core/dmx/aim";
 import { direct } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { TUNING } from "../../src/core/dmx/tuning";
@@ -41,14 +40,6 @@ function patchOf(): Patch {
     ...createEmptyPatch(),
     zone: { area: { center: { x: 0, z: 0 }, radius: 3 }, dead: null, height: 1.6 },
     fixtures: [mobile("gauche", 1, -5), mobile("droite", 12, 5)],
-  };
-}
-
-function patchOfMono(): Patch {
-  return {
-    ...createEmptyPatch(),
-    zone: { area: { center: { x: 0, z: 0 }, radius: 3 }, dead: null, height: 1.6 },
-    fixtures: [mobile("gauche", 1, -5)],
   };
 }
 
@@ -117,33 +108,9 @@ function frameAt(t: number, current: Scene, next?: Scene, seed = 3): FrameState 
   } as FrameState;
 }
 
-function seedFor(
-  current: Scene,
-  next: Scene,
-  kind: string,
-): { seed: number; frame: FrameState } {
-  for (let seed = 0; seed < 200; seed += 1) {
-    const frame = frameAt(9.5, current, next, seed);
-    const gesture = specialGestureAt(frame);
-    if (gesture?.kind === kind) return { seed, frame };
-  }
-  throw new Error(`aucune graine pour le geste ${kind}`);
-}
-
 function channel(univers: Uint8Array, fixture: Patch["fixtures"][number], fn: string): number {
   const slot = fixture.channels.find((entry) => entry.fn === fn);
   return slot === undefined ? 0 : (univers[slot.address - 1] ?? 0);
-}
-
-function tiltDeg(univers: Uint8Array, fixture: Patch["fixtures"][number]): number {
-  const orientation = fixture.placement.orientation;
-  const bounds = axisMotorBounds(orientation, "tilt");
-  return dmxToDegrees(
-    channel(univers, fixture, "tilt"),
-    bounds.minDeg,
-    bounds.spanDeg,
-    fixture.placement.invert.tilt,
-  );
 }
 
 describe("gestes blancs de transition", () => {
@@ -156,29 +123,25 @@ describe("gestes blancs de transition", () => {
     expect(specialGestureAt(frameAt(10, dark))).toBeNull();
   });
 
-  test("supprime l'éventail quand une scène sombre précède le drop", () => {
+  test("supprime le ciseau quand une scène sombre précède le drop", () => {
     const dark = scene(0, 0, 10, "sombre");
     const drop = scene(1, 10, 18, "explosif", "drop");
     expect(specialGestureAt(frameAt(9, dark, drop))).toBeNull();
     expect(specialGestureAt(frameAt(9.5, dark, drop))).toBeNull();
   });
 
-  test("choisit un geste selon la section à venir et la graine", () => {
+  test("déclenche ciseau avant un drop, balayage avant un refrain et hélice avant une montée", () => {
     const drop = scene(1, 10, 18, "explosif", "drop");
     const refrain = scene(1, 10, 18, "explosif", "refrain");
     const montee = scene(1, 10, 18, "pulse", "montee");
-    const dropKinds = new Set<string>();
-    const refrainKinds = new Set<string>();
-    for (let seed = 0; seed < 50; seed += 1) {
-      const dropGesture = specialGestureAt(frameAt(9.5, before, drop, seed));
-      const refrainGesture = specialGestureAt(frameAt(9.5, before, refrain, seed));
-      expect(dropGesture?.progress).toBe(0.5);
-      expect(refrainGesture?.progress).toBe(0.5);
-      dropKinds.add(dropGesture?.kind ?? "");
-      refrainKinds.add(refrainGesture?.kind ?? "");
-    }
-    expect(dropKinds).toEqual(new Set(["eventail", "ciseau"]));
-    expect(refrainKinds).toEqual(new Set(["plongee", "balayage"]));
+    expect(specialGestureAt(frameAt(9.5, before, drop))).toEqual({
+      kind: "ciseau",
+      progress: 0.5,
+    });
+    expect(specialGestureAt(frameAt(9.5, before, refrain))).toEqual({
+      kind: "balayage",
+      progress: 0.5,
+    });
     expect(specialGestureAt(frameAt(9.5, before, montee))).toEqual({
       kind: "helice",
       progress: 0.5,
@@ -189,7 +152,7 @@ describe("gestes blancs de transition", () => {
   test("la course du geste part vite puis ralentit en arrivant", () => {
     const patch = patchOf();
     const fixture = patch.fixtures[1]!;
-    const gesture = (progress: number) => ({ kind: "eventail" as const, progress });
+    const gesture = (progress: number) => ({ kind: "ciseau" as const, progress });
     const bottom = specialGestureTarget(patch, fixture, gesture(0));
     const early = specialGestureTarget(patch, fixture, gesture(0.1));
     const mid = specialGestureTarget(patch, fixture, gesture(0.5));
@@ -199,64 +162,6 @@ describe("gestes blancs de transition", () => {
     const endJump = Math.abs(top.y - late.y);
     expect(startJump).toBeGreaterThan(endJump * 4);
     expect(mid.y).toBeGreaterThan((bottom.y + top.y) / 2 + 0.1);
-  });
-
-  test("l'éventail ouvre les lyres en blanc vers le plafond avant un drop", () => {
-    const patch = patchOf();
-    const drop = scene(1, 10, 18, "explosif", "drop");
-    const { seed } = seedFor(before, drop, "eventail");
-    const start = direct({
-      frame: frameAt(9, before, drop, seed),
-      settings: DEFAULT_SETTINGS,
-      patch,
-    });
-    const late = direct({
-      frame: frameAt(9.9, before, drop, seed),
-      settings: DEFAULT_SETTINGS,
-      patch,
-    });
-    const level = Math.round(255 * TUNING.specialGestureWhiteLevel);
-    for (const fixture of patch.fixtures) {
-      expect(channel(start, fixture, "dimmer")).toBe(level);
-      expect(channel(start, fixture, "blanc")).toBe(level);
-      expect(channel(late, fixture, "dimmer")).toBe(level);
-      expect(channel(late, fixture, "blanc")).toBe(level);
-      expect(tiltDeg(late, fixture)).toBeGreaterThan(tiltDeg(start, fixture) + 4);
-    }
-  });
-
-  test("la plongée descend les lyres en blanc du plafond vers le centre bas avant un refrain", () => {
-    const patch = patchOf();
-    const refrain = scene(1, 10, 18, "explosif", "refrain");
-    const { seed } = seedFor(before, refrain, "plongee");
-    const start = direct({
-      frame: frameAt(9, before, refrain, seed),
-      settings: DEFAULT_SETTINGS,
-      patch,
-    });
-    const late = direct({
-      frame: frameAt(9.9, before, refrain, seed),
-      settings: DEFAULT_SETTINGS,
-      patch,
-    });
-    const level = Math.round(255 * TUNING.specialGestureWhiteLevel);
-    for (const fixture of patch.fixtures) {
-      expect(channel(start, fixture, "dimmer")).toBe(level);
-      expect(channel(start, fixture, "blanc")).toBe(level);
-      expect(channel(late, fixture, "dimmer")).toBe(level);
-      expect(channel(late, fixture, "blanc")).toBe(level);
-      expect(tiltDeg(late, fixture)).toBeLessThan(tiltDeg(start, fixture) - 2);
-    }
-  });
-
-  test("en mono, l'éventail monte droit au centre", () => {
-    const patch = patchOfMono();
-    const fixture = patch.fixtures[0]!;
-    const mid = specialGestureTarget(patch, fixture, { kind: "eventail", progress: 0.5 });
-    const top = specialGestureTarget(patch, fixture, { kind: "eventail", progress: 1 });
-    expect(mid.x).toBe(0);
-    expect(top.x).toBe(0);
-    expect(top.y).toBeGreaterThan(mid.y);
   });
 
   test("le ciseau traverse la scène en diagonale et se croise au centre", () => {
@@ -281,9 +186,8 @@ describe("gestes blancs de transition", () => {
     const end = specialGestureTarget(patch, fixture, { kind: "balayage", progress: 1 });
     expect((end.x - start.x) * (fixture.placement.position.x >= 0 ? 1 : -1)).toBeLessThan(0);
     const refrain = scene(1, 10, 18, "explosif", "refrain");
-    const { seed } = seedFor(before, refrain, "balayage");
     const univers = direct({
-      frame: frameAt(9.5, before, refrain, seed),
+      frame: frameAt(9.5, before, refrain),
       settings: DEFAULT_SETTINGS,
       patch,
     });
