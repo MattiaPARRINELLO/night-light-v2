@@ -190,6 +190,12 @@ export function installControl(Target: { prototype: App }): void {
   Target.prototype.applySettings = function (this: App, patch: Partial<ShowState["settings"]>): void {
     if (patch.intensity !== undefined) this.settings.intensity = Math.max(0, Math.min(2, patch.intensity));
     if (patch.flashes !== undefined) this.flashSlider = Math.max(0, Math.min(2, patch.flashes));
+    if (patch.volume !== undefined) {
+      const volume = Math.max(0, Math.min(1, patch.volume));
+      const slider = document.getElementById("volume");
+      if (slider instanceof HTMLInputElement) slider.value = String(Math.round(volume * 100));
+      this.audio.setVolume(volume);
+    }
     if (patch.reduced !== undefined) {
       this.settings.reduced = patch.reduced;
       // Le mode réduit est un garde-fou : il coupe aussi le boost.
@@ -326,6 +332,10 @@ export function installControl(Target: { prototype: App }): void {
       settings: {
         intensity: this.settings.intensity,
         flashes: this.flashSlider,
+        volume:
+          Number(
+            (document.getElementById("volume") as HTMLInputElement | null)?.value ?? 80,
+          ) / 100,
         reduced: this.settings.reduced,
         noflash: this.noflash,
         hard: this.settings.hard,
