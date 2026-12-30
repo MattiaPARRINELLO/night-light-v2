@@ -208,13 +208,12 @@ function hueOf(univers: Uint8Array, offset: number): number {
 }
 
 describe("direct : sécurité et override", () => {
-  test("le blackout garde une mini ambiance blanche légère", () => {
+  test("le blackout ramène tous les canaux au minimum", () => {
     const fixture = rgbwWash("w", 1);
     const univers = run({ patch: patchWith(fixture), settings: settings({ blackout: true }) });
 
     expect(univers.length).toBe(512);
-    // Plus de noir total : au moins un octet non nul (ambiance).
-    expect(univers.some((value) => value !== 0)).toBe(true);
+    expect(univers.every((value) => value === 0)).toBe(true);
   });
 
   test("le blackout prime sur un override", () => {
@@ -222,10 +221,9 @@ describe("direct : sécurité et override", () => {
     const fixture = rgbwWash("w", 1);
     const univers = run({ patch: patchWith(fixture), settings: settings({ blackout: true }), override });
 
-    // L'override est ignoré : l'univers n'est pas celui de l'override.
+    // L'override est ignoré et le blackout éteint tout.
     expect(univers).not.toEqual(override);
-    // Et il porte l'ambiance blanche, pas le noir.
-    expect(univers.some((value) => value !== 0)).toBe(true);
+    expect(univers.every((value) => value === 0)).toBe(true);
   });
 
   test("un override est recopié octet pour octet", () => {
@@ -1343,12 +1341,12 @@ describe("direct : propriétés sur 200 cas générés", () => {
     }
   });
 
-  test("P3 · blackout garde une mini ambiance blanche", () => {
+  test("P3 · blackout ramène tous les canaux au minimum", () => {
     for (const { frame: f, patch, settings: s } of CASES) {
       const univers = direct({ frame: f, patch, settings: { ...s, blackout: true } });
 
       expect(univers.length).toBe(512);
-      expect(univers.some((value) => value !== 0)).toBe(true);
+      expect(univers.every((value) => value === 0)).toBe(true);
     }
   });
 
@@ -1458,7 +1456,7 @@ describe("repos et retraits planifiés dans le directeur", () => {
       frame: frame(),
     });
     expect(blackout[0]).toBe(blackoutPlain[0]);
-    expect(blackout[0]).toBeGreaterThan(0);
+    expect(blackout[0]).toBe(0);
   });
 });
 

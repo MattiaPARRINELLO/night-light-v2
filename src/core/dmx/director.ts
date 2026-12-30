@@ -14,8 +14,6 @@ import type { FrameState } from "../families/types";
 import type { RenderSettings } from "../../types";
 import {
   axisMotorBounds,
-  degreesToDmx,
-  degreesToDmx16,
   motorDegreesToDmx,
   motorDegreesToDmx16,
 } from "./aim";
@@ -107,45 +105,10 @@ export function direct(input: DirectorInput): Uint8Array {
   }
   const univers = new Uint8Array(UNIVERSE_SIZE);
 
-  // Le blackout coupe les effets et remet les moteurs à zéro, mais garde une
-  // mini ambiance blanche légère pour ne pas plonger la salle dans le noir.
-  // C'est la sécurité de salle : elle doit passer avant toute autre intention
-  // lumineuse, y compris un éventuel override.
-  if (input.settings.blackout) {
-    const LEVEL = 0.45;
-    const fixtures = [...input.patch.fixtures].sort((a, b) => compareIds(a.id, b.id));
-    checkAddresses(fixtures);
-    for (const fixture of fixtures) {
-      const orientation = fixture.placement.orientation;
-      const panBounds = axisMotorBounds(orientation, "pan");
-      const tiltBounds = axisMotorBounds(orientation, "tilt");
-      const { pan: invertPan, tilt: invertTilt } = fixture.placement.invert;
-      writeAxis(
-        univers,
-        fixture,
-        "pan",
-        orientation.panZeroDeg,
-        panBounds.minDeg,
-        panBounds.spanDeg,
-        invertPan,
-      );
-      writeAxis(
-        univers,
-        fixture,
-        "tilt",
-        orientation.tiltZeroDeg,
-        tiltBounds.minDeg,
-        tiltBounds.spanDeg,
-        invertTilt,
-      );
-      if (canApply(fixture, "couleur")) {
-        writeColor(univers, fixture, 0, 0, 1, LEVEL);
-      }
-      writeChannel(univers, findChannel(fixture, "dimmer"), Math.round(255 * LEVEL));
-      writeChannel(univers, findChannel(fixture, "strobe"), 0);
-    }
-    return univers;
-  }
+  // Le blackout est une sécurité de salle : tous les canaux retombent à leur
+  // minimum, dimmers compris. Elle passe avant toute autre intention lumineuse,
+  // y compris un éventuel override.
+  if (input.settings.blackout) return univers;
 
   if (input.override !== undefined && input.override !== null) {
     if (input.override.length !== UNIVERSE_SIZE) {
@@ -1532,37 +1495,6 @@ function writeMotorAxis(
   }
 
   const pair = motorDegreesToDmx16(deg, zeroDeg, rangeDeg, invert);
-  writeRaw(univers, coarse, pair.coarse);
-  writeRaw(univers, fine, pair.fine);
-}
-
-/**
- * Écrit un axe mécanique, en 16 bits quand l'appareil expose un canal fin.
- *
- * Le gros canal seul découpe la course en 256 pas : sur un mur, le faisceau
- * avance par sauts visibles. Les deux octets forment une seule valeur, donc les
- * bornes de canal ne s'appliquent qu'à l'axe 8 bits : réduire un seul des deux
- * décalerait le couple.
- */
-function writeAxis(
-  univers: Uint8Array,
-  fixture: Fixture,
-  axis: "pan" | "tilt",
-  deg: number,
-  zeroDeg: number,
-  rangeDeg: number,
-  invert: boolean,
-): void {
-  const coarse = findChannel(fixture, axis);
-  if (coarse === undefined) return;
-
-  const fine = findChannel(fixture, axis === "pan" ? "pan-fin" : "tilt-fin");
-  if (fine === undefined) {
-    writeChannel(univers, coarse, degreesToDmx(deg, zeroDeg, rangeDeg, invert));
-    return;
-  }
-
-  const pair = degreesToDmx16(deg, zeroDeg, rangeDeg, invert);
   writeRaw(univers, coarse, pair.coarse);
   writeRaw(univers, fine, pair.fine);
 }
