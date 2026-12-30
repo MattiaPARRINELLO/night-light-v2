@@ -173,6 +173,40 @@ def test_resolve_stack_prioritises_latest_and_keeps_skipped(
     assert done_c["status"] == "done", done_c
 
 
+def test_resolve_background_ne_supercede_pas_le_morceau_courant(
+    client: TestClient, tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+
+    audio = tmp_path / "resolved.wav"
+    write_synthetic_track(audio, duration=3.0)
+
+    resolved_order: list[str] = []
+    first_started = threading.Event()
+    release_first = threading.Event()
+
+    def fake_resolve(query, provider, cache, **kwargs):
+        resolved_order.append(query.title)
+        if query.title == "A":
+            first_started.set()
+            release_first.wait(timeout=5.0)
+        return _fake_resolve_result(query, audio)
+
+    monkeypatch.setattr("server.main.resolve_track", fake_resolve)
+    job_a = client.post("/api/resolve", json={"title": "A", "artist": "Z"}).json()["jobId"]
+    assert first_started.wait(timeout=5.0)
+    job_b = client.post(
+        "/api/resolve", json={"title": "B", "artist": "Z", "background": True}
+    ).json()["jobId"]
+    release_first.set()
+
+    done_a = _wait_for_job(client, job_a)
+    done_b = _wait_for_job(client, job_b)
+    assert resolved_order == ["A", "B"]
+    assert done_a["status"] == "done", done_a
+    assert done_b["status"] == "done", done_b
+
+
 def _fake_resolve_result(query, audio: Path) -> RetrievalResult:
     return RetrievalResult(
         query=query,

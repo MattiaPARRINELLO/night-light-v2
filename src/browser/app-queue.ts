@@ -356,7 +356,7 @@ export function installPlayerQueue(Target: { prototype: App }): void {
       timings: undefined as JobTimings | undefined,
     };
     this.queuePrefetch = prefetch;
-    const handlers = { signal: prefetch.controller.signal };
+    const handlers = { signal: prefetch.controller.signal, background: true };
     const request =
       next.source === "library"
         ? playLibraryTrack(next.path ?? "", handlers)

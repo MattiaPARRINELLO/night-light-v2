@@ -105,19 +105,16 @@ export function direct(input: DirectorInput): Uint8Array {
   }
   const univers = new Uint8Array(UNIVERSE_SIZE);
 
-  // Le blackout est une sécurité de salle : tous les canaux retombent à leur
-  // minimum, dimmers compris. Elle passe avant toute autre intention lumineuse,
-  // y compris un éventuel override.
-  if (input.settings.blackout) return univers;
-
   if (input.override !== undefined && input.override !== null) {
     if (input.override.length !== UNIVERSE_SIZE) {
       throw new Error(
         `override de ${input.override.length} octets au lieu de ${UNIVERSE_SIZE}`,
       );
     }
-    univers.set(input.override);
-    return univers;
+    if (!input.settings.blackout) {
+      univers.set(input.override);
+      return univers;
+    }
   }
 
   // L'ordre du patch n'a pas à décider de la couleur d'un appareil : on trie
@@ -925,6 +922,22 @@ export function direct(input: DirectorInput): Uint8Array {
       }
     }
   });
+
+  if (input.settings.blackout) {
+    // Blackout : la position des lyres continue sa chorégraphie normale, seuls
+    // les dimmers tombent à zéro immédiatement. Sans canal dimmer, la couleur
+    // elle-même porte la lumière et doit donc être coupée.
+    for (const fixture of fixtures) {
+      const dimmerSlot = findChannel(fixture, "dimmer");
+      const strobeSlot = findChannel(fixture, "strobe");
+      if (dimmerSlot !== undefined) {
+        writeChannel(univers, dimmerSlot, 0);
+      } else if (canApply(fixture, "couleur")) {
+        writeColor(univers, fixture, 0, 0, 0, 0);
+      }
+      if (strobeSlot !== undefined) writeChannel(univers, strobeSlot, 0);
+    }
+  }
 
   return univers;
 }

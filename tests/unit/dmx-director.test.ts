@@ -208,22 +208,41 @@ function hueOf(univers: Uint8Array, offset: number): number {
 }
 
 describe("direct : sécurité et override", () => {
-  test("le blackout ramène tous les canaux au minimum", () => {
-    const fixture = rgbwWash("w", 1);
-    const univers = run({ patch: patchWith(fixture), settings: settings({ blackout: true }) });
+  test("le blackout coupe les dimmers sans toucher aux moteurs", () => {
+    const wash = rgbwWash("w", 1);
+    const mobile = fixture("m", "wash-mobile", [
+      { address: 20, fn: "pan" },
+      { address: 21, fn: "tilt" },
+      { address: 22, fn: "dimmer" },
+    ]);
+    const patch = patchWith(wash, mobile);
+    const normal = run({ patch, settings: settings({ blackout: false }) });
+    const univers = run({ patch, settings: settings({ blackout: true }) });
 
-    expect(univers.length).toBe(512);
-    expect(univers.every((value) => value === 0)).toBe(true);
+    // Dimmers éteints, couleur conservée sur le wash qui a un dimmer dédié.
+    expect(univers[4]).toBe(0);
+    expect(univers[21]).toBe(0);
+    // Les moteurs gardent exactement la position de la chorégraphie normale.
+    expect(univers[19]).toBe(normal[19]);
+    expect(univers[20]).toBe(normal[20]);
   });
 
   test("le blackout prime sur un override", () => {
     const override = new Uint8Array(512).fill(200);
     const fixture = rgbwWash("w", 1);
-    const univers = run({ patch: patchWith(fixture), settings: settings({ blackout: true }), override });
+    const blackout = run({
+      patch: patchWith(fixture),
+      settings: settings({ blackout: true }),
+    });
+    const univers = run({
+      patch: patchWith(fixture),
+      settings: settings({ blackout: true }),
+      override,
+    });
 
-    // L'override est ignoré et le blackout éteint tout.
-    expect(univers).not.toEqual(override);
-    expect(univers.every((value) => value === 0)).toBe(true);
+    // L'override est ignoré : le résultat reste celui du blackout normal.
+    expect(univers).toEqual(blackout);
+    expect(univers[4]).toBe(0);
   });
 
   test("un override est recopié octet pour octet", () => {
@@ -1341,12 +1360,25 @@ describe("direct : propriétés sur 200 cas générés", () => {
     }
   });
 
-  test("P3 · blackout ramène tous les canaux au minimum", () => {
+  test("P3 · blackout éteint les dimmers et garde les moteurs", () => {
     for (const { frame: f, patch, settings: s } of CASES) {
       const univers = direct({ frame: f, patch, settings: { ...s, blackout: true } });
+      const normal = direct({ frame: f, patch, settings: { ...s, blackout: false } });
 
       expect(univers.length).toBe(512);
-      expect(univers.every((value) => value === 0)).toBe(true);
+      for (const fixture of patch.fixtures) {
+        const hasDimmer = fixture.channels.some((channel) => channel.fn === "dimmer");
+        for (const channel of fixture.channels) {
+          const index = channel.address - 1;
+          if (channel.fn === "dimmer" || channel.fn === "strobe") {
+            expect(univers[index]).toBe(0);
+          } else if (!hasDimmer && ["rouge", "vert", "bleu", "blanc"].includes(channel.fn)) {
+            expect(univers[index]).toBe(0);
+          } else if (["pan", "tilt", "pan-fin", "tilt-fin"].includes(channel.fn)) {
+            expect(univers[index]).toBe(normal[index]);
+          }
+        }
+      }
     }
   });
 

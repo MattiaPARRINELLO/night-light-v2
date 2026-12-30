@@ -577,6 +577,8 @@ export interface ResolveRequest {
   trackKey?: string;
   /** Identifiant Deezer exact, quand le lecteur l'expose. */
   deezerId?: string;
+  /** Résolution de fond (préchargement) qui ne remplace pas le morceau courant. */
+  background?: boolean;
 }
 
 export async function submitResolve(
@@ -594,6 +596,7 @@ export async function submitResolve(
         duration_sec: request.durationSec,
         track_key: request.trackKey,
         deezer_id: request.deezerId,
+        background: request.background === true,
       }),
       signal,
     });
@@ -663,13 +666,17 @@ export function resolveAndAnalyze(
     onPhase?: (state: { progress: number; phase: string; detail: string }) => void;
     onPartial?: (analysis: Analysis, timings?: JobTimings, jobId?: string) => void;
     signal?: AbortSignal;
+    background?: boolean;
   } = {},
   trackKey?: string,
   deezerId?: string,
 ): Promise<{ jobId: string; analysis: Analysis; timings?: JobTimings }> {
-  const { onPhase, onPartial, signal } = handlers;
+  const { onPhase, onPartial, signal, background } = handlers;
   return new Promise((resolve, reject) => {
-    submitResolve({ title, artist, durationSec, trackKey, deezerId }, signal)
+    submitResolve(
+      { title, artist, durationSec, trackKey, deezerId, background: background === true },
+      signal,
+    )
       .then(async (job) => {
         try {
           const { analysis, timings } = await pollJob(job.jobId, onPhase, signal, onPartial);
