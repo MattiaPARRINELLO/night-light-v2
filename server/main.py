@@ -144,6 +144,7 @@ class ResolveRequest(BaseModel):
     track_key: str | None = None
     deezer_id: str | None = None
     isrc: str | None = None
+    background: bool = False
 
 
 class LibraryPlayRequest(BaseModel):
@@ -177,6 +178,7 @@ class PendingResolve:
     track_key: str
     deezer_id: str | None = None
     isrc: str | None = None
+    background: bool = False
 
 
 class AppState:
@@ -269,7 +271,8 @@ class AppState:
     def submit_resolve(self, request: PendingResolve) -> None:
         """Empile une résolution ; le dernier morceau demandé passe devant."""
         with self._resolve_cond:
-            self.current_track_key = request.track_key
+            if not request.background:
+                self.current_track_key = request.track_key
             self.resolve_pending = True
             self._resolve_stack.append(request)
             self._resolve_cond.notify()
@@ -297,6 +300,7 @@ class AppState:
                     request.track_key,
                     request.deezer_id,
                     request.isrc,
+                    request.background,
                 )
             except Exception:  # noqa: BLE001 - un job ne doit pas tuer le worker
                 _LOGGER.exception("Résolution interrompue · job %s", short_id(request.job_id))
@@ -556,6 +560,7 @@ class AppState:
         track_key: str | None = None,
         deezer_id: str | None = None,
         isrc: str | None = None,
+        background: bool = False,
     ) -> None:
         job = self.store.get(job_id)
         if job is None:
@@ -751,7 +756,7 @@ class AppState:
                 " - ".join(part for part in (title.strip(), artist.strip()) if part)
                 or resolved_job.filename
             )
-        if self.current_track_key and used_key != self.current_track_key:
+        if not background and self.current_track_key and used_key != self.current_track_key:
             self.resolve_pending = False
             self.store.set_error(
                 job_id, "stale_result", "Le morceau a changé pendant la résolution."
@@ -1913,6 +1918,7 @@ async def resolve(request: ResolveRequest) -> JSONResponse:
             track_key=track_key,
             deezer_id=(request.deezer_id or "").strip() or None,
             isrc=(request.isrc or "").strip() or None,
+            background=request.background,
         )
     )
     return JSONResponse(
