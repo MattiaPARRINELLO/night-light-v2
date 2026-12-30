@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  ascensionAt,
-  ascensionTarget,
-  specialGestureAt,
-} from "../../src/core/dmx/signatures";
-import { axisMotorBounds, dmxToDegrees, type Point3 } from "../../src/core/dmx/aim";
+import { specialGestureAt } from "../../src/core/dmx/signatures";
+import { axisMotorBounds, dmxToDegrees } from "../../src/core/dmx/aim";
 import { direct } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { instantiateTemplate, TEMPLATES } from "../../src/core/dmx/templates";
@@ -15,7 +11,7 @@ import type { Scene } from "../../src/core/show";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 const PALETTE = {
-  name: "ascension",
+  name: "gestes",
   hue: 200,
   accent: 320,
   spread: 120,
@@ -128,41 +124,14 @@ function tiltDeg(univers: Uint8Array, fixture: Patch["fixtures"][number]): numbe
   );
 }
 
-describe("ascension blanche avant une scène sombre", () => {
+describe("gestes blancs de transition", () => {
   const before = scene(0, 0, 10, "pulse");
-  const dark = scene(1, 10, 16, "sombre");
 
-  test("reconnaît la fenêtre d'ascension et la scène sombre", () => {
-    expect(ascensionAt(frameAt(8.8, before, dark))).toBeNull();
-    expect(ascensionAt(frameAt(9, before, dark))).toEqual({ phase: "montee", progress: 0 });
-    expect(ascensionAt(frameAt(9.5, before, dark))).toEqual({
-      phase: "montee",
-      progress: 0.5,
-    });
-    expect(ascensionAt(frameAt(10, dark))).toEqual({ phase: "noir" });
-  });
-
-  test("toutes les lyres montent en blanc max puis se coupent et se replacent", () => {
-    const patch = patchOf();
-    const start = direct({ frame: frameAt(9, before, dark), settings: DEFAULT_SETTINGS, patch });
-    const high = direct({ frame: frameAt(9.9, before, dark), settings: DEFAULT_SETTINGS, patch });
-    const black = direct({ frame: frameAt(10.1, dark), settings: DEFAULT_SETTINGS, patch });
-
-    for (const fixture of patch.fixtures) {
-      for (const fn of ["rouge", "vert", "bleu", "blanc"]) {
-        expect(channel(start, fixture, fn)).toBe(255);
-        expect(channel(high, fixture, fn)).toBe(255);
-      }
-      expect(channel(start, fixture, "dimmer")).toBe(255);
-      expect(channel(high, fixture, "dimmer")).toBe(255);
-      expect(channel(high, fixture, "strobe")).toBe(0);
-      expect(tiltDeg(high, fixture)).toBeGreaterThan(tiltDeg(start, fixture) + 10);
-      expect(channel(black, fixture, "dimmer")).toBe(0);
-      for (const fn of ["rouge", "vert", "bleu", "blanc", "strobe"]) {
-        expect(channel(black, fixture, fn)).toBe(0);
-      }
-      expect(tiltDeg(black, fixture)).toBeLessThan(tiltDeg(high, fixture));
-    }
+  test("n'annonce pas de geste blanc avant une scène sombre", () => {
+    const dark = scene(1, 10, 16, "sombre");
+    expect(specialGestureAt(frameAt(9, before, dark))).toBeNull();
+    expect(specialGestureAt(frameAt(9.5, before, dark))).toBeNull();
+    expect(specialGestureAt(frameAt(10, dark))).toBeNull();
   });
 
   test("déclenche l'éventail avant un drop et la plongée avant un refrain", () => {
@@ -215,15 +184,4 @@ describe("ascension blanche avant une scène sombre", () => {
     }
   });
 
-  test("la cible d'ascension part du centre bas et arrive au plafond", () => {
-    const patch = patchOf();
-    const bottom = ascensionTarget(patch, { phase: "montee", progress: 0 });
-    const top = ascensionTarget(patch, { phase: "montee", progress: 1 });
-    const ready: Point3 = ascensionTarget(patch, { phase: "noir" });
-    expect(bottom.x).toBe(0);
-    expect(bottom.z).toBe(0);
-    expect(bottom.y).toBeLessThan(1);
-    expect(top.y).toBe(patch.room.height);
-    expect(ready.y).toBe(patch.zone.height);
-  });
 });
