@@ -523,6 +523,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   let queueDragging = false;
   let queueRefreshPending = false;
   let queueRenderLimit = 200;
+  let queueMoreObserver: IntersectionObserver | null = null;
   let toastTimer: number | null = null;
   let toastHandler: (() => void) | null = null;
   let progressBase = 0;
@@ -1419,19 +1420,35 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
       fragment.append(queueRow(entry, index, realIndex, entries.length, wait));
     }
     const remaining = visibleEntries.length - rendered;
+    queueMoreObserver?.disconnect();
+    queueMoreObserver = null;
     if (remaining > 0) {
       const moreRow = document.createElement("li");
       const moreButton = document.createElement("button");
       moreButton.type = "button";
       moreButton.className = "rm-btn rm-btn-subtle rm-playlist-more";
       moreButton.textContent = `Afficher plus (${remaining} restant${remaining > 1 ? "s" : ""})`;
-      moreButton.addEventListener("click", () => {
+      const loadMore = () => {
         queueRenderLimit += 200;
         lastQueueSignature = "";
         if (state !== null) paintQueue(state);
-      });
+      };
+      moreButton.addEventListener("click", loadMore);
       moreRow.append(moreButton);
       fragment.append(moreRow);
+      if (typeof IntersectionObserver !== "undefined") {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            if (!entries.some((entry) => entry.isIntersecting)) return;
+            observer.disconnect();
+            if (queueMoreObserver === observer) queueMoreObserver = null;
+            loadMore();
+          },
+          { rootMargin: "600px 0px" },
+        );
+        queueMoreObserver = observer;
+        observer.observe(moreRow);
+      }
     }
     queueList.append(fragment);
     autoList.replaceChildren();
