@@ -691,11 +691,19 @@ def test_playlist_all_tracks_une_seule_session(monkeypatch) -> None:
             )
 
     monkeypatch.setattr(deezer_account, "_Session", FakeSession)
+    deezer_account._drop_session("arl")
     page = deezer_account.playlist_all_tracks("arl", "42", 4)
 
     assert opened == ["arl"]
     assert calls == [(4, 0), (2, 2)]
     assert [item["deezerId"] for item in page["items"]] == ["0", "1", "2", "3"]
+
+    calls.clear()
+    reused = deezer_account.playlist_tracks("arl", "42", 2, 0)
+    assert opened == ["arl"]
+    assert calls == [(2, 0)]
+    assert reused["items"][0]["deezerId"] == "0"
+    deezer_account._drop_session("arl")
 
 
 def test_cover_url_entree_persistee(tmp_path: Path) -> None:
