@@ -644,6 +644,20 @@ export async function fetchPlaylistTracks(
   return { items: page.items, total: page.total, offset, limit };
 }
 
+/** Toute une playlist Deezer en un seul appel serveur. */
+export async function fetchPlaylistAllTracks(
+  playlistId: string,
+  limit = 5000,
+  token?: string,
+): Promise<PlaylistTracksPage> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  const page = await requestPage<DeezerPlaylistTrack>(
+    `/api/player/playlists/${encodeURIComponent(playlistId)}/tracks/all?${query.toString()}`,
+    token,
+  );
+  return { items: page.items, total: page.total, offset: 0, limit };
+}
+
 export interface BulkQueueInput {
   entries: QueueEntryInput[];
   shuffle?: boolean;

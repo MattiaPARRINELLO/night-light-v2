@@ -32,7 +32,13 @@ from ..remote_access import (
     websocket_origin_allowed,
 )
 from .covers import allowed_cover_url
-from .deezer_account import DeezerAccountError, list_playlists, playlist_tracks, proxy_cover_url
+from .deezer_account import (
+    DeezerAccountError,
+    list_playlists,
+    playlist_all_tracks,
+    playlist_tracks,
+    proxy_cover_url,
+)
 from .radio import radio_tracks
 from .search import (
     SEARCH_LIMIT,
@@ -742,6 +748,18 @@ def attach_player_api(
         arl = getattr(manager.settings, "deezer_arl", "")
         try:
             return await asyncio.to_thread(playlist_tracks, arl, playlist_id, limit, offset)
+        except DeezerAccountError as error:
+            raise deezer_failure(error) from None
+
+    @app.get("/api/player/playlists/{playlist_id}/tracks/all")
+    async def player_playlist_all_tracks(
+        playlist_id: str,
+        limit: int = Query(5000, ge=1, le=5000),
+        _: None = Depends(require_operator),
+    ) -> dict[str, Any]:
+        arl = getattr(manager.settings, "deezer_arl", "")
+        try:
+            return await asyncio.to_thread(playlist_all_tracks, arl, playlist_id, limit)
         except DeezerAccountError as error:
             raise deezer_failure(error) from None
 

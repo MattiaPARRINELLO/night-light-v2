@@ -160,6 +160,26 @@ def list_playlists(arl: str | None) -> list[dict[str, Any]]:
     return items
 
 
+def _playlist_track_item(raw: dict[str, Any]) -> dict[str, Any] | None:
+    track_id = raw.get("SNG_ID")
+    title = str(raw.get("SNG_TITLE") or raw.get("TITLE") or "").strip()
+    if not track_id or title == "":
+        return None
+    try:
+        duration = max(0.0, float(raw.get("DURATION") or 0.0))
+    except (TypeError, ValueError):
+        duration = 0.0
+    return {
+        "deezerId": str(track_id),
+        "title": title,
+        "artist": str(raw.get("ART_NAME") or "").strip(),
+        "album": str(raw.get("ALB_TITLE") or "").strip(),
+        "durationSec": duration,
+        "coverUrl": cover_url(raw.get("ALB_PICTURE")),
+        "isrc": str(raw.get("ISRC") or "").strip() or None,
+    }
+
+
 def playlist_tracks(
     arl: str | None, playlist_id: str, limit: int = 100, offset: int = 0
 ) -> dict[str, Any]:
@@ -172,25 +192,36 @@ def playlist_tracks(
     bounded = max(1, min(limit, 500))
     start = max(0, offset)
     raw_items, total = session.playlist_songs(cleaned_id, bounded, start)
-    tracks: list[dict[str, Any]] = []
-    for raw in raw_items:
-        track_id = raw.get("SNG_ID")
-        title = str(raw.get("SNG_TITLE") or raw.get("TITLE") or "").strip()
-        if not track_id or title == "":
-            continue
-        try:
-            duration = max(0.0, float(raw.get("DURATION") or 0.0))
-        except (TypeError, ValueError):
-            duration = 0.0
-        tracks.append(
-            {
-                "deezerId": str(track_id),
-                "title": title,
-                "artist": str(raw.get("ART_NAME") or "").strip(),
-                "album": str(raw.get("ALB_TITLE") or "").strip(),
-                "durationSec": duration,
-                "coverUrl": cover_url(raw.get("ALB_PICTURE")),
-                "isrc": str(raw.get("ISRC") or "").strip() or None,
-            }
-        )
+    tracks = [item for raw in raw_items if (item := _playlist_track_item(raw)) is not None]
     return {"items": tracks, "total": total, "offset": start, "limit": bounded}
+
+
+def playlist_all_tracks(arl: str | None, playlist_id: str, limit: int = 5000) -> dict[str, Any]:
+    """Toute une playlist en une fois : une seule session Deezer, pages enchaînées."""
+    cleaned_id = playlist_id.strip()
+    if cleaned_id == "" or not cleaned_id.isdigit():
+        raise DeezerAccountError("playlist_inconnue")
+    session = _Session(_require_arl(arl))
+    session.open()
+    bounded = max(1, min(limit, 5000))
+    tracks: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    offset = 0
+    total = 0
+    while len(tracks) < bounded:
+        page_size = min(500, bounded - len(tracks))
+        raw_items, total = session.playlist_songs(cleaned_id, page_size, offset)
+        if not raw_items:
+            break
+        for raw in raw_items:
+            item = _playlist_track_item(raw)
+            if item is None or item["deezerId"] in seen:
+                continue
+            seen.add(item["deezerId"])
+            tracks.append(item)
+            if len(tracks) >= bounded:
+                break
+        offset += len(raw_items)
+        if offset >= total:
+            break
+    return {"items": tracks, "total": max(total, len(tracks)), "offset": 0, "limit": bounded}
