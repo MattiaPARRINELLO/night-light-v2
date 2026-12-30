@@ -214,6 +214,8 @@ export interface ShowState {
   settings: {
     intensity: number;
     flashes: number;
+    /** Volume de lecture, 0..1. */
+    volume: number;
     reduced: boolean;
     noflash: boolean;
     /** Profil esthétique : automatique, hard forcé ou standard. */
@@ -629,7 +631,7 @@ export function emptyShowState(): ShowState {
       audioOffsetMs: null,
     },
     analysis: null,
-    settings: { intensity: 1, flashes: 0.9, reduced: false, noflash: false, hard: "auto", blackout: false, transition: "crossfade", eveningSeed: null },
+    settings: { intensity: 1, flashes: 0.9, volume: 0.8, reduced: false, noflash: false, hard: "auto", blackout: false, transition: "crossfade", eveningSeed: null },
     strobeBoost: null,
     limits: null,
     debugOverlay: false,

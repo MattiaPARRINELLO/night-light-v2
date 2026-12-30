@@ -38,6 +38,8 @@ const intensity = el<HTMLInputElement>("rm-intensity");
 const intensityValue = el<HTMLOutputElement>("rm-intensity-value");
 const flashes = el<HTMLInputElement>("rm-flashes");
 const flashesValue = el<HTMLOutputElement>("rm-flashes-value");
+const volume = el<HTMLInputElement>("rm-volume");
+const volumeValue = el<HTMLOutputElement>("rm-volume-value");
 const lightNote = el<HTMLElement>("rm-light-note");
 const boost = el<HTMLButtonElement>("rm-boost");
 const reduced = el<HTMLButtonElement>("rm-reduced");
@@ -247,6 +249,12 @@ flashes.addEventListener("input", () => {
   sendSettings({ flashes: percent / 100 });
 });
 
+volume.addEventListener("input", () => {
+  const percent = Math.round(Number(volume.value));
+  volumeValue.value = `${percent} %`;
+  sendSettings({ volume: percent / 100 });
+});
+
 reduced.addEventListener("click", () => {
   const on = reduced.getAttribute("aria-pressed") !== "true";
   setToggle(reduced, on);
@@ -287,11 +295,14 @@ blackout.addEventListener("click", () => {
 function paintState(state: ShowState): void {
   const intensityPercent = clampPercent(intensity, state.settings.intensity * 100);
   const flashesPercent = clampPercent(flashes, state.settings.flashes * 100);
+  const volumePercent = clampPercent(volume, (state.settings.volume ?? 0.8) * 100);
   // Ne pas voler le curseur pendant que l'utilisateur le déplace.
   if (document.activeElement !== intensity) intensity.value = String(intensityPercent);
   if (document.activeElement !== flashes) flashes.value = String(flashesPercent);
+  if (document.activeElement !== volume) volume.value = String(volumePercent);
   intensityValue.value = `${Math.round(Number(intensity.value))} %`;
   flashesValue.value = `${Math.round(Number(flashes.value))} %`;
+  volumeValue.value = `${Math.round(Number(volume.value))} %`;
 
   setToggle(reduced, state.settings.reduced);
   setToggle(noflash, state.settings.noflash);
