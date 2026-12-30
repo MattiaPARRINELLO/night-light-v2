@@ -359,8 +359,20 @@ export const TUNING = {
   specialGestureLowHeightM: 0.2,
   /** Intensité blanche des gestes spéciaux, 0..1. */
   specialGestureWhiteLevel: 0.7,
-  /** Demi-ouverture latérale de l'éventail, en part de la largeur de salle. */
+  /** Demi-ouverture latérale de l'éventail et du ciseau, en part de la largeur de salle. */
   eventailSpreadShare: 0.3,
+  /** Demi-balayage horizontal du geste panoramique, en part de la largeur de salle. */
+  balayageSpanShare: 0.35,
+  /** Hauteur visée par le balayage, en part de la hauteur entre bas et plafond. */
+  balayageHeightShare: 0.6,
+  /** Rayon horizontal de l'hélice, en part de la largeur de salle. */
+  heliceRadiusXShare: 0.3,
+  /** Rayon en profondeur de l'hélice, en part de la profondeur de salle. */
+  heliceRadiusZShare: 0.25,
+  /** Hauteur de départ de l'hélice, en part de la hauteur entre bas et plafond. */
+  heliceHeightShare: 0.35,
+  /** Part de hauteur gagnée pendant l'hélice. */
+  heliceRiseShare: 0.25,
   /** Durée du snap bref au début d'un drop, en temps forts. */
   mobileDropSnapBeats: 1,
   /** Descente de l'afterglow après le snap de drop, en temps forts. */

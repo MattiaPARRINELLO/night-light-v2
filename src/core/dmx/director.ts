@@ -177,8 +177,9 @@ export function direct(input: DirectorInput): Uint8Array {
       ? clamp01(input.frame.veilleuse)
       : 0;
   const veilleuseActive = veilleuse > 0.001 && veilleuse >= sortie;
-  // Gestes blancs de transition (éventail, plongée) : prioritaires sur la
-  // chorégraphie habituelle des têtes mobiles, jamais en veilleuse.
+  // Gestes de transition (éventail, ciseau, plongée, balayage, hélice) :
+  // prioritaires sur la chorégraphie habituelle des têtes mobiles, jamais en
+  // veilleuse.
   const gesture = veilleuseActive ? null : specialGestureAt(input.frame);
 
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
@@ -399,7 +400,21 @@ export function direct(input: DirectorInput): Uint8Array {
     } else if (gestureMobile) {
       const level = TUNING.specialGestureWhiteLevel;
       if (canApply(fixture, "couleur")) {
-        writeBlinderColor(univers, fixture, level);
+        if (gesture.kind === "balayage") {
+          // Le balayage est une nappe colorée : moins agressive qu'un blanc
+          // plein et raccord avec la teinte que le mur affiche déjà.
+          writeColor(
+            univers,
+            fixture,
+            screenHue,
+            clamp01(input.frame.palette.saturation),
+            0.5,
+            level,
+            0,
+          );
+        } else {
+          writeBlinderColor(univers, fixture, level);
+        }
       }
       writeChannel(univers, dimmerSlot, Math.round(255 * clamp01(level)));
     } else if (isPair && dropSilence) {
