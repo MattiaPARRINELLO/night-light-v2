@@ -102,6 +102,7 @@ describe("décisions pures de l'écran lecteur", () => {
     expect(queuePlaybackAction("playing", true, true)).toBe("play");
     expect(queuePlaybackAction("playing", true, false)).toBe("none");
     expect(queuePlaybackAction("playing", false, true)).toBe("none");
+    expect(queuePlaybackAction("playing", true, true, true)).toBe("none");
     expect(queuePlaybackAction("idle", true, true)).toBe("none");
   });
 

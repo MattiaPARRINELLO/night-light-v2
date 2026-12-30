@@ -87,9 +87,10 @@ export function queuePlaybackAction(
   status: QueueState["playback"]["status"],
   audioPaused: boolean,
   hasView: boolean,
+  ending = false,
 ): QueuePlaybackAction {
   if (status === "paused") return audioPaused ? "none" : "pause";
-  if (status === "playing") return audioPaused && hasView ? "play" : "none";
+  if (status === "playing") return audioPaused && hasView && !ending ? "play" : "none";
   return "none";
 }
 
@@ -375,10 +376,15 @@ export function installPlayerQueue(Target: { prototype: App }): void {
         return;
       }
     }
+    const ending =
+      this.queueEndedReported ||
+      (this.queuePendingEndReport ?? null) !== null ||
+      this.audio.element.ended;
     const action = queuePlaybackAction(
       state.playback.status,
       this.audio.paused,
       this.queueReady && this.view !== null,
+      ending,
     );
     if (action === "pause") this.audio.pause();
     if (action === "play") {
