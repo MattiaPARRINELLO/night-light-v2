@@ -50,6 +50,19 @@ def test_relay_ignores_oversized_messages() -> None:
         assert ecran.receive_text() == '{"ok":true}'
 
 
+def test_relay_repond_au_ping_sans_le_diffuser() -> None:
+    with (
+        make_client() as client,
+        client.websocket_connect("/api/control") as phone,
+        client.websocket_connect("/api/control") as ecran,
+    ):
+        phone.send_text('{"type":"ping"}')
+        pong = phone.receive_json()
+        assert pong["type"] == "pong"
+        phone.send_text('{"type":"state"}')
+        assert ecran.receive_json() == {"type": "state"}
+
+
 def test_relay_survives_a_departure() -> None:
     with make_client() as client, client.websocket_connect("/api/control") as phone:
         with client.websocket_connect("/api/control") as ecran:
