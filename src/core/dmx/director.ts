@@ -177,8 +177,8 @@ export function direct(input: DirectorInput): Uint8Array {
       ? clamp01(input.frame.veilleuse)
       : 0;
   const veilleuseActive = veilleuse > 0.001 && veilleuse >= sortie;
-  // Gestes blancs de transition (ascension, éventail, plongée) : prioritaires
-  // sur la chorégraphie habituelle des têtes mobiles, jamais en veilleuse.
+  // Gestes blancs de transition (éventail, plongée) : prioritaires sur la
+  // chorégraphie habituelle des têtes mobiles, jamais en veilleuse.
   const gesture = veilleuseActive ? null : specialGestureAt(input.frame);
 
   // Une salle à un seul appareil : cet appareil est toute la lumière, son
@@ -397,16 +397,11 @@ export function direct(input: DirectorInput): Uint8Array {
       }
       writeChannel(univers, dimmerSlot, Math.round(255 * veilleuse));
     } else if (gestureMobile) {
-      if (gesture.kind === "ascension" && gesture.phase === "noir") {
-        if (canApply(fixture, "couleur")) writeColor(univers, fixture, 0, 0, 0, 0);
-        writeChannel(univers, dimmerSlot, 0);
-      } else {
-        const level = TUNING.ascensionWhiteLevel;
-        if (canApply(fixture, "couleur")) {
-          writeBlinderColor(univers, fixture, level);
-        }
-        writeChannel(univers, dimmerSlot, Math.round(255 * clamp01(level)));
+      const level = TUNING.specialGestureWhiteLevel;
+      if (canApply(fixture, "couleur")) {
+        writeBlinderColor(univers, fixture, level);
       }
+      writeChannel(univers, dimmerSlot, Math.round(255 * clamp01(level)));
     } else if (isPair && dropSilence) {
       // Le noir et le blinder du couple passent avant la distinction
       // ambiance/accent : les deux appareils s'éteignent au creux, seul le fixe
