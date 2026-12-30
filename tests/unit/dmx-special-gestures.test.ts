@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { specialGestureAt } from "../../src/core/dmx/signatures";
+import { specialGestureAt, specialGestureTarget } from "../../src/core/dmx/signatures";
 import { axisMotorBounds, dmxToDegrees } from "../../src/core/dmx/aim";
 import { direct } from "../../src/core/dmx/director";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
@@ -134,6 +134,13 @@ describe("gestes blancs de transition", () => {
     expect(specialGestureAt(frameAt(10, dark))).toBeNull();
   });
 
+  test("supprime l'éventail quand une scène sombre précède le drop", () => {
+    const dark = scene(0, 0, 10, "sombre");
+    const drop = scene(1, 10, 18, "explosif", "drop");
+    expect(specialGestureAt(frameAt(9, dark, drop))).toBeNull();
+    expect(specialGestureAt(frameAt(9.5, dark, drop))).toBeNull();
+  });
+
   test("déclenche l'éventail avant un drop et la plongée avant un refrain", () => {
     const drop = scene(1, 10, 18, "explosif", "drop");
     const refrain = scene(1, 10, 18, "explosif", "refrain");
@@ -146,6 +153,16 @@ describe("gestes blancs de transition", () => {
       progress: 0.5,
     });
     expect(specialGestureAt(frameAt(8.8, before, drop))).toBeNull();
+  });
+
+  test("la course du geste part et arrive à vitesse nulle", () => {
+    const patch = patchOf();
+    const fixture = patch.fixtures[1]!;
+    const mid = specialGestureTarget(patch, fixture, { kind: "eventail", progress: 0.5 });
+    const top = specialGestureTarget(patch, fixture, { kind: "eventail", progress: 1 });
+    const bottom = specialGestureTarget(patch, fixture, { kind: "eventail", progress: 0 });
+    expect(mid.y).toBeCloseTo((bottom.y + top.y) / 2, 6);
+    expect(mid.x).toBeCloseTo((bottom.x + top.x) / 2, 6);
   });
 
   test("l'éventail ouvre les lyres en blanc vers le plafond avant un drop", () => {

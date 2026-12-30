@@ -9,6 +9,7 @@
  */
 
 import type { FrameState } from "../families/types";
+import { smoothstep } from "../series";
 import type { Point3 } from "./aim";
 import { TUNING } from "./tuning";
 import type { Fixture, Patch } from "./types";
@@ -40,6 +41,9 @@ export function specialGestureAt(frame: FrameState): SpecialGesture | null {
   const next = frame.nextScene;
   if (next === undefined) return null;
   if (next.role === "drop" || next.reason === "drop") {
+    // Une scène sombre juste avant ne doit pas se terminer par un blanc
+    // aveuglant : l'éventail ne se déclenche que depuis une scène allumée.
+    if (frame.scene.mood === "sombre") return null;
     const window = transitionWindow(frame, next.start);
     return window === null ? null : { kind: "eventail", progress: window.progress };
   }
@@ -69,7 +73,7 @@ export function specialGestureTarget(
   const center = patch.zone.area.center;
   const bottom = bottomHeight(patch);
   const top = ceilHeight(patch);
-  const eased = gesture.progress * gesture.progress;
+  const eased = smoothstep(0, 1, gesture.progress);
   if (gesture.kind === "eventail") {
     const side = fixture.placement.position.x >= center.x ? 1 : -1;
     const spread = Math.max(0, patch.room.width * TUNING.eventailSpreadShare);
