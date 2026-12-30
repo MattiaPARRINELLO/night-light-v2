@@ -2301,6 +2301,13 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
   let activeCollection: ActiveCollection | null = null;
   let activeCollectionTracks: DeezerPlaylistTrack[] = [];
   let activeCollectionTotal = 0;
+  const COLLECTION_CACHE_MS = 60_000;
+  const collectionPageCache = new Map<
+    string,
+    { at: number; items: DeezerPlaylistTrack[]; total: number }
+  >();
+  const collectionCacheKey = (collection: ActiveCollection): string =>
+    `${collection.kind}:${collection.id}:${collection.account ? "account" : "public"}`;
 
   function switchAddView(view: "search" | "playlists"): void {
     stopPreview();
@@ -2511,6 +2518,18 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     playlistAddAll.disabled = true;
     playlistShuffle.disabled = true;
     playlistMore.hidden = true;
+    const cached = collectionPageCache.get(collectionCacheKey(collection));
+    if (cached !== undefined && Date.now() - cached.at < COLLECTION_CACHE_MS) {
+      setPlaylistLoading(false);
+      activeCollectionTracks = cached.items;
+      activeCollectionTotal = Math.max(cached.total, cached.items.length);
+      playlistMessage.textContent = cached.items.length === 0 ? "Aucun morceau ici." : "";
+      playlistAddAll.disabled = cached.items.length === 0;
+      playlistShuffle.disabled = cached.items.length === 0;
+      appendCollectionTracks(cached.items);
+      paintCollectionMeta();
+      return;
+    }
     setPlaylistLoading(true);
     try {
       const page = await fetchCollectionTracks(collection, PLAYLIST_PAGE_SIZE, 0);
@@ -2518,6 +2537,11 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
       setPlaylistLoading(false);
       activeCollectionTracks = page.items;
       activeCollectionTotal = Math.max(page.total, page.items.length);
+      collectionPageCache.set(collectionCacheKey(collection), {
+        at: Date.now(),
+        items: page.items,
+        total: activeCollectionTotal,
+      });
       playlistMessage.textContent = page.items.length === 0 ? "Aucun morceau ici." : "";
       playlistAddAll.disabled = page.items.length === 0;
       playlistShuffle.disabled = page.items.length === 0;
@@ -2573,6 +2597,11 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
       const fresh = page.items.filter((track) => !known.has(track.deezerId));
       activeCollectionTracks = [...activeCollectionTracks, ...fresh];
       activeCollectionTotal = Math.max(page.total, activeCollectionTracks.length);
+      collectionPageCache.set(collectionCacheKey(collection), {
+        at: Date.now(),
+        items: activeCollectionTracks,
+        total: activeCollectionTotal,
+      });
       playlistMessage.textContent =
         fresh.length === 0 && page.items.length === 0 ? "Fin de la liste." : "";
       appendCollectionTracks(fresh);
