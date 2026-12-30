@@ -63,6 +63,7 @@ export interface QueueState {
 export type QueueEntryInput =
   | {
       autostart?: boolean;
+      next?: boolean;
       source: "library";
       path: string;
       title: string;
@@ -75,6 +76,7 @@ export type QueueEntryInput =
     }
   | {
       autostart?: boolean;
+      next?: boolean;
       source: "deezer";
       title: string;
       artist: string;

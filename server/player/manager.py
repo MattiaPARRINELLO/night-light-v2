@@ -307,14 +307,22 @@ class PlayerQueueManager:
         )
 
     def add_entry(
-        self, *, owner_id: str | None = None, owner_tag: str = "", **fields: Any
+        self,
+        *,
+        owner_id: str | None = None,
+        owner_tag: str = "",
+        insert_next: bool = False,
+        **fields: Any,
     ) -> dict[str, Any]:
         candidate = self._candidate_entry(owner_tag=owner_tag, **fields)
         with self._lock:
             if any(entry.identity == candidate.identity for entry in self._all_entries_locked()):
                 return self._state.to_dict()
             candidate.id = self._new_id_locked()
-            self._state.queue.append(candidate)
+            if insert_next:
+                self._state.queue.insert(0, candidate)
+            else:
+                self._state.queue.append(candidate)
             if owner_id:
                 self._owners[candidate.id] = (owner_id, candidate.added_at)
             self._commit_locked()

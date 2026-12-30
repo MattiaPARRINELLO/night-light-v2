@@ -384,12 +384,15 @@ export function isOwnQueueEntry(
   return name !== "" && (entry.addedBy ?? "").trim().toLowerCase() === name;
 }
 
-function icon(kind: "play" | "pause" | "add" | "remove" | "handle"): string {
+function icon(kind: "play" | "pause" | "next" | "add" | "remove" | "handle"): string {
   if (kind === "play") {
     return '<svg class="rm-play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><svg class="rm-pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
   }
   if (kind === "pause") {
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
+  }
+  if (kind === "next") {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14l8-7zM16 5h2v14h-2z"/></svg>';
   }
   if (kind === "add") {
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>';
@@ -403,7 +406,7 @@ function icon(kind: "play" | "pause" | "add" | "remove" | "handle"): string {
 function makeIconButton(
   label: string,
   ariaLabel: string,
-  kind: "play" | "pause" | "add" | "remove" | "handle",
+  kind: "play" | "pause" | "next" | "add" | "remove" | "handle",
   className = "",
 ): HTMLButtonElement {
   const button = document.createElement("button");
@@ -1522,6 +1525,14 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     const addButton = makeIconButton("Ajouter", `Ajouter ${item.track.title} à la file`, "add", "is-accent");
     addButton.addEventListener("click", () => void addResult(item, false, shell));
 
+    const nextButton = makeIconButton(
+      "Ensuite",
+      `Lire ${item.track.title} juste après`,
+      "next",
+      "is-accent",
+    );
+    nextButton.addEventListener("click", () => void addResult(item, false, shell, true));
+
     const playButton = makeIconButton(
       "Lire",
       `Lire ${item.track.title} maintenant`,
@@ -1530,7 +1541,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     playButton.addEventListener("click", () => void addResult(item, true, shell));
 
     if (!isGuest) {
-      actions.append(addButton, playButton);
+      actions.append(addButton, nextButton, playButton);
       row.append(art, info, actions);
     } else {
       actions.append(addButton);
@@ -1580,15 +1591,46 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
     }
   }
 
-  async function addResult(item: ResultItem, playNow: boolean, shell: HTMLElement): Promise<void> {
+  async function addResult(
+    item: ResultItem,
+    playNow: boolean,
+    shell: HTMLElement,
+    insertNext = false,
+  ): Promise<void> {
     // Un extrait encore en cours ne doit pas se superposer au morceau qui
     // démarre sur l'écran de projection.
     stopPreview();
     if (searchQueryText.trim() !== "") rememberSearch(searchQueryText);
     const identity = resultIdentity(item);
     if (pendingAdds.has(identity)) return;
+    const wantNext = insertNext && !isGuest;
     const existing = state === null ? undefined : findEntryInState(state, identity);
     if (existing !== undefined && !playNow) {
+      if (wantNext && state !== null) {
+        const queued = state.queue.find((entry) => entryIdentity(entry) === identity);
+        if (queued !== undefined) {
+          if (state.queue.indexOf(queued) === 0) {
+            showToast("Déjà juste après.");
+            return;
+          }
+          pendingAdds.add(identity);
+          try {
+            const moved = await moveQueueEntry(queued.id, 0, token);
+            applyState(moved);
+            vibrate(8);
+            showToast(`Juste après : ${item.track.title}`);
+          } catch (error) {
+            if (isAuthFailure(error)) {
+              onAuthError?.("forbidden");
+              return;
+            }
+            showToast(errorMessage(error));
+          } finally {
+            pendingAdds.delete(identity);
+          }
+          return;
+        }
+      }
       const placement = state === null ? "" : placementLabel(state, identity);
       showToast(
         state?.current?.id === existing.id
@@ -1611,6 +1653,7 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
         showToast("Ajout en cours…");
         const before = state?.revision ?? 0;
         const input = inputForResult(item, nickname(), isGuest);
+        if (wantNext) input.next = true;
         if (!playNow && (state === null || state.current === null)) input.autostart = true;
         const next = await addQueueEntry(input, token);
         const entry = findEntryInState(next, identity);
@@ -1631,6 +1674,8 @@ export function initPlayer({ token, onStatus, role, ownerTag = "", onAuthError }
           vibrate(8);
           if (next.current !== null && next.current.id === entry.id) {
             showToast(`Lecture : ${item.track.title}`);
+          } else if (wantNext) {
+            showToast(`Juste après : ${item.track.title}`);
           } else {
             const placement = placementLabel(next, identity);
             if (isGuest) {

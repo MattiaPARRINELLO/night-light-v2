@@ -1640,6 +1640,65 @@ def test_radio_exclut_les_artistes_rejetes(monkeypatch) -> None:
     assert all(track["artist"] != "Artiste" for track in tracks)
 
 
+def test_ajout_juste_apres_reserve_operateur(tmp_path: Path) -> None:
+    from fastapi import FastAPI
+
+    from server.player.api import attach_player_api
+
+    manager, _, _ = build_manager(tmp_path)
+    app = FastAPI()
+    attach_player_api(app, manager, "operateur", "invite")
+    public = {"x-nightlight-public": "1"}
+    operator = {**public, "Authorization": "Bearer operateur"}
+    guest = {
+        **public,
+        "Authorization": "Bearer invite",
+        "X-Nightlight-Owner": "appareil-lea",
+    }
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        first = client.post(
+            "/api/player/queue/entries",
+            headers=operator,
+            json={"source": "deezer", "title": "Premier", "artist": "A", "deezerId": "1"},
+        )
+        second = client.post(
+            "/api/player/queue/entries",
+            headers=operator,
+            json={"source": "deezer", "title": "Deuxième", "artist": "A", "deezerId": "2"},
+        )
+        assert first.status_code == 200
+        assert second.status_code == 200
+        nxt = client.post(
+            "/api/player/queue/entries",
+            headers=operator,
+            json={
+                "source": "deezer",
+                "title": "Juste après",
+                "artist": "A",
+                "deezerId": "3",
+                "next": True,
+            },
+        )
+        assert nxt.status_code == 200
+        assert [entry["title"] for entry in nxt.json()["queue"]] == [
+            "Juste après",
+            "Premier",
+            "Deuxième",
+        ]
+        refused = client.post(
+            "/api/player/queue/entries",
+            headers=guest,
+            json={
+                "source": "deezer",
+                "title": "Pas pour invité",
+                "artist": "A",
+                "deezerId": "4",
+                "next": True,
+            },
+        )
+        assert refused.status_code == 403
+
+
 def test_operateur_liste_bloque_et_vide_les_invites(tmp_path: Path) -> None:
     from fastapi import FastAPI
 

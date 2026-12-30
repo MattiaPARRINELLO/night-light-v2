@@ -588,8 +588,16 @@ def attach_player_api(
     async def add_entry(request: Request, _: None = Depends(require_access)) -> dict[str, Any]:
         payload = await _read_body(request)
         fields = _entry_fields(payload)
+        insert_next = payload.get("next") is True
+        if insert_next and getattr(request.state, "player_role", "") != "operator":
+            raise HTTPException(status_code=403, detail="Réservé à l'opérateur.")
         owner = check_guest_add(request, [fields])
-        state = manager.add_entry(owner_id=owner, owner_tag=owner_tag(owner), **fields)
+        state = manager.add_entry(
+            owner_id=owner,
+            owner_tag=owner_tag(owner),
+            insert_next=insert_next,
+            **fields,
+        )
         if owner is not None:
             guest_last_add[owner] = time.monotonic()
             save_guest_policy()
