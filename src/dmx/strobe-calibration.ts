@@ -47,6 +47,7 @@ const analyzeButton = byId<HTMLButtonElement>("analyze");
 const analysisUseButton = byId<HTMLButtonElement>("analysis-use");
 const analysisResult = byId<HTMLParagraphElement>("analysis-result");
 const waveform = byId<HTMLCanvasElement>("waveform");
+const curveCanvas = byId<HTMLCanvasElement>("curve");
 const addPointButton = byId<HTMLButtonElement>("add-point");
 const copyButton = byId<HTMLButtonElement>("copy");
 const copyStatus = byId<HTMLSpanElement>("copy-status");
@@ -139,6 +140,98 @@ function refreshSnippet(): void {
     if (Number.isFinite(hz) && hz > 0) points.push({ dmx: row.dmx, hz });
   }
   snippetEl.textContent = buildStrobeCurveSnippet(points, constantName());
+}
+
+function drawCurve(): void {
+  const ctx = curveCanvas.getContext("2d");
+  if (ctx === null) return;
+  const width = curveCanvas.width;
+  const height = curveCanvas.height;
+  const pad = { left: 42, right: 16, top: 16, bottom: 30 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const maxHz = 20;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#050505";
+  ctx.fillRect(0, 0, width, height);
+  // Axes et repères.
+  ctx.strokeStyle = "#333";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad.left, pad.top);
+  ctx.lineTo(pad.left, height - pad.bottom);
+  ctx.lineTo(width - pad.right, height - pad.bottom);
+  ctx.stroke();
+  ctx.fillStyle = "#a0a0a0";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  for (let hz = 0; hz <= maxHz; hz += 5) {
+    const y = height - pad.bottom - (hz / maxHz) * plotH;
+    ctx.fillText(String(hz), pad.left - 6, y + 4);
+    ctx.strokeStyle = "#161616";
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(width - pad.right, y);
+    ctx.stroke();
+  }
+  ctx.textAlign = "center";
+  for (let dmx = 0; dmx <= 255; dmx += 64) {
+    const x = pad.left + (dmx / 255) * plotW;
+    ctx.fillText(String(dmx), x, height - 10);
+  }
+  ctx.fillStyle = "#f2f2f2";
+  ctx.textAlign = "left";
+  ctx.fillText("DMX", width - pad.right - 34, height - 10);
+  ctx.save();
+  ctx.translate(12, pad.top + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = "center";
+  ctx.fillText("Hz", 0, 0);
+  ctx.restore();
+
+  const measured = rows
+    .map((row) => ({ dmx: row.dmx, hz: Number(row.hz.replace(",", ".")) }))
+    .filter((point) => Number.isFinite(point.hz) && point.hz > 0)
+    .sort((a, b) => a.dmx - b.dmx);
+  if (measured.length === 0) {
+    ctx.fillStyle = "#a0a0a0";
+    ctx.textAlign = "left";
+    ctx.fillText("Aucune fréquence mesurée pour tracer la courbe.", pad.left + 8, pad.top + 20);
+    return;
+  }
+  // Courbe interpolée par morceaux entre les points mesurés.
+  ctx.strokeStyle = "#58e6ff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let x = 0; x <= 255; x += 1) {
+    const point = measured.reduce((best, current, index) => {
+      if (current.dmx <= x) return index;
+      return best;
+    }, 0);
+    let hz = measured[point]!.hz;
+    const next = measured[point + 1];
+    if (next !== undefined && measured[point]!.dmx < next.dmx) {
+      const ratio = (x - measured[point]!.dmx) / (next.dmx - measured[point]!.dmx);
+      hz = measured[point]!.hz + (next.hz - measured[point]!.hz) * ratio;
+    }
+    const px = pad.left + (x / 255) * plotW;
+    const py = height - pad.bottom - (Math.min(maxHz, hz) / maxHz) * plotH;
+    if (x === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  // Points mesurés.
+  ctx.fillStyle = "#ffd166";
+  for (const point of measured) {
+    const px = pad.left + (point.dmx / 255) * plotW;
+    const py = height - pad.bottom - (Math.min(maxHz, point.hz) / maxHz) * plotH;
+    ctx.beginPath();
+    ctx.arc(px, py, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = "#f2f2f2";
+  ctx.textAlign = "left";
+  ctx.fillText(`Points mesurés : ${measured.length}`, pad.left, pad.top + 12);
 }
 
 function setDmx(value: number): void {
@@ -249,6 +342,7 @@ function renderPoints(): void {
     tr.append(dmxCell, actionCell, hzCell);
     pointsBody.append(tr);
   });
+  drawCurve();
 }
 
 function drawWaveform(samples: readonly LuminanceSample[]): void {
@@ -408,6 +502,7 @@ addPointButton.addEventListener("click", () => {
   rows.sort((a, b) => a.dmx - b.dmx);
   renderPoints();
   refreshSnippet();
+  drawCurve();
 });
 copyButton.addEventListener("click", async () => {
   try {
@@ -427,4 +522,5 @@ renderPresets();
 setDmx(currentDmx);
 renderPoints();
 refreshSnippet();
+drawCurve();
 refreshStatus();
