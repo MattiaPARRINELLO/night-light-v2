@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <meta
+      name="description"
+      content="Contrôle groupé du strobe : envoyer la même fréquence à tous les appareils DMX, wash et lyre, avec la courbe propre à chacun."
+    />
+    <title>Night Light · Strobe groupé</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ground: #000;
+        --surface: #0e0e0e;
+        --surface-2: #171717;
+        --raised: #202020;
+        --rule: #262626;
+        --text: #f2f2f2;
+        --muted: #a0a0a0;
+        --cyan: #58e6ff;
+        --red: #ff5c5c;
+        --amber: #ffd166;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--ground); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+      a { color: var(--cyan); }
+      header {
+        display: flex; justify-content: space-between; align-items: center; gap: 16px;
+        padding: 14px 20px; border-bottom: 1px solid var(--rule); flex-wrap: wrap;
+      }
+      header nav { display: flex; gap: 14px; flex-wrap: wrap; }
+      main { max-width: 920px; margin: 0 auto; padding: 24px 20px 60px; display: grid; gap: 18px; }
+      h1 { margin: 0 0 4px; font-size: 24px; }
+      h2 { margin: 0 0 12px; font-size: 16px; letter-spacing: 0.02em; }
+      p.lede, p.note { color: var(--muted); margin: 0 0 12px; }
+      .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 18px; }
+      .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      input, select, button { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid #333; border-radius: 6px; padding: 7px 9px; }
+      input[type="range"] { padding: 0; accent-color: var(--cyan); flex: 1; min-width: 240px; }
+      input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--cyan); }
+      button { cursor: pointer; }
+      button:hover { border-color: var(--cyan); }
+      button.primary { background: var(--cyan); color: #041418; border-color: var(--cyan); font-weight: 700; }
+      button.danger { background: var(--red); border-color: var(--red); color: #1a0000; font-weight: 700; }
+      .big { font-size: 46px; font-variant-numeric: tabular-nums; font-weight: 800; line-height: 1; }
+      .big small { font-size: 16px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+      .status { color: var(--muted); min-height: 1.4em; }
+      .status.ok { color: var(--cyan); }
+      .status.warn { color: var(--red); }
+      .presets button { min-width: 52px; padding: 5px 8px; }
+      table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+      th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--rule); }
+      th { color: var(--muted); font-weight: 500; font-size: 13px; }
+      td:nth-child(n + 3), th:nth-child(n + 3) { font-variant-numeric: tabular-nums; }
+      .state.ok { color: var(--cyan); }
+      .state.warn { color: var(--amber); }
+      .state.muted { color: var(--muted); }
+      .hidden { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">Night Light · strobe groupé</a>
+      <nav aria-label="Accès rapides">
+        <a href="/strobe">Calibrage</a>
+        <a href="/dmx">Setup DMX</a>
+        <a href="/controler-dmx">Console manuelle</a>
+        <a href="/">Show</a>
+      </nav>
+    </header>
+    <main>
+      <div>
+        <h1>Strobe groupé wash + lyre</h1>
+        <p class="lede">
+          Demande une fréquence unique : chaque appareil reçoit la valeur DMX de sa propre courbe
+          mesurée, et tous clignotent à la même vitesse tant qu'ils peuvent suivre.
+        </p>
+      </div>
+
+      <section class="card">
+        <h2>1. Fréquence et prise de main</h2>
+        <div class="row" style="margin-bottom: 12px">
+          <span class="big"><span id="freq-value">12,0</span><small>Hz demandés</small></span>
+          <button id="toggle" class="primary" type="button">Allumer</button>
+          <button id="blackout" class="danger" type="button">Couper</button>
+        </div>
+        <input id="freq-range" type="range" min="0" max="20" step="0.1" value="12" aria-label="Fréquence strobe demandée en hertz" />
+        <div id="presets" class="row presets" style="margin-top: 10px"></div>
+        <p class="note" style="margin-top: 10px">
+          « fixe » (0 Hz) laisse les appareils allumés en blanc sans clignoter. Sous 2,3 Hz le
+          wash bute sur sa première vitesse ; au-dessus de 13,9 Hz la lyre plafonne.
+        </p>
+        <p id="status" class="status">Chargement du patch…</p>
+      </section>
+
+      <section class="card">
+        <h2>2. Appareils pilotés</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Actif</th>
+              <th>Appareil</th>
+              <th>DMX strobe</th>
+              <th>Fréquence émise</th>
+              <th>État</th>
+            </tr>
+          </thead>
+          <tbody id="fixture-rows"></tbody>
+        </table>
+        <p id="empty-note" class="note hidden" style="margin-top: 10px">
+          Aucun appareil avec canal strobe dans le patch.
+        </p>
+      </section>
+    </main>
+    <script type="module" src="/src/dmx/strobe-ensemble.ts"></script>
+  </body>
+</html>

@@ -34,7 +34,11 @@ import {
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { rigProfile } from "../../src/core/dmx/rig";
 import { spatialRoom } from "../../src/core/dmx/spatial";
-import { heldStrobeFrequency, strobeChannelDmx } from "../../src/core/dmx/strobe";
+import {
+  LYRE_STROBE_CALIBRATION,
+  heldStrobeFrequency,
+  strobeChannelDmx,
+} from "../../src/core/dmx/strobe";
 import { zoneCenterPoint } from "../../src/core/dmx/zone";
 import { TUNING } from "../../src/core/dmx/tuning";
 import type { Fixture, Patch, Room } from "../../src/core/dmx/types";
@@ -970,7 +974,7 @@ describe("compilateur d'intentions : le plan pilote réellement l'univers DMX", 
       cuePlan: fast,
     });
     expect(baseUnivers[strobe.address - 1]).toBe(
-      strobeChannelDmx(heldStrobeFrequency(strobeFrame(2))),
+      strobeChannelDmx(heldStrobeFrequency(strobeFrame(2)), LYRE_STROBE_CALIBRATION),
     );
     expect(fastUnivers[strobe.address - 1]).toBe(baseUnivers[strobe.address - 1]);
 

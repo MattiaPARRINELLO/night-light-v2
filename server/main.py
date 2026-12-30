@@ -1018,10 +1018,10 @@ async def enforce_page_access(request: Request, call_next: Any) -> Response:
     return HTMLResponse(
         status_code=403,
         content=(
-            "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\">"
+            '<!doctype html><html lang="fr"><meta charset="utf-8">'
             "<title>Accès refusé · Night Light</title>"
-            "<body style=\"font-family:system-ui;background:#05060a;color:#f8fafc;"
-            "padding:2rem\"><h1>Accès refusé</h1>"
+            '<body style="font-family:system-ui;background:#05060a;color:#f8fafc;'
+            'padding:2rem"><h1>Accès refusé</h1>'
             "<p>Le tableau de bord et l'écran de show ne sont accessibles que "
             "depuis la machine du show. Utilise la télécommande <code>/remote</code> "
             "pour ajouter des morceaux.</p></body></html>"
@@ -2167,6 +2167,13 @@ def mount_frontend() -> None:
         @app.get("/strobe", include_in_schema=False)
         async def strobe_page() -> FileResponse:
             return FileResponse(strobe)
+
+    strobe_ensemble = dist / "strobe-ensemble.html"
+    if strobe_ensemble.is_file():
+
+        @app.get("/strobe-ensemble", include_in_schema=False)
+        async def strobe_ensemble_page() -> FileResponse:
+            return FileResponse(strobe_ensemble)
 
     remote = dist / "remote.html"
     if remote.is_file():
