@@ -5,7 +5,8 @@
  * cinq instants répartis sur les sections (intro, couplet, montée, drop,
  * refrain). Elles ont été relevées sur HEAD e87de79 avant le chantier du
  * couple, puis mises à jour le 2026-12-16 pour la calibration et la tenue
- * globales du strobe (changement voulu des canaux strobe et du hachage).
+ * globales du strobe (changement voulu des canaux strobe et du hachage), et
+ * le 2026-12-31 pour la course des troupes moins freinée vers leur pôle.
  * Tout autre écart sur le mono, le duo de mobiles ou la troupe fait échouer
  * ce test.
  */
@@ -88,11 +89,11 @@ const DUO = new Map<number, string>([
   [44, "c7084c74856d1a501216aa1b86ceae3ec0102ebfa2500e13e60813078a24c978"],
 ]);
 const TROUPE = new Map<number, string>([
-  [2, "5bc6666280d116ee8f54fcb438c7ec797b777abef8f35ccaa3cf3478dd0ef253"],
-  [10, "44c7d8eea1bbd8709daa633139ffed516ca7529e1190496ddffac2836111e2a2"],
-  [28, "3e2a75e5d7e5522cde91b47000ae99a90cd8edcc4ae8b8de4f1aa8e809080774"],
-  [35, "bc7147d4b66f4a493b40f97e6e06679dec8ce0dc1a1b659477f5351d3dadf3aa"],
-  [44, "d83f5ece0511b3a259976faac8089fd90f3ba645268ea1502a6619aa126a79a2"],
+  [2, "13692baef89f3b3785e69cf3738e4c3e40f7c038cdd38d638f4f2920ed2f84eb"],
+  [10, "678b8c048514fbba84a015a5db0df480128a7826fc2db2e3ec538bbcd0c46266"],
+  [28, "1edcc5ada8713299e326f0c922cbd027929a77d7b1575cb8b0a2fb8704c27ef4"],
+  [35, "530bb04209e607741b44ab7635482cdad3801a0390b2f9e41998898e46331e65"],
+  [44, "a7150e0e14b97caaa401859d2d491ec0781ee8082871468b09f6bb9f190f3858"],
 ]);
 
 function verifyWitness(patch: Patch, expected: Map<number, string>): void {

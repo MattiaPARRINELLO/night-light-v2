@@ -11,7 +11,8 @@
  * plage de tilt signée et le pool de points étendu, le 2026-12-29 pour la
  * planification cinématique des figures de lyres (vitesse et cône atteignable),
  * puis le même jour pour la chorégraphie et le calage musical des lyres, et
- * pour la bascule gauche-droite du strobe latéral calée sur la mesure : le
+ * pour la bascule gauche-droite du strobe latéral calée sur la mesure, puis le
+ * 2026-12-31 pour la course des troupes moins freinée vers leur pôle : le
  * mono reste figé, seuls les canaux pan, tilt et strobe latéral changent.
  */
 
@@ -76,12 +77,12 @@ const WITNESSES: readonly { name: string; patch: Patch; hashes: readonly string[
     name: "troupe 4 fixtures",
     patch: TROUPE,
     hashes: [
-      "cb3b76291e20234f447e1398a461182adb9a48b6700e2946cabccbff473f0261",
-      "dd17fcc02ae3ea4ea3b7d8ebc0ac11b704f3e8aba0bfcd90ec874df110df9f01",
-      "fde2e4e45c7b8dcfe3296d4fc7b62f576a9fd823c61b098d6776fa984599f1cd",
-      "8c1a5eebb755159d75a9e151dd9fd262b6573d0c13047abb6ac9f2bc99172983",
-      "f09313a0cdbfb518ddfd8038fed2f3369ff9f2c7154e827291d14ee93305a90c",
-      "ab34db28f9766ebce24f969ddf25c79c2c9668ebb74e9f95d71a36cdc8f0285c",
+      "3cd6e7a2d00a522e3d49b37324dcea0b0555d2dd8feffda61c474c559309417d",
+      "8058382563c989178ed6243b299a4365855bf297540fd341551419db3819b6fe",
+      "b50692d02ae4d2abc51e8d109b218dc3b22be9cfdbade3f600c8931ebb9eac1f",
+      "97b81d4a2368712debf556eb1ec6295404f10c10e1467aa7590c7dbfe68dbbbc",
+      "7cd965fda22e7d75b39ebb984d3cb5c430d23dea673feef11353515aa9022614",
+      "1a9917c4015c2cc7d59d1af880faf43c019c5d8da88835f072befe6b2772e16b",
     ],
   },
 ];

@@ -927,7 +927,10 @@ function troupeTarget(
         : (layer.mirrored ? 1 : -1);
   const pole = teamSide < 0 ? sorted[sorted.length - 1]!.point.position : sorted[0]!.point.position;
   const leader = layer === null ? input.deviceIndex === 0 : layer.leader;
-  const followerPull = 0.38;
+  // Le repli vers le pôle reste une teinte de troupe, pas un frein : à 0,38
+  // les suiveuses perdaient presque la moitié de leur course et la salle
+  // paraissait immobile comparée au duo.
+  const followerPull = 0.24;
   const pull =
     layer !== null && leader
       ? followerPull - (followerPull - 0.06) * leaderPulse(layer)

@@ -366,6 +366,25 @@ describe("compilateur d'intentions : duo, symétrie et troupe", () => {
     }
   });
 
+  test("en troupe, les appareils centraux gardent accent et strobe avec le côté choisi", () => {
+    const patch: Patch = {
+      ...createEmptyPatch(),
+      room: { ...ROOM },
+      fixtures: [
+        lyre("lyre-gauche", -4, 1),
+        lyre("lyre-centre", 0, 17),
+        lyre("lyre-droite", 4, 33),
+      ],
+    };
+    const left = compile(cue(), patch, { beatIndex: 0 });
+    const right = compile(cue(), patch, { beatIndex: 4 });
+    expect(left.variant).toBe("troupe");
+    expect(left.coverage.accent.sort()).toEqual(["lyre-centre", "lyre-gauche"]);
+    expect(left.coverage.strobe.sort()).toEqual(["lyre-centre", "lyre-gauche"]);
+    expect(right.coverage.accent.sort()).toEqual(["lyre-centre", "lyre-droite"]);
+    expect(right.coverage.strobe.sort()).toEqual(["lyre-centre", "lyre-droite"]);
+  });
+
   test("un cue de repos garde le mouvement actif pendant que la lumière baisse", () => {
     const patch = patchOf(1);
     const plan = compile(
@@ -413,6 +432,28 @@ describe("compilateur d'intentions : duo, symétrie et troupe", () => {
       );
     expect(sideOfIds(left)).toEqual(new Set(["gauche"]));
     expect(sideOfIds(right)).toEqual(new Set(["droite"]));
+  });
+
+  test("des scanners renforts gardent le duo du couple et reçoivent ses accents", () => {
+    const scanner = (id: string, base: number): Fixture => ({
+      ...lyre(id, 0, base),
+      category: "scanner",
+    });
+    const patch: Patch = {
+      ...createEmptyPatch(),
+      room: { ...ROOM },
+      fixtures: [
+        lyre("wash", -3, 1),
+        fixedWash("par", 3, 17),
+        scanner("scan-1", 33),
+        scanner("scan-2", 49),
+      ],
+    };
+    expect(cueVariantFor(patch)).toBe("duo");
+    const plan = compile(cue(), patch, { beatIndex: 0 });
+    expect(plan.variant).toBe("duo");
+    expect(plan.coverage.accent).toHaveLength(4);
+    expect(plan.coverage.movement.sort()).toEqual(["scan-1", "scan-2", "wash"]);
   });
 
   test("le plan ne dépend ni de l'ordre du patch ni des identifiants seuls", () => {
