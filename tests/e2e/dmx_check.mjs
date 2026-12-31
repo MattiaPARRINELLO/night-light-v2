@@ -225,6 +225,30 @@ try {
       `le calibrage n'entretient pas la trame (${tramesCalibrage} trame(s) en 2,3 s)`,
     );
   }
+  const setRange = (id, value) =>
+    page.evaluate(
+      ({ id: targetId, value: targetValue }) => {
+        const input = document.getElementById(targetId);
+        input.value = String(targetValue);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      { id, value },
+    );
+  await page.selectOption("#calibration-point", "auto-zone-centre");
+  await setRange("calibration-pan", 0);
+  await setRange("calibration-tilt", 128);
+  await page.click("#calibration-point-record");
+  await page.selectOption("#calibration-point", "auto-zone-droite");
+  await setRange("calibration-pan", 255);
+  await setRange("calibration-tilt", 128);
+  await page.click("#calibration-point-record");
+  const releves = await page.evaluate(() => {
+    const patch = JSON.parse(localStorage.getItem("night-light-dmx-patch"));
+    return patch.fixtures.find((fixture) => fixture.category === "wash-mobile")?.calibrationSamples ?? [];
+  });
+  if (releves.length !== 2) {
+    failures.push(`un relevé incohérent a été refusé (${releves.length} relevé(s) conservé(s))`);
+  }
   await page.click("#calibration-toggle");
 
   // ---- panneau show : vrai rendu dans une iframe muette et masquable
