@@ -13,7 +13,7 @@ import type { LightArc } from "./arc";
 import type { CueMovementLayer } from "./compiler";
 import { hash01 } from "./hash";
 import type { MovementKind } from "./movements";
-import { allAimPoints } from "./points";
+import { aimPointsForFixture } from "./points";
 import {
   fitPointToReach,
   fitSnapSequenceToKinematics,
@@ -215,10 +215,16 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
     const attack = dropSnapAttackWeight(input);
     snapTarget = lerpPoint(boundaryAnchor, snapTarget, attack);
   }
-  const target =
+  const rawTarget =
     current.snapWeight > 0
       ? lerpPoint(normal, snapTarget, smootherstep(clamp01(current.snapWeight)))
       : normal;
+  // Un scanner reste sur le plan de la zone au sol : même une figure de
+  // plafond ou une hélice ne doit pas lever son faisceau vers les murs.
+  const target =
+    input.fixture.category === "scanner"
+      ? { ...rawTarget, y: input.patch.zone.height }
+      : rawTarget;
   return fitPointToReach(
     input.fixture,
     target,
@@ -965,7 +971,7 @@ function patchHasScreen(input: MobileAimInput): boolean {
 function reachablePoints(input: MobileAimInput): ReachablePoint[] {
   const { patch, fixture } = input;
   const result: ReachablePoint[] = [];
-  for (const point of allAimPoints(patch)) {
+  for (const point of aimPointsForFixture(patch, fixture)) {
     const reach = aimReach(fixture, point, TUNING.mobilePointMarginDeg);
     if (reach.distanceM < 0.4 || !reach.reachable) continue;
     result.push({

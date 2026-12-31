@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { aimTarget } from "../../src/core/dmx/aim";
 import { goboPattern, openingAngleDeg } from "../../src/core/dmx/beam";
 import { direct } from "../../src/core/dmx/director";
+import { mobileAimTarget } from "../../src/core/dmx/mobileShow";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { defaultPlacement, orientationTowards } from "../../src/core/dmx/placement";
 import {
@@ -245,6 +246,22 @@ describe("directeur avec deux scanners", () => {
     // Pan CH3 = adresse 3, tilt CH4 = adresse 4.
     expect(first[2]).not.toBe(second[2]);
     expect(first[3]).not.toBe(second[3]);
+  });
+
+  test("le scanner ne vise que le plan de la zone au sol, même en figure plafond", () => {
+    const patch = scannerPatch();
+    const fixture = patch.fixtures[0];
+    if (fixture === undefined) throw new Error("scanner absent");
+    const target = mobileAimTarget({
+      patch,
+      fixture,
+      frame: frame({ build: 0.8, scene: { ...frame().scene, role: "montee" } }),
+      figure: "plafond",
+      deviceIndex: 0,
+      deviceCount: 2,
+    });
+
+    expect(target.y).toBeCloseTo(patch.zone.height, 6);
   });
 
   test("un scanner seul est posé au pont et prend sa course réelle", () => {
