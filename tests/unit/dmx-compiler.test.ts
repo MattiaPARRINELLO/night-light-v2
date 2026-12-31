@@ -366,6 +366,25 @@ describe("compilateur d'intentions : duo, symétrie et troupe", () => {
     }
   });
 
+  test("en troupe, les appareils centraux gardent accent et strobe avec le côté choisi", () => {
+    const patch: Patch = {
+      ...createEmptyPatch(),
+      room: { ...ROOM },
+      fixtures: [
+        lyre("lyre-gauche", -4, 1),
+        lyre("lyre-centre", 0, 17),
+        lyre("lyre-droite", 4, 33),
+      ],
+    };
+    const left = compile(cue(), patch, { beatIndex: 0 });
+    const right = compile(cue(), patch, { beatIndex: 4 });
+    expect(left.variant).toBe("troupe");
+    expect(left.coverage.accent.sort()).toEqual(["lyre-centre", "lyre-gauche"]);
+    expect(left.coverage.strobe.sort()).toEqual(["lyre-centre", "lyre-gauche"]);
+    expect(right.coverage.accent.sort()).toEqual(["lyre-centre", "lyre-droite"]);
+    expect(right.coverage.strobe.sort()).toEqual(["lyre-centre", "lyre-droite"]);
+  });
+
   test("un cue de repos garde le mouvement actif pendant que la lumière baisse", () => {
     const patch = patchOf(1);
     const plan = compile(

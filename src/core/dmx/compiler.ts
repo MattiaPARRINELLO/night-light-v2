@@ -1000,7 +1000,12 @@ function sideSubset(
   const hasRight = devices.some((entry) => entry.side === "droite");
   if (!hasLeft || !hasRight) return [...devices];
   const chosen: SpatialSide = Math.floor(beatIndex / 4) % 2 === 0 ? "gauche" : "droite";
-  const side = devices.filter((entry) => entry.side === chosen);
+  // Les appareils centraux (têtes sur le pont, par exemple) ne sont jamais
+  // écartés : ils n'ont pas de côté opposé et doivent continuer à frapper avec
+  // la moitié choisie au lieu de rester muets pendant les accents.
+  const side = devices.filter(
+    (entry) => entry.side === chosen || entry.side === "centre",
+  );
   return side.length > 0 ? side : [...devices];
 }
 
