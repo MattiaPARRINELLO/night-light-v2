@@ -384,8 +384,24 @@ function stopCalibration(): void {
   if (fixture !== undefined) clearCalibrationFixture(fixture);
 }
 
-function calibrationSummary(fixture: Fixture): string {
+/**
+ * Relevés pris en compte pour un appareil.
+ *
+ * Un scanner ne se calibre que sur la zone au sol : un ancien relevé écran,
+ * mur ou plafond resté dans le patch est ignoré et disparaît au prochain
+ * enregistrement.
+ */
+function calibrationSamplesFor(fixture: Fixture): CalibrationSample[] {
   const samples = fixture.calibrationSamples ?? [];
+  if (fixture.category !== "scanner") return samples;
+  const allowed = new Set(aimPointsForFixture(patch, fixture).map((point) => point.id));
+  return samples.filter(
+    (sample) => sample.pointId !== null && allowed.has(sample.pointId),
+  );
+}
+
+function calibrationSummary(fixture: Fixture): string {
+  const samples = calibrationSamplesFor(fixture);
   const count = samples.length;
   if (count === 0) return "aucun point calibré";
   const solution = solveMultiCalibration(fixture, samples);
@@ -441,7 +457,7 @@ function renderCalibrationPointOptions(fixture: Fixture): void {
 /** Affiche les relevés persistés et leurs résidus de calibrage. */
 function renderCalibrationSamples(fixture: Fixture): void {
   calibrationSamples.replaceChildren();
-  const samples = fixture.calibrationSamples ?? [];
+  const samples = calibrationSamplesFor(fixture);
   if (samples.length === 0) {
     const note = document.createElement("p");
     note.className = "note";
@@ -1369,7 +1385,7 @@ function recordCalibrationPoint(): void {
     ...(tiltFine !== undefined ? { tiltFine } : {}),
     enabled: true,
   };
-  const existing = (fixture.calibrationSamples ?? []).filter((entry) => entry.pointId !== point.id);
+  const existing = calibrationSamplesFor(fixture).filter((entry) => entry.pointId !== point.id);
   const samples = [...existing, sample].slice(-12);
   const solution = solveMultiCalibration(fixture, samples);
   const coherent = isCalibrationCoherent(solution);
