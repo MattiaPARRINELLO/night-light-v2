@@ -251,6 +251,16 @@ try {
   }
   await page.click("#calibration-toggle");
 
+  // ---- un scanner ne propose que les points de la zone au sol au calibrage
+  await page.selectOption("#fixture-template", "dymano-scan-led-9ch");
+  await page.click("#fixture-add");
+  await page.click("#calibration-toggle");
+  const pointsScanner = await page.locator("#calibration-point option").allTextContents();
+  if (pointsScanner.length !== 5 || pointsScanner.some((name) => !name.startsWith("Zone"))) {
+    failures.push(`points de calibrage scanner inattendus : ${pointsScanner.join(", ")}`);
+  }
+  await page.click("#calibration-toggle");
+
   // ---- panneau show : vrai rendu dans une iframe muette et masquable
   const showSrc = await page.getAttribute("#show-frame", "src");
   if (showSrc !== "/?embed=1") failures.push(`iframe du show inattendue (${showSrc})`);

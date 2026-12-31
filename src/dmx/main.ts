@@ -27,7 +27,7 @@ import {
   recordedSampleForPoint,
   solveMultiCalibration,
 } from "../core/dmx/calibration";
-import { allAimPoints, autoAimPoints } from "../core/dmx/points";
+import { aimPointsForFixture, autoAimPoints } from "../core/dmx/points";
 import { aimReach } from "../core/dmx/reach";
 import { isMobile } from "../core/dmx/rig";
 import { defaultScreen } from "../core/dmx/screen";
@@ -414,24 +414,27 @@ function renderCalibration(fixture: Fixture | null): void {
   calibrationTiltFineReadout.textContent = calibrationTiltFine.value;
   calibrationPanFineField.hidden = !hasFineAxis(fixture, "pan");
   calibrationTiltFineField.hidden = !hasFineAxis(fixture, "tilt");
-  renderCalibrationPointOptions();
+  renderCalibrationPointOptions(fixture);
   updateCalibrationHint(fixture);
   renderCalibrationSamples(fixture);
   startGamepadLoop();
 }
 
 /** Remplit la liste des points de visée du calibrage guidé. */
-function renderCalibrationPointOptions(): void {
+function renderCalibrationPointOptions(fixture: Fixture): void {
   const current = calibrationPoint.value;
+  const points = aimPointsForFixture(patch, fixture);
   calibrationPoint.replaceChildren();
-  for (const point of allAimPoints(patch)) {
+  for (const point of points) {
     const option = document.createElement("option");
     option.value = point.id;
     option.textContent = point.name;
     calibrationPoint.append(option);
   }
-  if (allAimPoints(patch).some((point) => point.id === current)) {
+  if (points.some((point) => point.id === current)) {
     calibrationPoint.value = current;
+  } else if (points[0] !== undefined) {
+    calibrationPoint.value = points[0].id;
   }
 }
 
@@ -528,7 +531,7 @@ function enterCalibration(fixture: Fixture): void {
   calibrating = true;
   calibrationId = fixture.id;
   startCalibrationKeepalive();
-  const points = allAimPoints(patch);
+  const points = aimPointsForFixture(patch, fixture);
   const point =
     points.find((entry) => entry.id === "auto-zone-centre") ?? points[0];
   if (point !== undefined) {
@@ -847,7 +850,7 @@ function renderReach(fixture: Fixture): void {
   fixtureReach.hidden = false;
   const heading = document.createElement("p");
   heading.className = "note";
-  const reach = allAimPoints(patch).map((point) => aimReach(fixture, point));
+  const reach = aimPointsForFixture(patch, fixture).map((point) => aimReach(fixture, point));
   const ok = reach.filter((entry) => entry.reachable);
   heading.textContent = `Visée : ${ok.length} / ${reach.length} points atteignables par cette tête.`;
   fixtureReach.append(heading);
@@ -1286,8 +1289,12 @@ calibrationTilt.addEventListener("input", onCalibrationSlider);
 calibrationPanFine.addEventListener("input", onCalibrationSlider);
 calibrationTiltFine.addEventListener("input", onCalibrationSlider);
 
-function currentCalibrationPoint(): AimPoint | null {
-  return allAimPoints(patch).find((entry) => entry.id === calibrationPoint.value) ?? null;
+function currentCalibrationPoint(fixture: Fixture): AimPoint | null {
+  return (
+    aimPointsForFixture(patch, fixture).find(
+      (entry) => entry.id === calibrationPoint.value,
+    ) ?? null
+  );
 }
 
 function signed(value: number): string {
@@ -1304,7 +1311,7 @@ function calibrationExpectedFor(fixture: Fixture, point: AimPoint): FixtureCalib
 
 /** Affiche l'écart entre les curseurs courants et la cible du point choisi. */
 function updateCalibrationHint(fixture: Fixture): void {
-  const point = currentCalibrationPoint();
+  const point = currentCalibrationPoint(fixture);
   if (point === null) {
     calibrationTargetHint.textContent = "";
     return;
@@ -1328,7 +1335,7 @@ function updateCalibrationHint(fixture: Fixture): void {
 function sendCalibrationToPoint(): void {
   const fixture = selectedFixture();
   if (fixture === null || !calibrating) return;
-  const point = currentCalibrationPoint();
+  const point = currentCalibrationPoint(fixture);
   if (point === null) return;
   const saved = recordedSampleForPoint(fixture, point.id);
   const dmx = calibrationExpectedFor(fixture, point);
@@ -1345,7 +1352,7 @@ function sendCalibrationToPoint(): void {
 function recordCalibrationPoint(): void {
   const fixture = selectedFixture();
   if (fixture === null || !calibrating) return;
-  const point = currentCalibrationPoint();
+  const point = currentCalibrationPoint(fixture);
   if (point === null) return;
   const pan = Number(calibrationPan.value);
   const tilt = Number(calibrationTilt.value);
@@ -1382,8 +1389,8 @@ function recordCalibrationPoint(): void {
 }
 
 /** Change de point de visée et envoie la tête sur sa cible ou son relevé. */
-function selectCalibrationPoint(delta: number): void {
-  const points = allAimPoints(patch);
+function selectCalibrationPoint(fixture: Fixture, delta: number): void {
+  const points = aimPointsForFixture(patch, fixture);
   if (points.length === 0) return;
   const current = points.findIndex((entry) => entry.id === calibrationPoint.value);
   const index = (Math.max(0, current) + delta + points.length * 2) % points.length;
@@ -1467,7 +1474,7 @@ function gamepadLoop(now: number): void {
   );
 
   if (previousPoint || nextPoint) {
-    selectCalibrationPoint(nextPoint ? 1 : -1);
+    selectCalibrationPoint(fixture, nextPoint ? 1 : -1);
     return;
   }
   if (send) {
