@@ -106,6 +106,14 @@ const PRESET_MODE_LABELS: Record<PresetBlendMode, string> = {
 const MONITOR_INTERVAL_MS = 50;
 /** Le statut du transport est relu deux fois par seconde, comme le demande #150. */
 const STATUS_INTERVAL_MS = 500;
+/**
+ * Cadence de renvoi de la trame de calibrage.
+ *
+ * Le serveur éteint progressivement la sortie quand plus aucune trame n'arrive
+ * pendant deux secondes. En calibrage, le faisceau doit rester allumé sans que
+ * l'utilisateur bouge un curseur : on renvoie donc la trame courante.
+ */
+const CALIBRATION_KEEPALIVE_MS = 100;
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -260,6 +268,7 @@ let selectedId: string | null = patch.fixtures[0]?.id ?? null;
 let showPointsOverlay = true;
 let calibrating = false;
 let calibrationId: string | null = null;
+let calibrationKeepalive: number | null = null;
 let gamepadRaf = 0;
 let gamepadLastTs = 0;
 let gamepadButtons: boolean[] = [];
@@ -352,11 +361,25 @@ function clearCalibrationFixture(_fixture: Fixture): void {
   transport.send(universe);
 }
 
+function startCalibrationKeepalive(): void {
+  if (calibrationKeepalive !== null) return;
+  calibrationKeepalive = window.setInterval(() => {
+    if (calibrating) transport.send(universe);
+  }, CALIBRATION_KEEPALIVE_MS);
+}
+
+function stopCalibrationKeepalive(): void {
+  if (calibrationKeepalive === null) return;
+  window.clearInterval(calibrationKeepalive);
+  calibrationKeepalive = null;
+}
+
 function stopCalibration(): void {
   if (!calibrating) return;
   const fixture = patch.fixtures.find((entry) => entry.id === calibrationId);
   calibrating = false;
   calibrationId = null;
+  stopCalibrationKeepalive();
   stopGamepadLoop();
   if (fixture !== undefined) clearCalibrationFixture(fixture);
 }
@@ -504,6 +527,7 @@ function renderCalibrationSamples(fixture: Fixture): void {
 function enterCalibration(fixture: Fixture): void {
   calibrating = true;
   calibrationId = fixture.id;
+  startCalibrationKeepalive();
   const points = allAimPoints(patch);
   const point =
     points.find((entry) => entry.id === "auto-zone-centre") ?? points[0];
