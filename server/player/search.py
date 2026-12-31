@@ -34,7 +34,23 @@ _SEARCH_NOISE = re.compile(
 SEARCH_LIMIT = 8
 
 
-def _get_json(url: str, timeout: float = 6.0) -> dict[str, Any]:
+# Le quota public Deezer (code 4) tombe par vagues : sans pause, chaque appel
+# suivant relançait une requête refusée et polluait les logs pendant que la
+# radio tentait de regarnir la file. On coupe les appels publics un moment.
+_QUOTA_COOLDOWN_SEC = 300.0
+_quota_until = 0.0
+_LOGGER = logging.getLogger("night-light.player")
+
+
+def _is_quota_error(payload: dict[str, Any]) -> bool:
+    error = payload.get("error")
+    if not isinstance(error, dict):
+        return False
+    message = str(error.get("message") or "").lower()
+    return error.get("code") == 4 or "quota" in message
+
+
+def _fetch_json(url: str, timeout: float = 6.0) -> dict[str, Any]:
     request = urllib.request.Request(url, headers={"User-Agent": "night-light/2"})
     with urllib.request.urlopen(request, timeout=timeout, context=ssl_context()) as response:
         raw = response.read(DEEZER_RESPONSE_MAX_BYTES + 1)
@@ -42,6 +58,22 @@ def _get_json(url: str, timeout: float = 6.0) -> dict[str, Any]:
         raise ValueError("réponse Deezer trop volumineuse")
     payload = json.loads(raw.decode("utf-8"))
     return payload if isinstance(payload, dict) else {}
+
+
+def _get_json(url: str, timeout: float = 6.0) -> dict[str, Any]:
+    global _quota_until
+    if time.monotonic() < _quota_until:
+        return {}
+    payload = _fetch_json(url, timeout)
+    if _is_quota_error(payload):
+        now = time.monotonic()
+        if now >= _quota_until:
+            _quota_until = now + _QUOTA_COOLDOWN_SEC
+            _LOGGER.warning(
+                "Deezer : quota atteint, pause des appels publics pendant %.0f s",
+                _QUOTA_COOLDOWN_SEC,
+            )
+    return payload
 
 
 def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:

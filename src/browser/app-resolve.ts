@@ -16,7 +16,7 @@ import {
   type JobTimings,
 } from "../core/api";
 import { msText } from "../core/debug";
-import { detectedTrackKey, detectedTrackLabel, shouldAutoResolve, shouldFallbackToPolling, shouldRetryAfterDurationChange } from "../core/nowPlaying";
+import { detectedTrackKey, detectedTrackLabel, hasDetectedTrack, shouldAutoResolve, shouldFallbackToPolling, shouldRetryAfterDurationChange } from "../core/nowPlaying";
 import { trackColorKey } from "../core/show";
 import { el, setShowError, setUploadState, showScreen } from "./ui";
 
@@ -453,7 +453,7 @@ export function installResolve(Target: { prototype: App }): void {
     // lecteurs à la fois donnent un titre qui va et vient : on s'abstient.
     // Seule une lecture réelle compte : un titre en pause ou à l'arrêt peut
     // être celui d'un onglet de navigateur, et il ne doit pas couper le show.
-    if (!data.ambiguous && data.status === "playing") {
+    if (!data.ambiguous && data.status === "playing" && hasDetectedTrack(data)) {
       this.abandonSyncedShowForTrackChange(data.title);
     }
     // Une piste en cache attend une résolution immédiate : le moindre délai
@@ -537,7 +537,7 @@ export function installResolve(Target: { prototype: App }): void {
       this.updateNowPlayingUI();
       if (data.title.trim() !== "") this.debugSync.playerTitle = data.title;
       if (!data.ambiguous && data.title.trim() !== "") this.debugSync.expectedTitle = data.title;
-      if (!data.ambiguous && data.status === "playing") {
+      if (!data.ambiguous && data.status === "playing" && hasDetectedTrack(data)) {
         this.abandonSyncedShowForTrackChange(data.title);
       }
       // Une piste en cache attend une résolution immédiate : le moindre délai

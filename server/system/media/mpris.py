@@ -17,7 +17,13 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .base import NowPlaying, PlaybackState, same_now_playing, text_similarity
+from .base import (
+    NowPlaying,
+    PlaybackState,
+    is_generic_media_title,
+    same_now_playing,
+    text_similarity,
+)
 from .hub import NowPlayingHub
 
 PLAYERCTL = "playerctl"
@@ -104,11 +110,16 @@ def _parse_info(line: str) -> dict[str, Any]:
         # Un identifiant négatif (ou non numérique) désigne une piste locale,
         # absente du catalogue Deezer : inutile de la demander au serveur.
         deezer_id = identifier if identifier.isdigit() else ""
+    title_clean = title.strip()
+    artist_clean = artist.strip()
+    if is_generic_media_title(title_clean):
+        title_clean = ""
+        artist_clean = ""
     return {
         "player": player.strip(),
         "status": status,
-        "title": title.strip(),
-        "artist": artist.strip(),
+        "title": title_clean,
+        "artist": artist_clean,
         "album": album.strip(),
         "duration_sec": duration,
         "deezer_id": deezer_id,
@@ -434,9 +445,13 @@ def _playback_metadata_for(player: str) -> dict[str, Any]:
         position_read_at = None
     # Player "player" via Spotify expose son backend aussi par playerctl ; on nomme
     # la source selon le lecteur détecté.
+    title_clean = title.strip()
+    if is_generic_media_title(title_clean):
+        title_clean = ""
+        artist = ""
     return {
         "status": status,
-        "title": title.strip(),
+        "title": title_clean,
         "artist": artist.strip(),
         "album": album.strip(),
         "duration_ms": duration_ms,

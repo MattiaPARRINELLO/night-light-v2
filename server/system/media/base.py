@@ -186,3 +186,21 @@ def match_playback(
         "duration_delta_sec": None if duration_delta is None else round(duration_delta, 3),
         "reasons": tuple(reasons),
     }
+
+
+# Titres génériques exposés par les navigateurs quand une page joue de l'audio
+# sans métadonnées Media Session (Chrome, Brave, Chromium). Ils ne désignent
+# aucun morceau : les laisser passer déclenchait des résolutions de morceau
+# fantôme « Un site est en train de lire un contenu multimédia ».
+_GENERIC_MEDIA_TITLE = re.compile(
+    r"^(un site est en train de lire|a site is playing|this site is playing)"
+)
+
+
+def is_generic_media_title(title: str | None) -> bool:
+    """Vrai pour le titre générique d'un onglet navigateur qui joue de l'audio."""
+    if not title:
+        return False
+    normalized = unicodedata.normalize("NFKD", str(title)).encode("ascii", "ignore").decode("ascii")
+    normalized = " ".join(normalized.lower().split())
+    return _GENERIC_MEDIA_TITLE.search(normalized) is not None

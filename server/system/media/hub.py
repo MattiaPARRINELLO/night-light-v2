@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from .base import NowPlaying
+from .base import NowPlaying, is_generic_media_title
 
 
 class NowPlayingHub:
@@ -27,6 +27,8 @@ class NowPlayingHub:
         self._listeners_lock = threading.Lock()
 
     def publish(self, state: NowPlaying) -> None:
+        if is_generic_media_title(state.title):
+            state = NowPlaying(**{**state.to_dict(), "title": "", "artist": ""})
         with self._lock:
             self._state = state
         with self._subscribers_lock:

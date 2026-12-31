@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   crossCorrelation,
   estimatePlayerPositionMs,
+  isAutoplayRefusal,
   isDifferentTrack,
   normalizePlaybackText,
   showDriftMs,
@@ -137,5 +138,15 @@ describe("showDriftMs", () => {
     const drift = showDriftMs(state(6000, 1_700_000_000_000), 3500, 6000, 0);
     expect(syncCorrection(drift)).toBe("hard");
     expect(estimatePlayerPositionMs(state(6000, 1_700_000_000_000), 3500)).toBe(0);
+  });
+});
+
+
+describe("refus d'autoplay au rechargement", () => {
+  it("reconnaît un refus du navigateur sans le confondre avec une panne", () => {
+    expect(isAutoplayRefusal({ name: "NotAllowedError" })).toBe(true);
+    expect(isAutoplayRefusal(Object.assign(new Error("play"), { name: "NotAllowedError" }))).toBe(true);
+    expect(isAutoplayRefusal(new Error("decode"))).toBe(false);
+    expect(isAutoplayRefusal(null)).toBe(false);
   });
 });
