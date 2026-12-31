@@ -112,4 +112,18 @@ describe("rigProfile", () => {
     expect(rig.hasLeft).toBe(true);
     expect(rig.hasRight).toBe(true);
   });
+
+  test("des scanners renforts ne transforment ni le couple ni le duo en troupe", () => {
+    const scanner = (id: string): Fixture => ({ ...mobile(id, 0), category: "scanner" });
+    const couple = rigProfile(
+      patchWith(mobile("a", -3), fixed("p"), scanner("s1"), scanner("s2")),
+    );
+    expect(couple.mode).toBe("couple");
+    expect(couple.mobileCount).toBe(1);
+    const duo = rigProfile(
+      patchWith(mobile("a", -3), mobile("b", 3), scanner("s1"), scanner("s2")),
+    );
+    expect(duo.mode).toBe("duo");
+    expect(duo.mobileCount).toBe(2);
+  });
 });

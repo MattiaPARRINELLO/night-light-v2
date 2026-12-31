@@ -434,6 +434,28 @@ describe("compilateur d'intentions : duo, symétrie et troupe", () => {
     expect(sideOfIds(right)).toEqual(new Set(["droite"]));
   });
 
+  test("des scanners renforts gardent le duo du couple et reçoivent ses accents", () => {
+    const scanner = (id: string, base: number): Fixture => ({
+      ...lyre(id, 0, base),
+      category: "scanner",
+    });
+    const patch: Patch = {
+      ...createEmptyPatch(),
+      room: { ...ROOM },
+      fixtures: [
+        lyre("wash", -3, 1),
+        fixedWash("par", 3, 17),
+        scanner("scan-1", 33),
+        scanner("scan-2", 49),
+      ],
+    };
+    expect(cueVariantFor(patch)).toBe("duo");
+    const plan = compile(cue(), patch, { beatIndex: 0 });
+    expect(plan.variant).toBe("duo");
+    expect(plan.coverage.accent).toHaveLength(4);
+    expect(plan.coverage.movement.sort()).toEqual(["scan-1", "scan-2", "wash"]);
+  });
+
   test("le plan ne dépend ni de l'ordre du patch ni des identifiants seuls", () => {
     const patch = patchOf(4);
     const shuffled: Patch = {

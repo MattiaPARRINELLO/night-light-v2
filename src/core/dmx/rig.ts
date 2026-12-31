@@ -21,9 +21,24 @@ export interface RigProfile {
   hasRight: boolean;
 }
 
+/**
+ * Appareils qui décident du mode de la salle.
+ *
+ * Les scanners sont des renforts : dès que la salle a déjà deux appareils sans
+ * eux (un couple fixe + mobile, deux washes, une troupe de lyres), ils
+ * s'ajoutent au spectacle sans changer sa grammaire. Dans une salle qui n'a
+ * qu'eux ou un seul autre appareil, ils redeviennent des appareils de base.
+ */
+export function rigFixtures(patch: Patch): Fixture[] {
+  const base = patch.fixtures.filter((fixture) => fixture.category !== "scanner");
+  if (base.length >= 2) return base;
+  return [...patch.fixtures];
+}
+
 /** Résume la salle en un mode de jeu et deux côtés, lus sur le modèle spatial. */
 export function rigProfile(patch: Patch): RigProfile {
-  const byId = new Map(patch.fixtures.map((fixture) => [fixture.id, fixture]));
+  const selected = rigFixtures(patch);
+  const byId = new Map(selected.map((fixture) => [fixture.id, fixture]));
   const mobile = spatialRoom(patch).fixtures.filter((entry) => {
     const fixture = byId.get(entry.fixtureId);
     return fixture !== undefined && isMobile(fixture);
@@ -31,7 +46,7 @@ export function rigProfile(patch: Patch): RigProfile {
   const hasLeft = mobile.some((entry) => entry.side === "gauche");
   const hasRight = mobile.some((entry) => entry.side === "droite");
   const count = mobile.length;
-  const total = patch.fixtures.length;
+  const total = selected.length;
 
   return {
     mode: rigMode(count, total),

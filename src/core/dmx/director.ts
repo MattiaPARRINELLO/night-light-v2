@@ -60,7 +60,7 @@ import {
   SPATIAL_PRIMITIVE_BY_LOOK,
   type SpatialDirective,
 } from "./primitives";
-import { isMobile, rigProfile } from "./rig";
+import { isMobile, rigFixtures, rigProfile } from "./rig";
 import { scannerGoboDmx } from "./scanner";
 import { cueColorAt } from "../score";
 import { spatialRoom } from "./spatial";
@@ -194,22 +194,44 @@ export function direct(input: DirectorInput): Uint8Array {
   const spatial = spatialRoom(input.patch);
   const spatialById = new Map(spatial.fixtures.map((entry) => [entry.fixtureId, entry]));
   const fixtureById = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
+  const coreIds = new Set(rigFixtures(input.patch).map((fixture) => fixture.id));
+  const coreMobileIds = new Set(
+    fixtures
+      .filter((fixture) => coreIds.has(fixture.id) && isMobile(fixture))
+      .map((fixture) => fixture.id),
+  );
+  const coreMobileCount = spatial.fixtures.filter((entry) =>
+    coreMobileIds.has(entry.fixtureId),
+  ).length;
   const mobileRank = new Map<string, number>();
   let mobileCount = 0;
+  let extraRank = 0;
   const ambientRank = new Map<string, number>();
   let ambientCount = 0;
   for (const entry of spatial.fixtures) {
     const fixture = fixtureById.get(entry.fixtureId);
     if (fixture === undefined) continue;
     if (isMobile(fixture)) {
-      mobileRank.set(fixture.id, mobileCount);
-      mobileCount += 1;
+      if (coreIds.has(fixture.id)) {
+        mobileRank.set(fixture.id, mobileCount);
+        mobileCount += 1;
+      } else if (coreMobileCount > 0) {
+        // Un scanner renfort reprend le rôle d'une tête de base sans changer
+        // le nombre de partenaires : il renforce le duo au lieu d'ouvrir une
+        // troupe.
+        mobileRank.set(fixture.id, extraRank % coreMobileCount);
+        extraRank += 1;
+      } else {
+        mobileRank.set(fixture.id, mobileCount);
+        mobileCount += 1;
+      }
     }
     if (isAmbient(fixture)) {
       ambientRank.set(fixture.id, ambientCount);
       ambientCount += 1;
     }
   }
+  const mobileDeviceCount = coreMobileCount > 0 ? coreMobileCount : Math.max(1, mobileCount);
   // Un look tient la phrase : il décide à la fois de l'effet d'ambiance et de
   // la figure de mouvement, pour que la salle ne dérive pas sur deux rythmes
   // différents. Le fondu d'entrée mélange le look précédent et le courant.
@@ -912,7 +934,7 @@ export function direct(input: DirectorInput): Uint8Array {
             previousFigure: look.previous.movement,
             figureMix: look.mix,
             deviceIndex: rank,
-            deviceCount: Math.max(1, mobileCount),
+            deviceCount: mobileDeviceCount,
             lateral: spatialEntry?.lateral,
             layer: planMovement,
             previousLayer: devicePlan?.previousMovement ?? null,
