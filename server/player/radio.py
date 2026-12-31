@@ -33,6 +33,12 @@ MAX_TRACK_DURATION_SEC = 600.0
 # remplissage automatique de la file ni laisser la découverte en attente.
 DEEZER_CALL_TIMEOUT_SEC = 3.5
 RADIO_BUDGET_SEC = 8.0
+# Le quota public Deezer (code 4) tombe par vagues : la radio, qui regarnit la
+# file en fond, s'arrête un moment au lieu de relancer des appels refusés en
+# boucle. La recherche et la découverte lancées par l'utilisateur ne sont pas
+# bloquées par cette pause.
+QUOTA_COOLDOWN_SEC = 300.0
+_quota_until = 0.0
 
 # Versions qui trahissent le thème ou la qualité : mieux vaut moins de
 # morceaux que des lives, des karaokés ou des remixes hors sujet.
@@ -85,9 +91,20 @@ def _remaining_timeout(deadline: float | None, default: float) -> float | None:
     return max(0.1, min(default, remaining))
 
 
+def _is_quota_error(payload: dict[str, Any]) -> bool:
+    error = payload.get("error")
+    if not isinstance(error, dict):
+        return False
+    message = str(error.get("message") or "").lower()
+    return error.get("code") == 4 or "quota" in message
+
+
 def _safe_get(
     url: str, *, timeout: float = DEEZER_CALL_TIMEOUT_SEC, deadline: float | None = None
 ) -> dict[str, Any]:
+    global _quota_until
+    if time.monotonic() < _quota_until:
+        return {}
     effective = _remaining_timeout(deadline, timeout)
     if effective is None:
         _LOGGER.warning("Radio Deezer : délai global dépassé, appel ignoré · %s", url)
@@ -110,6 +127,15 @@ def _safe_get(
         _LOGGER.warning("Radio Deezer : réponse illisible · %s", url)
         return {}
     if payload.get("error"):
+        if _is_quota_error(payload):
+            now = time.monotonic()
+            if now >= _quota_until:
+                _quota_until = now + QUOTA_COOLDOWN_SEC
+                _LOGGER.warning(
+                    "Radio Deezer : quota atteint, pause de la radio pendant %.0f s",
+                    QUOTA_COOLDOWN_SEC,
+                )
+            return {}
         _LOGGER.warning("Radio Deezer : réponse en erreur · %s · %s", url, payload.get("error"))
         return {}
     return payload
@@ -276,6 +302,8 @@ def radio_tracks(
     sept derniers jours sont pénalisés, et les titres proches du tempo de la
     graine remontent quand Deezer expose leur BPM.
     """
+    if time.monotonic() < _quota_until:
+        return []
     started = time.monotonic()
     if deadline is None or deadline > started + RADIO_BUDGET_SEC:
         deadline = started + RADIO_BUDGET_SEC
