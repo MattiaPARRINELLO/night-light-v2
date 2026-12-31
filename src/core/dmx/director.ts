@@ -416,6 +416,57 @@ export function direct(input: DirectorInput): Uint8Array {
       }
       writeChannel(univers, dimmerSlot, Math.round(255 * level));
     } else if (ambient) {
+      const ambientPositionRatio = clamp01(
+        fixture.placement.position.x / input.patch.room.width + 0.5,
+      );
+      const ambientInput = {
+        frame: input.frame,
+        hue: screenHue,
+        positionRatio: ambientPositionRatio,
+        solo: singleFixture,
+      };
+      // Le look d'ambiance est calculé une fois pour l'appareil : le strobe
+      // reprend la même teinte et la même saturation, sinon le wash change de
+      // couleur à chaque salve au lieu de simplement clignoter.
+      const ambientLookNow =
+        planWash !== null
+          ? planWash.solo
+            ? soloAmbientLook({
+                frame: input.frame,
+                hue: screenHue,
+                pattern: planWash.pattern as SoloAmbientPattern,
+              })
+            : ambientLook({
+                ...ambientInput,
+                pattern: planWash.pattern as AmbientPattern,
+              })
+          : soloLook !== null
+            ? soloLook.mix >= 1 || soloLook.previous.name === soloLook.current.name
+              ? soloAmbientLook({
+                  frame: input.frame,
+                  hue: screenHue,
+                  pattern: soloLook.current.name,
+                })
+              : mixAmbientLook(
+                  soloAmbientLook({
+                    frame: input.frame,
+                    hue: screenHue,
+                    pattern: soloLook.previous.name,
+                  }),
+                  soloAmbientLook({
+                    frame: input.frame,
+                    hue: screenHue,
+                    pattern: soloLook.current.name,
+                  }),
+                  soloLook.mix,
+                )
+            : look.mix >= 1 || look.previous.ambient === look.current.ambient
+              ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
+              : mixAmbientLook(
+                  ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
+                  ambientLook({ ...ambientInput, pattern: look.current.ambient }),
+                  look.mix,
+                );
       if (dropSilence) {
         const blinder = dropChoreo.phase === "blanc" ? dropChoreo.white : 0;
         // En couple, le fixe porte seul le blinder blanc : le mobile s'efface
@@ -465,16 +516,14 @@ export function direct(input: DirectorInput): Uint8Array {
           isPair && pairMobile && white
             ? strobeLevel * TUNING.pairWhiteStrobeScale
             : strobeLevel;
-        const baseHue =
-          white
-            ? 0
-            : dropChoreo.color === "theme"
-              ? input.frame.palette.hue
-              : screenHue;
-        let hue =
-          accentMix > 0 ? mixHue(baseHue, input.frame.palette.accent, accentMix) : baseHue;
-        if (pair !== null && pair.hueAccent > 0 && !pairDropTheme && accentAllowed) {
-          hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
+        let hue = white ? 0 : ambientLookNow.hue;
+        if (!white) {
+          if (pair !== null && pair.hueAccent > 0 && !pairDropTheme && accentAllowed) {
+            hue = mixHue(hue, input.frame.palette.accent, pair.hueAccent);
+          }
+          if (accentMix > 0) {
+            hue = mixHue(hue, input.frame.palette.accent, accentMix);
+          }
         }
         // Le contrepoint module aussi le niveau du strobe, après la dose
         // blanche du mobile : le répondeur s'efface un peu, le meneur pousse,
@@ -494,7 +543,7 @@ export function direct(input: DirectorInput): Uint8Array {
               univers,
               fixture,
               hue,
-              clamp01(input.frame.palette.saturation),
+              clamp01(ambientLookNow.saturation),
               0.72,
               colorLevel,
             );
@@ -516,63 +565,12 @@ export function direct(input: DirectorInput): Uint8Array {
             : 1;
         const floor = ambientFloor(arc.excitement) * floorScale;
         const spatialDirective = spatialColorDirectives.get(fixture.id);
-        const positionRatio = clamp01(
-          fixture.placement.position.x / input.patch.room.width + 0.5,
-        );
-        const ambientInput = {
-          frame: input.frame,
-          hue: screenHue,
-          positionRatio,
-          solo: singleFixture,
-        };
-        // Un seul appareil joue le vocabulaire solo : les motifs multi-appareils
-        // (chenillard décalé, opposition de côtés) n'ont plus de sens et
-        // dégénéreraient en variations de dimmer.
-        const ambient =
-          planWash !== null
-            ? planWash.solo
-              ? soloAmbientLook({
-                  frame: input.frame,
-                  hue: screenHue,
-                  pattern: planWash.pattern as SoloAmbientPattern,
-                })
-              : ambientLook({
-                  ...ambientInput,
-                  pattern: planWash.pattern as AmbientPattern,
-                })
-            : soloLook !== null
-              ? soloLook.mix >= 1 || soloLook.previous.name === soloLook.current.name
-                ? soloAmbientLook({
-                    frame: input.frame,
-                    hue: screenHue,
-                    pattern: soloLook.current.name,
-                  })
-                : mixAmbientLook(
-                    soloAmbientLook({
-                      frame: input.frame,
-                      hue: screenHue,
-                      pattern: soloLook.previous.name,
-                    }),
-                    soloAmbientLook({
-                      frame: input.frame,
-                      hue: screenHue,
-                      pattern: soloLook.current.name,
-                    }),
-                    soloLook.mix,
-                  )
-              : look.mix >= 1 || look.previous.ambient === look.current.ambient
-                ? ambientLook({ ...ambientInput, pattern: look.current.ambient })
-                : mixAmbientLook(
-                    ambientLook({ ...ambientInput, pattern: look.previous.ambient }),
-                    ambientLook({ ...ambientInput, pattern: look.current.ambient }),
-                    look.mix,
-                  );
 
         // Même à faible énergie l'appareil reste visible, puis l'énergie prend
         // le relais et le refrain ajoute sa couche : trois termes qui ne s'annulent pas.
         let dimmer01 = clamp01(
           base * (floor + TUNING.dimmerGain * energy) + TUNING.chorusBoost * chorus,
-        ) * ambient.dimmerScale;
+        ) * ambientLookNow.dimmerScale;
         const washWeight =
           planWash !== null
             ? clamp01(planWash.weight)
@@ -587,13 +585,13 @@ export function direct(input: DirectorInput): Uint8Array {
           dimmer01 *= 0.5 + 0.5 * clamp01(planWash.level);
         }
         let lightness = clamp01(
-          TUNING.baseLightness + TUNING.lightnessGain * base + ambient.lightnessDelta,
+          TUNING.baseLightness + TUNING.lightnessGain * base + ambientLookNow.lightnessDelta,
         );
-        const saturation = clamp01(ambient.saturation);
+        const saturation = clamp01(ambientLookNow.saturation);
         // La salle suit l'écran : une seule teinte de référence, celle de la
         // palette de la scène. L'accent de l'écran ne s'ajoute qu'avec plusieurs
         // appareils, sur un côté, jamais sur les deux.
-        let hue = ambient.hue;
+        let hue = ambientLookNow.hue;
         // Pendant le drop du couple, les deux appareils partent du thème : le
         // voyage de teinte et le strobe coloré portent l'accent, sans qu'un côté
         // reste collé à l'accent toute la section, ni que le répondeur du
