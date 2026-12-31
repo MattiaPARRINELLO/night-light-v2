@@ -29,6 +29,7 @@ import {
 } from "../core/dmx/calibration";
 import { allAimPoints, autoAimPoints } from "../core/dmx/points";
 import { aimReach } from "../core/dmx/reach";
+import { isMobile } from "../core/dmx/rig";
 import { defaultScreen } from "../core/dmx/screen";
 import { TEMPLATES, instantiateTemplate } from "../core/dmx/templates";
 import {
@@ -815,7 +816,7 @@ function renderFixtureDetail(): void {
 /** Diagnostic d'atteignabilité des points de visée pour la tête sélectionnée. */
 function renderReach(fixture: Fixture): void {
   fixtureReach.replaceChildren();
-  if (fixture.category !== "lyre" && fixture.category !== "wash-mobile") {
+  if (!isMobile(fixture)) {
     fixtureReach.hidden = true;
     return;
   }

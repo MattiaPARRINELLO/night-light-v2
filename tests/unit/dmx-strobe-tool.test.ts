@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   LYRE_STROBE_CALIBRATION,
+  SCANNER_STROBE_CALIBRATION,
   STROBE_CALIBRATION,
   strobeCalibrationFor,
   strobeChannelDmx,
@@ -14,11 +15,20 @@ import {
   strobeTestUniverse,
 } from "../../src/dmx/strobe-tool";
 
-describe("courbe strobe distincte pour la lyre", () => {
-  test("la lyre utilise sa propre table, le wash garde la sienne", () => {
+describe("courbe strobe distincte par catégorie", () => {
+  test("la lyre et le scanner ont leur table, le wash garde la sienne", () => {
     expect(strobeCalibrationFor("lyre")).toBe(LYRE_STROBE_CALIBRATION);
+    expect(strobeCalibrationFor("scanner")).toBe(SCANNER_STROBE_CALIBRATION);
     expect(strobeCalibrationFor("wash-mobile")).toBe(STROBE_CALIBRATION);
     expect(strobeCalibrationFor(undefined)).toBe(STROBE_CALIBRATION);
+  });
+
+  test("le scanner reste éteint sous DMX 8 et plafonne à 13 Hz", () => {
+    expect(strobeDmxFrequencyHz(7, SCANNER_STROBE_CALIBRATION)).toBe(0);
+    expect(strobeDmxFrequencyHz(8, SCANNER_STROBE_CALIBRATION)).toBeCloseTo(1, 4);
+    expect(strobeDmxFrequencyHz(255, SCANNER_STROBE_CALIBRATION)).toBeCloseTo(13, 4);
+    expect(strobeChannelDmx(12, SCANNER_STROBE_CALIBRATION)).toBeLessThanOrEqual(255);
+    expect(strobeChannelDmx(20, SCANNER_STROBE_CALIBRATION)).toBe(255);
   });
 
   test("la lyre reste allumée fixe jusqu'à DMX 9 et démarre à 10", () => {

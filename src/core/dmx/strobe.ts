@@ -203,11 +203,27 @@ export const LYRE_STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
   { dmx: 255, hz: 13.8815 },
 ];
 
+/**
+ * Courbe du canal strobe du scanner Dymano.
+ *
+ * Le manuel annonce une cadence de 0 à 13 Hz, éteinte sous DMX 8 puis continue
+ * jusqu'à 255. Faute de mesure vidéo, la table interpole linéairement entre le
+ * début de plage (8, environ 1 Hz) et le maximum (255, 13 Hz) : elle borne au
+ * moins le canal à la plage réelle de l'appareil et se recalibre avec l'outil
+ * `/strobe` si besoin.
+ */
+export const SCANNER_STROBE_CALIBRATION: readonly StrobeCalibrationPoint[] = [
+  { dmx: 8, hz: 1.0 },
+  { dmx: 255, hz: 13.0 },
+];
+
 /** Courbe applicable à un appareil selon sa catégorie. */
 export function strobeCalibrationFor(
   category: FixtureCategory | undefined,
 ): readonly StrobeCalibrationPoint[] {
-  return category === "lyre" ? LYRE_STROBE_CALIBRATION : STROBE_CALIBRATION;
+  if (category === "lyre") return LYRE_STROBE_CALIBRATION;
+  if (category === "scanner") return SCANNER_STROBE_CALIBRATION;
+  return STROBE_CALIBRATION;
 }
 
 /** Fréquence réellement émise pour une valeur DMX du canal strobe. */

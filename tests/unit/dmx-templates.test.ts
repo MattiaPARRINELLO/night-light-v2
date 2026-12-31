@@ -21,7 +21,7 @@ function addresses(fixture: Fixture): number[] {
 }
 
 describe("gabarits", () => {
-  test("expose les sept profils dans l'ordre attendu", () => {
+  test("expose les huit profils dans l'ordre attendu", () => {
     expect(TEMPLATES.map((template) => template.id)).toEqual([
       "par-rgbw-4ch",
       "wash-rgbw-9ch",
@@ -30,6 +30,7 @@ describe("gabarits", () => {
       "strobe-2ch",
       "barre-rgbw-7ch",
       "par-rgb-strobe-5ch",
+      "dymano-scan-led-9ch",
     ]);
   });
 
@@ -206,5 +207,78 @@ describe("lyre spot 13 canaux", () => {
       { slot: 80, hue: 240 },
       { slot: 96, hue: 300 },
     ]);
+  });
+});
+
+describe("Dymano Scan LED 9 canaux", () => {
+  test("suit l'ordre des neuf canaux du manuel", () => {
+    const scanner = TEMPLATES.find((template) => template.id === "dymano-scan-led-9ch");
+
+    expect(scanner?.category).toBe("scanner");
+    expect(scanner?.channels.map((channel) => channel.fn)).toEqual([
+      "strobe",
+      "dimmer",
+      "pan",
+      "tilt",
+      "vitesse",
+      "couleur",
+      "gobo",
+      "macro",
+      "reset",
+    ]);
+  });
+
+  test("déclare la course réelle du miroir, 170° de pan et 80° de tilt", () => {
+    const scanner = TEMPLATES.find((template) => template.id === "dymano-scan-led-9ch");
+    if (scanner === undefined) throw new Error("gabarit scanner absent");
+
+    const fixture = instantiateTemplate(scanner, 35, "scanner-1");
+
+    expect(addresses(fixture)).toEqual([35, 36, 37, 38, 39, 40, 41, 42, 43]);
+    expect(fixture.placement.orientation.panRangeDeg).toBe(170);
+    expect(fixture.placement.orientation.tiltRangeDeg).toBe(80);
+  });
+
+  test("expose les seize crans de la roue, dont le blanc sans saturation", () => {
+    const scanner = TEMPLATES.find((template) => template.id === "dymano-scan-led-9ch");
+    if (scanner?.colorWheel === undefined) throw new Error("roue absente du gabarit");
+
+    expect(scanner.colorWheel).toHaveLength(16);
+    expect(scanner.colorWheel[0]).toEqual({ slot: 0, hue: 0, saturation: 0 });
+    expect(scanner.colorWheel[15]?.slot).toBe(124);
+    expect(scanner.colorWheel.every((stop) => stop.slot < 128)).toBe(true);
+  });
+});
+
+describe("Dymano Scan LED 9 canaux", () => {
+  test("suit les neuf canaux du manuel dans l'ordre", () => {
+    const scanner = TEMPLATES.find((template) => template.id === "dymano-scan-led-9ch");
+
+    expect(scanner?.category).toBe("scanner");
+    expect(scanner?.channels.map((channel) => channel.fn)).toEqual([
+      "strobe",
+      "dimmer",
+      "pan",
+      "tilt",
+      "vitesse",
+      "couleur",
+      "gobo",
+      "macro",
+      "reset",
+    ]);
+  });
+
+  test("déclare la course réelle du miroir et sa roue de couleurs", () => {
+    const scanner = TEMPLATES.find((template) => template.id === "dymano-scan-led-9ch");
+    if (scanner === undefined) throw new Error("gabarit Dymano absent");
+
+    const fixture = instantiateTemplate(scanner, 1, "scan-1");
+
+    expect(addresses(fixture)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(fixture.placement.orientation.panRangeDeg).toBe(170);
+    expect(fixture.placement.orientation.tiltRangeDeg).toBe(80);
+    expect(scanner.colorWheel).toHaveLength(16);
+    expect(scanner.colorWheel?.[0]).toEqual({ slot: 0, hue: 0, saturation: 0 });
+    expect(scanner.colorWheel?.at(-1)?.slot).toBe(124);
   });
 });

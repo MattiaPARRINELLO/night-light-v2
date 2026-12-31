@@ -63,6 +63,7 @@ const CATEGORIES: readonly FixtureCategory[] = [
   "wash-fixe",
   "wash-mobile",
   "lyre",
+  "scanner",
   "strobe",
   "barre",
 ];
@@ -893,7 +894,7 @@ function validateCategoryRules(
   // un dimmer obligerait à inventer un canal que l'appareil n'a pas.
   const directions = DIRECTION_FUNCTIONS.filter((fn) => functions.has(fn));
   const fixed = category === "wash-fixe" || category === "strobe";
-  const mobile = category === "lyre" || category === "wash-mobile";
+  const mobile = category === "lyre" || category === "wash-mobile" || category === "scanner";
   if (fixed && directions.length > 0) {
     errors.push(`${label} : la catégorie ${category} n'a ni pan ni tilt`);
   }
@@ -1004,6 +1005,15 @@ function validateColorWheel(value: unknown, label: string, errors: string[]): vo
     const hue = stop.hue;
     if (typeof hue !== "number" || !Number.isFinite(hue) || hue < 0 || hue > 360) {
       errors.push(`${where} : hue entre 0 et 360 attendu`);
+    }
+    if (
+      stop.saturation !== undefined &&
+      (typeof stop.saturation !== "number" ||
+        !Number.isFinite(stop.saturation) ||
+        stop.saturation < 0 ||
+        stop.saturation > 1)
+    ) {
+      errors.push(`${where} : saturation entre 0 et 1 attendue`);
     }
   });
 }

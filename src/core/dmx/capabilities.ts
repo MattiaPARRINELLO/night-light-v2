@@ -22,6 +22,9 @@ export const CATEGORY_CAPABILITIES: Record<FixtureCategory, readonly Effect[]> =
   // canaux en déclare un, il serait absurde de ne jamais l'écrire.
   "wash-mobile": ["couleur", "mouvement", "strobe"],
   lyre: ["couleur", "mouvement", "strobe", "gobo", "zoom"],
+  // Un scanner à miroir porte le mouvement, la roue de couleurs, la roue de
+  // gobos et le strobe, sans zoom motorisé.
+  scanner: ["couleur", "mouvement", "strobe", "gobo"],
   strobe: ["strobe"],
   barre: ["couleur", "strobe"],
 };

@@ -147,6 +147,50 @@ export const TEMPLATES: readonly FixtureTemplate[] = [
       { fn: "strobe" },
     ],
   },
+  {
+    id: "dymano-scan-led-9ch",
+    name: "Dymano Scan LED 9 canaux",
+    category: "scanner",
+    // Manuel Dymano Scan LED : miroir 170° / 80°, ouverture 15°, LED blanche
+    // 30 W, roue de 7 couleurs + blanc + demi-couleurs, roue de 7 gobos.
+    // CH1 strobe, CH2 dimmer, CH3 pan, CH4 tilt, CH5 vitesse miroir,
+    // CH6 roue de couleurs, CH7 roue de gobos, CH8 programme auto/son laissé
+    // au repos (0 = aucune action), CH9 reset matériel.
+    panRangeDeg: 170,
+    tiltRangeDeg: 80,
+    channels: [
+      { fn: "strobe" },
+      { fn: "dimmer" },
+      { fn: "pan" },
+      { fn: "tilt" },
+      { fn: "vitesse" },
+      { fn: "couleur" },
+      { fn: "gobo" },
+      { fn: "macro" },
+      { fn: "reset" },
+    ],
+    // Un cran par plage du manuel, placé au milieu de sa bande DMX. Les
+    // demi-couleurs gardent une saturation plus douce que les crans pleins ;
+    // le blanc est un filtre sans saturation (slot 0, bande 0 à 7).
+    colorWheel: [
+      { slot: 0, hue: 0, saturation: 0 },
+      { slot: 10, hue: 280, saturation: 0.45 },
+      { slot: 20, hue: 280, saturation: 0.9 },
+      { slot: 28, hue: 200, saturation: 0.8 },
+      { slot: 36, hue: 120, saturation: 0.95 },
+      { slot: 44, hue: 160, saturation: 0.8 },
+      { slot: 52, hue: 195, saturation: 0.9 },
+      { slot: 60, hue: 265, saturation: 0.75 },
+      { slot: 68, hue: 325, saturation: 0.85 },
+      { slot: 76, hue: 285, saturation: 0.85 },
+      { slot: 84, hue: 235, saturation: 0.95 },
+      { slot: 92, hue: 145, saturation: 0.75 },
+      { slot: 100, hue: 55, saturation: 0.95 },
+      { slot: 108, hue: 40, saturation: 0.95 },
+      { slot: 116, hue: 25, saturation: 0.95 },
+      { slot: 124, hue: 20, saturation: 0.5 },
+    ],
+  },
 ];
 
 /**

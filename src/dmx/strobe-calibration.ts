@@ -88,7 +88,20 @@ function calibration(): readonly StrobeCalibrationPoint[] {
 }
 
 function constantName(): string {
-  return selectedFixture()?.category === "lyre" ? "LYRE_STROBE_CALIBRATION" : "STROBE_CALIBRATION";
+  switch (selectedFixture()?.category) {
+    case "lyre":
+      return "LYRE_STROBE_CALIBRATION";
+    case "scanner":
+      return "SCANNER_STROBE_CALIBRATION";
+    default:
+      return "STROBE_CALIBRATION";
+  }
+}
+
+function curveLabel(fixture: Fixture | undefined): string {
+  if (fixture?.category === "lyre") return "lyre";
+  if (fixture?.category === "scanner") return "scanner";
+  return "wash";
 }
 
 function sendFrame(): void {
@@ -125,7 +138,7 @@ function refreshStatus(): void {
 function updateFrequency(): void {
   const fixture = selectedFixture();
   const hz = strobeDmxFrequencyHz(currentDmx, calibration());
-  const note = fixture === undefined ? "" : `courbe ${fixture.category === "lyre" ? "lyre" : "wash"} actuelle`;
+  const note = fixture === undefined ? "" : `courbe ${curveLabel(fixture)} actuelle`;
   freqCurrentEl.textContent =
     currentDmx < 8
       ? `allumé fixe (DMX ${currentDmx}) · ${note}`

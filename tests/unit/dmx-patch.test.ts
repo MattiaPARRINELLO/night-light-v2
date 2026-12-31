@@ -365,6 +365,19 @@ describe("validatePatch", () => {
     expect(validatePatch(patchWith(lyre("lyre-1", 10))).ok).toBe(true);
   });
 
+  test("un scanner exige pan et tilt comme une tête mobile", () => {
+    const sansTilt = fixture("scanner-sans-tilt", "scanner", [
+      { address: 10, fn: "pan" },
+      { address: 11, fn: "dimmer" },
+    ]);
+
+    const result = validatePatch(patchWith(sansTilt));
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.join(" ")).toContain("scanner exige pan et tilt");
+  });
+
   test("cumule les erreurs au lieu de s'arrêter à la première", () => {
     const broken = fixture("mauvais id", "inconnue" as FixtureCategory, [
       { address: 0, fn: "dimmer" },
@@ -642,6 +655,12 @@ describe("validatePatch : structures défensives", () => {
       "strictement croissants",
     );
     expect(roue([{ slot: 5, hue: 370 }])).toContain("hue entre 0 et 360");
+    expect(roue([{ slot: 5, hue: 0, saturation: -0.1 }])).toContain(
+      "saturation entre 0 et 1",
+    );
+    expect(roue([{ slot: 5, hue: 0, saturation: 1.2 }])).toContain(
+      "saturation entre 0 et 1",
+    );
   });
 
   test("refuse un placement incomplet", () => {

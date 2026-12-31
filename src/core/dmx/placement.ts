@@ -73,7 +73,7 @@ export function defaultPlacement(
 }
 
 function defaultMount(category: FixtureCategory): FixtureMount {
-  if (category === "lyre" || category === "wash-mobile") return "pont";
+  if (category === "lyre" || category === "wash-mobile" || category === "scanner") return "pont";
   if (category === "strobe") return "mur";
   return "sol";
 }
@@ -90,6 +90,7 @@ function initialPosition(
   switch (category) {
     case "lyre":
     case "wash-mobile":
+    case "scanner":
       return {
         x: 0,
         y: clamp(trussHeightM, 0, height),

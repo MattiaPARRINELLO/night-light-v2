@@ -67,6 +67,7 @@ describe("CATEGORY_CAPABILITIES", () => {
       "wash-fixe": ["couleur", "strobe"],
       "wash-mobile": ["couleur", "mouvement", "strobe"],
       lyre: ["couleur", "mouvement", "strobe", "gobo", "zoom"],
+      scanner: ["couleur", "mouvement", "strobe", "gobo"],
       strobe: ["strobe"],
       barre: ["couleur", "strobe"],
     });
@@ -149,13 +150,18 @@ describe("canApply", () => {
     const par = TEMPLATES.find((template) => template.id === "par-rgbw-4ch");
     const wash = TEMPLATES.find((template) => template.id === "wash-rgbw-9ch");
     const barre = TEMPLATES.find((template) => template.id === "barre-rgbw-7ch");
-    if (par === undefined || wash === undefined || barre === undefined) {
+    const scanner = TEMPLATES.find((template) => template.id === "dymano-scan-led-9ch");
+    if (par === undefined || wash === undefined || barre === undefined || scanner === undefined) {
       throw new Error("gabarit absent");
     }
 
     expect(canApply(instantiateTemplate(par, 1, "p1"), "mouvement")).toBe(false);
     expect(canApply(instantiateTemplate(wash, 1, "w1"), "mouvement")).toBe(true);
     expect(canApply(instantiateTemplate(barre, 1, "b1"), "mouvement")).toBe(false);
+    const scan = instantiateTemplate(scanner, 1, "s1");
+    expect(canApply(scan, "mouvement")).toBe(true);
+    expect(canApply(scan, "gobo")).toBe(true);
+    expect(canApply(scan, "zoom")).toBe(false);
   });
 });
 
