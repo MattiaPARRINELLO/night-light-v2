@@ -1006,6 +1006,43 @@ class Dashboard {
    * grave, pour qu'une seule ligne suffise à savoir s'il y a quelque chose à
    * corriger.
    */
+  /** Boutons des effets manuels DMX : le dashboard est réservé à l'opérateur. */
+  private renderDmxPresets(): void {
+    const container = document.getElementById("dmx-presets");
+    const note = document.getElementById("dmx-presets-note");
+    if (container === null) return;
+    const alive = this.linkAlive();
+    const active = this.state.activeDmxPreset;
+    const presets = this.state.dmxPresets;
+    const signature = JSON.stringify([
+      alive,
+      active,
+      presets.map((preset) => [preset.id, preset.name, preset.hold]),
+    ]);
+    if (container.dataset.signature === signature) return;
+    container.dataset.signature = signature;
+    container.replaceChildren();
+    if (note !== null) note.hidden = alive && presets.length > 0;
+    for (const preset of presets) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-ghost dmx-preset-btn";
+      button.textContent = preset.name;
+      const isActive = active === preset.id;
+      button.setAttribute("aria-pressed", String(isActive));
+      if (isActive) button.classList.add("is-active");
+      button.disabled = !alive;
+      button.addEventListener("click", () => {
+        const current = this.state.activeDmxPreset;
+        const next = current === preset.id ? null : preset.id;
+        this.send({ type: "dmx-preset", id: next });
+        this.state = { ...this.state, activeDmxPreset: next };
+        this.render();
+      });
+      container.append(button);
+    }
+  }
+
   private renderSystem(alive: boolean): void {
     const state = this.state;
     const report = systemReport({
@@ -1082,6 +1119,7 @@ class Dashboard {
     const sync = state.sync;
     this.refreshSummary();
     this.renderSystem(this.linkAlive());
+    this.renderDmxPresets();
 
     // ---- bande d'état : cinq faits ; le reste de la page ne fait que détailler
     // Avant le premier signe de l'écran, aucun fait n'est mesuré : afficher les

@@ -32,6 +32,8 @@ declare module "./app" {
     setLatency(ms: number): void;
     applySettings(patch: Partial<ShowState["settings"]>): void;
     applyDmxPreset(id: string): void;
+    releaseDmxPreset(): void;
+    syncHudDmxPresets(): void;
     setDebugOverlay(on: boolean): void;
     showMode(): ShowMode;
     publishState(): void;
@@ -119,7 +121,8 @@ export function installControl(Target: { prototype: App }): void {
         this.setStrobeBoost(command.active, command.durationSec);
         break;
       case "dmx-preset":
-        this.applyDmxPreset(command.id);
+        if (command.id === null) this.releaseDmxPreset();
+        else this.applyDmxPreset(command.id);
         break;
       case "analysis-ready":
         this.receiveAnalysis(command);
@@ -250,6 +253,11 @@ export function installControl(Target: { prototype: App }): void {
     saveActivePreset({ id: preset.id, serial, at: Date.now() });
   };
 
+  /** Libère l'effet manuel DMX actif, depuis le dashboard ou l'écran de show. */
+  Target.prototype.releaseDmxPreset = function (this: App): void {
+    saveActivePreset(null);
+  };
+
   Target.prototype.setDebugOverlay = function (this: App, on: boolean): void {
     if (this.debugOverlayActive === on) return;
     this.debugOverlayActive = on;
@@ -359,9 +367,49 @@ export function installControl(Target: { prototype: App }): void {
         name: preset.name,
         hold: preset.hold,
       })),
+      activeDmxPreset: loadActivePreset()?.id ?? null,
       log: debugLog.lines(10),
     };
     link.publishState(state);
+    this.syncHudDmxPresets();
+  };
+
+  /**
+   * Rend les effets manuels DMX disponibles dans le HUD de l'écran de show.
+   *
+   * Un bouton suffit à déclencher, un second clic sur le même effet le libère.
+   * La liste et l'effet actif sont relus au plus toutes les 200 ms : un effet
+   * créé sur la page de setup apparaît sans recharger l'écran de show.
+   */
+  Target.prototype.syncHudDmxPresets = function (this: App): void {
+    const block = document.getElementById("hud-dmx");
+    const container = document.getElementById("hud-dmx-presets");
+    if (block === null || container === null) return;
+    const presets = loadPresets();
+    const activeId = loadActivePreset()?.id ?? null;
+    const signature = JSON.stringify([
+      presets.map((preset) => [preset.id, preset.name, preset.hold]),
+      activeId,
+    ]);
+    if (container.dataset.signature === signature) return;
+    container.dataset.signature = signature;
+    block.hidden = presets.length === 0;
+    container.replaceChildren();
+    for (const preset of presets) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-ghost hud-dmx-preset";
+      button.textContent = preset.name;
+      const active = activeId === preset.id;
+      button.setAttribute("aria-pressed", String(active));
+      if (active) button.classList.add("is-active");
+      button.addEventListener("click", () => {
+        if ((loadActivePreset()?.id ?? null) === preset.id) this.releaseDmxPreset();
+        else this.applyDmxPreset(preset.id);
+        this.publishState();
+      });
+      container.append(button);
+    }
   };
 
   Target.prototype.bindLatencyControls = function (this: App): void {
