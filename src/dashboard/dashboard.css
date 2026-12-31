@@ -2143,3 +2143,28 @@ body.is-host-blocked .canvas {
 .skip-link:focus-visible {
   top: 12px;
 }
+
+
+.dmx-presets-block {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.dmx-presets-title {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+
+.dmx-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dmx-preset-btn.is-active {
+  border-color: var(--accent, #fff);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}

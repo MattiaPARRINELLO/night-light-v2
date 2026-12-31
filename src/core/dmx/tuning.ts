@@ -478,6 +478,14 @@ export const TUNING = {
    */
   colorSmoothTauSec: 0.06,
   /**
+   * Lissage des couleurs pendant un strobe matériel, en secondes.
+   *
+   * Le strobe clignote sur son canal dédié : la teinte du wash n'a aucune raison
+   * de sauter à chaque prise de strobe. Un fondu un peu plus long garde la
+   * couleur lisible sous les éclats.
+   */
+  strobeColorSmoothTauSec: 0.14,
+  /**
    * Constante de temps du lissage de la teinte mesurée sur le mur, en secondes.
    *
    * Le mur peut afficher deux couleurs dominantes et faire basculer la mesure

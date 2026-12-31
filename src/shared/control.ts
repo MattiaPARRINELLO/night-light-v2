@@ -250,6 +250,8 @@ export interface ShowState {
   autoLooks: boolean;
   /** Effets manuels DMX disponibles, pour que la télécommande les déclenche. */
   dmxPresets: DmxPresetSummary[];
+  /** Identifiant de l'effet manuel DMX actif, ou `null`. */
+  activeDmxPreset: string | null;
   /** Dernières lignes du journal de debug, pour le journal du dashboard. */
   log: string[];
 }
@@ -307,8 +309,8 @@ export type DashboardCommand =
   | { type: "strobe-boost"; active: boolean; durationSec?: number }
   /** Le dashboard réclame l'analyse complète du morceau en cours. */
   | { type: "request-analysis" }
-  /** Déclenche un effet manuel DMX par son identifiant. */
-  | { type: "dmx-preset"; id: string }
+  /** Déclenche un effet manuel DMX par son identifiant, ou le libère si `null`. */
+  | { type: "dmx-preset"; id: string | null }
   | {
       /** Analyse terminée côté dashboard : le show prend le relais et se cale. */
       type: "analysis-ready";
@@ -642,6 +644,7 @@ export function emptyShowState(): ShowState {
     effect: null,
     autoLooks: true,
     dmxPresets: [],
+    activeDmxPreset: null,
     log: [],
   };
 }

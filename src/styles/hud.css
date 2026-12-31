@@ -359,3 +359,23 @@
 .show-top {
   display: none !important;
 }
+
+#hud-dmx[hidden] {
+  display: none !important;
+}
+
+.hud-presets {
+  display: grid;
+  gap: 8px;
+}
+
+.hud-dmx-preset {
+  justify-content: center;
+  width: 100%;
+}
+
+.hud-dmx-preset.is-active {
+  border-color: var(--accent, #fff);
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.16);
+}
