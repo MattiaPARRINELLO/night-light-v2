@@ -8,8 +8,29 @@
 
 import type { NowPlayingResponse } from "./api";
 
+/**
+ * Titre générique exposé par un navigateur qui joue de l'audio sans métadonnées
+ * Media Session : il ne désigne aucun morceau et ne doit jamais déclencher de
+ * résolution automatique.
+ */
+export function isGenericMediaTitle(title: string | null | undefined): boolean {
+  if (title === null || title === undefined) return false;
+  const normalized = title
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(un site est en train de lire|a site is playing|this site is playing)/.test(normalized);
+}
+
 export function hasDetectedTrack(data: NowPlayingResponse | null): boolean {
-  return data !== null && data.available && data.title.trim() !== "";
+  return (
+    data !== null &&
+    data.available &&
+    data.title.trim() !== "" &&
+    !isGenericMediaTitle(data.title)
+  );
 }
 
 /** Libellé à afficher, ou `null` s'il n'y a aucun morceau à montrer. */
@@ -70,7 +91,8 @@ export function shouldAutoResolve(data: NowPlayingResponse | null): boolean {
     data.available &&
     !data.ambiguous &&
     data.status === "playing" &&
-    data.title.trim() !== ""
+    data.title.trim() !== "" &&
+    !isGenericMediaTitle(data.title)
   );
 }
 

@@ -21,7 +21,7 @@ from server.system.capture.base import AudioLevel
 from server.system.capture.none import NoneCaptureProvider
 from server.system.capture.pulse import PulseCaptureProvider
 from server.system.capture.wasapi import WasapiCaptureProvider
-from server.system.media.base import NowPlaying, PlaybackState
+from server.system.media.base import NowPlaying, PlaybackState, is_generic_media_title
 from server.system.media.manual import ManualMediaProvider
 from server.system.media.mpris import MprisMediaProvider
 from server.system.media.smtc import SmtcMediaProvider
@@ -296,3 +296,16 @@ def test_les_modules_de_compatibilite_reexportent_l_api_d_origine() -> None:
     assert playback_position.match_playback is system_match_playback
     assert audio_capture.SystemAudioCapture is pulse.SystemAudioCapture
     assert audio_capture.get_audio_capture is pulse.get_audio_capture
+
+
+def test_titre_generique_navigateur_est_ignore() -> None:
+    from server.system.media import mpris as mpris_module
+
+    assert is_generic_media_title("Un site est en train de lire un contenu multimédia")
+    assert is_generic_media_title("A site is playing media")
+    assert not is_generic_media_title("Solo (feat. Demi Lovato)")
+    info = mpris_module._parse_info(
+        "Brave|Playing|Un site est en train de lire un contenu multimédia|||222000000|"
+    )
+    assert info["title"] == ""
+    assert info["artist"] == ""

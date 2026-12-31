@@ -4,6 +4,7 @@ import {
   detectedTrackKey,
   detectedTrackLabel,
   hasDetectedTrack,
+  isGenericMediaTitle,
   shouldAutoResolve,
   shouldFallbackToPolling,
   shouldRetryAfterDurationChange,
@@ -156,5 +157,21 @@ describe("réarmement après correction de durée", () => {
       false,
     );
     expect(shouldRetryAfterDurationChange(null, key, 200)).toBe(false);
+  });
+});
+
+
+describe("titres génériques des navigateurs", () => {
+  it("reconnaît le titre générique français sans accents ni casse", () => {
+    expect(isGenericMediaTitle("Un site est en train de lire un contenu multimédia")).toBe(true);
+    expect(isGenericMediaTitle("UN SITE EST EN TRAIN DE LIRE UN CONTENU MULTIMEDIA")).toBe(true);
+    expect(isGenericMediaTitle("Solo (feat. Demi Lovato)")).toBe(false);
+  });
+
+  it("ne détecte ni ne résout un titre générique", () => {
+    const data = nowPlaying({ title: "Un site est en train de lire un contenu multimédia", artist: "" });
+    expect(hasDetectedTrack(data)).toBe(false);
+    expect(detectedTrackLabel(data)).toBeNull();
+    expect(shouldAutoResolve(data)).toBe(false);
   });
 });
