@@ -1365,21 +1365,17 @@ function recordCalibrationPoint(): void {
   const existing = (fixture.calibrationSamples ?? []).filter((entry) => entry.pointId !== point.id);
   const samples = [...existing, sample].slice(-12);
   const solution = solveMultiCalibration(fixture, samples);
-  if (!isCalibrationCoherent(solution)) {
-    const expected = calibrationDmxForTarget(fixture, point.position);
-    calibrationStatus.textContent =
-      `Relevé refusé pour ${point.name} : écart pan ${signed(expected.pan - pan)} / ` +
-      `tilt ${signed(expected.tilt - tilt)} par rapport au faisceau attendu ` +
-      `(pan ${expected.pan}, tilt ${expected.tilt}). Écart moyen ${solution.rmsDeg.toFixed(1)}° ` +
-      `(maximum ${CALIBRATION_MAX_RMS_DEG}°).`;
-    return;
-  }
+  const coherent = isCalibrationCoherent(solution);
   commit(() => {
     fixture.calibrationSamples = samples;
     fixture.placement.orientation = solution.orientation;
   });
-  calibrationStatus.textContent =
-    `${point.name} enregistré · pan ${pan} · tilt ${tilt} · zéro pan ${solution.orientation.panZeroDeg}° · tilt ${solution.orientation.tiltZeroDeg}°`;
+  calibrationStatus.textContent = coherent
+    ? `${point.name} enregistré · pan ${pan} · tilt ${tilt} · zéro pan ${solution.orientation.panZeroDeg}° · tilt ${solution.orientation.tiltZeroDeg}°`
+    : `${point.name} enregistré avec un écart moyen de ${solution.rmsDeg.toFixed(1)}° ` +
+      `(seuil ${CALIBRATION_MAX_RMS_DEG}°) · pan ${pan} · tilt ${tilt} · ` +
+      `zéro pan ${solution.orientation.panZeroDeg}° · tilt ${solution.orientation.tiltZeroDeg}° · ` +
+      "vérifie la position, les courses et les inversions";
   renderFixtureDetail();
   writeCalibrationFrame(fixture, pan, tilt, panFine ?? 0, tiltFine ?? 0);
   paintSimulator();
