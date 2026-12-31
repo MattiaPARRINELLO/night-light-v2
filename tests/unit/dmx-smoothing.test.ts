@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 
 import { AppDmx, fixtureIsDark } from "../../src/browser/app-dmx";
 import { direct } from "../../src/core/dmx/director";
+import { dominantHue } from "../../src/core/dmx/screenColor";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import type { Fixture, Patch } from "../../src/core/dmx/types";
 import type { FrameState } from "../../src/core/families/types";
@@ -288,7 +289,141 @@ describe("lissage de la teinte du mur", () => {
 
     app.stop();
   });
+
+  test("un mur partagé entre rouge, vert et bleu retombe sur la palette", () => {
+    const patch = patchWith(rgbwWash("par", 1));
+    const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 0 };
+    const pixels = [
+      ...imageOf(255, 0, 0, 32),
+      ...imageOf(0, 255, 0, 32),
+      ...imageOf(0, 0, 255, 32),
+    ];
+    const { app, sent, emit } = startApp(patch, settings, () => dominantHue(pixels));
+
+    for (let index = 0; index < 80; index += 1) emit(image);
+
+    // Le mur n'a pas de teinte dominante stable : la lampe reste sur la palette
+    // au lieu de traverser des teintes intermédiaires entre rouge, vert et bleu.
+    for (const univers of sent) {
+      const hue = hueOf(univers, 0);
+      expect(hueGap(hue, PALETTE.hue)).toBeLessThan(12);
+    }
+
+    app.stop();
+  });
+
+  test("un mur mono-teinte stable est toujours suivi", () => {
+    const patch = patchWith(rgbwWash("par", 1));
+    const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 0 };
+    const pixels = imageOf(0, 255, 0, 64);
+    const { app, sent, emit } = startApp(patch, settings, () => dominantHue(pixels));
+
+    for (let index = 0; index < 80; index += 1) emit(image);
+
+    const hue = hueOf(sent.at(-1) ?? new Uint8Array(0), 0);
+    expect(hueGap(hue, 120)).toBeLessThan(10);
+
+    app.stop();
+  });
+
+  test("deux couleurs alternées ne produisent aucune teinte intermédiaire", () => {
+    const patch = patchWith(rgbwWash("par", 1));
+    const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 0 };
+    let measured = 270;
+    const { app, sent, emit } = startApp(patch, settings, () => measured);
+    emit(image);
+
+    for (let index = 0; index < 60; index += 1) {
+      measured = index % 2 === 0 ? 30 : 270;
+      emit(image);
+    }
+
+    // La cible stable reste la première teinte : la lampe ne glisse pas vers
+    // une teinte absente de l'écran (cyan, orangé) en traversant le cercle.
+    for (const univers of sent) {
+      const hue = hueOf(univers, 0);
+      expect(hueGap(hue, 270)).toBeLessThan(10);
+    }
+
+    app.stop();
+  });
+
+  test("deux teintes voisines d'une dizaine de degrés n'oscillent pas", () => {
+    const patch = patchWith(rgbwWash("par", 1));
+    const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 0 };
+    let measured = 110;
+    const { app, sent, emit } = startApp(patch, settings, () => measured);
+
+    for (let index = 0; index < 60; index += 1) {
+      measured = index % 2 === 0 ? 110 : 120;
+      emit(image);
+    }
+
+    for (const univers of sent) {
+      const hue = hueOf(univers, 0);
+      expect(hueGap(hue, 110)).toBeLessThan(8);
+    }
+
+    app.stop();
+  });
+
+  test("un mur brièvement noir ou blanc garde la dernière teinte valide", () => {
+    const patch = patchWith(rgbwWash("par", 1));
+    const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 0 };
+    let measured: number | null = 120;
+    const { app, sent, emit } = startApp(patch, settings, () => measured);
+
+    for (let index = 0; index < 20; index += 1) emit(image);
+    measured = null;
+    for (let index = 0; index < 5; index += 1) emit(image);
+
+    // Un éclair blanc bref ne doit pas faire sauter la lampe sur la palette.
+    const pendantEclair = hueOf(sent.at(-1) ?? new Uint8Array(0), 0);
+    expect(hueGap(pendantEclair, 120)).toBeLessThan(10);
+
+    for (let index = 0; index < 80; index += 1) emit(image);
+    const apresMaintien = hueOf(sent.at(-1) ?? new Uint8Array(0), 0);
+    expect(hueGap(apresMaintien, PALETTE.hue)).toBeLessThan(10);
+
+    app.stop();
+  });
+
+  test("le plafond de vitesse de teinte tient même quand le strobe est actif", () => {
+    const patch = patchWith(rgbwWash("par", 1));
+    const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 1.5 };
+    let measured: number | null = 0;
+    const impact = frame({
+      drop: 1,
+      dropAge: 0.1,
+      intensity: 1.2,
+      energy: 0.8,
+      beatIndex: 16,
+      seed: 2,
+    });
+    const { app, sent, emit } = startApp(patch, settings, () => measured);
+
+    for (let index = 0; index < 8; index += 1) emit(impact);
+    measured = 180;
+    for (let index = 0; index < 100; index += 1) emit(impact);
+
+    let pire = 0;
+    for (let index = 1; index < sent.length; index += 1) {
+      const avant = hueOf(sent[index - 1] ?? new Uint8Array(0), 0);
+      const apres = hueOf(sent[index] ?? new Uint8Array(0), 0);
+      pire = Math.max(pire, hueGap(avant, apres));
+    }
+    expect(pire).toBeLessThan(8);
+
+    app.stop();
+  });
 });
+
+/** Pixels RGBA d'une couleur unie, comme ceux lus sur la vignette du canvas. */
+function imageOf(r: number, g: number, b: number, count: number): number[] {
+  const pixels: number[] = [];
+  for (let index = 0; index < count; index += 1) pixels.push(r, g, b, 255);
+  return pixels;
+}
 
 
 describe("move-in-black", () => {

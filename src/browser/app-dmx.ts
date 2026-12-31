@@ -118,6 +118,13 @@ export class AppDmx {
   private readonly levels = new Map<number, number>();
   /** Dernière teinte mesurée sur le mur, lissée, en degrés. */
   private smoothedScreenHue: number | null = null;
+  /** Teinte fiable retenue pour la salle, en degrés. */
+  private screenHueTarget: number | null = null;
+  /** Teinte candidate en attente de stabilité, et sa durée confirmée. */
+  private screenHueCandidate: number | null = null;
+  private screenHueCandidateSec = 0;
+  /** Temps écoulé depuis la dernière mesure valide du mur, en secondes. */
+  private screenHueMissingSec = 0;
   /** Dernier numéro de déclenchement vu, pour ne pas reconstruire la couche. */
   private activeSerial = -1;
   private activePreset: Preset | null = null;
@@ -138,6 +145,7 @@ export class AppDmx {
     this.patch = null;
     this.smoothed.clear();
     this.lastTarget.clear();
+    this.clearScreenHue();
     const patch = this.load();
     this.patch = patch;
     this.transport.connect(patch.transport);
@@ -175,7 +183,7 @@ export class AppDmx {
     this.smoothed.clear();
     this.lastTarget.clear();
     this.levels.clear();
-    this.smoothedScreenHue = null;
+    this.clearScreenHue();
     this.lastResetAt = null;
     this.lastComputeAt = -Infinity;
     this.activeSerial = -1;
@@ -349,25 +357,84 @@ export class AppDmx {
    * Les frappes blanches et le strobe ne passent pas par cette mesure, ils ne
    * sont pas retardés.
    *
-   * Une mesure absente ou aberrante laisse la main à la palette de la scène.
-   * La première mesure valide est adoptée telle quelle, pour ne pas partir d'une
-   * teinte arbitraire au démarrage.
+   * Une mesure absente ou aberrante laisse la main à la palette de la scène,
+   * mais la dernière teinte valide est gardée un court instant : un éclair
+   * blanc ne doit pas faire sauter la salle sur la palette puis revenir.
+   * La première mesure valide est adoptée telle quelle, pour ne pas partir
+   * d'une teinte arbitraire au démarrage.
+   *
+   * Une cible qui saute d'une image à l'autre n'est adoptée qu'après être
+   * restée stable : une alternance rouge/vert ne fait plus traverser les
+   * teintes intermédiaires. Le glissement est en plus plafonné en vitesse,
+   * même quand le strobe court-circuite le lissage des canaux.
    */
   private smoothScreenHue(raw: number | null, dt: number): number | null {
-    if (raw === null || !Number.isFinite(raw)) return null;
+    const target = this.trustScreenHue(raw, dt);
+    if (target === null) return null;
 
-    const hue = wrapHue(raw);
     const previous = this.smoothedScreenHue;
     if (previous === null) {
-      this.smoothedScreenHue = hue;
+      this.smoothedScreenHue = target;
+      return target;
+    }
+
+    const delta = shortestHueDelta(previous, target);
+    const ratio = 1 - Math.exp(-dt / Math.max(TUNING.screenHueSmoothTauSec, 0.001));
+    const maxStep = TUNING.screenHueMaxSpeedDegPerSec * dt;
+    const step = Math.min(maxStep, Math.max(-maxStep, delta * ratio));
+    const next = wrapHue(previous + step);
+    this.smoothedScreenHue = next;
+    return next;
+  }
+
+  /** Filtre la mesure brute : stabilité exigée, maintien bref quand elle manque. */
+  private trustScreenHue(raw: number | null, dt: number): number | null {
+    if (raw === null || !Number.isFinite(raw)) {
+      this.screenHueCandidate = null;
+      this.screenHueCandidateSec = 0;
+      this.screenHueMissingSec += dt;
+      if (this.screenHueTarget === null) return null;
+      if (this.screenHueMissingSec <= TUNING.screenHueHoldSec) return this.screenHueTarget;
+      this.clearScreenHue();
+      return null;
+    }
+
+    const hue = wrapHue(raw);
+    this.screenHueMissingSec = 0;
+    if (this.screenHueTarget === null) {
+      this.adoptScreenHue(hue);
       return hue;
     }
 
-    const delta = shortestHueDelta(previous, hue);
-    const ratio = 1 - Math.exp(-dt / Math.max(TUNING.screenHueSmoothTauSec, 0.001));
-    const next = wrapHue(previous + delta * ratio);
-    this.smoothedScreenHue = next;
-    return next;
+    const tolerance = TUNING.screenHueStableToleranceDeg;
+    const candidate = this.screenHueCandidate;
+    if (candidate === null || hueGap(hue, candidate) > tolerance) {
+      this.screenHueCandidate = hue;
+      this.screenHueCandidateSec = 0;
+      return this.screenHueTarget;
+    }
+
+    this.screenHueCandidateSec += dt;
+    if (this.screenHueCandidateSec >= TUNING.screenHueStableSec) {
+      this.screenHueTarget = hue;
+      this.screenHueCandidateSec = 0;
+    }
+    return this.screenHueTarget;
+  }
+
+  /** Retient une nouvelle teinte fiable comme cible et repart de sa valeur. */
+  private adoptScreenHue(hue: number): void {
+    this.screenHueTarget = hue;
+    this.screenHueCandidate = hue;
+    this.screenHueCandidateSec = 0;
+  }
+
+  private clearScreenHue(): void {
+    this.smoothedScreenHue = null;
+    this.screenHueTarget = null;
+    this.screenHueCandidate = null;
+    this.screenHueCandidateSec = 0;
+    this.screenHueMissingSec = 0;
   }
 
   /**
@@ -569,6 +636,11 @@ function wrapHue(hue: number): number {
 /** Écart le plus court entre deux teintes, de -180 à 180 degrés. */
 function shortestHueDelta(from: number, to: number): number {
   return ((((to - from) % 360) + 540) % 360) - 180;
+}
+
+/** Écart absolu entre deux teintes, de 0 à 180 degrés. */
+function hueGap(a: number, b: number): number {
+  return Math.abs(shortestHueDelta(a, b));
 }
 
 function clamp01(value: number): number {

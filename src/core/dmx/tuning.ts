@@ -487,6 +487,29 @@ export const TUNING = {
    * par cette mesure : ils ne sont pas retardés.
    */
   screenHueSmoothTauSec: 0.35,
+  /**
+   * Vitesse maximale de glissement de la teinte du mur, en degrés par seconde.
+   *
+   * Le filtre exponentiel laisse encore traverser une teinte intermédiaire
+   * quand la cible saute de rouge à bleu : le plafond borne le pas par image,
+   * même quand le strobe court-circuite le lissage des canaux.
+   */
+  screenHueMaxSpeedDegPerSec: 90,
+  /**
+   * Durée pendant laquelle une nouvelle teinte doit rester stable avant d'être
+   * adoptée, et écart toléré entre deux mesures de cette même teinte.
+   *
+   * Une alternance franche de deux couleurs ne confirme jamais sa candidate :
+   * la cible précédente est conservée au lieu de glisser entre les deux. Deux
+   * teintes voisines à moins de dix degrés sont lues comme une seule.
+   */
+  screenHueStableSec: 0.2,
+  screenHueStableToleranceDeg: 8,
+  /**
+   * Délai de maintien de la dernière teinte valide quand le mur devient noir
+   * ou blanc, avant de rendre la main à la palette de la scène, en secondes.
+   */
+  screenHueHoldSec: 0.6,
   /** Vitesse maximale du pan, en degrés par seconde. */
   panMaxSpeedDegPerSec: 180,
   /** Vitesse maximale du tilt, en degrés par seconde. */
