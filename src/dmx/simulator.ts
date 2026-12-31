@@ -1106,8 +1106,17 @@ function fixtureColor(fixture: Fixture, universe: Uint8Array): Rgb {
   const wheel = fixture.colorWheel;
   if (wheelValue !== null && wheel !== undefined && wheel.length > 0) {
     const stop = nearestStop(wheel, wheelValue);
-    const rgbw = hslToRgbw(stop.hue, 1, 0.5);
-    return { r: rgbw.r, g: rgbw.g, b: rgbw.b };
+    // Un cran sans saturation est un filtre blanc : il laisse passer toute la
+    // lumière du faisceau, contrairement à un gris moyen.
+    const saturation = stop.saturation ?? 1;
+    const rgbw = hslToRgbw(stop.hue, saturation, saturation === 0 ? 1 : 0.5);
+    // Un filtre blanc ressort dans la composante W du mélange : le faisceau
+    // perçu additionne le blanc aux trois composantes colorées.
+    return {
+      r: clampByte(rgbw.r + rgbw.w),
+      g: clampByte(rgbw.g + rgbw.w),
+      b: clampByte(rgbw.b + rgbw.w),
+    };
   }
 
   return { r: 255, g: 255, b: 255 };
@@ -1115,9 +1124,9 @@ function fixtureColor(fixture: Fixture, universe: Uint8Array): Rgb {
 
 /** Cran de roue le plus proche de la valeur lue, égalité tranchée par le slot. */
 function nearestStop(
-  stops: readonly { slot: number; hue: number }[],
+  stops: readonly { slot: number; hue: number; saturation?: number }[],
   value: number,
-): { slot: number; hue: number } {
+): { slot: number; hue: number; saturation?: number } {
   let best = stops[0];
   if (best === undefined) return { slot: 0, hue: 0 };
 

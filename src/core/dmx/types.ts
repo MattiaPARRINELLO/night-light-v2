@@ -66,6 +66,14 @@ export interface ColorWheelStop {
   slot: number;
   /** Teinte du cran, 0 à 360. */
   hue: number;
+  /**
+   * Saturation du cran, 0 à 1. Défaut 1.
+   *
+   * Le cran blanc d'une roue se décrit par une saturation nulle ; les
+   * demi-couleurs (violet + blanc, bleu clair + rose) restent plus douces
+   * qu'un cran plein.
+   */
+  saturation?: number;
 }
 
 /**

@@ -1005,6 +1005,15 @@ function validateColorWheel(value: unknown, label: string, errors: string[]): vo
     if (typeof hue !== "number" || !Number.isFinite(hue) || hue < 0 || hue > 360) {
       errors.push(`${where} : hue entre 0 et 360 attendu`);
     }
+    if (
+      stop.saturation !== undefined &&
+      (typeof stop.saturation !== "number" ||
+        !Number.isFinite(stop.saturation) ||
+        stop.saturation < 0 ||
+        stop.saturation > 1)
+    ) {
+      errors.push(`${where} : saturation entre 0 et 1 attendue`);
+    }
   });
 }
 

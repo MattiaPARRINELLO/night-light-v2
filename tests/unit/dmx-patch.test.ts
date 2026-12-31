@@ -642,6 +642,12 @@ describe("validatePatch : structures défensives", () => {
       "strictement croissants",
     );
     expect(roue([{ slot: 5, hue: 370 }])).toContain("hue entre 0 et 360");
+    expect(roue([{ slot: 5, hue: 0, saturation: -0.1 }])).toContain(
+      "saturation entre 0 et 1",
+    );
+    expect(roue([{ slot: 5, hue: 0, saturation: 1.2 }])).toContain(
+      "saturation entre 0 et 1",
+    );
   });
 
   test("refuse un placement incomplet", () => {

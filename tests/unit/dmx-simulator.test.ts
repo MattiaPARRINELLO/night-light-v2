@@ -564,6 +564,34 @@ describe("dessin", () => {
     expect(total).toBeLessThan(1);
   });
 
+  test("un cran de roue sans saturation éclaire en blanc", () => {
+    const { ctx, gradients } = stubContext();
+    const fixture = mobileFixture();
+    fixture.channels = [
+      { address: 1, fn: "pan" },
+      { address: 2, fn: "tilt" },
+      { address: 3, fn: "dimmer" },
+      { address: 4, fn: "couleur" },
+    ];
+    fixture.colorWheel = [{ slot: 0, hue: 0, saturation: 0 }];
+    const universe = new Uint8Array(512);
+    universe[1] = 90; // tilt vers le centre
+    universe[2] = 255;
+    universe[3] = 0;
+
+    drawSimulator(
+      ctx,
+      patchWith(fixture),
+      universe,
+      createSimulatorView(),
+      SIMULATOR_WIDTH,
+      SIMULATOR_HEIGHT,
+    );
+
+    const colors = gradients.flatMap((gradient) => gradient.stops.map((stop) => stop.color));
+    expect(colors.some((color) => color.startsWith("rgba(255, 255, 255"))).toBe(true);
+  });
+
   test("tourner le pan déplace le faisceau à l'écran", () => {
     const patch = patchWith(mobileFixture());
     const view = createSimulatorView();
