@@ -697,6 +697,29 @@ describe("duo, troupe et variété", () => {
     expect(distance(sameTeam, opposite)).toBeGreaterThan(0.5);
   });
 
+  test("une suiveuse de troupe garde une course ample sur sa phrase", () => {
+    const patch = realisticPatch(3);
+    const mobiles = patch.fixtures.filter((entry) => entry.category === "wash-mobile");
+    const cue = makeCue("balayage", {}, -20, 20);
+    let gap = 0;
+    for (let step = 0; step < 16; step += 1) {
+      const t = step * 0.25;
+      const frame = frameOf(cue, t);
+      const common = {
+        patch,
+        fixture: mobiles[1]!,
+        frame,
+        figure: "balayage" as const,
+        lateral: -1 as const,
+        layer: layerOf({ team: 0, leader: false }),
+      };
+      const follower = mobileAimTarget({ ...common, deviceIndex: 1, deviceCount: 3 });
+      const pure = mobileAimTarget({ ...common, deviceIndex: 1, deviceCount: 1 });
+      gap = Math.max(gap, distance(follower, pure));
+    }
+    expect(gap).toBeLessThan(0.65);
+  });
+
   test("le duo échange sur la grille et garde un contraste meneur/répondeur", () => {
     const patch = realisticPatch(2);
     const mobiles = patch.fixtures.filter((entry) => entry.category === "wash-mobile");
