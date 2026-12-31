@@ -127,3 +127,14 @@ export function crossCorrelation(reference: number[], signal: number[]): { lag: 
   }
   return best;
 }
+
+/**
+ * Le navigateur a-t-il refusé la lecture automatique faute de geste utilisateur ?
+ *
+ * Un rechargement de page pendant un show retombe sur cette erreur : ce n'est
+ * pas une panne, juste une lecture à reprendre d'un clic, sans écran d'erreur.
+ */
+export function isAutoplayRefusal(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  return (error as { name?: unknown }).name === "NotAllowedError";
+}

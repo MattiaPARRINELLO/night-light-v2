@@ -6,6 +6,7 @@
 
 import type { App } from "./app";
 import { audioUrl } from "../core/api";
+import { isAutoplayRefusal } from "../core/playback";
 import { clamp, formatTime } from "../core/series";
 import { buildShowPlan, normalizeEveningSeed, type ShowPlan } from "../core/show";
 import { TrackView } from "../core/view";
@@ -317,6 +318,15 @@ export function installShow(Target: { prototype: App }): void {
       this.startLoop();
       setStatus(`Spectacle lancé : ${title}.`);
     } catch (error) {
+      if (isAutoplayRefusal(error)) {
+        setPlaying(false);
+        this.startLoop();
+        if (this.queueEntryId !== null && this.queueEntryId !== undefined) {
+          this.queuePausedLocally = true;
+        }
+        setStatus(`Lecture en pause : ${title}. Appuie sur lecture pour reprendre.`);
+        return;
+      }
       setShowError(
         "Lecture bloquée",
         "Le navigateur a refusé la lecture automatique. Appuie une nouvelle fois sur lecture.",
