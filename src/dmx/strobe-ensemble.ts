@@ -3,7 +3,7 @@
  * temps, à la même fréquence demandée.
  *
  * La page convertit la fréquence cible avec la courbe propre à chaque
- * catégorie (wash ou lyre), compose une seule trame DMX et l'envoie à cadence
+ * catégorie (wash, lyre ou scanner), compose une seule trame DMX et l'envoie à cadence
  * fixe. Elle prend la main sur le câble comme la page de calibrage.
  */
 

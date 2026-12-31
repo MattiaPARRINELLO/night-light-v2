@@ -15,7 +15,7 @@ import {
   strobeTestUniverse,
 } from "../../src/dmx/strobe-tool";
 
-describe("courbe strobe distincte pour la lyre", () => {
+describe("courbe strobe distincte par catégorie", () => {
   test("la lyre et le scanner ont leur table, le wash garde la sienne", () => {
     expect(strobeCalibrationFor("lyre")).toBe(LYRE_STROBE_CALIBRATION);
     expect(strobeCalibrationFor("scanner")).toBe(SCANNER_STROBE_CALIBRATION);
