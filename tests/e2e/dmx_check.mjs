@@ -69,6 +69,20 @@ try {
   const context = await browser.newContext({ acceptDownloads: true });
   const page = await context.newPage();
   page.setViewportSize({ width: 1280, height: 1000 });
+  // Compte les trames DMX binaires émises par la page, pour vérifier que le
+  // calibrage continue d'alimenter le serveur au-delà du délai d'extinction.
+  await page.addInitScript(() => {
+    const NativeWebSocket = window.WebSocket;
+    window.__dmxFrames = [];
+    window.WebSocket = class extends NativeWebSocket {
+      send(data) {
+        if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+          window.__dmxFrames.push(performance.now());
+        }
+        super.send(data);
+      }
+    };
+  });
 
   const erreurs = [];
   page.on("pageerror", (error) => erreurs.push(`page : ${String(error).slice(0, 200)}`));
@@ -193,6 +207,25 @@ try {
   await page.waitForTimeout(250);
   const eteintApres = await monitorPixel(page, 5);
   if (eteintApres.b > eteint.b + 50) failures.push("le reset ne remet pas le canal à zéro");
+
+  // ---- mode calibrage : la trame de test continue après le délai d'extinction
+  await page.selectOption("#fixture-template", "wash-rgbw-11ch");
+  await page.click("#fixture-add");
+  await page.click("#dmx-connect");
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    window.__dmxFrames = [];
+  });
+  await page.click("#calibration-toggle");
+  await page.waitForTimeout(2300);
+  const tramesCalibrage = await page.evaluate(() => window.__dmxFrames.length);
+  console.log(`trames envoyées en 2,3 s de calibrage : ${tramesCalibrage}`);
+  if (tramesCalibrage < 5) {
+    failures.push(
+      `le calibrage n'entretient pas la trame (${tramesCalibrage} trame(s) en 2,3 s)`,
+    );
+  }
+  await page.click("#calibration-toggle");
 
   // ---- panneau show : vrai rendu dans une iframe muette et masquable
   const showSrc = await page.getAttribute("#show-frame", "src");
