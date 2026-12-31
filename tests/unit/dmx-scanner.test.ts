@@ -217,6 +217,18 @@ describe("directeur avec deux scanners", () => {
     expect(bytes[15]).toBe(scannerGoboDmx(current, { side: 1 }));
   });
 
+  test("une teinte chaude ne tombe pas sur le filtre blanc de la roue", () => {
+    const patch = scannerPatch();
+    const warm = frame({
+      palette: palette({ hue: 0 }),
+      scene: { ...frame().scene, palette: palette({ hue: 0 }) },
+    });
+    const bytes = direct({ frame: warm, settings: DEFAULT_SETTINGS, patch });
+
+    expect(bytes[5]).not.toBe(0);
+    expect(patch.fixtures[0]?.colorWheel?.some((stop) => stop.slot === bytes[5])).toBe(true);
+  });
+
   test("les deux faisceaux suivent une cible qui change avec la musique", () => {
     const patch = scannerPatch();
     const first = direct({

@@ -1464,7 +1464,15 @@ function writeColor(
 
   const roue = findChannel(fixture, "couleur");
   if (roue !== undefined && fixture.colorWheel !== undefined) {
-    const slot = nearestWheelStop(fixture.colorWheel, hue);
+    const stops = fixture.colorWheel;
+    const whiteStop = stops.find((stop) => stop.saturation === 0);
+    const coloredStops = stops.filter((stop) => stop.saturation !== 0);
+    // Un cran sans saturation est le filtre blanc : on le réserve aux demandes
+    // sans couleur, sinon une teinte proche du rouge tomberait sur le blanc.
+    const slot =
+      whiteStop !== undefined && saturation <= 0.05
+        ? whiteStop.slot
+        : nearestWheelStop(coloredStops.length > 0 ? coloredStops : stops, hue);
     // Sur une roue, la teinte est un choix discret sans intensité propre : le
     // dimmer porte toute la lumière.
     writeChannel(univers, roue, slot);
