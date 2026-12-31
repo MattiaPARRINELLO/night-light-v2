@@ -233,6 +233,38 @@ describe("lissage du niveau", () => {
   });
 });
 
+test("un strobe matériel ne fait pas sauter la couleur du wash", () => {
+  const par: Fixture = {
+    ...wash("par", 1),
+    channels: [
+      { address: 1, fn: "rouge" },
+      { address: 2, fn: "vert" },
+      { address: 3, fn: "bleu" },
+      { address: 4, fn: "dimmer" },
+      { address: 5, fn: "strobe" },
+    ],
+  };
+  const patch = patchWith(par);
+  const settings: RenderSettings = { ...DEFAULT_SETTINGS, flashes: 1.5 };
+  const { app, sent, emit } = startApp(patch, settings);
+
+  emit(frame({ intensity: 0.2, energy: 0.1 }));
+  const avant = sent[0]?.[0] ?? 0;
+  const impact = frame({ t: 20, drop: 1, dropAge: 0.25, intensity: 1.2, energy: 0.8 });
+  emit(impact);
+  const cible = direct({ frame: impact, settings, patch })[0] ?? 0;
+  const apres = sent[1]?.[0] ?? 0;
+
+  // Le canal strobe porte le clignotement : la couleur RVB du wash, elle, glisse
+  // au lieu de sauter d'une image à l'autre.
+  if (cible !== avant) {
+    expect(apres).not.toBe(cible);
+    expect(Math.abs(apres - cible)).toBeLessThan(Math.abs(avant - cible));
+  }
+
+  app.stop();
+});
+
 /** Écart le plus court entre deux teintes, de 0 à 180 degrés. */
 function hueGap(a: number, b: number): number {
   return Math.abs(((a - b + 540) % 360) - 180);

@@ -234,11 +234,9 @@ export class AppDmx {
       // Le strobe découpe le niveau à la cadence du transport : le lisser le
       // transformerait en vacillement. Il garde donc ses valeurs telles quelles,
       // comme le blackout et un effet manuel, qui doivent répondre au doigt.
-      const passThrough =
-        settings.blackout ||
-        this.activePreset !== null ||
-        strobeFor(frame, settings, rigProfile(patch).mode).active;
-      this.smoothLevels(univers, patch, dt, passThrough);
+      const strobe = strobeFor(frame, settings, rigProfile(patch).mode);
+      const passThrough = settings.blackout || this.activePreset !== null;
+      this.smoothLevels(univers, patch, dt, passThrough, strobe.active);
       this.updateResetWindow(frame, now);
       if (this.resetStartedAt !== null) {
         if (now - this.resetStartedAt >= RESET_PULSE_MS) {
@@ -454,14 +452,19 @@ export class AppDmx {
     patch: Patch,
     dt: number,
     passThrough: boolean,
+    strobeActive: boolean,
   ): void {
     for (const fixture of patch.fixtures) {
+      const hardwareStrobe = fixture.channels.some((channel) => channel.fn === "strobe");
+      // Seuls les appareils sans canal strobe matériel utilisent leur couleur ou
+      // leur dimmer comme shutter : eux seuls doivent passer sans filtre.
+      const blind = passThrough || (strobeActive && !hardwareStrobe);
       for (const channel of fixture.channels) {
         if (!SMOOTHED_LEVELS.has(channel.fn)) continue;
         const index = channel.address - 1;
         const raw = clampByte(univers[index] ?? 0);
 
-        if (passThrough) {
+        if (blind) {
           this.levels.set(index, raw);
           continue;
         }
@@ -480,7 +483,11 @@ export class AppDmx {
           continue;
         }
 
-        const tau = this.smoothingTau(channel.fn, raw > previous);
+        const isColor = channel.fn === "rouge" || channel.fn === "vert" || channel.fn === "bleu" || channel.fn === "blanc";
+        const tau =
+          strobeActive && isColor
+            ? Math.max(TUNING.colorSmoothTauSec, TUNING.strobeColorSmoothTauSec)
+            : this.smoothingTau(channel.fn, raw > previous);
         const ratio = 1 - Math.exp(-dt / Math.max(tau, 0.001));
         const next = clampByte(Math.round(previous + (raw - previous) * ratio));
         this.levels.set(index, next);
