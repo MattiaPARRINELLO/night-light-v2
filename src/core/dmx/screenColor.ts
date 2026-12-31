@@ -16,12 +16,25 @@ const BIN_DEG = 10;
 const BIN_COUNT = 360 / BIN_DEG;
 
 /**
- * Teinte dominante d'une image, en degrés, ou `null` si elle est trop terne.
+ * Part de l'image que la teinte gagnante doit peser dans son voisinage pour
+ * être considérée comme lisible.
+ *
+ * Sous ce seuil, plusieurs teintes éloignées se disputent le mur : le gagnant
+ * change d'une image à l'autre et traverserait des teintes hors palette. Une
+ * image franchement mono-teinte garde sa teinte ; une image partagée rend la
+ * main à la palette de la scène.
+ */
+const MIN_DOMINANCE_SHARE = 0.6;
+
+/**
+ * Teinte dominante d'une image, en degrés, ou `null` si elle est trop terne ou
+ * trop partagée entre des teintes éloignées.
  *
  * Chaque pixel pèse par sa saturation et sa valeur : un mur violet franchement
  * coloré l'emporte sur un fond gris ou un faisceau blanc. Une image presque
  * noire ou désaturée ne propose aucune teinte, et le directeur garde alors sa
- * palette.
+ * palette. De même, une image où rouge, vert et bleu pèsent autant n'a pas de
+ * teinte dominante stable : elle est déclarée illisible.
  */
 export function dominantHue(rgba: ArrayLike<number>): number | null {
   const bins = new Float64Array(BIN_COUNT);
@@ -45,16 +58,32 @@ export function dominantHue(rgba: ArrayLike<number>): number | null {
   }
 
   if (total < 0.5) return null;
-  return weightedHue(bins);
+  const best = heaviestBin(bins);
+  if (neighbourhoodShare(bins, best, total) < MIN_DOMINANCE_SHARE) return null;
+  return weightedHue(bins, best);
 }
 
-/** Barycentre circulaire du voisinage du compartiment le plus lourd. */
-function weightedHue(bins: Float64Array): number {
+/** Indice du compartiment le plus lourd. */
+function heaviestBin(bins: Float64Array): number {
   let best = 0;
   for (let bin = 1; bin < BIN_COUNT; bin += 1) {
     if ((bins[bin] ?? 0) > (bins[best] ?? 0)) best = bin;
   }
+  return best;
+}
 
+/** Part du total portée par le compartiment et ses deux voisins. */
+function neighbourhoodShare(bins: Float64Array, best: number, total: number): number {
+  let sum = 0;
+  for (let offset = -1; offset <= 1; offset += 1) {
+    const bin = (best + offset + BIN_COUNT) % BIN_COUNT;
+    sum += bins[bin] ?? 0;
+  }
+  return sum / total;
+}
+
+/** Barycentre circulaire du voisinage du compartiment le plus lourd. */
+function weightedHue(bins: Float64Array, best: number): number {
   const centre = (best + 0.5) * BIN_DEG;
   let sum = 0;
   let shifted = 0;
