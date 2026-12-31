@@ -19,6 +19,7 @@ import {
   dmxToDegrees,
   dmxToDegrees16,
 } from "./aim";
+import { scannerGoboPattern } from "./scanner";
 import { strobeDmxFrequencyHz } from "./strobe";
 import type { ChannelFunction, Fixture, Patch, Room } from "./types";
 import { TUNING } from "./tuning";
@@ -380,7 +381,12 @@ export interface GoboPattern {
  */
 export function goboPattern(fixture: Fixture, universe: Uint8Array): GoboPattern | null {
   const value = channelValue(universe, fixture, "gobo");
-  if (value === null || value <= GOBO_OPEN_MAX) return null;
+  if (value === null) return null;
+  if (fixture.category === "scanner") {
+    const index = scannerGoboPattern(value);
+    return index === null ? null : { index };
+  }
+  if (value <= GOBO_OPEN_MAX) return null;
   return { index: Math.floor((value - GOBO_OPEN_MAX - 1) / GOBO_SLOT_WIDTH) };
 }
 

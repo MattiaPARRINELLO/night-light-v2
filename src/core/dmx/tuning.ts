@@ -767,4 +767,17 @@ export const TUNING = {
    * autour de la palette de la section sans inventer de couleur hors palette.
    */
   pairHueAccentMix: 1,
+  /**
+   * Énergie minimale pour qu'un scanner quitte sa roue de gobos ouverte, 0..1.
+   *
+   * En dessous, le faisceau reste net ; au-dessus, la roue choisit un motif
+   * fixe par phrase, décalé entre gauche et droite.
+   */
+  scannerGoboMinEnergy: 0.3,
+  /** Montée à partir de laquelle la roue de gobos du scanner tourne, 0..1. */
+  scannerGoboBuildStart: 0.35,
+  /** Impact minimal pour passer la roue de gobos du scanner en shake, 0..1. */
+  scannerGoboDropShakeStart: 0.15,
+  /** Nombre de positions de vitesse de la rotation de gobos, de lente à rapide. */
+  scannerGoboRotationSteps: 64,
 } as const;

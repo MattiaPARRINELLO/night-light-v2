@@ -61,6 +61,7 @@ import {
   type SpatialDirective,
 } from "./primitives";
 import { isMobile, rigProfile } from "./rig";
+import { scannerGoboDmx } from "./scanner";
 import { cueColorAt } from "../score";
 import { spatialRoom } from "./spatial";
 import {
@@ -919,6 +920,23 @@ export function direct(input: DirectorInput): Uint8Array {
           });
           writeMotorMovement(univers, fixture, pose.panMotorDeg, pose.tiltMotorDeg);
         }
+      }
+    }
+
+    // Roue de gobos des scanners : ouverte en veilleuse et pendant un geste de
+    // transition, sinon elle suit la section (motif fixe, rotation en montée,
+    // shake sur l'impact). Les autres appareils à gobo restent ouverts.
+    if (fixture.category === "scanner") {
+      const goboSlot = findChannel(fixture, "gobo");
+      if (goboSlot !== undefined) {
+        writeChannel(
+          univers,
+          goboSlot,
+          scannerGoboDmx(input.frame, {
+            open: veilleuseActive || gesture !== null,
+            side,
+          }),
+        );
       }
     }
   });
