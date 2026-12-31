@@ -77,6 +77,7 @@ const CATEGORY_OPENING_DEG: Record<Fixture["category"], number> = {
   "wash-fixe": 40,
   "wash-mobile": 35,
   lyre: 18,
+  scanner: 15,
   strobe: 45,
   barre: 50,
 };

@@ -63,6 +63,7 @@ const CATEGORIES: readonly FixtureCategory[] = [
   "wash-fixe",
   "wash-mobile",
   "lyre",
+  "scanner",
   "strobe",
   "barre",
 ];
@@ -893,7 +894,7 @@ function validateCategoryRules(
   // un dimmer obligerait à inventer un canal que l'appareil n'a pas.
   const directions = DIRECTION_FUNCTIONS.filter((fn) => functions.has(fn));
   const fixed = category === "wash-fixe" || category === "strobe";
-  const mobile = category === "lyre" || category === "wash-mobile";
+  const mobile = category === "lyre" || category === "wash-mobile" || category === "scanner";
   if (fixed && directions.length > 0) {
     errors.push(`${label} : la catégorie ${category} n'a ni pan ni tilt`);
   }

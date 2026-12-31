@@ -66,6 +66,7 @@ const CATEGORIES: readonly FixtureCategory[] = [
   "wash-fixe",
   "wash-mobile",
   "lyre",
+  "scanner",
   "strobe",
   "barre",
 ];

@@ -12,6 +12,7 @@ export const CATEGORY_LABELS: Record<FixtureCategory, string> = {
   "wash-fixe": "Wash fixe",
   "wash-mobile": "Wash mobile",
   lyre: "Lyre",
+  scanner: "Scanner",
   strobe: "Strobe",
   barre: "Barre",
 };

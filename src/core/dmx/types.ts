@@ -8,7 +8,7 @@
  */
 
 /** Catégorie d'appareil. Décide des effets applicables, voir #144. */
-export type FixtureCategory = "wash-fixe" | "wash-mobile" | "lyre" | "strobe" | "barre";
+export type FixtureCategory = "wash-fixe" | "wash-mobile" | "lyre" | "scanner" | "strobe" | "barre";
 
 /**
  * Rôle d'un appareil dans le spectacle.

@@ -13,7 +13,7 @@ export type RigMode = "solo" | "couple" | "duo" | "troupe";
 
 export interface RigProfile {
   mode: RigMode;
-  /** Nombre de têtes mobiles (lyres et washes mobiles). */
+  /** Nombre de têtes mobiles (lyres, scanners et washes mobiles). */
   mobileCount: number;
   /** Vrai si au moins une tête est franchement à gauche. */
   hasLeft: boolean;
@@ -57,5 +57,9 @@ function rigMode(mobileCount: number, totalFixtures: number): RigMode {
 
 /** Vrai si l'appareil est une tête mobile. */
 export function isMobile(fixture: Fixture): boolean {
-  return fixture.category === "lyre" || fixture.category === "wash-mobile";
+  return (
+    fixture.category === "lyre" ||
+    fixture.category === "wash-mobile" ||
+    fixture.category === "scanner"
+  );
 }

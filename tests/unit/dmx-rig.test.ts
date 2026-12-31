@@ -99,4 +99,17 @@ describe("rigProfile", () => {
     expect(rig.hasLeft).toBe(false);
     expect(rig.hasRight).toBe(false);
   });
+
+  test("deux scanners comptent comme deux têtes mobiles", () => {
+    const scanner = (id: string, x: number): Fixture => ({
+      ...mobile(id, x),
+      category: "scanner",
+    });
+    const rig = rigProfile(patchWith(scanner("a", -3), scanner("b", 3)));
+
+    expect(rig.mode).toBe("duo");
+    expect(rig.mobileCount).toBe(2);
+    expect(rig.hasLeft).toBe(true);
+    expect(rig.hasRight).toBe(true);
+  });
 });
