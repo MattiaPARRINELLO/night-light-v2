@@ -43,4 +43,49 @@ describe("dominantHue", () => {
   test("une image vide ne propose aucune teinte", () => {
     expect(dominantHue([])).toBeNull();
   });
+
+  test("plusieurs teintes fortes qui se disputent l'image ne proposent rien", () => {
+    const pixels = [
+      ...image(255, 0, 0, 32),
+      ...image(0, 255, 0, 32),
+      ...image(0, 0, 255, 32),
+    ];
+
+    expect(dominantHue(pixels)).toBeNull();
+  });
+
+  test("deux teintes éloignées de poids proches ne proposent rien", () => {
+    const pixels = [...image(255, 0, 0, 32), ...image(0, 255, 255, 30)];
+
+    expect(dominantHue(pixels)).toBeNull();
+  });
+
+  test("une teinte franche garde la main malgré un petit accent", () => {
+    const pixels = [...image(255, 0, 0, 64), ...image(0, 255, 0, 6)];
+    const hue = dominantHue(pixels);
+
+    expect(hue).not.toBeNull();
+    expect(hue ?? 360).toBeLessThan(10);
+  });
+
+  test("une image bimodale de poids égaux ne propose aucune teinte", () => {
+    const pixels = [...image(255, 0, 0, 32), ...image(0, 255, 255, 32)];
+
+    expect(dominantHue(pixels)).toBeNull();
+  });
+
+  test("deux teintes voisines sont lues comme une seule et restent stables", () => {
+    const pixels = [...image(0, 255, 0, 32), ...image(0, 255, 43, 32)];
+    const premiere = dominantHue(pixels);
+    const seconde = dominantHue(pixels);
+
+    expect(premiere).not.toBeNull();
+    expect(premiere ?? 0).toBeGreaterThan(118);
+    expect(premiere ?? 0).toBeLessThan(133);
+    expect(seconde).toBe(premiere);
+  });
+
+  test("une image blanche ne propose aucune teinte", () => {
+    expect(dominantHue(image(255, 255, 255, 64))).toBeNull();
+  });
 });
