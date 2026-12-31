@@ -89,7 +89,8 @@ try {
   // la page vient bien de dist/, pas d'un serveur de développement.
   const scriptSrc = (await page.getAttribute("script[type='module']", "src")) ?? "";
   console.log(`page servie : ${scriptSrc}`);
-  if (!scriptSrc.startsWith("/assets/")) failures.push(`page non servie depuis dist (${scriptSrc})`);
+  const assetPath = scriptSrc.startsWith("./") ? scriptSrc.slice(1) : scriptSrc;
+  if (!assetPath.startsWith("/assets/")) failures.push(`page non servie depuis dist (${scriptSrc})`);
 
   if ((await page.textContent("#dmx-status"))?.trim() !== "déconnecté") {
     failures.push("le statut initial n'est pas « déconnecté »");
