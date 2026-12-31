@@ -207,6 +207,7 @@ describe("directeur avec deux scanners", () => {
 
     // Scanner gauche : adresses 1..9. Gobo CH7 = adresse 7, couleur CH6 = 6.
     expect(bytes[1]).toBeGreaterThan(0);
+    expect(bytes[4]).toBe(255);
     expect(bytes[6]).toBe(scannerGoboDmx(current, { side: -1 }));
     expect(bytes[7]).toBe(0);
     expect(bytes[8]).toBe(0);

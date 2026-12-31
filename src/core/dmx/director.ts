@@ -938,6 +938,11 @@ export function direct(input: DirectorInput): Uint8Array {
           }),
         );
       }
+      writeChannel(
+        univers,
+        findChannel(fixture, "vitesse"),
+        TUNING.scannerMotorSpeedDmx,
+      );
     }
   });
 

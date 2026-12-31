@@ -780,4 +780,11 @@ export const TUNING = {
   scannerGoboDropShakeStart: 0.15,
   /** Nombre de positions de vitesse de la rotation de gobos, de lente à rapide. */
   scannerGoboRotationSteps: 64,
+  /**
+   * Vitesse des moteurs du miroir d'un scanner, 0..255.
+   *
+   * À fond : le lissage logiciel des axes garde déjà la trajectoire douce, le
+   * miroir doit donc pouvoir suivre les sauts et les figures rapides du show.
+   */
+  scannerMotorSpeedDmx: 255,
 } as const;
