@@ -250,7 +250,6 @@ function angularCycleBars(frame: FrameState): number {
 function angularIntensity(input: MobileAimInput): number {
   const frame = input.frame;
   const build = clamp01(frame.build);
-  const drop = clamp01(frame.drop);
   const rest = clamp01(frame.rest ?? 0);
   const withdrawal = clamp01(frame.withdrawal ?? 0);
   const role = frame.scene.role;
