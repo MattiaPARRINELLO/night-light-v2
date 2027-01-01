@@ -135,7 +135,7 @@ class PreparationWorker:
             cover_id = entry.deezer_id or (
                 lookup.candidate.source_id if lookup.candidate is not None else ""
             )
-            cover = fetch_deezer_cover(cover_id)
+            cover = fetch_deezer_cover(cover_id, cache=metadata_cache)
             if cover:
                 self.manager.set_cover(entry.id, cover)
         query = track_query(track, lookup.candidate)

@@ -90,7 +90,6 @@ from .lyrics import (
 from .player.api import attach_player_api
 from .player.covers import allowed_cover_url, cover_for_library, fetch_remote_cover
 from .player.manager import PlayerQueueManager
-from .player.search import configure_metadata_cache
 from .queue.deezer import lookup_for_queue_track, track_query
 from .queue.manager import QueueManager
 from .queue.models import QueueTrack
@@ -201,7 +200,6 @@ class AppState:
         )
         self.audio_cache = AudioCache(Path(settings.cache_dir))
         self.metadata_cache = MetadataCache(Path(settings.cache_dir) / "metadata")
-        configure_metadata_cache(self.metadata_cache)
         self.local_cache = LocalUploadCache(
             Path(settings.cache_dir) / "local-uploads",
             max_bytes=settings.local_cache_max_bytes,

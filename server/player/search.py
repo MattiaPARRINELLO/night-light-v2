@@ -27,14 +27,7 @@ DISCOVER_BUDGET_SEC = 10.0
 SEARCH_CACHE_TTL_SEC = 7 * 24 * 3600
 SEARCH_NEGATIVE_TTL_SEC = 3600
 COVER_CACHE_TTL_SEC = 180 * 24 * 3600
-_METADATA_CACHE: MetadataCache | None = None
 _LOGGER = logging.getLogger("night-light.player")
-
-
-def configure_metadata_cache(cache: MetadataCache | None) -> None:
-    """Branche le cache persistant des réponses Deezer pour la recherche."""
-    global _METADATA_CACHE
-    _METADATA_CACHE = cache
 
 
 def _cached_search(
@@ -42,10 +35,10 @@ def _cached_search(
     key: str,
     producer: Any,
     *,
+    cache: MetadataCache | None,
     ttl_sec: float,
     negative_ttl_sec: float,
 ) -> Any:
-    cache = _METADATA_CACHE
     if cache is None:
         return producer()
     return cache.get_or_compute(
@@ -108,7 +101,13 @@ def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT, offset: int = 0) -> dict[str, Any]:
+def search_deezer_tracks(
+    query: str,
+    limit: int = SEARCH_LIMIT,
+    offset: int = 0,
+    *,
+    cache: MetadataCache | None = None,
+) -> dict[str, Any]:
     """Page de titres Deezer : liste vide et total nul si Deezer est injoignable."""
     cleaned = query.strip()
     start = max(0, offset)
@@ -158,12 +157,17 @@ def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT, offset: int = 0)
         "public-search",
         key,
         fetch,
+        cache=cache,
         ttl_sec=SEARCH_CACHE_TTL_SEC,
         negative_ttl_sec=SEARCH_NEGATIVE_TTL_SEC,
     )
 
 
-def fetch_deezer_cover(deezer_id: str) -> str | None:
+def fetch_deezer_cover(
+    deezer_id: str,
+    *,
+    cache: MetadataCache | None = None,
+) -> str | None:
     """Pochette d'un morceau Deezer connu par son identifiant."""
     cleaned = deezer_id.strip()
     if cleaned == "" or not cleaned.isdigit():
@@ -182,7 +186,6 @@ def fetch_deezer_cover(deezer_id: str) -> str | None:
             return {"cover": proxy_cover_url(raw)}
         return {"cover": cover_url(album.get("cover"))}
 
-    cache = _METADATA_CACHE
     if cache is None:
         result = fetch()
     else:
@@ -254,7 +257,12 @@ def _collection_item(kind: str, payload: dict[str, Any]) -> dict[str, Any] | Non
 
 
 def search_deezer_collection(
-    kind: str, query: str, limit: int = 8, offset: int = 0
+    kind: str,
+    query: str,
+    limit: int = 8,
+    offset: int = 0,
+    *,
+    cache: MetadataCache | None = None,
 ) -> dict[str, Any]:
     """Recherche Deezer albums, artistes ou playlists, avec pagination."""
     cleaned = query.strip()
@@ -295,6 +303,7 @@ def search_deezer_collection(
         "public-search",
         key,
         fetch,
+        cache=cache,
         ttl_sec=SEARCH_CACHE_TTL_SEC,
         negative_ttl_sec=SEARCH_NEGATIVE_TTL_SEC,
     )
@@ -329,7 +338,12 @@ def _track_item(payload: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def deezer_collection_tracks(
-    kind: str, collection_id: str, limit: int = 100, offset: int = 0
+    kind: str,
+    collection_id: str,
+    limit: int = 100,
+    offset: int = 0,
+    *,
+    cache: MetadataCache | None = None,
 ) -> dict[str, Any]:
     """Morceaux d'un album, du top d'un artiste ou d'une playlist publique."""
     cleaned_id = collection_id.strip()
@@ -377,6 +391,7 @@ def deezer_collection_tracks(
         "collection",
         key,
         fetch,
+        cache=cache,
         ttl_sec=SEARCH_CACHE_TTL_SEC,
         negative_ttl_sec=SEARCH_NEGATIVE_TTL_SEC,
     )

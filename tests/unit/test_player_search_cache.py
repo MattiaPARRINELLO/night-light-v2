@@ -23,15 +23,12 @@ def test_public_track_search_is_cached(tmp_path: Path, monkeypatch) -> None:
         }
 
     monkeypatch.setattr(search, "_get_json", fake_get)
-    search.configure_metadata_cache(MetadataCache(tmp_path / "metadata"))
-    try:
-        first = search.search_deezer_tracks("Titre Artiste")
-        second = search.search_deezer_tracks("  titre   artiste ")
-        assert len(first["items"]) == 1
-        assert second == first
-        assert calls["count"] == 1
-    finally:
-        search.configure_metadata_cache(None)
+    cache = MetadataCache(tmp_path / "metadata")
+    first = search.search_deezer_tracks("Titre Artiste", cache=cache)
+    second = search.search_deezer_tracks("  titre   artiste ", cache=cache)
+    assert len(first["items"]) == 1
+    assert second == first
+    assert calls["count"] == 1
 
 
 def test_cover_lookup_is_cached(tmp_path: Path, monkeypatch) -> None:
@@ -42,11 +39,8 @@ def test_cover_lookup_is_cached(tmp_path: Path, monkeypatch) -> None:
         return {"album": {"cover_medium": "https://cdn.example/cover.jpg"}}
 
     monkeypatch.setattr(search, "_get_json", fake_get)
-    search.configure_metadata_cache(MetadataCache(tmp_path / "metadata"))
-    try:
-        first = search.fetch_deezer_cover("42")
-        second = search.fetch_deezer_cover("42")
-        assert first is not None and first == second
-        assert calls["count"] == 1
-    finally:
-        search.configure_metadata_cache(None)
+    cache = MetadataCache(tmp_path / "metadata")
+    first = search.fetch_deezer_cover("42", cache=cache)
+    second = search.fetch_deezer_cover("42", cache=cache)
+    assert first is not None and first == second
+    assert calls["count"] == 1
