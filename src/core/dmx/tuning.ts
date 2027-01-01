@@ -464,9 +464,9 @@ export const TUNING = {
   mobileAngularPanAmplitudeDeg: 60,
   mobileAngularTiltAmplitudeDeg: 38,
   /** Barres musicales d'un cycle de balayage angulaire. */
-  mobileAngularCycleBars: 6,
+  mobileAngularCycleBars: 8,
   /** Marge de sécurité de vitesse du balayage angulaire, 0..1. */
-  mobileAngularSpeedSafety: 0.2,
+  mobileAngularSpeedSafety: 0.08,
   /** Marge restante avant les butées pendant le balayage, en degrés. */
   mobileAngularMarginDeg: 4,
   /** Part du tilt utilisée par le balayage angulaire, 0..1. */

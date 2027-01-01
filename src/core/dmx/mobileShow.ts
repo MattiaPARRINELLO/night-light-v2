@@ -203,6 +203,9 @@ function angularSweep(
 ): AngularOffset {
   const figure = mobileFigure(kind, input.frame, input.fixture.role === "accent");
   if (figure === "saut") return { panDeg: 0, tiltDeg: 0 };
+  // Une zone morte est une consigne de sécurité : on garde alors la figure
+  // repliée d'origine, qui ne quitte jamais la zone utile.
+  if (input.patch.zone.dead !== null) return { panDeg: 0, tiltDeg: 0 };
   const frame = input.frame;
   const beatSec = beatPeriodSecOf(frame);
   const cycleBeats = Math.max(1, grid.meter * angularCycleBars(frame));
@@ -211,7 +214,14 @@ function angularSweep(
   const panCap = (TUNING.panMaxSpeedDegPerSec * TUNING.mobileAngularSpeedSafety) / angularRate;
   const tiltCap =
     (TUNING.tiltMaxSpeedDegPerSec * TUNING.mobileAngularSpeedSafety) / angularRate;
-  const intensity = angularIntensity(input);
+  let intensity = angularIntensity(input);
+  if (input.deviceCount === 2 && input.fixture.role !== "accent") {
+    // En duo, le balayage suit la main : le meneur balaie, le répondant tient
+    // sa cible jusqu'à son tour.
+    intensity *= clamp01(
+      duoLeadWeight(input.deviceIndex, grid.beats, { meterBeats: grid.meter }),
+    );
+  }
   if (intensity <= 1e-6) return { panDeg: 0, tiltDeg: 0 };
   const panAmp = Math.min(TUNING.mobileAngularPanAmplitudeDeg, panCap) * intensity;
   const tiltAmp = Math.min(TUNING.mobileAngularTiltAmplitudeDeg, tiltCap) * intensity;
@@ -258,9 +268,6 @@ function angularIntensity(input: MobileAimInput): number {
   else if (role === "montee") intensity = 0.55 + 0.45 * build;
   else if (role === "finale") intensity = 0.82;
   else intensity = 0.66;
-  if (drop > 0) intensity = Math.max(intensity, 0.65 + 0.35 * drop);
-  if (frame.hard === true) intensity += 0.08;
-  if (frame.dynamic === true) intensity += 0.05;
   const arc = input.arc ?? null;
   if (arc !== null && input.fixture.role !== "accent") {
     const motion = Number.isFinite(arc.motion) ? clamp01(arc.motion) : 1;
@@ -268,6 +275,14 @@ function angularIntensity(input: MobileAimInput): number {
   }
   intensity *= 1 - 0.5 * rest;
   intensity *= 1 - 0.35 * withdrawal;
+  // Le show sur toile garde ses faisceaux dans le plan de l'écran : le
+  // balayage ample s'efface quand le refrain ou un retrait y ramène la tête.
+  if (input.fixture.role !== "accent" && patchHasScreen(input)) {
+    const screenWeight = prefersScreen(input)
+      ? 1
+      : Math.max(clamp01(frame.chorus ?? 0), withdrawal);
+    intensity *= 1 - screenWeight;
+  }
   intensity *= boundaryEnvelope(frame);
   return clamp01(intensity);
 }
