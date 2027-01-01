@@ -119,3 +119,83 @@ def test_concurrent_same_track_downloads_once(tmp_path: Path) -> None:
 
     assert not errors
     assert downloads["count"] == 1
+
+
+def test_search_result_is_reused_from_metadata_cache(tmp_path: Path) -> None:
+    from server.retrieve.metadata_cache import MetadataCache
+
+    metadata_cache = MetadataCache(tmp_path / "metadata")
+    searches = {"count": 0}
+    fixture = tmp_path / "audio.wav"
+    fixture.write_bytes(b"payload")
+
+    class FakeProvider:
+        name = "fake"
+
+        def search(self, query):
+            searches["count"] += 1
+            return [
+                Candidate(
+                    provider="fake",
+                    source_id="one",
+                    title=query.title,
+                    artist=query.artist,
+                    duration_sec=query.duration_sec,
+                    url="https://x/a",
+                    container="wav",
+                )
+            ]
+
+        def download(self, candidate, destination):
+            destination.mkdir(parents=True, exist_ok=True)
+            path = destination / "audio.wav"
+            path.write_bytes(fixture.read_bytes())
+            return path
+
+    query = TrackQuery(title="Song", artist="Artist", duration_sec=4.0)
+    resolve_track(
+        query,
+        FakeProvider(),
+        AudioCache(tmp_path / "first"),
+        metadata_cache=metadata_cache,
+    )
+    second = resolve_track(
+        query,
+        FakeProvider(),
+        AudioCache(tmp_path / "second"),
+        metadata_cache=metadata_cache,
+    )
+    assert second.cache_entry_path.is_file()
+    assert searches["count"] == 1
+
+
+def test_empty_search_is_negative_cached(tmp_path: Path) -> None:
+    from server.retrieve.metadata_cache import MetadataCache
+
+    metadata_cache = MetadataCache(tmp_path / "metadata")
+    searches = {"count": 0}
+
+    class FakeProvider:
+        name = "fake"
+
+        def search(self, query):
+            searches["count"] += 1
+            return []
+
+        def download(self, candidate, destination):
+            raise AssertionError("aucun candidat à télécharger")
+
+    query = TrackQuery(title="Inconnu", artist="Personne", duration_sec=100.0)
+    for _ in range(2):
+        try:
+            resolve_track(
+                query,
+                FakeProvider(),
+                AudioCache(tmp_path / "cache"),
+                metadata_cache=metadata_cache,
+            )
+        except RetrievalError as error:
+            assert error.code == "no_match"
+        else:
+            raise AssertionError("no_match attendu")
+    assert searches["count"] == 1

@@ -105,6 +105,7 @@ from .remote_access import (
 )
 from .retrieve.cache import AudioCache
 from .retrieve.deezer import DeezerProvider
+from .retrieve.metadata_cache import MetadataCache
 from .retrieve.models import Candidate, TrackQuery, audio_cache_key, normalize_text
 from .retrieve.resolver import RetrievalError, resolve_track
 from .store import SessionStore
@@ -198,6 +199,7 @@ class AppState:
             max_bytes=settings.analysis_cache_max_bytes,
         )
         self.audio_cache = AudioCache(Path(settings.cache_dir))
+        self.metadata_cache = MetadataCache(Path(settings.cache_dir) / "metadata")
         self.local_cache = LocalUploadCache(
             Path(settings.cache_dir) / "local-uploads",
             max_bytes=settings.local_cache_max_bytes,
@@ -617,7 +619,7 @@ class AppState:
             artist=artist,
             duration_ms=int(duration_sec * 1000) if duration_sec > 0 else None,
         )
-        lookup = lookup_for_queue_track(queue_track)
+        lookup = lookup_for_queue_track(queue_track, metadata_cache=self.metadata_cache)
         preselected = [lookup.candidate] if lookup.candidate is not None else None
         if lookup.candidate is not None:
             query = track_query(queue_track, lookup.candidate)
@@ -672,6 +674,7 @@ class AppState:
                     thresholds=provider.thresholds,
                     progress=report,
                     preselected=plan,
+                    metadata_cache=self.metadata_cache,
                 )
                 break
             except RetrievalError as error:

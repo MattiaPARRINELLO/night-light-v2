@@ -805,6 +805,28 @@ function validateFixture(
   if (category !== null) validateCategoryRules(category, value, functions, label, errors);
   validatePlacement(value.placement, label, errors);
   validateCalibrationSamples(value.calibrationSamples, label, errors);
+  validateMechanicalCalibration(value.mechanicalCalibration, label, errors);
+}
+
+/** Valide le calibrage mécanique facultatif d'un appareil. */
+function validateMechanicalCalibration(value: unknown, fixtureLabel: string, errors: string[]): void {
+  if (value === undefined) return;
+  const label = `${fixtureLabel}, mechanicalCalibration`;
+  if (!isRecord(value)) {
+    errors.push(`${label} : objet attendu`);
+    return;
+  }
+  if (typeof value.forwardDeg !== "number" || !Number.isFinite(value.forwardDeg)) {
+    errors.push(`${label} : forwardDeg nombre fini attendu`);
+  }
+  if (!isDmxValue(value.pan)) errors.push(`${label} : pan entre 0 et 255 attendu`);
+  if (!isDmxValue(value.tilt)) errors.push(`${label} : tilt entre 0 et 255 attendu`);
+  if (value.panFine !== undefined && !isDmxValue(value.panFine)) {
+    errors.push(`${label} : panFine entre 0 et 255 attendu`);
+  }
+  if (value.tiltFine !== undefined && !isDmxValue(value.tiltFine)) {
+    errors.push(`${label} : tiltFine entre 0 et 255 attendu`);
+  }
 }
 
 /** Valide les relevés de calibrage facultatifs d'un appareil. */

@@ -373,6 +373,24 @@
                   Relever ce point
                 </button>
               </div>
+              <div class="field-row calibration-mechanical">
+                <label class="field">
+                  <span>Repère mécanique horizontal</span>
+                  <select id="calibration-forward">
+                    <option value="0">0° (+z, côté public)</option>
+                    <option value="90">90° (+x, droite)</option>
+                    <option value="180">180° (-z, côté écran)</option>
+                    <option value="-90">-90° (-x, gauche)</option>
+                  </select>
+                </label>
+                <button id="calibration-mechanical-send" class="btn" type="button">
+                  Envoyer au repère
+                </button>
+                <button id="calibration-mechanical-record" class="btn btn-primary" type="button">
+                  Relever l'horizontale
+                </button>
+              </div>
+              <p id="calibration-mechanical-status" class="note" aria-live="polite"></p>
               <p id="calibration-gamepad" class="note calibration-gamepad" aria-live="polite">
                 Manette : branche une manette, le stick gauche règle pan/tilt, le stick droit
                 le fin ou le réglage lent, A relève le point, B l'envoie, LB/RB changent de point.

@@ -6,7 +6,8 @@
  * refrain). Elles ont été relevées sur HEAD e87de79 avant le chantier du
  * couple, puis mises à jour le 2026-12-16 pour la calibration et la tenue
  * globales du strobe (changement voulu des canaux strobe et du hachage), et
- * le 2026-12-31 pour la course des troupes moins freinée vers leur pôle.
+ * le 2026-12-31 pour la course des troupes moins freinée vers leur pôle, et le
+ * 2027-01-01 pour le balayage angulaire ample des lyres.
  * Tout autre écart sur le mono, le duo de mobiles ou la troupe fait échouer
  * ce test.
  */
@@ -82,17 +83,17 @@ const MONO = new Map<number, string>([
   [44, "9b8179fd8ab7f2bd01a55fc01665a0b3b6c42b947b8f6607e625c729c2a4204c"],
 ]);
 const DUO = new Map<number, string>([
-  [2, "4e086384fc2796d868f5503829f3759f36ef5d82d65c391744cbbabad59f1888"],
-  [10, "f88047c3068623da7b1c89736c01487b4ca47f35a252ad9d3e001e8888cd93f2"],
-  [28, "232310435faa95b1fd579a2420d01fcb7821977774c949ffe9d69c288467a97d"],
-  [35, "5be32eaeda855dfa095e2e9d22c980e7cf74819493bab50d21ed49838b5ca592"],
+  [2, "a9caae74053693edb085263ee40ae0fd2825bd3d98da1e84552bee97c5550c5c"],
+  [10, "4eb404d690c13211173080a24dc2f446b23dc6520e1d8557cccd6539b23508a9"],
+  [28, "2038e8db29e139922edc4a1fd6c3cab0977cf9185a153cf03d32dc3f00bb76b3"],
+  [35, "f99c7a3c2300573ab7216b061f26d63273bf6dd6a26d77f2768780a561f81df3"],
   [44, "c7084c74856d1a501216aa1b86ceae3ec0102ebfa2500e13e60813078a24c978"],
 ]);
 const TROUPE = new Map<number, string>([
-  [2, "13692baef89f3b3785e69cf3738e4c3e40f7c038cdd38d638f4f2920ed2f84eb"],
-  [10, "678b8c048514fbba84a015a5db0df480128a7826fc2db2e3ec538bbcd0c46266"],
-  [28, "1edcc5ada8713299e326f0c922cbd027929a77d7b1575cb8b0a2fb8704c27ef4"],
-  [35, "530bb04209e607741b44ab7635482cdad3801a0390b2f9e41998898e46331e65"],
+  [2, "2e59ba5fd046a32bd3d090149bf17d612856a54e7ad8a25a9df18a3785f3b6be"],
+  [10, "5eeca9f57db1eb8f1ca79ccf0caf3b94b6af711bdfca82194179775caadf56ec"],
+  [28, "28f187e6c50d44c1d3a1506d78bf3ec3ad77e77018b3a874b5195b920d2f8019"],
+  [35, "cb415fdbc2bf2f2ec975ee4c67686b71318dc595dfc2fe6c5c277ede48121932"],
   [44, "a7150e0e14b97caaa401859d2d491ec0781ee8082871468b09f6bb9f190f3858"],
 ]);
 
