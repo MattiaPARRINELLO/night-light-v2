@@ -453,6 +453,24 @@ export const TUNING = {
   mobileLayerMix: 0.3,
   /** Part minimale du parcours conservée quand l'amplitude compilée est nulle. */
   mobileLayerAmplitudeFloor: 0.4,
+  /**
+   * Balayage angulaire ample des lyres, par-dessus la figure de points.
+   *
+   * Les figures 3D sont repliées dans le cône atteignable et perdent beaucoup
+   * d'amplitude ; ce balayage rend directement des degrés moteur, borné par la
+   * vitesse maximale et la course réelle, pour que les faisceaux traversent
+   * vraiment la salle.
+   */
+  mobileAngularPanAmplitudeDeg: 60,
+  mobileAngularTiltAmplitudeDeg: 38,
+  /** Barres musicales d'un cycle de balayage angulaire. */
+  mobileAngularCycleBars: 6,
+  /** Marge de sécurité de vitesse du balayage angulaire, 0..1. */
+  mobileAngularSpeedSafety: 0.2,
+  /** Marge restante avant les butées pendant le balayage, en degrés. */
+  mobileAngularMarginDeg: 4,
+  /** Part du tilt utilisée par le balayage angulaire, 0..1. */
+  mobileAngularTiltShare: 0.65,
   /** Part du chemin vers l'écran prise par une tête au focus écran. */
   arcFocusScreenBlend: 0.55,
   /** Part du parcours conservée autour de l'écran au focus écran. */

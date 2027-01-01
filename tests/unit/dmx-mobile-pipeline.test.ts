@@ -1040,6 +1040,28 @@ describe("planification cinématique des figures sur la salle réelle", () => {
     }
   }, 20000);
 
+  test("le balayage angulaire des lyres traverse vraiment la salle", () => {
+    const patch = realisticPatch16();
+    const mobiles = mobilesOf(patch);
+    const source = melodyCue("balayage");
+    const frames: Uint8Array[] = [];
+    for (let beat = 0; beat < 16; beat += 0.05) {
+      const beatIndex = Math.floor(beat);
+      frames.push(
+        direct({
+          frame: frameOf(source, beatIndex, { beatPhase: beat - beatIndex }),
+          settings: DEFAULT_SETTINGS,
+          patch,
+        }),
+      );
+    }
+    for (const fixture of mobiles) {
+      const amplitude = amplitudeOf(fixture, frames);
+      expect(amplitude.pan).toBeGreaterThan(60);
+      expect(amplitude.tilt).toBeGreaterThan(18);
+    }
+  }, 20000);
+
   test("la sortie reste déterministe sur le patch réel", () => {
     const patch = realisticPatch(2);
     const source = melodyCue("vague");
