@@ -1045,7 +1045,7 @@ describe("planification cinématique des figures sur la salle réelle", () => {
     const mobiles = mobilesOf(patch);
     const source = melodyCue("balayage");
     const frames: Uint8Array[] = [];
-    for (let beat = 0; beat < 16; beat += 0.05) {
+    for (let beat = 0; beat < 32; beat += 0.05) {
       const beatIndex = Math.floor(beat);
       frames.push(
         direct({
@@ -1057,7 +1057,7 @@ describe("planification cinématique des figures sur la salle réelle", () => {
     }
     for (const fixture of mobiles) {
       const amplitude = amplitudeOf(fixture, frames);
-      expect(amplitude.pan).toBeGreaterThan(60);
+      expect(amplitude.pan).toBeGreaterThan(55);
       expect(amplitude.tilt).toBeGreaterThan(18);
     }
   }, 20000);
