@@ -21,6 +21,7 @@ import type {
   ChannelSlot,
   Fixture,
   FixtureCalibrationPoint,
+  MechanicalCalibration,
 } from "./types";
 
 type Axis = "pan" | "tilt";
@@ -99,6 +100,52 @@ export function calibrationDmxForTarget(
 ): FixtureCalibrationPoint {
   const angles = calibrationAnglesForTarget(fixture, target);
   return pointDmx(fixture, angles.panDeg, angles.tiltDeg);
+}
+
+/**
+ * Direction de référence par défaut du calibrage mécanique.
+ *
+ * Déduite du côté où se trouve l'appareil (signe de sa position, jamais des
+ * dimensions de la salle) : une tête sur le côté droit regarde vers la gauche,
+ * une tête au fond regarde vers l'avant. Au centre exact, on retient l'avant.
+ */
+export function defaultForwardDeg(fixture: Fixture): number {
+  const { x, z } = fixture.placement.position;
+  if (Math.abs(x) > Math.abs(z)) return x > 0 ? -90 : 90;
+  if (Math.abs(z) > 1e-6) return z > 0 ? 180 : 0;
+  return 0;
+}
+
+/** Valeurs DMX attendues pour le repère mécanique horizontal d'une tête. */
+export function mechanicalReferenceDmx(
+  fixture: Fixture,
+  forwardDeg: number,
+): FixtureCalibrationPoint {
+  return pointDmx(fixture, forwardDeg, 0);
+}
+
+/**
+ * Zéro mécanique déduit d'un repère physique horizontal, sans géométrie de salle.
+ *
+ * Le pan est relevé quand le faisceau pointe dans une direction cardinale
+ * connue (`forwardDeg`), le tilt quand il est parallèle au sol. La course et
+ * l'inversion du patch restent celles de l'appareil ; seule la conversion
+ * angle/DMX entre en jeu.
+ */
+export function solveMechanicalCalibration(
+  fixture: Fixture,
+  reading: MechanicalCalibration,
+): Fixture["placement"]["orientation"] {
+  const current = fixture.placement.orientation;
+  const panZeroDeg = impliedZeroFromDmx(
+    fixture,
+    "pan",
+    reading.pan,
+    reading.panFine,
+    reading.forwardDeg,
+  );
+  const tiltZeroDeg = impliedZeroFromDmx(fixture, "tilt", reading.tilt, reading.tiltFine, 0);
+  return { ...current, panZeroDeg, tiltZeroDeg };
 }
 
 /**

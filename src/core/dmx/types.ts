@@ -137,6 +137,24 @@ export interface CalibrationSample {
   enabled: boolean;
 }
 
+/**
+ * Calibrage mécanique d'une tête, indépendant des dimensions de la salle.
+ *
+ * Un seul repère physique suffit : le faisceau à l'horizontale dans une
+ * direction cardinale connue. Les valeurs DMX pan et tilt relevées donnent
+ * directement le zéro mécanique sans passer par un point 3D dérivé de la salle.
+ */
+export interface MechanicalCalibration {
+  /** Direction cardinale visée par le pan de référence, en degrés repère salle. */
+  forwardDeg: number;
+  /** Valeur DMX pan quand le faisceau pointe dans cette direction, à l'horizontale. */
+  pan: number;
+  panFine?: number;
+  /** Valeur DMX tilt quand le faisceau est à l'horizontale. */
+  tilt: number;
+  tiltFine?: number;
+}
+
 /** Un appareil du patch. */
 export interface Fixture {
   /** Identifiant stable, unique, slug. Ne jamais réutiliser. */
@@ -154,6 +172,8 @@ export interface Fixture {
   placement: FixturePlacement;
   /** Relevés de calibrage uniques : zéro mécanique et positions par point. */
   calibrationSamples?: CalibrationSample[];
+  /** Calibrage mécanique à deux repères, sans dépendre de la salle. */
+  mechanicalCalibration?: MechanicalCalibration;
 }
 
 /** Disque horizontal de la salle, en mètres. */

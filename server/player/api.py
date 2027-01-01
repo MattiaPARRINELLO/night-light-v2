@@ -670,11 +670,14 @@ def attach_player_api(
         if len(q.strip()) < 2:
             return {"items": [], "total": 0, "offset": offset, "limit": limit}
         effective_limit = limit if kind == "track" else min(limit, 50)
+        cache = getattr(getattr(manager, "state", None), "metadata_cache", None)
         if kind == "track":
-            page = await asyncio.to_thread(search_deezer_tracks, q, effective_limit, offset)
+            page = await asyncio.to_thread(
+                search_deezer_tracks, q, effective_limit, offset, cache=cache
+            )
         else:
             page = await asyncio.to_thread(
-                search_deezer_collection, kind, q, effective_limit, offset
+                search_deezer_collection, kind, q, effective_limit, offset, cache=cache
             )
         return {**page, "offset": offset, "limit": effective_limit}
 
@@ -739,7 +742,10 @@ def attach_player_api(
     ) -> dict[str, Any]:
         if kind not in ("album", "artist", "playlist"):
             raise HTTPException(status_code=400, detail="Type de collection inconnu.")
-        return await asyncio.to_thread(deezer_collection_tracks, kind, id, limit, offset)
+        cache = getattr(getattr(manager, "state", None), "metadata_cache", None)
+        return await asyncio.to_thread(
+            deezer_collection_tracks, kind, id, limit, offset, cache=cache
+        )
 
     def deezer_failure(error: DeezerAccountError) -> HTTPException:
         code = str(error)

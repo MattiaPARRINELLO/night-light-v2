@@ -11,8 +11,20 @@ from pathlib import Path
 
 from .cache import AudioCache, AudioCacheError
 from .match import MatchThresholds, validate_match
+from .metadata_cache import (
+    MetadataCache,
+    candidates_from_payload,
+    candidates_to_payload,
+    search_cache_key,
+)
 from .models import Candidate, TrackQuery, audio_cache_key, normalize_text
 from .providers import AudioProvider
+
+# Une recherche Deezer réussie reste valable une semaine : le catalogue bouge
+# peu et une soirée réutilise souvent les mêmes titres. Un résultat vide est
+# gardé moins longtemps pour ne pas bloquer un morceau ajouté entre-temps.
+SEARCH_CACHE_TTL_SEC = 7 * 24 * 3600
+SEARCH_NEGATIVE_TTL_SEC = 6 * 3600
 
 
 @dataclass(frozen=True)
@@ -42,6 +54,27 @@ class RetrievalError(Exception):
         self.message = message
 
 
+def _search_candidates(
+    provider: AudioProvider,
+    query: TrackQuery,
+    metadata_cache: MetadataCache | None,
+) -> list[Candidate]:
+    """Recherche fournisseur, servie par le cache persistant quand il existe."""
+    if metadata_cache is None:
+        return provider.search(query)
+    provider_name = str(getattr(provider, "name", type(provider).__name__))
+    key = search_cache_key(provider_name, query)
+    payload = metadata_cache.get_or_compute(
+        "search",
+        key,
+        lambda: candidates_to_payload(list(provider.search(query))),
+        ttl_sec=SEARCH_CACHE_TTL_SEC,
+        negative_ttl_sec=SEARCH_NEGATIVE_TTL_SEC,
+        is_negative=lambda items: len(items) == 0,
+    )
+    return candidates_from_payload(payload)
+
+
 def resolve_track(
     query: TrackQuery,
     provider: AudioProvider,
@@ -51,6 +84,7 @@ def resolve_track(
     downloads_dir: Path | None = None,
     progress: Callable[[str, float, str], None] | None = None,
     preselected: list[Candidate] | None = None,
+    metadata_cache: MetadataCache | None = None,
 ) -> RetrievalResult:
     thresholds = thresholds or MatchThresholds()
     key = audio_cache_key(query)
@@ -94,7 +128,7 @@ def resolve_track(
         else:
             search_start = time.monotonic()
             try:
-                candidates = provider.search(query)
+                candidates = _search_candidates(provider, query, metadata_cache)
             except Exception as error:  # noqa: BLE001
                 raise RetrievalError("search_failed", str(error)) from error
             search_elapsed = time.monotonic() - search_start

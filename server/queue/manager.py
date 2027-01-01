@@ -231,7 +231,8 @@ class PreloadManager:
             arl=self.settings.deezer_arl,
             work_dir=Path(self.settings.cache_dir) / "streamrip",
         )
-        lookup = lookup_for_queue_track(track)
+        metadata_cache = getattr(self.state, "metadata_cache", None)
+        lookup = lookup_for_queue_track(track, metadata_cache=metadata_cache)
         query = track_query(track, lookup.candidate)
         audio_key = audio_cache_key(query)
         analysis_key = audio_key
@@ -248,6 +249,7 @@ class PreloadManager:
                 cache,
                 thresholds=provider.thresholds,
                 preselected=[lookup.candidate] if lookup.candidate is not None else None,
+                metadata_cache=metadata_cache,
             )
         except RetrievalError as error:
             self._set(

@@ -8,7 +8,7 @@
  */
 
 import type { FrameState } from "../families/types";
-import { angularDeltaDeg, type Point3 } from "./aim";
+import { angularDeltaDeg, axisMotorBounds, type Point3 } from "./aim";
 import type { LightArc } from "./arc";
 import type { CueMovementLayer } from "./compiler";
 import { hash01 } from "./hash";
@@ -157,7 +157,189 @@ export function solveMobilePose(fixture: Fixture, point: Point3): MobilePose {
 /** Cible 3D et pose moteur d'une tête pour la frame courante. */
 export function mobileAim(input: MobileAimInput): MobilePose {
   const target = mobileAimTarget(input);
-  return solveMobilePose(input.fixture, target);
+  return applyAngularSweep(
+    solveMobilePose(input.fixture, target),
+    input.fixture,
+    angularSweepForInput(input, musicalGrid(input.frame)),
+  );
+}
+
+/** Demi-amplitudes pan et tilt du balayage angulaire, en degrés. */
+interface AngularOffset {
+  panDeg: number;
+  tiltDeg: number;
+}
+
+/**
+ * Balayage angulaire ample d'une figure, en degrés moteur ajoutés à la pose.
+ *
+ * La période est de deux mesures pour que de grands débattements restent
+ * crédibles sans dépasser la vitesse maximale : l'amplitude est plafonnée par
+ * la vitesse du moteur sur la durée réelle du cycle. L'intensité suit la
+ * section musicale (calme discret, montée et drop larges) et s'annule aux
+ * frontières de cue, pendant les retraits et pendant le snap de drop.
+ */
+function angularSweepForInput(input: MobileAimInput, grid: MusicalGrid): AngularOffset {
+  const current = angularSweep(input, input.figure, grid);
+  const mix = input.figureMix === undefined ? 1 : clamp01(input.figureMix);
+  if (
+    input.previousFigure === undefined ||
+    input.previousFigure === input.figure ||
+    mix >= 1
+  ) {
+    return current;
+  }
+  const previous = angularSweep(input, input.previousFigure, grid);
+  return {
+    panDeg: lerp(previous.panDeg, current.panDeg, mix),
+    tiltDeg: lerp(previous.tiltDeg, current.tiltDeg, mix),
+  };
+}
+
+function angularSweep(
+  input: MobileAimInput,
+  kind: MovementKind,
+  grid: MusicalGrid,
+): AngularOffset {
+  const figure = mobileFigure(kind, input.frame, input.fixture.role === "accent");
+  if (figure === "saut") return { panDeg: 0, tiltDeg: 0 };
+  // Une zone morte est une consigne de sécurité : on garde alors la figure
+  // repliée d'origine, qui ne quitte jamais la zone utile.
+  if (input.patch.zone.dead !== null) return { panDeg: 0, tiltDeg: 0 };
+  const frame = input.frame;
+  const beatSec = beatPeriodSecOf(frame);
+  const cycleBeats = Math.max(1, grid.meter * angularCycleBars(frame));
+  const periodSec = Math.max(0.25, cycleBeats * beatSec);
+  const angularRate = (2 * Math.PI) / periodSec;
+  const panCap = (TUNING.panMaxSpeedDegPerSec * TUNING.mobileAngularSpeedSafety) / angularRate;
+  const tiltCap =
+    (TUNING.tiltMaxSpeedDegPerSec * TUNING.mobileAngularSpeedSafety) / angularRate;
+  let intensity = angularIntensity(input);
+  if (input.deviceCount === 2 && input.fixture.role !== "accent") {
+    // En duo, le balayage suit la main : le meneur balaie, le répondant tient
+    // sa cible jusqu'à son tour.
+    intensity *= clamp01(
+      duoLeadWeight(input.deviceIndex, grid.beats, { meterBeats: grid.meter }),
+    );
+  }
+  if (intensity <= 1e-6) return { panDeg: 0, tiltDeg: 0 };
+  const panAmp = Math.min(TUNING.mobileAngularPanAmplitudeDeg, panCap) * intensity;
+  const tiltAmp = Math.min(TUNING.mobileAngularTiltAmplitudeDeg, tiltCap) * intensity;
+
+  const side = physicalSide(input);
+  let phase = (2 * Math.PI * grid.beats) / cycleBeats;
+  if (side > 0) phase += Math.PI * 0.5;
+  if (input.deviceCount >= 3) {
+    phase += (input.deviceIndex / input.deviceCount) * Math.PI * 2;
+  }
+  const wave = Math.sin(phase);
+  return {
+    panDeg: wave * panAmp,
+    tiltDeg: wave * tiltAmp * TUNING.mobileAngularTiltShare,
+  };
+}
+
+/** Durée du cycle angulaire en mesures : la montée accélère le balayage. */
+function angularCycleBars(frame: FrameState): number {
+  if (isDropContext(frame)) return 2;
+  if (frame.scene.role === "montee") return 1;
+  return TUNING.mobileAngularCycleBars;
+}
+
+/** Intensité du balayage angulaire selon la section et les enveloppes. */
+function angularIntensity(input: MobileAimInput): number {
+  const frame = input.frame;
+  const build = clamp01(frame.build);
+  const rest = clamp01(frame.rest ?? 0);
+  const withdrawal = clamp01(frame.withdrawal ?? 0);
+  const role = frame.scene.role;
+  if (isDropContext(frame)) {
+    // Pendant un drop, le balayage ne dépend ni de la figure, ni de l'arc, ni
+    // du profil : le snap et son afterglow restent identiques d'une partition
+    // à l'autre tant que le drop est actif.
+    const dropIntensity = (1 - 0.5 * rest) * (1 - 0.35 * withdrawal);
+    return clamp01(dropIntensity * boundaryEnvelope(frame));
+  }
+  let intensity: number;
+  if (role === "intro") intensity = 0.45;
+  else if (role === "couplet") intensity = 0.6;
+  else if (role === "refrain") intensity = 0.88;
+  else if (role === "montee") intensity = 0.55 + 0.45 * build;
+  else if (role === "finale") intensity = 0.82;
+  else intensity = 0.66;
+  const arc = input.arc ?? null;
+  if (arc !== null && input.fixture.role !== "accent") {
+    const motion = Number.isFinite(arc.motion) ? clamp01(arc.motion) : 1;
+    intensity *= TUNING.arcMotionFloor + (1 - TUNING.arcMotionFloor) * motion;
+  }
+  intensity *= 1 - 0.5 * rest;
+  intensity *= 1 - 0.35 * withdrawal;
+  // Le show sur toile garde ses faisceaux dans le plan de l'écran : le
+  // balayage ample s'efface quand le refrain ou un retrait y ramène la tête.
+  if (input.fixture.role !== "accent" && patchHasScreen(input)) {
+    const screenWeight = prefersScreen(input)
+      ? 1
+      : Math.max(clamp01(frame.chorus ?? 0), withdrawal);
+    intensity *= 1 - screenWeight;
+  }
+  intensity *= boundaryEnvelope(frame);
+  return clamp01(intensity);
+}
+
+/** Côté physique de l'appareil, indépendant de la couche et de ses équipes. */
+function physicalSide(input: MobileAimInput): -1 | 1 {
+  const lateral = input.lateral;
+  if (lateral !== undefined && Number.isFinite(lateral) && Math.abs(lateral) > 0.1) {
+    return lateral < 0 ? -1 : 1;
+  }
+  if (input.deviceCount > 1) return input.deviceIndex % 2 === 0 ? -1 : 1;
+  return -1;
+}
+
+/** Applique le balayage à la pose de base, borné dans la course avec marge. */
+function applyAngularSweep(
+  base: MobilePose,
+  fixture: Fixture,
+  sweep: AngularOffset,
+): MobilePose {
+  if (Math.abs(sweep.panDeg) < 1e-9 && Math.abs(sweep.tiltDeg) < 1e-9) return base;
+  const orientation = fixture.placement.orientation;
+  const panBounds = axisMotorBounds(orientation, "pan");
+  const tiltBounds = axisMotorBounds(orientation, "tilt");
+  const margin = TUNING.mobileAngularMarginDeg;
+  const marginPan = Math.min(margin, Math.max(0, panBounds.spanDeg / 2 - 0.5));
+  const marginTilt = Math.min(margin, Math.max(0, tiltBounds.spanDeg / 2 - 0.5));
+  const rawPan = base.panMotorDeg + sweep.panDeg;
+  let panMotorDeg: number;
+  if (panBounds.spanDeg >= 360) {
+    // Une course d'au moins un tour est un cercle : le balayage est replié
+    // dans la plage près de la position de base, sans butée ni couture.
+    const wrapped = panBounds.minDeg + modulo(rawPan - panBounds.minDeg, 360);
+    if (panBounds.spanDeg <= 360 + 1e-6) {
+      panMotorDeg = wrapped;
+    } else {
+      let best = wrapped;
+      for (
+        let candidate = wrapped + 360;
+        candidate <= panBounds.maxDeg + 1e-9;
+        candidate += 360
+      ) {
+        if (Math.abs(candidate - rawPan) < Math.abs(best - rawPan)) best = candidate;
+      }
+      panMotorDeg = clamp(best, panBounds.minDeg, panBounds.maxDeg);
+    }
+  } else {
+    panMotorDeg = clamp(rawPan, panBounds.minDeg + marginPan, panBounds.maxDeg - marginPan);
+  }
+  return {
+    ...base,
+    panMotorDeg,
+    tiltMotorDeg: clamp(
+      base.tiltMotorDeg + sweep.tiltDeg,
+      tiltBounds.minDeg + marginTilt,
+      tiltBounds.maxDeg - marginTilt,
+    ),
+  };
 }
 
 /** Plan cinématique d'une figure pour la tête évaluée. */

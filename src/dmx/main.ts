@@ -23,8 +23,11 @@ import {
   calibrationDmxForTarget,
   calibrationFrameFor,
   canCalibrateLive,
+  defaultForwardDeg,
   isCalibrationCoherent,
+  mechanicalReferenceDmx,
   recordedSampleForPoint,
+  solveMechanicalCalibration,
   solveMultiCalibration,
 } from "../core/dmx/calibration";
 import { aimPointsForFixture, autoAimPoints } from "../core/dmx/points";
@@ -195,6 +198,10 @@ const calibrationTiltFineField = byId<HTMLElement>("calibration-tilt-fine-field"
 const calibrationPoint = byId<HTMLSelectElement>("calibration-point");
 const calibrationPointSend = byId<HTMLButtonElement>("calibration-point-send");
 const calibrationPointRecord = byId<HTMLButtonElement>("calibration-point-record");
+const calibrationForward = byId<HTMLSelectElement>("calibration-forward");
+const calibrationMechanicalSend = byId<HTMLButtonElement>("calibration-mechanical-send");
+const calibrationMechanicalRecord = byId<HTMLButtonElement>("calibration-mechanical-record");
+const calibrationMechanicalStatus = byId<HTMLParagraphElement>("calibration-mechanical-status");
 const calibrationSamples = byId<HTMLDivElement>("calibration-samples");
 const calibrationGamepad = byId<HTMLParagraphElement>("calibration-gamepad");
 const calibrationTargetHint = byId<HTMLParagraphElement>("calibration-target-hint");
@@ -401,6 +408,10 @@ function calibrationSamplesFor(fixture: Fixture): CalibrationSample[] {
 }
 
 function calibrationSummary(fixture: Fixture): string {
+  if (fixture.mechanicalCalibration !== undefined) {
+    return `repère mécanique ${fixture.mechanicalCalibration.forwardDeg}° · pan ` +
+      `${fixture.mechanicalCalibration.pan} · tilt ${fixture.mechanicalCalibration.tilt}`;
+  }
   const samples = calibrationSamplesFor(fixture);
   const count = samples.length;
   if (count === 0) return "aucun point calibré";
@@ -432,8 +443,25 @@ function renderCalibration(fixture: Fixture | null): void {
   calibrationTiltFineField.hidden = !hasFineAxis(fixture, "tilt");
   renderCalibrationPointOptions(fixture);
   updateCalibrationHint(fixture);
+  syncMechanicalCalibration(fixture);
   renderCalibrationSamples(fixture);
   startGamepadLoop();
+}
+
+function mechanicalForwardDeg(fixture: Fixture): number {
+  const raw = Number(calibrationForward.value);
+  return Number.isFinite(raw) ? raw : defaultForwardDeg(fixture);
+}
+
+/** Reflète le repère mécanique courant dans le sélecteur et le statut. */
+function syncMechanicalCalibration(fixture: Fixture): void {
+  const reading = fixture.mechanicalCalibration;
+  calibrationForward.value = String(reading?.forwardDeg ?? defaultForwardDeg(fixture));
+  calibrationMechanicalStatus.textContent = reading === undefined
+    ? "Aucun repère mécanique : choisis une direction, règle les curseurs pour que le faisceau soit horizontal dans cette direction, puis relève."
+    : `Repère ${reading.forwardDeg}° · pan ${reading.pan} · tilt ${reading.tilt}` +
+      (reading.panFine !== undefined ? ` · pan fin ${reading.panFine}` : "") +
+      (reading.tiltFine !== undefined ? ` · tilt fin ${reading.tiltFine}` : "");
 }
 
 /** Remplit la liste des points de visée du calibrage guidé. */
@@ -1423,6 +1451,69 @@ calibrationPoint.addEventListener("change", () => {
 
 calibrationPointSend.addEventListener("click", sendCalibrationToPoint);
 calibrationPointRecord.addEventListener("click", recordCalibrationPoint);
+
+/* ------------------------------------------ Repère mécanique sans salle mesurée */
+
+calibrationForward.addEventListener("change", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  const reading = fixture.mechanicalCalibration;
+  if (reading === undefined) {
+    updateCalibrationHint(fixture);
+    return;
+  }
+  const forwardDeg = mechanicalForwardDeg(fixture);
+  const next = { ...reading, forwardDeg };
+  const orientation = solveMechanicalCalibration(fixture, next);
+  commit(() => {
+    fixture.mechanicalCalibration = next;
+    fixture.placement.orientation = orientation;
+  });
+  calibrationStatus.textContent =
+    `Repère ${forwardDeg}° · zéro pan ${orientation.panZeroDeg}° · tilt ${orientation.tiltZeroDeg}°`;
+  renderFixtureDetail();
+  paintSimulator();
+});
+
+calibrationMechanicalSend.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  const forwardDeg = mechanicalForwardDeg(fixture);
+  const dmx = mechanicalReferenceDmx(fixture, forwardDeg);
+  setCalibrationSliders(dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
+  writeCalibrationFrame(fixture, dmx.pan, dmx.tilt, dmx.panFine ?? 0, dmx.tiltFine ?? 0);
+  calibrationMechanicalStatus.textContent =
+    `Repère ${forwardDeg}° envoyé · pan ${dmx.pan} · tilt ${dmx.tilt}`;
+  paintSimulator();
+});
+
+calibrationMechanicalRecord.addEventListener("click", () => {
+  const fixture = selectedFixture();
+  if (fixture === null || !calibrating) return;
+  const forwardDeg = mechanicalForwardDeg(fixture);
+  const pan = Number(calibrationPan.value);
+  const tilt = Number(calibrationTilt.value);
+  const panFine = hasFineAxis(fixture, "pan") ? Number(calibrationPanFine.value) : undefined;
+  const tiltFine = hasFineAxis(fixture, "tilt") ? Number(calibrationTiltFine.value) : undefined;
+  const reading = {
+    forwardDeg,
+    pan,
+    ...(panFine !== undefined ? { panFine } : {}),
+    tilt,
+    ...(tiltFine !== undefined ? { tiltFine } : {}),
+  };
+  const orientation = solveMechanicalCalibration(fixture, reading);
+  commit(() => {
+    fixture.mechanicalCalibration = reading;
+    fixture.placement.orientation = orientation;
+  });
+  calibrationStatus.textContent =
+    `Repère ${forwardDeg}° enregistré · zéro pan ${orientation.panZeroDeg}° · ` +
+    `tilt ${orientation.tiltZeroDeg}°`;
+  renderFixtureDetail();
+  writeCalibrationFrame(fixture, pan, tilt, panFine ?? 0, tiltFine ?? 0);
+  paintSimulator();
+});
 
 /* --------------------------------------------------- Manette de calibrage */
 

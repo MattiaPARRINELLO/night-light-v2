@@ -17,13 +17,39 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from ..retrieve.metadata_cache import MetadataCache
 from ..tls import ssl_context
 from .deezer_account import cover_url, proxy_cover_url
 
 DEEZER_API = "https://api.deezer.com"
 DEEZER_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
 DISCOVER_BUDGET_SEC = 10.0
+SEARCH_CACHE_TTL_SEC = 7 * 24 * 3600
+SEARCH_NEGATIVE_TTL_SEC = 3600
+COVER_CACHE_TTL_SEC = 180 * 24 * 3600
 _LOGGER = logging.getLogger("night-light.player")
+
+
+def _cached_search(
+    namespace: str,
+    key: str,
+    producer: Any,
+    *,
+    cache: MetadataCache | None,
+    ttl_sec: float,
+    negative_ttl_sec: float,
+) -> Any:
+    if cache is None:
+        return producer()
+    return cache.get_or_compute(
+        namespace,
+        key,
+        producer,
+        ttl_sec=ttl_sec,
+        negative_ttl_sec=negative_ttl_sec,
+        is_negative=lambda value: isinstance(value, dict) and not value.get("items"),
+    )
+
 
 # Variantes qui polluent la recherche quand l'utilisateur ne les demande pas.
 _SEARCH_NOISE = re.compile(
@@ -75,63 +101,104 @@ def _item_from_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def search_deezer_tracks(query: str, limit: int = SEARCH_LIMIT, offset: int = 0) -> dict[str, Any]:
+def search_deezer_tracks(
+    query: str,
+    limit: int = SEARCH_LIMIT,
+    offset: int = 0,
+    *,
+    cache: MetadataCache | None = None,
+) -> dict[str, Any]:
     """Page de titres Deezer : liste vide et total nul si Deezer est injoignable."""
     cleaned = query.strip()
     start = max(0, offset)
     if cleaned == "":
         return {"items": [], "total": 0}
     bounded = max(1, min(limit, 100))
-    url = f"{DEEZER_API}/search/track?q={urllib.parse.quote(cleaned)}&limit={bounded}&index={start}"
-    try:
-        payload = _get_json(url)
-    except (OSError, urllib.error.URLError, ValueError):
-        return {"items": [], "total": 0}
-    if payload.get("error"):
-        return {"items": [], "total": 0}
-    data = payload.get("data")
-    if not isinstance(data, list):
-        return {"items": [], "total": 0}
-    items: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    filter_noise = _SEARCH_NOISE.search(cleaned) is None
-    for raw in data:
-        if not isinstance(raw, dict):
-            continue
-        item = _item_from_payload(raw)
-        if item is None:
-            continue
-        title = str(item.get("title") or "")
-        if filter_noise and _SEARCH_NOISE.search(title) is not None:
-            continue
-        key = f"{title.strip().lower()}|{str(item.get('artist') or '').strip().lower()}"
-        if key in seen:
-            continue
-        seen.add(key)
-        items.append(item)
-    try:
-        total = int(payload.get("total"))
-    except (TypeError, ValueError):
-        total = start + len(items)
-    return {"items": items[:bounded], "total": max(total, start + len(items[:bounded]))}
+    key = f"track|{' '.join(cleaned.casefold().split())}|{bounded}|{start}"
+
+    def fetch() -> dict[str, Any]:
+        url = (
+            f"{DEEZER_API}/search/track?q={urllib.parse.quote(cleaned)}"
+            f"&limit={bounded}&index={start}"
+        )
+        try:
+            payload = _get_json(url)
+        except (OSError, urllib.error.URLError, ValueError):
+            return {"items": [], "total": 0}
+        if payload.get("error"):
+            return {"items": [], "total": 0}
+        data = payload.get("data")
+        if not isinstance(data, list):
+            return {"items": [], "total": 0}
+        items: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        filter_noise = _SEARCH_NOISE.search(cleaned) is None
+        for raw in data:
+            if not isinstance(raw, dict):
+                continue
+            item = _item_from_payload(raw)
+            if item is None:
+                continue
+            title = str(item.get("title") or "")
+            if filter_noise and _SEARCH_NOISE.search(title) is not None:
+                continue
+            dedupe = f"{title.strip().lower()}|{str(item.get('artist') or '').strip().lower()}"
+            if dedupe in seen:
+                continue
+            seen.add(dedupe)
+            items.append(item)
+        try:
+            total = int(payload.get("total"))
+        except (TypeError, ValueError):
+            total = start + len(items)
+        return {"items": items[:bounded], "total": max(total, start + len(items[:bounded]))}
+
+    return _cached_search(
+        "public-search",
+        key,
+        fetch,
+        cache=cache,
+        ttl_sec=SEARCH_CACHE_TTL_SEC,
+        negative_ttl_sec=SEARCH_NEGATIVE_TTL_SEC,
+    )
 
 
-def fetch_deezer_cover(deezer_id: str) -> str | None:
+def fetch_deezer_cover(
+    deezer_id: str,
+    *,
+    cache: MetadataCache | None = None,
+) -> str | None:
     """Pochette d'un morceau Deezer connu par son identifiant."""
     cleaned = deezer_id.strip()
     if cleaned == "" or not cleaned.isdigit():
         return None
-    try:
-        payload = _get_json(f"{DEEZER_API}/track/{cleaned}")
-    except (OSError, urllib.error.URLError, ValueError):
-        return None
-    album = payload.get("album")
-    if not isinstance(album, dict):
-        return None
-    raw = album.get("cover_medium") or album.get("cover_big")
-    if isinstance(raw, str) and raw.strip() != "":
-        return proxy_cover_url(raw)
-    return cover_url(album.get("cover"))
+
+    def fetch() -> dict[str, Any]:
+        try:
+            payload = _get_json(f"{DEEZER_API}/track/{cleaned}")
+        except (OSError, urllib.error.URLError, ValueError):
+            return {"cover": None}
+        album = payload.get("album")
+        if not isinstance(album, dict):
+            return {"cover": None}
+        raw = album.get("cover_medium") or album.get("cover_big")
+        if isinstance(raw, str) and raw.strip() != "":
+            return {"cover": proxy_cover_url(raw)}
+        return {"cover": cover_url(album.get("cover"))}
+
+    if cache is None:
+        result = fetch()
+    else:
+        result = cache.get_or_compute(
+            "cover",
+            cleaned,
+            fetch,
+            ttl_sec=COVER_CACHE_TTL_SEC,
+            negative_ttl_sec=SEARCH_NEGATIVE_TTL_SEC,
+            is_negative=lambda value: not value.get("cover"),
+        )
+    cover = result.get("cover") if isinstance(result, dict) else None
+    return cover if isinstance(cover, str) and cover else None
 
 
 def _picture(payload: dict[str, Any]) -> str | None:
@@ -190,7 +257,12 @@ def _collection_item(kind: str, payload: dict[str, Any]) -> dict[str, Any] | Non
 
 
 def search_deezer_collection(
-    kind: str, query: str, limit: int = 8, offset: int = 0
+    kind: str,
+    query: str,
+    limit: int = 8,
+    offset: int = 0,
+    *,
+    cache: MetadataCache | None = None,
 ) -> dict[str, Any]:
     """Recherche Deezer albums, artistes ou playlists, avec pagination."""
     cleaned = query.strip()
@@ -198,30 +270,43 @@ def search_deezer_collection(
     if cleaned == "" or kind not in ("album", "artist", "playlist"):
         return {"items": [], "total": 0}
     bounded = max(1, min(limit, 50))
-    url = (
-        f"{DEEZER_API}/search/{kind}?q={urllib.parse.quote(cleaned)}&limit={bounded}&index={start}"
+    key = f"{kind}|{' '.join(cleaned.casefold().split())}|{bounded}|{start}"
+
+    def fetch() -> dict[str, Any]:
+        url = (
+            f"{DEEZER_API}/search/{kind}?q={urllib.parse.quote(cleaned)}"
+            f"&limit={bounded}&index={start}"
+        )
+        try:
+            payload = _get_json(url)
+        except (OSError, urllib.error.URLError, ValueError):
+            return {"items": [], "total": 0}
+        if payload.get("error"):
+            return {"items": [], "total": 0}
+        data = payload.get("data")
+        if not isinstance(data, list):
+            return {"items": [], "total": 0}
+        items: list[dict[str, Any]] = []
+        for raw in data:
+            if not isinstance(raw, dict):
+                continue
+            item = _collection_item(kind, raw)
+            if item is not None:
+                items.append(item)
+        try:
+            total = int(payload.get("total"))
+        except (TypeError, ValueError):
+            total = start + len(items)
+        return {"items": items[:bounded], "total": max(total, start + len(items[:bounded]))}
+
+    return _cached_search(
+        "public-search",
+        key,
+        fetch,
+        cache=cache,
+        ttl_sec=SEARCH_CACHE_TTL_SEC,
+        negative_ttl_sec=SEARCH_NEGATIVE_TTL_SEC,
     )
-    try:
-        payload = _get_json(url)
-    except (OSError, urllib.error.URLError, ValueError):
-        return {"items": [], "total": 0}
-    if payload.get("error"):
-        return {"items": [], "total": 0}
-    data = payload.get("data")
-    if not isinstance(data, list):
-        return {"items": [], "total": 0}
-    items: list[dict[str, Any]] = []
-    for raw in data:
-        if not isinstance(raw, dict):
-            continue
-        item = _collection_item(kind, raw)
-        if item is not None:
-            items.append(item)
-    try:
-        total = int(payload.get("total"))
-    except (TypeError, ValueError):
-        total = start + len(items)
-    return {"items": items[:bounded], "total": max(total, start + len(items[:bounded]))}
 
 
 def _track_item(payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -253,7 +338,12 @@ def _track_item(payload: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def deezer_collection_tracks(
-    kind: str, collection_id: str, limit: int = 100, offset: int = 0
+    kind: str,
+    collection_id: str,
+    limit: int = 100,
+    offset: int = 0,
+    *,
+    cache: MetadataCache | None = None,
 ) -> dict[str, Any]:
     """Morceaux d'un album, du top d'un artiste ou d'une playlist publique."""
     cleaned_id = collection_id.strip()
@@ -261,38 +351,50 @@ def deezer_collection_tracks(
     if cleaned_id == "" or not cleaned_id.isdigit() or kind not in ("album", "artist", "playlist"):
         return {"items": [], "total": 0, "offset": start, "limit": limit}
     bounded = max(1, min(limit, 500))
-    if kind == "album":
-        url = f"{DEEZER_API}/album/{cleaned_id}/tracks?limit={bounded}&index={start}"
-    elif kind == "artist":
-        url = f"{DEEZER_API}/artist/{cleaned_id}/top?limit={bounded}&index={start}"
-    else:
-        url = f"{DEEZER_API}/playlist/{cleaned_id}/tracks?limit={bounded}&index={start}"
-    try:
-        payload = _get_json(url)
-    except (OSError, urllib.error.URLError, ValueError):
-        return {"items": [], "total": 0, "offset": start, "limit": bounded}
-    if payload.get("error"):
-        return {"items": [], "total": 0, "offset": start, "limit": bounded}
-    data = payload.get("data")
-    if not isinstance(data, list):
-        return {"items": [], "total": 0, "offset": start, "limit": bounded}
-    items: list[dict[str, Any]] = []
-    for raw in data:
-        if not isinstance(raw, dict):
-            continue
-        item = _track_item(raw)
-        if item is not None:
-            items.append(item)
-    try:
-        total = int(payload.get("total"))
-    except (TypeError, ValueError):
-        total = start + len(items)
-    return {
-        "items": items[:bounded],
-        "total": max(total, start + len(items[:bounded])),
-        "offset": start,
-        "limit": bounded,
-    }
+    key = f"{kind}|{cleaned_id}|{bounded}|{start}"
+
+    def fetch() -> dict[str, Any]:
+        if kind == "album":
+            url = f"{DEEZER_API}/album/{cleaned_id}/tracks?limit={bounded}&index={start}"
+        elif kind == "artist":
+            url = f"{DEEZER_API}/artist/{cleaned_id}/top?limit={bounded}&index={start}"
+        else:
+            url = f"{DEEZER_API}/playlist/{cleaned_id}/tracks?limit={bounded}&index={start}"
+        try:
+            payload = _get_json(url)
+        except (OSError, urllib.error.URLError, ValueError):
+            return {"items": [], "total": 0, "offset": start, "limit": bounded}
+        if payload.get("error"):
+            return {"items": [], "total": 0, "offset": start, "limit": bounded}
+        data = payload.get("data")
+        if not isinstance(data, list):
+            return {"items": [], "total": 0, "offset": start, "limit": bounded}
+        items: list[dict[str, Any]] = []
+        for raw in data:
+            if not isinstance(raw, dict):
+                continue
+            item = _track_item(raw)
+            if item is not None:
+                items.append(item)
+        try:
+            total = int(payload.get("total"))
+        except (TypeError, ValueError):
+            total = start + len(items)
+        return {
+            "items": items[:bounded],
+            "total": max(total, start + len(items[:bounded])),
+            "offset": start,
+            "limit": bounded,
+        }
+
+    return _cached_search(
+        "collection",
+        key,
+        fetch,
+        cache=cache,
+        ttl_sec=SEARCH_CACHE_TTL_SEC,
+        negative_ttl_sec=SEARCH_NEGATIVE_TTL_SEC,
+    )
 
 
 _DISCOVER_CACHE: dict[str, dict[str, Any]] = {}
