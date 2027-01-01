@@ -14,8 +14,11 @@ import {
   calibrationDmxForTarget,
   calibrationFrameFor,
   canCalibrateLive,
+  defaultForwardDeg,
   isCalibrationCoherent,
+  mechanicalReferenceDmx,
   recordedSampleForPoint,
+  solveMechanicalCalibration,
   solveMultiCalibration,
 } from "../../src/core/dmx/calibration";
 import { cloneFixture } from "../../src/core/dmx/fixtures";
@@ -485,5 +488,100 @@ describe("cohérence des relevés", () => {
     const solution = solveMultiCalibration(washFixture(), samples);
     expect(solution.rmsDeg).toBeGreaterThan(8);
     expect(isCalibrationCoherent(solution)).toBe(false);
+  });
+});
+
+describe("calibrage mécanique indépendant de la salle", () => {
+  test("retrouve le zéro pan et tilt depuis un repère horizontal", () => {
+    const reference = washFixture();
+    const forwardDeg = defaultForwardDeg(reference);
+    const dmx = mechanicalReferenceDmx(reference, forwardDeg);
+    const reading = {
+      forwardDeg,
+      pan: dmx.pan,
+      ...(dmx.panFine !== undefined ? { panFine: dmx.panFine } : {}),
+      tilt: dmx.tilt,
+      ...(dmx.tiltFine !== undefined ? { tiltFine: dmx.tiltFine } : {}),
+    };
+    const wrong = washFixture();
+    wrong.placement.orientation = {
+      ...wrong.placement.orientation,
+      panZeroDeg: 20,
+      tiltZeroDeg: -10,
+    };
+
+    const orientation = solveMechanicalCalibration(wrong, reading);
+
+    expect(Math.abs(orientation.panZeroDeg - -90)).toBeLessThan(1);
+    expect(Math.abs(orientation.tiltZeroDeg - 16.7)).toBeLessThan(1);
+  });
+
+  test("retrouve le zéro d'une lyre 16 bits", () => {
+    const reference = lyreFixture();
+    const forwardDeg = defaultForwardDeg(reference);
+    const dmx = mechanicalReferenceDmx(reference, forwardDeg);
+    const wrong = lyreFixture();
+    wrong.placement.orientation = {
+      ...wrong.placement.orientation,
+      panZeroDeg: 20,
+      tiltZeroDeg: -10,
+    };
+
+    const orientation = solveMechanicalCalibration(wrong, {
+      forwardDeg,
+      pan: dmx.pan,
+      panFine: dmx.panFine,
+      tilt: dmx.tilt,
+      tiltFine: dmx.tiltFine,
+    });
+
+    expect(Math.abs(orientation.panZeroDeg - -90)).toBeLessThan(1);
+    expect(Math.abs(orientation.tiltZeroDeg - -30)).toBeLessThan(1);
+  });
+
+  test("la direction de référence ne dépend pas des dimensions de la salle", () => {
+    const fixture = washFixture();
+    fixture.placement.position = { x: 2, y: 0, z: 0 };
+    const expected = defaultForwardDeg(fixture);
+    const rooms = [
+      { width: 10, depth: 8, height: 4, trussHeight: 3.5 },
+      { width: 20, depth: 15, height: 8, trussHeight: 7 },
+    ];
+
+    for (const room of rooms) {
+      const patch: Patch = { ...createEmptyPatch(), room };
+      const solution = validatePatch({
+        ...patch,
+        fixtures: [{ ...fixture, mechanicalCalibration: { forwardDeg: expected, pan: 128, tilt: 128 } }],
+      });
+      expect(solution.ok).toBe(true);
+      if (!solution.ok) continue;
+      expect(defaultForwardDeg(solution.patch.fixtures[0]!)).toBe(expected);
+      expect(solution.patch.fixtures[0]!.mechanicalCalibration?.forwardDeg).toBe(expected);
+    }
+  });
+
+  test("le patch refait le zéro depuis le calibrage mécanique sauvegardé", () => {
+    const fixture = washFixture();
+    const forwardDeg = defaultForwardDeg(fixture);
+    const dmx = mechanicalReferenceDmx(fixture, forwardDeg);
+    const saved = {
+      ...fixture,
+      mechanicalCalibration: {
+        forwardDeg,
+        pan: dmx.pan,
+        tilt: dmx.tilt,
+      },
+    };
+    const result = parsePatch(
+      JSON.stringify({ ...patchWith(saved), version: PATCH_VERSION }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const restored = result.patch.fixtures[0]!;
+    expect(restored.mechanicalCalibration?.forwardDeg).toBe(forwardDeg);
+    const orientation = solveMechanicalCalibration(restored, restored.mechanicalCalibration!);
+    expect(Math.abs(orientation.panZeroDeg - -90)).toBeLessThan(1);
+    expect(Math.abs(orientation.tiltZeroDeg - 16.7)).toBeLessThan(1);
   });
 });
