@@ -9,6 +9,7 @@ import type { Analysis } from "../types";
 import { TrackView } from "../core/view";
 import { dbgLog, debugLog } from "../core/debug";
 import { loadActivePreset, loadPresets, saveActivePreset } from "../core/dmx/presets";
+import { isHouseLightPresetId } from "../core/dmx/houseLight";
 import { estimatePlayerPositionMs } from "../core/playback";
 import { FAMILY_LABELS, normalizeEveningSeed, trackColorKey } from "../core/show";
 import { ControlLink, type DashboardCommand, type ShowMode, type ShowState } from "../shared/control";
@@ -243,14 +244,14 @@ export function installControl(Target: { prototype: App }): void {
    */
   Target.prototype.applyDmxPreset = function (this: App, id: string): void {
     const preset = loadPresets().find((entry) => entry.id === id);
-    if (preset === undefined) return;
+    if (preset === undefined && !isHouseLightPresetId(id)) return;
     const active = loadActivePreset();
     // Une autre fenêtre (page de setup) peut avoir avancé le compteur : le
     // nôtre repart toujours au-dessus pour rester strictement croissant.
     const previous = Math.max(presetSerials.get(this) ?? 0, active?.serial ?? 0);
     const serial = previous + 1;
     presetSerials.set(this, serial);
-    saveActivePreset({ id: preset.id, serial, at: Date.now() });
+    saveActivePreset({ id: preset?.id ?? id, serial, at: Date.now() });
   };
 
   /** Libère l'effet manuel DMX actif, depuis le dashboard ou l'écran de show. */

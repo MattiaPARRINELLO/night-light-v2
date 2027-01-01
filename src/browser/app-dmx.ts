@@ -18,6 +18,7 @@ import {
   smoothMotorAxis,
 } from "../core/dmx/aim";
 import { loadPatch, PATCH_STORAGE_KEY, UNIVERSE_SIZE } from "../core/dmx/patch";
+import { isHouseLightPresetId, overlayHouseLight } from "../core/dmx/houseLight";
 import { rigProfile } from "../core/dmx/rig";
 import { strobeFor } from "../core/dmx/strobe";
 import {
@@ -229,13 +230,22 @@ export class AppDmx {
         patch,
         screenHue: this.smoothScreenHue(this.screenHue(), dt),
       });
+      const livePreset = this.readActivePreset();
+      const houseLight = livePreset !== null && isHouseLightPresetId(livePreset.id);
       const univers = this.applyPresetLayer(base, now, patch, settings.blackout);
-      this.smoothMovement(univers, patch, dt);
+      if (houseLight) {
+        // Interrupteur de lumière : les têtes doivent être à leur place tout de
+        // suite, sans traîner à travers la salle.
+        this.smoothed.clear();
+        this.lastTarget.clear();
+      } else {
+        this.smoothMovement(univers, patch, dt);
+      }
       // Le strobe découpe le niveau à la cadence du transport : le lisser le
       // transformerait en vacillement. Il garde donc ses valeurs telles quelles,
       // comme le blackout et un effet manuel, qui doivent répondre au doigt.
       const strobe = strobeFor(frame, settings, rigProfile(patch).mode);
-      const passThrough = settings.blackout || this.activePreset !== null;
+      const passThrough = settings.blackout || this.activePreset !== null || houseLight;
       this.smoothLevels(univers, patch, dt, passThrough, strobe.active);
       this.updateResetWindow(frame, now);
       if (this.resetStartedAt !== null) {
@@ -299,8 +309,15 @@ export class AppDmx {
       this.activeSerial = active.serial;
       this.triggeredAt = now;
       this.releaseStartedAt = null;
-      this.activePreset =
-        this.loadPresetList().find((entry) => entry.id === active.id) ?? null;
+      this.activePreset = isHouseLightPresetId(active.id)
+        ? null
+        : this.loadPresetList().find((entry) => entry.id === active.id) ?? null;
+    }
+
+    // L'éclairage salle est intégré et universel : pas de fondu, pas de preset
+    // stocké à retrouver, la salle est éclairée dès la première image.
+    if (active !== null && isHouseLightPresetId(active.id)) {
+      return blackout ? base : overlayHouseLight(base, patch);
     }
 
     if (this.activePreset === null) return base;
