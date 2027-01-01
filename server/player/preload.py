@@ -129,7 +129,8 @@ class PreparationWorker:
             artist=entry.artist,
             duration_ms=int(entry.duration_sec * 1000) if entry.duration_sec > 0 else None,
         )
-        lookup = lookup_for_queue_track(track)
+        metadata_cache = getattr(self.state, "metadata_cache", None)
+        lookup = lookup_for_queue_track(track, metadata_cache=metadata_cache)
         if not entry.cover_url:
             cover_id = entry.deezer_id or (
                 lookup.candidate.source_id if lookup.candidate is not None else ""
@@ -157,6 +158,7 @@ class PreparationWorker:
                 audio_cache,
                 thresholds=provider.thresholds,
                 preselected=[lookup.candidate] if lookup.candidate is not None else None,
+                metadata_cache=metadata_cache,
             )
         except RetrievalError:
             if lookup.candidate is None:
@@ -168,6 +170,7 @@ class PreparationWorker:
                 provider,
                 audio_cache,
                 thresholds=provider.thresholds,
+                metadata_cache=metadata_cache,
             )
         already_cached = analysis_cache.get(analysis_key) if analysis_cache is not None else None
         if already_cached is not None:
