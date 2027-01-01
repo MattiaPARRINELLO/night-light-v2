@@ -156,3 +156,22 @@ def test_preselected_candidate_skips_search(tmp_path) -> None:
     result = resolve_track(query, Provider(), cache, preselected=[candidate])
     assert result.timings.search_sec == 0.0
     assert result.candidate.source_id == "123"
+
+
+def test_isrc_lookup_is_cached(tmp_path: Path, monkeypatch) -> None:
+    from server.retrieve.metadata_cache import MetadataCache
+
+    calls = {"count": 0}
+
+    def fake_get(url, timeout=8.0):
+        calls["count"] += 1
+        return {"id": 123, "title": "Titre", "duration": 200, "artist": {"name": "Art"}}
+
+    monkeypatch.setattr(deezer, "_get_json", fake_get)
+    cache = MetadataCache(tmp_path / "metadata")
+    track = QueueTrack(source="spotify", isrc="FR123", title="T", artist="A", duration_ms=200_000)
+    first = deezer.lookup_for_queue_track(track, metadata_cache=cache)
+    second = deezer.lookup_for_queue_track(track, metadata_cache=cache)
+    assert first.method == "isrc" and second.method == "isrc"
+    assert second.candidate is not None and second.candidate.source_id == "123"
+    assert calls["count"] == 1

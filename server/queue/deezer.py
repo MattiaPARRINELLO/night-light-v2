@@ -10,11 +10,18 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+from ..retrieve.metadata_cache import MetadataCache
 from ..retrieve.models import Candidate, TrackQuery
 from ..tls import ssl_context
 from .models import QueueSnapshot, QueueTrack
 
 DEEZER_API = "https://api.deezer.com"
+ISRC_CACHE_TTL_SEC = 180 * 24 * 3600
+ISRC_NEGATIVE_TTL_SEC = 3600
+
+
+class _IsrcUnavailable(RuntimeError):
+    """Échec réseau ou réponse illisible, jamais mis en cache."""
 
 
 @dataclass
@@ -61,15 +68,44 @@ def candidate_for_queue_track(track: QueueTrack) -> Candidate:
     )
 
 
-def lookup_isrc(isrc: str, *, expected_duration_sec: float = 0.0) -> DeezerLookup:
-    """Résout un ISRC via l'API publique, avec contrôle de durée ±3 s."""
-    if not isrc.strip():
-        return DeezerLookup(None, "isrc_absent")
+def _fetch_track_payload(url: str) -> dict[str, Any] | None:
+    """Réponse utile de Deezer, `None` si le morceau n'existe pas, lève si réseau."""
     try:
-        payload = _get_json(f"{DEEZER_API}/track/isrc:{urllib.parse.quote(isrc.strip())}")
-    except (OSError, urllib.error.URLError, ValueError):
-        return DeezerLookup(None, "isrc_error")
+        payload = _get_json(url)
+    except (OSError, urllib.error.URLError, ValueError) as error:
+        raise _IsrcUnavailable(str(error)) from error
     if payload.get("error") or not payload.get("id"):
+        return None
+    return payload
+
+
+def lookup_isrc(
+    isrc: str,
+    *,
+    expected_duration_sec: float = 0.0,
+    metadata_cache: MetadataCache | None = None,
+) -> DeezerLookup:
+    """Résout un ISRC via l'API publique, avec contrôle de durée ±3 s."""
+    cleaned = isrc.strip()
+    if not cleaned:
+        return DeezerLookup(None, "isrc_absent")
+    url = f"{DEEZER_API}/track/isrc:{urllib.parse.quote(cleaned)}"
+    try:
+        if metadata_cache is None:
+            payload = _fetch_track_payload(url)
+        else:
+            stored = metadata_cache.get_or_compute(
+                "isrc",
+                cleaned.upper(),
+                lambda: {"payload": _fetch_track_payload(url)},
+                ttl_sec=ISRC_CACHE_TTL_SEC,
+                negative_ttl_sec=ISRC_NEGATIVE_TTL_SEC,
+                is_negative=lambda value: value.get("payload") is None,
+            )
+            payload = stored.get("payload") if isinstance(stored, dict) else None
+    except _IsrcUnavailable:
+        return DeezerLookup(None, "isrc_error")
+    if not payload or not payload.get("id"):
         return DeezerLookup(None, "isrc_not_found")
     try:
         duration = float(payload.get("duration") or 0.0)
@@ -89,12 +125,20 @@ def lookup_isrc(isrc: str, *, expected_duration_sec: float = 0.0) -> DeezerLooku
     return DeezerLookup(candidate, "isrc")
 
 
-def lookup_for_queue_track(track: QueueTrack) -> DeezerLookup:
+def lookup_for_queue_track(
+    track: QueueTrack,
+    *,
+    metadata_cache: MetadataCache | None = None,
+) -> DeezerLookup:
     """Ordre de résolution : ID Deezer, puis ISRC, sinon recherche."""
     if track.deezer_id:
         return DeezerLookup(candidate_for_queue_track(track), "deezer_id")
     if track.isrc:
-        lookup = lookup_isrc(track.isrc, expected_duration_sec=track.duration_sec)
+        lookup = lookup_isrc(
+            track.isrc,
+            expected_duration_sec=track.duration_sec,
+            metadata_cache=metadata_cache,
+        )
         if lookup.candidate is not None:
             return lookup
     return DeezerLookup(None, "search")
