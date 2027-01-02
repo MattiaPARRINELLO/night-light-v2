@@ -870,4 +870,12 @@ export const TUNING = {
   trioAccentOffset: 0.08,
   /** Part minimale du niveau conservée par un côté qui ne porte pas l'accent au trio, 0..1. */
   trioAccentOffSide: 0.12,
+  /**
+   * Plancher de nappe des washes fixes de fond du trio pendant un impact, 0..1.
+   *
+   * Le creux d'espace négatif ne doit pas éteindre le fond de la salle quand
+   * les accents et le relais mobile claquent : le wash de fond garde une part
+   * de sa lumière, hors creux planifié.
+   */
+  trioFondImpactFloor: 0.35,
 } as const;

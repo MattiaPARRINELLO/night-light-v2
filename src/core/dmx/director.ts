@@ -291,6 +291,9 @@ export function direct(input: DirectorInput): Uint8Array {
     compiled === null
       ? null
       : new Map(compiled.devices.map((device) => [device.fixtureId, device]));
+  // Le budget blanc du plan compilé commande toute la couche blanche du trio :
+  // sans autorisation, aucun canal W ne s'allume, même par un repli.
+  const trioWhiteAllowed = !trio || compiled === null || compiled.safety.white === true;
   const contrast = blendContrast(look.previous.contrast, look.current.contrast, look.mix);
   const kick = doubleKickFor(input.frame);
   const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
@@ -384,10 +387,16 @@ export function direct(input: DirectorInput): Uint8Array {
           : clamp01(planAccent.level / flashCap);
     if (trio) {
       if (planAccent !== null) {
-        const leader = planAccent.leader
-          ? TUNING.trioRoleLeaderWeight
-          : TUNING.trioRoleResponderWeight;
-        accentWeight = clamp01(accentWeight * leader);
+        // Un wash mobile porte déjà sa pondération de rôle dans le plan
+        // compilé : ne pas la multiplier une seconde fois par le poids de
+        // meneur ou de répondant. Les appareils fixes gardent ce facteur, qui
+        // distingue le fixe meneur de son répondant.
+        if (!isMobile(fixture)) {
+          const leader = planAccent.leader
+            ? TUNING.trioRoleLeaderWeight
+            : TUNING.trioRoleResponderWeight;
+          accentWeight = clamp01(accentWeight * leader);
+        }
       } else if (trioRole !== null) {
         accentWeight = clamp01(accentWeight * trioParticipationWeight(trioRole));
       } else if (side === 0) {
@@ -583,8 +592,14 @@ export function direct(input: DirectorInput): Uint8Array {
         // La pointe blanche de seconde moitié (mono uniquement, dropChoreo est
         // nul hors singleFixture) prend le pas sur l'excursion de teinte ce
         // temps-là : un seul effet par frame, jamais le blanc et la teinte.
+        const trioStrobeWhiteAllowed =
+          !trio ||
+          planAccent === null ||
+          (trioWhiteAllowed && planAccent.active && planAccent.white);
         const requestedWhite =
-          strobe.color === "blanc" && (accentMix <= 0 || dropChoreo.whiteSpike);
+          trioStrobeWhiteAllowed &&
+          strobe.color === "blanc" &&
+          (accentMix <= 0 || dropChoreo.whiteSpike);
         const pairMobile = isPair && isMobile(fixture);
         const pairFixed = isPair && !isMobile(fixture);
         // Dans le couple, le fixe garde son blanc pour les kicks et
@@ -625,8 +640,12 @@ export function direct(input: DirectorInput): Uint8Array {
         if (canApply(fixture, "couleur")) {
           if (white) {
             // Même règle que pour un accent : sans canal W, blanchir exige
-            // d'allumer les trois composantes.
-            writeAccentColor(univers, fixture, colorLevel);
+            // d'allumer les trois composantes. Au trio, la part blanche du
+            // strobe suit la pondération coordonnée du plan d'accent au lieu
+            // d'un blanc plein indifférencié.
+            const whiteColorLevel =
+              trio && planAccent !== null ? clamp01(accentWeight) : colorLevel;
+            writeAccentColor(univers, fixture, whiteColorLevel);
           } else {
             writeColor(
               univers,
@@ -643,6 +662,13 @@ export function direct(input: DirectorInput): Uint8Array {
         const base = clamp01(input.frame.intensity / TUNING.intensityScale);
         const energy = clamp01(input.frame.energy);
         const chorus = clamp01(input.frame.chorus ?? 0);
+        // Au trio, un wash fixe de fond ne s'éteint pas sous l'impact : le
+        // creux d'espace négatif garde un plancher pour sa nappe, hors retrait
+        // ou repos planifié qui garde toute sa profondeur.
+        const washNegativeFactor =
+          trio && !isMobile(fixture)
+            ? Math.max(negativeFactor, TUNING.trioFondImpactFloor * cueKeep)
+            : negativeFactor;
         // Une source unique est le seul fond de la salle : son plancher monte au
         // lieu de descendre, sinon la pièce reste noire entre deux frappes.
         const floorScale = singleFixture
@@ -766,7 +792,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // L'afterglow du drop ajoute une nappe qui décroît sur toute la section,
         // sous les flashes et les strobes qui gardent leur punch.
         const afterglow = dropChoreo.glow * TUNING.dropAfterglowGain;
-        const preGamma = clamp01(dimmer01 * negativeFactor + afterglow);
+        const preGamma = clamp01(dimmer01 * washNegativeFactor + afterglow);
         if (singleFixture) {
           // Présence d'une source unique : l'appareil est toute la lumière de
           // la salle, le gamma partagé ne doit donc pas écraser l'intro au
@@ -777,7 +803,7 @@ export function direct(input: DirectorInput): Uint8Array {
             (TUNING.singlePresenceFloorCalm +
               (TUNING.singlePresenceFloorFull - TUNING.singlePresenceFloorCalm) *
                 clamp01(arc.excitement)) *
-            negativeFactor;
+            washNegativeFactor;
           const compressed = Math.pow(preGamma, TUNING.singlePresenceCompression);
           dimmer01 = perceptualDimmer(clamp01(Math.max(compressed, presenceFloor)));
         } else if (isPair) {
@@ -790,7 +816,7 @@ export function direct(input: DirectorInput): Uint8Array {
             (TUNING.pairPresenceFloorCalm +
               (TUNING.pairPresenceFloorFull - TUNING.pairPresenceFloorCalm) *
                 clamp01(arc.excitement)) *
-            negativeFactor *
+            washNegativeFactor *
             (isMobile(fixture) ? TUNING.pairMobilePresenceScale : 1);
           const compressed = Math.pow(preGamma, TUNING.pairCompression);
           dimmer01 = perceptualDimmer(clamp01(Math.max(compressed, presenceFloor)));
@@ -805,7 +831,7 @@ export function direct(input: DirectorInput): Uint8Array {
             (TUNING.trioPresenceFloorCalm +
               (TUNING.trioPresenceFloorFull - TUNING.trioPresenceFloorCalm) *
                 clamp01(arc.excitement)) *
-            negativeFactor;
+            washNegativeFactor;
           const compressed = Math.pow(preGamma, TUNING.trioCompression);
           dimmer01 = clamp01(
             perceptualDimmer(clamp01(Math.max(compressed, presenceFloor))) *
@@ -857,6 +883,7 @@ export function direct(input: DirectorInput): Uint8Array {
           planWash !== null &&
           planWash.color === "white" &&
           cueWhiteAllowed(input.frame) &&
+          trioWhiteAllowed &&
           whiteSlot !== undefined
             ? clamp01(planWash.level)
             : 0;
@@ -887,6 +914,7 @@ export function direct(input: DirectorInput): Uint8Array {
         // par le niveau d'accent de l'appareil et une enveloppe d'impact brève.
         const trioAccentWhite =
           trio &&
+          trioWhiteAllowed &&
           planAccent !== null &&
           planAccent.active &&
           planAccent.white &&
@@ -900,21 +928,28 @@ export function direct(input: DirectorInput): Uint8Array {
                   }),
               )
             : 0;
+        // Au trio avec plan, une seule couche blanche coordonnée : celle du
+        // plan d'accent (et le kick, qui suit la même autorisation). Le repli
+        // historique ne garde le reste que hors trio ou sans plan compilé.
         const whiteMix =
           whiteSlot === undefined
             ? 0
-            : clamp01(
-                Math.max(
-                  wash,
-                  beatWhite,
-                  kickWhite,
-                  cueWhite,
-                  planWashWhite,
-                  soloWhite,
-                  pairWhite,
-                  trioAccentWhite,
-                ),
-              );
+            : trio && planAccent !== null
+              ? trioWhiteAllowed
+                ? clamp01(Math.max(trioAccentWhite, kickWhite))
+                : 0
+              : clamp01(
+                  Math.max(
+                    wash,
+                    beatWhite,
+                    kickWhite,
+                    cueWhite,
+                    planWashWhite,
+                    soloWhite,
+                    pairWhite,
+                    trioAccentWhite,
+                  ),
+                );
         // Sans canal W, la même frappe passe par les trois composantes : la
         // saturation tombe le temps de la fenêtre et l'appareil blanchit. Le
         // carré resserre le résidu chromatique : un reste de saturation même
@@ -950,7 +985,8 @@ export function direct(input: DirectorInput): Uint8Array {
       // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
       // sinon un appareil RGB sans canal blanc resterait noir.
       const accentStrobeOn =
-        onStrobeWithPlan && (!trio || planAccent === null || planAccent.active);
+        onStrobeWithPlan &&
+        (!trio || ((planAccent === null || planAccent.active) && trioWhiteAllowed));
       if (accentStrobeOn) {
         const level =
           clamp01(Math.max(perceptualDimmer(accents.punch * cueKeep), strobeLevel)) * sortie;
@@ -961,14 +997,15 @@ export function direct(input: DirectorInput): Uint8Array {
         );
         writeChannel(univers, dimmerSlot, Math.round(255 * level));
       } else {
-        let punch = planWhite
-          ? clamp01(
-              (accents.punch * contrast.accentWhite +
-                accents.body * TUNING.snareAccentPunchGain) *
-                cueKeep *
-                accentWeight,
-            )
-          : 0;
+        let punch =
+          planWhite && trioWhiteAllowed
+            ? clamp01(
+                (accents.punch * contrast.accentWhite +
+                  accents.body * TUNING.snareAccentPunchGain) *
+                  cueKeep *
+                  accentWeight,
+              )
+            : 0;
         if (trio && !isMobile(fixture)) {
           punch = clamp01(punch * TUNING.trioWashAccentScale);
         }

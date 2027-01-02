@@ -1143,7 +1143,8 @@ function sideSubset(
     ) {
       // Le relais tourne tour à tour sur l'aile droite, l'aile gauche puis le
       // centre : chaque tête porte les trois rôles sur un cycle de trois pas.
-      const chosenSide: SpatialSide = step % 2 === 0 ? "gauche" : "droite";
+      // Seules les lyres portent l'accent coordonné : les washes fixes de fond
+      // gardent leur nappe et ne claquent pas au blanc avec elles.
       const selected = new Set<string>();
       mobiles.forEach((entry, index) => {
         const rank = mobileRanks[index]!;
@@ -1151,14 +1152,8 @@ function sideSubset(
           selected.add(entry.fixtureId);
         }
       });
-      for (const entry of devices) {
-        if (entry.category === "wash-mobile") continue;
-        if (entry.side === chosenSide || entry.side === "centre") {
-          selected.add(entry.fixtureId);
-        }
-      }
-      const pair = devices.filter((entry) => selected.has(entry.fixtureId));
-      return pair.length > 0 ? pair : [...devices];
+      const pair = mobiles.filter((entry) => selected.has(entry.fixtureId));
+      return pair.length > 0 ? pair : [...mobiles];
     }
   }
   const chosen: SpatialSide = step % 2 === 0 ? "gauche" : "droite";
@@ -1206,7 +1201,13 @@ function washColorFor(
     return sideSign(entry.side);
   };
   if (colorRole !== null) {
-    if (colorRole === "blanc") return safety.white ? "white" : "theme";
+    if (colorRole === "blanc") {
+      if (!safety.white) return "theme";
+      // Au trio, le blanc n'est jamais une nappe permanente : seul le plan
+      // d'accent coordonné porte l'éclat, le wash garde la teinte ou l'accent.
+      if (trio) return trioDeviceSide() === accentSide ? "accent" : "theme";
+      return "white";
+    }
     if (colorRole === "dominante") return "theme";
     if (variant === "mono") return "theme";
     if (trio) return trioDeviceSide() === accentSide ? "accent" : "theme";
@@ -1214,7 +1215,12 @@ function washColorFor(
     const sideSign = side === "gauche" ? -1 : 1;
     return sideSign === accentSide ? "accent" : "theme";
   }
-  if ((flags.blanc || policy === "white") && safety.white) return "white";
+  if ((flags.blanc || policy === "white") && safety.white) {
+    // Même règle hors histoire de couleur : pas de blanc permanent sur le
+    // centre ou les côtés au trio, l'impact passe par la couche d'accent.
+    if (trio) return trioDeviceSide() === accentSide ? "accent" : "theme";
+    return "white";
+  }
   if (variant === "mono") return "theme";
   if (flags.frapper || policy === "accent") {
     if (trio) return trioDeviceSide() === accentSide ? "accent" : "theme";
