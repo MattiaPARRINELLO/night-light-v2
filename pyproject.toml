@@ -15,6 +15,10 @@ dependencies = [
     # Capture audio système Windows : WASAPI loopback, sans Stereo Mix.
     "soundcard>=0.4.3; sys_platform == 'win32'",
     "segno>=1.6",
+    # Sortie USB-DMX (pyserial). Dépendance de base : la lib est légère et
+    # multi-plateforme, et l'absence de matériel est gérée à l'exécution.
+    # L'extra `dmx` reste pour compatibilité avec les anciennes commandes.
+    "pyserial>=3.5",
 ]
 
 [project.optional-dependencies]
@@ -27,10 +31,10 @@ windows = [
     "winsdk>=1.0.0b10; sys_platform == 'win32'",
     "pyaudiowpatch>=0.2.12; sys_platform == 'win32'",
 ]
-# Sortie USB-DMX. Optionnel : sans elle le serveur démarre et répond
-# normalement, seuls les projecteurs restent éteints.
+# Sortie USB-DMX. pyserial est désormais une dépendance de base (voir
+# dependencies), donc cet extra ne fait plus rien de neuf : il reste pour
+# compatibilité avec les anciennes commandes `uv sync --extra dmx`.
 dmx = ["pyserial>=3.5"]
-
 [dependency-groups]
 dev = [
     "pytest>=8.0",

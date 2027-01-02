@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { allAimPoints, autoAimPoints, aimPointById } from "../../src/core/dmx/points";
+import {
+  aimPointById,
+  aimPointsForFixture,
+  allAimPoints,
+  autoAimPoints,
+} from "../../src/core/dmx/points";
 import { createEmptyPatch } from "../../src/core/dmx/patch";
 import { screenCorners } from "../../src/core/dmx/screen";
 
@@ -87,5 +92,16 @@ describe("points de visée sans écran", () => {
     expect(points.some((point) => point.kind === "zone")).toBe(true);
     expect(points.some((point) => point.kind === "plafond")).toBe(true);
     expect(points.some((point) => point.id.includes("public"))).toBe(false);
+  });
+
+  test("un scanner ne garde que les points de la zone au sol", () => {
+    const patch = createEmptyPatch();
+    const points = aimPointsForFixture(patch, { category: "scanner" });
+
+    expect(points.length).toBeGreaterThan(0);
+    expect(points.every((point) => point.kind === "zone")).toBe(true);
+    expect(aimPointsForFixture(patch, { category: "lyre" })).toHaveLength(
+      allAimPoints(patch).length,
+    );
   });
 });
