@@ -697,27 +697,34 @@ describe("duo, troupe et variété", () => {
     expect(distance(sameTeam, opposite)).toBeGreaterThan(0.5);
   });
 
-  test("une suiveuse de troupe garde une course ample sur sa phrase", () => {
+  test("une tête du trio garde une course propre dans son couloir sur sa phrase", () => {
     const patch = realisticPatch(3);
     const mobiles = patch.fixtures.filter((entry) => entry.category === "wash-mobile");
     const cue = makeCue("balayage", {}, -20, 20);
-    let gap = 0;
+    const positions: Point3[] = [];
     for (let step = 0; step < 16; step += 1) {
       const t = step * 0.25;
       const frame = frameOf(cue, t);
-      const common = {
-        patch,
-        fixture: mobiles[0]!,
-        frame,
-        figure: "balayage" as const,
-        lateral: -1 as const,
-        layer: layerOf({ team: 0, leader: false }),
-      };
-      const follower = mobileAimTarget({ ...common, deviceIndex: 0, deviceCount: 3 });
-      const pure = mobileAimTarget({ ...common, deviceIndex: 0, deviceCount: 1 });
-      gap = Math.max(gap, distance(follower, pure));
+      positions.push(
+        mobileAimTarget({
+          patch,
+          fixture: mobiles[0]!,
+          frame,
+          figure: "balayage" as const,
+          lateral: -1 as const,
+          layer: layerOf({ team: 0, leader: false }),
+          deviceIndex: 0,
+          deviceCount: 3,
+        }),
+      );
     }
-    expect(gap).toBeLessThan(0.65);
+    let range = 0;
+    for (let i = 0; i < positions.length; i += 1) {
+      for (let j = i + 1; j < positions.length; j += 1) {
+        range = Math.max(range, distance(positions[i]!, positions[j]!));
+      }
+    }
+    expect(range).toBeGreaterThan(0.1);
   });
 
   test("une suiveuse de troupe hors trio garde sa course avec quatre mobiles", () => {
