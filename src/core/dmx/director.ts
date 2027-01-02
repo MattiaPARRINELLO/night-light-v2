@@ -29,7 +29,7 @@ import {
 import { lightArc, type LightArc } from "./arc";
 import { specialGestureAt, specialGestureTarget } from "./signatures";
 import { canApply } from "./capabilities";
-import { compileCue, type CompiledCuePlan } from "./compiler";
+import { compileCue, type CompiledCuePlan, type CueAccentLayer } from "./compiler";
 import { hslToRgbw, nearestWheelStop, perceptualDimmer } from "./color";
 import { dropChoreography, type DropChoreography } from "./drop";
 import { negativeSpaceFor, plannedDuckDepth, soloSourceRank } from "./duck";
@@ -41,7 +41,15 @@ import {
 } from "./patterns";
 import { envelopeAt } from "./envelope";
 import { hash01 } from "./hash";
-import { doubleKickFor, fixtureSide, kickApplies } from "./kick";
+import {
+  doubleKickFor,
+  fixtureSide,
+  kickApplies,
+  trioActiveSide,
+  trioParticipationWeight,
+  trioRoleAtRank,
+  type TrioRole,
+} from "./kick";
 import {
   blendContrast,
   lookAtCue,
@@ -147,6 +155,9 @@ export function direct(input: DirectorInput): Uint8Array {
   // plancher doit donc monter au lieu de descendre (voir `singleFloorScale`).
   const singleFixture = fixtures.length === 1;
   const rig = rigProfile(input.patch);
+  // Trio : exactement trois washes mobiles, scanners compris dans le patch.
+  // Toute la grammaire à trois rôles reste confinée derrière ce prédicat.
+  const trio = rig.trio === true;
   // Couple exact fixe + mobile : deux appareils dont une seule tête mobile.
   // Toute la chorégraphie de drop du couple passe par ce prédicat unique.
   const isPair = rig.mode === "couple";
@@ -284,6 +295,16 @@ export function direct(input: DirectorInput): Uint8Array {
   const kick = doubleKickFor(input.frame);
   const arc = lightArc(input.frame, input.settings.reduced || input.frame.reduced === true);
   const strobe = strobeFor(input.frame, input.settings, rig.mode);
+  // Au trio, un strobe latéral suit le côté porté par le plan compilé quand un
+  // appareil actif le propose ; sinon il retombe sur sa rotation de rôles.
+  const trioPlanSideAvailable =
+    trio && compiled !== null && strobe.side !== 0
+      ? compiled.devices.some(
+          (device) =>
+            device.layers.strobe.active && device.layers.strobe.side === strobe.side,
+        )
+      : false;
+  const trioStepSide = trio ? trioActiveSide(input.frame.beatIndex) : 0;
   const negativeSpace = negativeSpaceFor(input.frame, input.settings.reduced);
   const negativeFactor = clamp01(
     1 - (1 - negativeSpace.factor) * contrast.negative,
@@ -305,37 +326,103 @@ export function direct(input: DirectorInput): Uint8Array {
     // budget qu'un appareil d'ambiance, même si la frame est commune.
     const accents = accentsFor(input.frame, input.settings, ambient);
     const side = fixtureSide(fixture.placement.position.x);
-    // En solo, le seul appareil reçoit tous les kicks : un côté vide ne doit
-    // pas le priver de la moitié des frappes.
-    const onKick = rig.mode === "solo" ? kick.active : kickApplies(kick, side);
-    const onStrobe =
-      strobe.active && (strobe.side === 0 || side === 0 || side === strobe.side);
     const devicePlan = compiledById?.get(fixture.id) ?? null;
     const planWash = devicePlan?.layers.wash ?? null;
     const planMovement = devicePlan?.layers.movement ?? null;
     const planAccent = devicePlan?.layers.accent ?? null;
     const planStrobe = devicePlan?.layers.strobe ?? null;
+    // Rôle du wash mobile dans la rotation trio, seulement quand le prédicat
+    // trio est vrai : hors trio, aucune de ces variables n'est lue.
+    const trioRank = trio ? rig.lateralRanks?.[fixture.id] : undefined;
+    const trioRole: TrioRole | null =
+      trio && isMobile(fixture) && trioRank !== undefined && Number.isFinite(trioRank)
+        ? trioRoleAtRank(trioRank, input.frame.beatIndex)
+        : null;
+    // En solo, le seul appareil reçoit tous les kicks : un côté vide ne doit
+    // pas le priver de la moitié des frappes. Au trio, les kicks tournent et se
+    // pondèrent sur les trois rôles au lieu d'un ping-pong binaire.
+    let onKick = rig.mode === "solo" ? kick.active : kickApplies(kick, side);
+    let localKickStrength = kick.strength;
+    let trioKickFactor = 1;
+    if (trio) {
+      if (trioRole !== null) {
+        trioKickFactor = trioParticipationWeight(trioRole);
+      } else if (side === 0) {
+        trioKickFactor = TUNING.trioCenterWeight;
+      }
+      onKick = kick.active && trioKickFactor > 0;
+      localKickStrength = kick.strength * trioKickFactor;
+    }
+    let onStrobe: boolean;
+    if (!trio) {
+      onStrobe =
+        strobe.active && (strobe.side === 0 || side === 0 || side === strobe.side);
+    } else if (planStrobe !== null) {
+      const sideOk =
+        strobe.side === 0 ||
+        planStrobe.side === strobe.side ||
+        planStrobe.side === 0 ||
+        !trioPlanSideAvailable;
+      onStrobe = strobe.active && planStrobe.active && sideOk;
+    } else if (trioRole !== null) {
+      onStrobe = strobe.active && trioParticipationWeight(trioRole) > 0;
+    } else {
+      const sideOk =
+        strobe.side === 0 ||
+        (side === 0 ? trioStepSide === 0 : side === strobe.side);
+      onStrobe = strobe.active && sideOk;
+    }
     const hardwareStrobe =
       canApply(fixture, "strobe") && (planStrobe === null || planStrobe.hardware);
     const flashCap = cueFlashCap(input.frame);
     const strobeCap = cueStrobeCap(input.frame);
-    const accentWeight =
+    let accentWeight =
       planAccent === null
         ? 1
         : !planAccent.active || flashCap <= 0
           ? 0
           : clamp01(planAccent.level / flashCap);
+    if (trio) {
+      if (planAccent !== null) {
+        const leader = planAccent.leader
+          ? TUNING.trioRoleLeaderWeight
+          : TUNING.trioRoleResponderWeight;
+        accentWeight = clamp01(accentWeight * leader);
+      } else if (trioRole !== null) {
+        accentWeight = clamp01(accentWeight * trioParticipationWeight(trioRole));
+      } else if (side === 0) {
+        accentWeight = clamp01(accentWeight * TUNING.trioCenterWeight);
+      }
+    }
     const planWhite = planAccent === null ? true : planAccent.active && planAccent.white;
     const accentAllowed =
       planAccent !== null
         ? planAccent.active && planAccent.color !== "theme"
         : cueColor === null || cueColor === "accent";
-    const strobeWeight =
+    let strobeWeight =
       planStrobe === null
         ? 1
         : !planStrobe.active || strobeCap <= 0
           ? 0
           : clamp01(planStrobe.intensity / strobeCap);
+    if (trio) {
+      if (planStrobe !== null) {
+        const leader = planStrobe.leader
+          ? TUNING.trioRoleLeaderWeight
+          : TUNING.trioRoleResponderWeight;
+        const sideFactor =
+          planStrobe.side === 0
+            ? TUNING.trioCenterWeight
+            : planStrobe.side === trioStepSide
+              ? TUNING.trioRoleLeaderWeight
+              : TUNING.trioRoleResponderWeight;
+        strobeWeight = clamp01(strobeWeight * leader * sideFactor);
+      } else if (trioRole !== null) {
+        strobeWeight = clamp01(strobeWeight * trioParticipationWeight(trioRole));
+      } else if (side === 0) {
+        strobeWeight = clamp01(strobeWeight * TUNING.trioCenterWeight);
+      }
+    }
     const onStrobeWithPlan =
       onStrobe && (planStrobe === null || planStrobe.active);
     // Un appareil qui sait strober reçoit sa fréquence sur le canal dédié ; les
@@ -607,7 +694,9 @@ export function direct(input: DirectorInput): Uint8Array {
         } else {
           const sideAccent = pairDropTheme
             ? 0
-            : accentWeightFor(look, singleFixture, fixture, accentAllowed);
+            : trio
+              ? trioAccentMix(planAccent, trioRole, side, trioStepSide, accentAllowed)
+              : accentWeightFor(look, singleFixture, fixture, accentAllowed);
           if (sideAccent > 0) {
             hue = mixHue(hue, input.frame.palette.accent, sideAccent);
           }
@@ -654,8 +743,8 @@ export function direct(input: DirectorInput): Uint8Array {
         // à chaque temps ferait clignoter la salle.
         if (onKick) {
           const kickGain = singleFixture ? TUNING.singleKickGain : TUNING.doubleKickColorGain;
-          dimmer01 = clamp01(dimmer01 + kick.strength * kickGain);
-          lightness = clamp01(lightness + kick.strength * TUNING.doubleKickLightness);
+          dimmer01 = clamp01(dimmer01 + localKickStrength * kickGain);
+          lightness = clamp01(lightness + localKickStrength * TUNING.doubleKickLightness);
         }
 
         // Une source unique doit battre avec le morceau : le niveau respire sur
@@ -705,6 +794,23 @@ export function direct(input: DirectorInput): Uint8Array {
             (isMobile(fixture) ? TUNING.pairMobilePresenceScale : 1);
           const compressed = Math.pow(preGamma, TUNING.pairCompression);
           dimmer01 = perceptualDimmer(clamp01(Math.max(compressed, presenceFloor)));
+        } else if (trio) {
+          // Trio : chaque famille d'appareil porte son propre plancher et sa
+          // propre échelle, sans laisser un wash de fond s'éteindre entre deux
+          // frappes ni écraser les washes mobiles.
+          const fixtureScale = isMobile(fixture)
+            ? TUNING.trioMobileScale
+            : TUNING.trioWashFondScale;
+          const presenceFloor =
+            (TUNING.trioPresenceFloorCalm +
+              (TUNING.trioPresenceFloorFull - TUNING.trioPresenceFloorCalm) *
+                clamp01(arc.excitement)) *
+            negativeFactor;
+          const compressed = Math.pow(preGamma, TUNING.trioCompression);
+          dimmer01 = clamp01(
+            perceptualDimmer(clamp01(Math.max(compressed, presenceFloor))) *
+              fixtureScale,
+          );
         } else {
           dimmer01 = perceptualDimmer(preGamma);
         }
@@ -764,7 +870,7 @@ export function direct(input: DirectorInput): Uint8Array {
               ? pairMobile
                 ? 0
                 : accents.kickWhite * TUNING.pairWhiteKickGain * cueKeep
-              : accents.kickWhite * cueKeep
+              : accents.kickWhite * cueKeep * (trio ? trioKickFactor : 1)
             : 0;
         // Source unique : une frappe blanche brève sur le contretemps, hors
         // strobe. Elle ne se joue que dans cette branche, jamais en multi.
@@ -776,6 +882,23 @@ export function direct(input: DirectorInput): Uint8Array {
         const pairWhite =
           pairFixed
             ? pairOffbeatWhite(input.frame, input.settings, true) * cueKeep
+            : 0;
+        // Trio : le blanc d'impact suit l'autorisation du plan compilé, pondérée
+        // par le niveau d'accent de l'appareil et une enveloppe d'impact brève.
+        const trioAccentWhite =
+          trio &&
+          planAccent !== null &&
+          planAccent.active &&
+          planAccent.white &&
+          whiteSlot !== undefined
+            ? clamp01(
+                accentWeight *
+                  TUNING.trioImpactWhiteGain *
+                  envelopeAt(input.frame.dropAge, {
+                    attackSec: 0,
+                    decaySec: TUNING.accentDropDecaySec,
+                  }),
+              )
             : 0;
         const whiteMix =
           whiteSlot === undefined
@@ -789,6 +912,7 @@ export function direct(input: DirectorInput): Uint8Array {
                   planWashWhite,
                   soloWhite,
                   pairWhite,
+                  trioAccentWhite,
                 ),
               );
         // Sans canal W, la même frappe passe par les trois composantes : la
@@ -825,7 +949,9 @@ export function direct(input: DirectorInput): Uint8Array {
       // Blanc plein sur l'impact, bref éclat sur le temps fort, noir ensuite.
       // La couleur est écrite à pleine puissance et le dimmer porte l'enveloppe,
       // sinon un appareil RGB sans canal blanc resterait noir.
-      if (onStrobeWithPlan) {
+      const accentStrobeOn =
+        onStrobeWithPlan && (!trio || planAccent === null || planAccent.active);
+      if (accentStrobeOn) {
         const level =
           clamp01(Math.max(perceptualDimmer(accents.punch * cueKeep), strobeLevel)) * sortie;
         writeAccentColor(
@@ -843,10 +969,26 @@ export function direct(input: DirectorInput): Uint8Array {
                 accentWeight,
             )
           : 0;
+        if (trio && !isMobile(fixture)) {
+          punch = clamp01(punch * TUNING.trioWashAccentScale);
+        }
         if (kick.active) {
           // Le côté choisi claque en blanc, l'autre s'efface pour laisser passer
           // le flash : deux kicks rapprochés font donc gauche puis droite.
-          punch = onKick ? Math.max(punch, kick.strength) : punch * 0.15;
+          punch = onKick
+            ? Math.max(punch, trio ? localKickStrength : kick.strength)
+            : punch * (trio ? TUNING.trioAccentOffSide : 0.15);
+        } else if (trio) {
+          // Au trio, le côté de l'accent suit le rôle actif du pas ; un appareil
+          // central reste un troisième rôle pondéré, jamais éteint ni multiplié.
+          if (clamp01(input.frame.drop) < 0.35) {
+            const deviceSide = planAccent !== null ? planAccent.side : side;
+            if (deviceSide === 0) {
+              punch *= TUNING.trioCenterWeight;
+            } else if (deviceSide !== trioStepSide) {
+              punch *= TUNING.trioAccentOffSide;
+            }
+          }
         } else if (side !== 0 && clamp01(input.frame.drop) < 0.35) {
           // Sur les temps ordinaires, les accents de l'écran se répondent en
           // ping-pong : gauche, droite, gauche. Sur un impact, les deux claquent.
@@ -888,12 +1030,13 @@ export function direct(input: DirectorInput): Uint8Array {
       // hachage toutes les fractions de temps et jamais d'activation sur un
       // temps ordinaire. La fréquence du plan compilé ne pilote jamais le
       // canal réel : seul le tirage tenu de la frame décide de la vitesse.
-      const pulse =
-        planStrobe === null && !onStrobeWithPlan && accents.accentPulse;
+      const strobeGateOn =
+        onStrobeWithPlan && (!trio || ambient || planAccent === null || planAccent.active);
+      const pulse = planStrobe === null && !strobeGateOn && accents.accentPulse;
       const value =
         dropSilence || strobe.blackout || gestureMobile
           ? 0
-          : onStrobeWithPlan || pulse
+          : strobeGateOn || pulse
             ? strobeChannelDmx(
                 heldStrobeFrequency(input.frame),
                 strobeCalibrationFor(fixture.category),
@@ -1064,6 +1207,50 @@ function accentWeightFor(
   const currentWeight = current === side ? 1 : 0;
   const previousWeight = previous === side ? 1 : 0;
   return clamp01(previousWeight * (1 - look.mix) + currentWeight * look.mix);
+}
+
+/**
+ * Poids d'accent d'un appareil du trio, 0..1.
+ *
+ * Avec un plan compilé, le côté, le rôle de meneur et le poids de la couche
+ * décident ; sans plan, la rotation des rôles du trio sert de repli. Le centre
+ * reçoit toujours un poids défini au lieu d'être exclu.
+ */
+function trioAccentMix(
+  planAccent: CueAccentLayer | null,
+  role: TrioRole | null,
+  side: -1 | 0 | 1,
+  stepSide: -1 | 0 | 1,
+  allowed: boolean,
+): number {
+  if (!allowed) return 0;
+  if (planAccent !== null) {
+    if (!planAccent.active) return 0;
+    const leaderFactor = planAccent.leader
+      ? TUNING.trioRoleLeaderWeight
+      : TUNING.trioRoleResponderWeight;
+    const sideFactor =
+      planAccent.side === 0
+        ? TUNING.trioCenterWeight
+        : planAccent.side === stepSide
+          ? TUNING.trioRoleLeaderWeight
+          : TUNING.trioRoleResponderWeight;
+    return clamp01(
+      planAccent.weight * leaderFactor * sideFactor +
+        TUNING.trioAccentOffset * leaderFactor,
+    );
+  }
+  if (role !== null) {
+    const participation = trioParticipationWeight(role);
+    if (participation <= 0) return 0;
+    return clamp01(participation + TUNING.trioAccentOffset);
+  }
+  if (side === 0) {
+    return clamp01(TUNING.trioCenterWeight + TUNING.trioAccentOffset);
+  }
+  const sideFactor =
+    side === stepSide ? TUNING.trioRoleLeaderWeight : TUNING.trioRoleResponderWeight;
+  return clamp01(sideFactor + TUNING.trioAccentOffset);
 }
 
 /** Durée d'un temps, bornée pour qu'une mesure aberrante ne fige pas la figure. */

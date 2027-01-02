@@ -836,4 +836,38 @@ export const TUNING = {
    * miroir doit donc pouvoir suivre les sauts et les figures rapides du show.
    */
   scannerMotorSpeedDmx: 255,
+  /**
+   * Durée d'un rôle du trio, en temps forts.
+   *
+   * Les trois washes mobiles tournent sur les rôles meneur, répondant et
+   * relais à chaque frontière musicale (une mesure par défaut). Toutes les
+   * clés `trio*` ne sont lues que lorsque le prédicat `trioProfileFor` est vrai.
+   */
+  trioRoleBeats: 4,
+  /** Poids du meneur du trio, 0..1. */
+  trioRoleLeaderWeight: 1,
+  /** Poids du répondant du trio, 0..1. */
+  trioRoleResponderWeight: 0.55,
+  /** Poids du relais du trio quand il participe effectivement (wash fixe prioritaire). */
+  trioRoleRelayWeight: 0.3,
+  /** Poids d'un appareil central du trio, actif comme troisième rôle sans surmultiplication. */
+  trioCenterWeight: 0.7,
+  /** Plancher de présence du trio quand l'arc est calme, 0..1. */
+  trioPresenceFloorCalm: 0.12,
+  /** Plancher de présence du trio à pleine excitation, 0..1. */
+  trioPresenceFloorFull: 0.34,
+  /** Exposant de compression des bas niveaux du trio, 0..1. */
+  trioCompression: 0.74,
+  /** Échelle de niveau appliquée aux washes mobiles du trio, 0..1+. */
+  trioMobileScale: 1.05,
+  /** Échelle de niveau appliquée aux washes de fond fixes du trio, 0..1+. */
+  trioWashFondScale: 1.1,
+  /** Échelle de niveau appliquée aux washes d'accent fixes du trio, 0..1+. */
+  trioWashAccentScale: 0.9,
+  /** Gain du blanc d'impact porté par les appareils du trio, 0..1+. */
+  trioImpactWhiteGain: 1,
+  /** Offset de poids ajouté à un accent actif du trio, pour ne pas éteindre le répondant, 0..1. */
+  trioAccentOffset: 0.08,
+  /** Part minimale du niveau conservée par un côté qui ne porte pas l'accent au trio, 0..1. */
+  trioAccentOffSide: 0.12,
 } as const;

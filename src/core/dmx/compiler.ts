@@ -33,6 +33,12 @@ import type { AmbientPattern, SoloAmbientPattern } from "./ambient";
 import { canApply } from "./capabilities";
 import { hash01 } from "./hash";
 import {
+  trioRankSide,
+  trioRoleAtRank,
+  trioRoleWeight,
+  type TrioRole,
+} from "./kick";
+import {
   lookbookForRole,
   soloLookbookForRole,
   type CueLookStep,
@@ -690,14 +696,30 @@ function compileResolved(
     const accentAssigned = accentIds.has(fixture.id);
     const accentActive =
       accentAssigned && caps.color && safety.flash > 0 && !flags.repos;
+    const trioRole: TrioRole | null =
+      trio && entry.category === "wash-mobile" && lateralRanks !== undefined
+        ? lateralRanks[fixture.id] !== undefined &&
+          Number.isFinite(lateralRanks[fixture.id])
+          ? trioRoleAtRank(lateralRanks[fixture.id]!, beatIndex)
+          : null
+        : null;
     const accentLeader =
-      accentActive && (groupVariant !== "duo" || sideSign(entry.side) === leaderSide);
+      accentActive &&
+      (trioRole !== null
+        ? trioRole === "meneur"
+        : groupVariant !== "duo" || sideSign(entry.side) === leaderSide);
     // Un impact nommé pèse 1, un accent de fond 0,65 ; le reste suit l'énergie.
     const accentExpression = clamp01(
       (flags.frapper || flags.blanc ? 1 : 0.65) * (0.55 + 0.45 * energy),
     );
+    const accentFactor =
+      trioRole !== null
+        ? trioRoleWeight(trioRole)
+        : accentLeader
+          ? 1
+          : 0.55;
     const accentWeight = accentActive
-      ? clamp01(accentExpression * (accentLeader ? 1 : 0.55))
+      ? clamp01(accentExpression * accentFactor)
       : 0;
     const accentLevel = accentActive ? clamp01(safety.flash * accentWeight) : 0;
     const whiteRoleAllowed = colorRole === null || colorRole === "blanc";
@@ -737,10 +759,19 @@ function compileResolved(
     const strobeActive =
       strobeAssigned && caps.emits && safety.strobe > 0 && !flags.repos;
     const strobeLeader =
-      strobeActive && (groupVariant !== "duo" || sideSign(entry.side) === leaderSide);
+      strobeActive &&
+      (trioRole !== null
+        ? trioRole === "meneur"
+        : groupVariant !== "duo" || sideSign(entry.side) === leaderSide);
     // Le meneur claque à pleine expression, son répondant garde 55 %.
+    const strobeFactor =
+      trioRole !== null
+        ? trioRoleWeight(trioRole)
+        : strobeLeader
+          ? 1
+          : 0.55;
     const strobeExpression = clamp01(
-      (flags.frapper || flags.blanc ? 1 : 0.65) * (strobeLeader ? 1 : 0.55),
+      (flags.frapper || flags.blanc ? 1 : 0.65) * strobeFactor,
     );
     const strobeWeight = strobeActive ? strobeExpression : 0;
     const strobeIntensity = strobeActive ? clamp01(safety.strobe * strobeWeight) : 0;
@@ -753,7 +784,11 @@ function compileResolved(
           ? Math.min(
               TUNING.strobeMaxHz,
               (flags.blanc ? TUNING.dropStrobeHz * 0.85 : TUNING.dropStrobeHz) *
-                (strobeLeader ? 1 : 0.75),
+                (trioRole !== null
+                  ? Math.max(0.5, strobeFactor)
+                  : strobeLeader
+                    ? 1
+                    : 0.75),
             )
           : 0,
         0,
@@ -1021,6 +1056,22 @@ function accentDevicesFor(
   const accents = colorDevices.filter(
     (entry) => (fixtureById.get(entry.fixtureId)?.role ?? "ambiance") === "accent",
   );
+  if (trio) {
+    const mobiles = colorDevices.filter(
+      (entry) =>
+        entry.category === "wash-mobile" &&
+        lateralRanks?.[entry.fixtureId] !== undefined &&
+        Number.isFinite(lateralRanks[entry.fixtureId]),
+    );
+    if (accents.length > 0 && mobiles.length === 3) {
+      // Les washes fixes d'accent restent prioritaires ; un wash mobile prend
+      // le relais selon son rôle pour que les lyres ne s'éteignent pas toutes.
+      const relay = mobiles.filter(
+        (entry) => trioRoleAtRank(lateralRanks![entry.fixtureId]!, beatIndex) === "relais",
+      );
+      return [...accents, ...relay];
+    }
+  }
   if (accents.length > 0) return accents;
   return sideSubset(colorDevices, beatIndex, trio, lateralRanks);
 }
@@ -1040,6 +1091,23 @@ function strobeDevicesFor(
     canApply(fixtureById.get(entry.fixtureId)!, "strobe"),
   );
   const pool = hardware.length > 0 ? hardware : [...emitDevices];
+  if (trio) {
+    const fixedAccents = pool.filter(
+      (entry) => (fixtureById.get(entry.fixtureId)?.role ?? "ambiance") === "accent",
+    );
+    const mobiles = pool.filter(
+      (entry) =>
+        entry.category === "wash-mobile" &&
+        lateralRanks?.[entry.fixtureId] !== undefined &&
+        Number.isFinite(lateralRanks[entry.fixtureId]),
+    );
+    if (fixedAccents.length > 0 && mobiles.length === 3) {
+      const relay = mobiles.filter(
+        (entry) => trioRoleAtRank(lateralRanks![entry.fixtureId]!, beatIndex) === "relais",
+      );
+      return [...fixedAccents, ...relay];
+    }
+  }
   return sideSubset(pool, beatIndex, trio, lateralRanks);
 }
 
@@ -1073,15 +1141,15 @@ function sideSubset(
       mobiles.length === 3 &&
       mobileRanks.every((rank) => rank !== undefined && Number.isFinite(rank))
     ) {
-      // Exclut tour à tour l'aile droite (+1), l'aile gauche (-1) puis le
-      // centre (0) : paires gauche+centre, centre+droite, gauche+droite.
-      const excludedRanks = [1, -1, 0] as const;
-      const excludedRank = excludedRanks[((step % 3) + 3) % 3]!;
+      // Le relais tourne tour à tour sur l'aile droite, l'aile gauche puis le
+      // centre : chaque tête porte les trois rôles sur un cycle de trois pas.
       const chosenSide: SpatialSide = step % 2 === 0 ? "gauche" : "droite";
       const selected = new Set<string>();
       mobiles.forEach((entry, index) => {
         const rank = mobileRanks[index]!;
-        if (Math.round(rank) !== excludedRank) selected.add(entry.fixtureId);
+        if (trioRoleAtRank(rank, beatIndex) !== "relais") {
+          selected.add(entry.fixtureId);
+        }
       });
       for (const entry of devices) {
         if (entry.category === "wash-mobile") continue;
@@ -1130,10 +1198,18 @@ function washColorFor(
     if (rank > 0.1) return "droite";
     return "centre";
   })();
+  const trioDeviceSide = (): -1 | 0 | 1 => {
+    if (trio && entry.category === "wash-mobile" && lateralRanks !== undefined) {
+      const rank = lateralRanks[entry.fixtureId];
+      if (rank !== undefined && Number.isFinite(rank)) return trioRankSide(rank);
+    }
+    return sideSign(entry.side);
+  };
   if (colorRole !== null) {
     if (colorRole === "blanc") return safety.white ? "white" : "theme";
     if (colorRole === "dominante") return "theme";
     if (variant === "mono") return "theme";
+    if (trio) return trioDeviceSide() === accentSide ? "accent" : "theme";
     if (accentSide === 0 || side === "centre") return "theme";
     const sideSign = side === "gauche" ? -1 : 1;
     return sideSign === accentSide ? "accent" : "theme";
@@ -1141,6 +1217,7 @@ function washColorFor(
   if ((flags.blanc || policy === "white") && safety.white) return "white";
   if (variant === "mono") return "theme";
   if (flags.frapper || policy === "accent") {
+    if (trio) return trioDeviceSide() === accentSide ? "accent" : "theme";
     if (accentSide === 0 || side === "centre") return "theme";
     const sideSign = side === "gauche" ? -1 : 1;
     return sideSign === accentSide ? "accent" : "theme";
