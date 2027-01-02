@@ -46,8 +46,9 @@ import {
   spatialDirectives,
   type SpatialDirective,
   type SpatialPrimitive,
+  type SpatialTeam,
 } from "./primitives";
-import { rigProfile } from "./rig";
+import { rigProfile, type RigProfile } from "./rig";
 import { spatialRoom, type SpatialFixture, type SpatialRole, type SpatialSide } from "./spatial";
 import { TUNING } from "./tuning";
 import type { Fixture, FixtureRole, Patch } from "./types";
@@ -127,7 +128,7 @@ export interface CueMovementLayer {
   direction: -1 | 0 | 1;
   leader: boolean;
   mirrored: boolean;
-  team: 0 | 1;
+  team: SpatialTeam;
   /** Cible normalisée déjà repliée dans la mécanique de l'appareil. */
   target: { x: number; z: number; lift?: number };
   amplitudeScale: number;
@@ -307,8 +308,10 @@ const INTENTION_MOTION: Record<
  * salle sans tête mobile garde la distribution historique selon son nombre
  * d'appareils fixes.
  */
-export function cueVariantFor(patch: Patch): CueVariant {
-  const rig = rigProfile(patch);
+export function cueVariantFor(
+  patch: Patch,
+  rig: RigProfile = rigProfile(patch),
+): CueVariant {
   if (rig.mobileCount === 0) {
     if (patch.fixtures.length <= 1) return "mono";
     return patch.fixtures.length === 2 ? "duo" : "troupe";
@@ -411,7 +414,10 @@ function compileResolved(
   options: CompileCueOptions,
 ): CompiledCuePlan {
   const patch = options.patch;
-  const variant = cueVariantFor(patch);
+  const rig = rigProfile(patch);
+  const variant = cueVariantFor(patch, rig);
+  const trio = rig.trio === true;
+  const lateralRanks = rig.lateralRanks;
   // Le vocabulaire solo ne s'applique qu'à une salle d'un seul appareil : une
   // tête mobile entourée de PAR fixes garde les motifs multi-appareils.
   const soloRoom = variant === "mono" && patch.fixtures.length <= 1;
@@ -457,13 +463,27 @@ function compileResolved(
   );
   const accentIds = new Set(
     distributionFor(
-      accentDevicesFor(colorDevices, fixtureById, groupVariant, beatIndex),
+      accentDevicesFor(
+        colorDevices,
+        fixtureById,
+        groupVariant,
+        beatIndex,
+        trio,
+        lateralRanks,
+      ),
       groupVariant,
     ),
   );
   const strobeIds = new Set(
     distributionFor(
-      strobeDevicesFor(emitDevices, fixtureById, groupVariant, beatIndex),
+      strobeDevicesFor(
+        emitDevices,
+        fixtureById,
+        groupVariant,
+        beatIndex,
+        trio,
+        lateralRanks,
+      ),
       groupVariant,
     ),
   );
@@ -486,6 +506,8 @@ function compileResolved(
         beatIndex,
         beatPhase,
         cycleBeats,
+        trio,
+        lateralRanks,
       })
     : new Map();
   const transitionActive =
@@ -504,6 +526,8 @@ function compileResolved(
         beatIndex,
         beatPhase,
         cycleBeats,
+        trio,
+        lateralRanks,
       })
     : new Map();
 
@@ -517,6 +541,8 @@ function compileResolved(
           beatIndex,
           beatPhase,
           cycleBeats: TUNING.ambientPatternBeats,
+          trio,
+          lateralRanks,
         })
       : new Map();
 
@@ -531,7 +557,15 @@ function compileResolved(
             ? 0.75
             : 0.75 + 0.25 * energy;
 
-  const accentSide = accentSideFor(cue, groupVariant, beatIndex, lookStep, colorRole, 1);
+  const accentSide = accentSideFor(
+    cue,
+    groupVariant,
+    beatIndex,
+    lookStep,
+    colorRole,
+    1,
+    trio,
+  );
   const leaderSide = leaderSideFor(groupVariant, beatIndex, meterBeats, accentSide);
   const devices: CueDevicePlan[] = [];
   const coverage: CueLayerCoverage = { wash: [], movement: [], accent: [], strobe: [] };
@@ -562,6 +596,8 @@ function compileResolved(
       entry,
       accentSide,
       colorRole,
+      trio,
+      lateralRanks,
     );
     const washLevel = washActive
       ? clamp01(
@@ -688,7 +724,13 @@ function compileResolved(
       weight: accentWeight,
       color: accentColor,
       leader: accentLeader,
-      side: accentSideForDevice(accentSide, entry, groupVariant),
+      side: accentSideForDevice(
+        accentSide,
+        entry,
+        groupVariant,
+        trio,
+        lateralRanks,
+      ),
     };
 
     const strobeAssigned = strobeIds.has(fixture.id);
@@ -719,7 +761,13 @@ function compileResolved(
       ),
       hardware: caps.hardwareStrobe,
       leader: strobeLeader,
-      side: accentSideForDevice(accentSide, entry, groupVariant),
+      side: accentSideForDevice(
+        accentSide,
+        entry,
+        groupVariant,
+        trio,
+        lateralRanks,
+      ),
     };
 
     devices.push({
@@ -964,6 +1012,8 @@ function accentDevicesFor(
   fixtureById: ReadonlyMap<string, Fixture>,
   variant: CueVariant,
   beatIndex: number,
+  trio = false,
+  lateralRanks?: Readonly<Record<string, number>>,
 ): SpatialFixture[] {
   if (colorDevices.length === 0) return [];
   if (variant === "mono") return [...colorDevices];
@@ -972,7 +1022,7 @@ function accentDevicesFor(
     (entry) => (fixtureById.get(entry.fixtureId)?.role ?? "ambiance") === "accent",
   );
   if (accents.length > 0) return accents;
-  return sideSubset(colorDevices, beatIndex);
+  return sideSubset(colorDevices, beatIndex, trio, lateralRanks);
 }
 
 function strobeDevicesFor(
@@ -980,6 +1030,8 @@ function strobeDevicesFor(
   fixtureById: ReadonlyMap<string, Fixture>,
   variant: CueVariant,
   beatIndex: number,
+  trio = false,
+  lateralRanks?: Readonly<Record<string, number>>,
 ): SpatialFixture[] {
   if (emitDevices.length === 0) return [];
   if (variant === "mono") return [...emitDevices];
@@ -988,24 +1040,67 @@ function strobeDevicesFor(
     canApply(fixtureById.get(entry.fixtureId)!, "strobe"),
   );
   const pool = hardware.length > 0 ? hardware : [...emitDevices];
-  return sideSubset(pool, beatIndex);
+  return sideSubset(pool, beatIndex, trio, lateralRanks);
 }
 
-/** Répartit un sous-ensemble sur un côté, en alternant toutes les quatre pulsations. */
+/**
+ * Répartit un sous-ensemble sur un côté, en alternant toutes les quatre
+ * pulsations. Au trio, les trois paires gauche+centre, centre+droite et
+ * droite+gauche tournent pour que les trois têtes prennent la même part.
+ */
 function sideSubset(
   devices: readonly SpatialFixture[],
   beatIndex: number,
+  trio = false,
+  lateralRanks?: Readonly<Record<string, number>>,
 ): SpatialFixture[] {
-  const hasLeft = devices.some((entry) => entry.side === "gauche");
-  const hasRight = devices.some((entry) => entry.side === "droite");
+  const sideOfEntry = (entry: SpatialFixture): SpatialSide => {
+    if (!trio || entry.category !== "wash-mobile") return entry.side;
+    const rank = lateralRanks?.[entry.fixtureId];
+    if (rank === undefined || !Number.isFinite(rank)) return entry.side;
+    if (rank < -0.1) return "gauche";
+    if (rank > 0.1) return "droite";
+    return "centre";
+  };
+  const hasLeft = devices.some((entry) => sideOfEntry(entry) === "gauche");
+  const hasRight = devices.some((entry) => sideOfEntry(entry) === "droite");
   if (!hasLeft || !hasRight) return [...devices];
-  const chosen: SpatialSide = Math.floor(beatIndex / 4) % 2 === 0 ? "gauche" : "droite";
+  const step = Math.floor(beatIndex / 4);
+  if (trio && lateralRanks !== undefined) {
+    const mobiles = devices.filter((entry) => entry.category === "wash-mobile");
+    const mobileRanks = mobiles.map((entry) => lateralRanks[entry.fixtureId]);
+    if (
+      mobiles.length === 3 &&
+      mobileRanks.every((rank) => rank !== undefined && Number.isFinite(rank))
+    ) {
+      // Exclut tour à tour l'aile droite (+1), l'aile gauche (-1) puis le
+      // centre (0) : paires gauche+centre, centre+droite, gauche+droite.
+      const excludedRanks = [1, -1, 0] as const;
+      const excludedRank = excludedRanks[((step % 3) + 3) % 3]!;
+      const chosenSide: SpatialSide = step % 2 === 0 ? "gauche" : "droite";
+      const selected = new Set<string>();
+      mobiles.forEach((entry, index) => {
+        const rank = mobileRanks[index]!;
+        if (Math.round(rank) !== excludedRank) selected.add(entry.fixtureId);
+      });
+      for (const entry of devices) {
+        if (entry.category === "wash-mobile") continue;
+        if (entry.side === chosenSide || entry.side === "centre") {
+          selected.add(entry.fixtureId);
+        }
+      }
+      const pair = devices.filter((entry) => selected.has(entry.fixtureId));
+      return pair.length > 0 ? pair : [...devices];
+    }
+  }
+  const chosen: SpatialSide = step % 2 === 0 ? "gauche" : "droite";
   // Les appareils centraux (têtes sur le pont, par exemple) ne sont jamais
   // écartés : ils n'ont pas de côté opposé et doivent continuer à frapper avec
   // la moitié choisie au lieu de rester muets pendant les accents.
-  const side = devices.filter(
-    (entry) => entry.side === chosen || entry.side === "centre",
-  );
+  const side = devices.filter((entry) => {
+    const sideEntry = sideOfEntry(entry);
+    return sideEntry === chosen || sideEntry === "centre";
+  });
   return side.length > 0 ? side : [...devices];
 }
 
@@ -1024,20 +1119,30 @@ function washColorFor(
   entry: SpatialFixture,
   accentSide: -1 | 0 | 1,
   colorRole: CueColorRole | null,
+  trio = false,
+  lateralRanks?: Readonly<Record<string, number>>,
 ): CueWashLayer["color"] {
+  const side = ((): SpatialSide => {
+    if (!trio || entry.category !== "wash-mobile") return entry.side;
+    const rank = lateralRanks?.[entry.fixtureId];
+    if (rank === undefined || !Number.isFinite(rank)) return entry.side;
+    if (rank < -0.1) return "gauche";
+    if (rank > 0.1) return "droite";
+    return "centre";
+  })();
   if (colorRole !== null) {
     if (colorRole === "blanc") return safety.white ? "white" : "theme";
     if (colorRole === "dominante") return "theme";
     if (variant === "mono") return "theme";
-    if (accentSide === 0 || entry.side === "centre") return "theme";
-    const sideSign = entry.side === "gauche" ? -1 : 1;
+    if (accentSide === 0 || side === "centre") return "theme";
+    const sideSign = side === "gauche" ? -1 : 1;
     return sideSign === accentSide ? "accent" : "theme";
   }
   if ((flags.blanc || policy === "white") && safety.white) return "white";
   if (variant === "mono") return "theme";
   if (flags.frapper || policy === "accent") {
-    if (accentSide === 0 || entry.side === "centre") return "theme";
-    const sideSign = entry.side === "gauche" ? -1 : 1;
+    if (accentSide === 0 || side === "centre") return "theme";
+    const sideSign = side === "gauche" ? -1 : 1;
     return sideSign === accentSide ? "accent" : "theme";
   }
   return "theme";
@@ -1050,6 +1155,7 @@ function accentSideFor(
   step: CueLookStep | null,
   colorRole: CueColorRole | null,
   lookMix: number,
+  trio = false,
 ): -1 | 0 | 1 {
   if (variant === "mono") return 0;
   // Sans histoire de couleur et sur une politique dominante, aucun accent de
@@ -1059,7 +1165,17 @@ function accentSideFor(
   // L'accent change de côté à chaque demi-phrase de look : deux phrases de
   // suite ne tiennent pas le même demi-salon.
   const phrase = step?.phraseIndex ?? Math.floor(beatIndex / TUNING.lookPhraseBeats);
-  const flip = Math.floor(phrase / 2) % 2 === 0;
+  const turn = Math.floor(phrase / 2);
+  if (trio) {
+    // Au trio, l'accent tourne sur trois côtés (gauche, centre, droite) au
+    // lieu de basculer entre deux moitiés de salle.
+    const sides = [-1, 0, 1] as const;
+    const start = policy === "contrast" ? 0 : 2;
+    const direction = policy === "contrast" ? 1 : -1;
+    const index = (((start + turn * direction) % 3) + 3) % 3;
+    return sides[index]!;
+  }
+  const flip = turn % 2 === 0;
   const base = policy === "contrast" ? -1 : 1;
   const side = (flip ? base : -base) as -1 | 1;
   // Au premier instant d'un cue, `lookMix` vaut 1 : le côté est déjà stable.
@@ -1084,8 +1200,22 @@ function accentSideForDevice(
   accentSide: -1 | 0 | 1,
   entry: SpatialFixture,
   variant: CueVariant,
+  trio = false,
+  lateralRanks?: Readonly<Record<string, number>>,
 ): -1 | 0 | 1 {
   if (variant === "mono") return 0;
+  if (trio) {
+    if (entry.category === "wash-mobile") {
+      const rank = lateralRanks?.[entry.fixtureId];
+      if (rank !== undefined && Number.isFinite(rank)) {
+        if (rank < -0.1) return -1;
+        if (rank > 0.1) return 1;
+        return accentSide;
+      }
+    }
+    if (entry.side === "centre") return accentSide;
+    return entry.side === "gauche" ? -1 : 1;
+  }
   if (entry.side === "centre") return accentSide;
   return entry.side === "gauche" ? -1 : 1;
 }

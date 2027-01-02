@@ -255,6 +255,8 @@ export function direct(input: DirectorInput): Uint8Array {
         beatIndex: input.frame.beatIndex,
         beatPhase: input.frame.beatPhase,
         cycleBeats: TUNING.ambientPatternBeats,
+        trio: rig.trio === true,
+        lateralRanks: rig.lateralRanks,
       });
   const soloLook = singleFixture ? soloLookForFrame(input.frame) : null;
   // Un cue porte une intention commune : le compilateur la décline en plan par
@@ -934,6 +936,8 @@ export function direct(input: DirectorInput): Uint8Array {
             deviceIndex: rank,
             deviceCount: mobileDeviceCount,
             lateral: spatialEntry?.lateral,
+            trio: rig.trio === true,
+            trioRank: rig.lateralRanks?.[fixture.id],
             layer: planMovement,
             previousLayer: devicePlan?.previousMovement ?? null,
             arc,

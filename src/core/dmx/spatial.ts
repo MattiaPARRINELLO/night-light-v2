@@ -13,7 +13,7 @@
 
 import type { Point3 } from "./aim";
 import { TUNING } from "./tuning";
-import type { Fixture, Patch, Room } from "./types";
+import type { Fixture, FixtureCategory, Patch, Room } from "./types";
 
 /** Côté de la salle occupé par un appareil. */
 export type SpatialSide = "gauche" | "centre" | "droite";
@@ -24,6 +24,8 @@ export type SpatialRole = "sol" | "fond" | "cotes" | "pont";
 /** Appareil replacé dans la géométrie de la salle. */
 export interface SpatialFixture {
   fixtureId: string;
+  /** Catégorie de l'appareil, pour distinguer les washes mobiles du trio. */
+  category?: FixtureCategory;
   position: Point3;
   /** Rang spatial gauche vers droite, 0..n-1. */
   rank: number;
@@ -137,6 +139,7 @@ export function spatialFixture(
 
   return {
     fixtureId: fixture.id,
+    category: fixture.category,
     position: { x, y, z },
     rank,
     lateral: clamp(x / (width / 2), -1, 1),

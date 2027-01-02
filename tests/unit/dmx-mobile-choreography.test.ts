@@ -707,14 +707,41 @@ describe("duo, troupe et variété", () => {
       const frame = frameOf(cue, t);
       const common = {
         patch,
-        fixture: mobiles[1]!,
+        fixture: mobiles[0]!,
         frame,
         figure: "balayage" as const,
         lateral: -1 as const,
         layer: layerOf({ team: 0, leader: false }),
       };
-      const follower = mobileAimTarget({ ...common, deviceIndex: 1, deviceCount: 3 });
-      const pure = mobileAimTarget({ ...common, deviceIndex: 1, deviceCount: 1 });
+      const follower = mobileAimTarget({ ...common, deviceIndex: 0, deviceCount: 3 });
+      const pure = mobileAimTarget({ ...common, deviceIndex: 0, deviceCount: 1 });
+      gap = Math.max(gap, distance(follower, pure));
+    }
+    expect(gap).toBeLessThan(0.65);
+  });
+
+  test("une suiveuse de troupe hors trio garde sa course avec quatre mobiles", () => {
+    const patch = realisticPatch(3);
+    patch.fixtures = [
+      ...patch.fixtures,
+      mobileFixture("wash-extra", 80, { x: 0, z: 1 }, false),
+    ];
+    const mobiles = patch.fixtures.filter((entry) => entry.category === "wash-mobile");
+    const cue = makeCue("balayage", {}, -20, 20);
+    let gap = 0;
+    for (let step = 0; step < 16; step += 1) {
+      const t = step * 0.25;
+      const frame = frameOf(cue, t);
+      const common = {
+        patch,
+        fixture: mobiles[0]!,
+        frame,
+        figure: "balayage" as const,
+        lateral: -1 as const,
+        layer: layerOf({ team: 0, leader: false }),
+      };
+      const follower = mobileAimTarget({ ...common, deviceIndex: 0, deviceCount: 4 });
+      const pure = mobileAimTarget({ ...common, deviceIndex: 0, deviceCount: 1 });
       gap = Math.max(gap, distance(follower, pure));
     }
     expect(gap).toBeLessThan(0.65);

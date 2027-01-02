@@ -22,6 +22,7 @@ import {
 } from "./mobilePlan";
 import { spatialTargetPoint } from "./primitives";
 import { aimReach, solveAimPose } from "./reach";
+import { lateralRankFor, rigProfile, trioProfileFor } from "./rig";
 import type { AimPoint, AimPointKind, Fixture, Patch } from "./types";
 import { TUNING } from "./tuning";
 import { zoneCenterPoint } from "./zone";
@@ -52,6 +53,10 @@ export interface MobileAimInput {
   deviceCount: number;
   /** Position latérale réelle dans la salle, -1 à gauche, 1 à droite. */
   lateral?: number;
+  /** Profil trio explicite issu du patch complet (faux par défaut). */
+  trio?: boolean;
+  /** Rang latéral normalisé du trio pour cette tête, -1 à gauche, +1 à droite. */
+  trioRank?: number;
   /** Couche de mouvement compilée du cue : cibles, phase, poids, équipe. */
   layer?: CueMovementLayer | null;
   /** Couche de la figure précédente pendant un fondu de look. */
@@ -226,11 +231,17 @@ function angularSweep(
   const panAmp = Math.min(TUNING.mobileAngularPanAmplitudeDeg, panCap) * intensity;
   const tiltAmp = Math.min(TUNING.mobileAngularTiltAmplitudeDeg, tiltCap) * intensity;
 
-  const side = physicalSide(input);
   let phase = (2 * Math.PI * grid.beats) / cycleBeats;
-  if (side > 0) phase += Math.PI * 0.5;
-  if (input.deviceCount >= 3) {
-    phase += (input.deviceIndex / input.deviceCount) * Math.PI * 2;
+  if (isTrioInput(input)) {
+    // Trois phases symétriques : -2/3 tour, centre, +2/3 tour.
+    const rank = trioRankOf(input);
+    phase += (rank * Math.PI * 2) / 3;
+  } else {
+    const side = physicalSide(input);
+    if (side > 0) phase += Math.PI * 0.5;
+    if (input.deviceCount >= 3) {
+      phase += (input.deviceIndex / input.deviceCount) * Math.PI * 2;
+    }
   }
   const wave = Math.sin(phase);
   return {
@@ -286,8 +297,39 @@ function angularIntensity(input: MobileAimInput): number {
   return clamp01(intensity);
 }
 
+/**
+ * Profil trio : même prédicat canonique que le patch complet. Le drapeau
+ * explicite fourni par le directeur évite de relire la salle à chaque appel.
+ */
+function isTrioInput(input: MobileAimInput): boolean {
+  if (input.trio !== undefined) return input.trio && input.deviceCount === 3;
+  if (input.deviceCount !== 3) return false;
+  return trioProfileFor(input.patch) !== null;
+}
+
+/** Rang latéral du trio : rang du profil, puis repli déterministe sur l'ordre. */
+function trioRankOf(input: MobileAimInput): number {
+  if (
+    input.trioRank !== undefined &&
+    Number.isFinite(input.trioRank)
+  ) {
+    return input.trioRank;
+  }
+  if (isTrioInput(input)) {
+    const rank = rigProfile(input.patch).lateralRanks?.[input.fixture.id];
+    if (rank !== undefined && Number.isFinite(rank)) return rank;
+  }
+  return lateralRankFor(input.deviceIndex, 3);
+}
+
 /** Côté physique de l'appareil, indépendant de la couche et de ses équipes. */
-function physicalSide(input: MobileAimInput): -1 | 1 {
+function physicalSide(input: MobileAimInput): -1 | 0 | 1 {
+  if (isTrioInput(input)) {
+    const rank = trioRankOf(input);
+    if (rank < -1e-9) return -1;
+    if (rank > 1e-9) return 1;
+    return 0;
+  }
   const lateral = input.lateral;
   if (lateral !== undefined && Number.isFinite(lateral) && Math.abs(lateral) > 0.1) {
     return lateral < 0 ? -1 : 1;
@@ -1102,11 +1144,17 @@ function troupeTarget(
   );
   const physical = sideOf(input, layerOverride);
   const teamSide =
-    layer === null
-      ? physical
-      : layer.team === 1
-        ? (layer.mirrored ? -1 : 1)
-        : (layer.mirrored ? 1 : -1);
+    isTrioInput(input) && layer !== null
+      ? (layer.team - 1) * (layer.mirrored ? -1 : 1)
+      : layer === null
+        ? physical
+        : layer.team === 1
+          ? (layer.mirrored ? -1 : 1)
+          : (layer.mirrored ? 1 : -1);
+  if (teamSide === 0) {
+    // L'arche centrale garde la figure complète au lieu de se replier sur une aile.
+    return target;
+  }
   const pole = teamSide < 0 ? sorted[sorted.length - 1]!.point.position : sorted[0]!.point.position;
   const leader = layer === null ? input.deviceIndex === 0 : layer.leader;
   // Le repli vers le pôle reste une teinte de troupe, pas un frein : à 0,38
@@ -1277,8 +1325,17 @@ function traversePoint(
   const pair = widestPair(row);
   const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * (cycle + evolution.drift));
   const layer = activeLayer(input, layerOverride);
-  const oddSide = layer !== null ? layer.team === 1 : sideOf(input, layer) > 0;
-  const raw = input.deviceCount > 1 && oddSide ? 1 - wave : wave;
+  let raw: number;
+  if (isTrioInput(input)) {
+    const side = sideOf(input, layerOverride);
+    if (side < 0) raw = wave;
+    else if (side > 0) raw = 1 - wave;
+    else raw = 0.5 + 0.5 * Math.sin(2 * Math.PI * (cycle + evolution.drift));
+  } else {
+    const oddSide =
+      layer !== null ? layer.team === 1 : sideOf(input, layer) > 0;
+    raw = input.deviceCount > 1 && oddSide ? 1 - wave : wave;
+  }
   const direction = clamp01(0.5 + (raw - 0.5) * evolution.amplitude);
   const path = lerpPoint(pair.first.point.position, pair.second.point.position, direction);
   return liftLane(path, input, group);
@@ -1319,11 +1376,20 @@ function crossPoint(
   const side = sideOf(input, layerOverride);
   const raw = 0.5 - 0.5 * Math.cos(2 * Math.PI * (cycle + evolution.drift));
   const wave = clamp01(0.5 + (raw - 0.5) * evolution.amplitude);
+  const arc =
+    Math.sin(Math.PI * wave) * input.patch.room.height * 0.18 * evolution.amplitude;
+  if (isTrioInput(input) && side === 0) {
+    // Le centre croise sur place entre les deux pôles, avec son propre arc.
+    const base = lerpPoint(first, second, 0.5);
+    return {
+      x: base.x,
+      y: clamp(base.y + arc, 0.2, input.patch.room.height - 0.1),
+      z: base.z,
+    };
+  }
   const from = side < 0 ? first : second;
   const to = side < 0 ? second : first;
   const base = lerpPoint(from, to, wave);
-  const arc =
-    Math.sin(Math.PI * wave) * input.patch.room.height * 0.18 * evolution.amplitude;
   return {
     x: base.x,
     y: clamp(base.y + arc, 0.2, input.patch.room.height - 0.1),
@@ -1665,9 +1731,11 @@ function anchorPoint(input: MobileAimInput): Point3 {
 function liftLane(point: Point3, input: MobileAimInput, _group: readonly ReachablePoint[]): Point3 {
   if (input.deviceCount <= 1) return point;
   const lateral =
-    input.lateral !== undefined && Number.isFinite(input.lateral)
-      ? clamp(input.lateral, -1, 1)
-      : (input.deviceIndex / Math.max(1, input.deviceCount - 1)) * 2 - 1;
+    isTrioInput(input)
+      ? trioRankOf(input)
+      : input.lateral !== undefined && Number.isFinite(input.lateral)
+        ? clamp(input.lateral, -1, 1)
+        : (input.deviceIndex / Math.max(1, input.deviceCount - 1)) * 2 - 1;
   const halfDepth = input.patch.room.depth / 2 - 0.1;
   const z = clamp(point.z + lateral * 0.3, -halfDepth, halfDepth);
   return { x: point.x, y: point.y, z };
@@ -1755,7 +1823,13 @@ function boundsOf(group: readonly ReachablePoint[]): Box {
 function sideOf(
   input: MobileAimInput,
   layerOverride?: CueMovementLayer | null,
-): -1 | 1 {
+): -1 | 0 | 1 {
+  if (isTrioInput(input)) {
+    const rank = effectiveLateral(input, layerOverride) ?? 0;
+    if (rank < -1e-9) return -1;
+    if (rank > 1e-9) return 1;
+    return 0;
+  }
   const lateral = effectiveLateral(input, layerOverride);
   if (lateral !== undefined && Number.isFinite(lateral) && Math.abs(lateral) > 0.1) {
     return lateral < 0 ? -1 : 1;
@@ -1769,6 +1843,11 @@ function spreadPhase(
   layerOverride?: CueMovementLayer | null,
 ): number {
   if (input.deviceCount <= 1) return 0;
+  if (isTrioInput(input)) {
+    // Trois phases distinctes et symétriques : -0,7, 0, +0,7.
+    const rank = effectiveLateral(input, layerOverride) ?? 0;
+    return rank * 0.7;
+  }
   const lateral = effectiveLateral(input, layerOverride);
   const layer = activeLayer(input, layerOverride);
   const teamShift = layer === null ? 0 : layer.team === 1 ? Math.PI * 0.25 : -Math.PI * 0.25;
@@ -1787,6 +1866,12 @@ function effectiveLateral(
   layerOverride?: CueMovementLayer | null,
 ): number | undefined {
   const layer = activeLayer(input, layerOverride);
+  if (isTrioInput(input)) {
+    // Rang normalisé -1, 0, +1 : le centre n'hérite jamais du côté gauche.
+    const rank = trioRankOf(input);
+    if (layer === null) return rank;
+    return layer.mirrored ? -rank : rank;
+  }
   if (layer === null) return input.lateral;
   const side = input.lateral;
   if (side !== undefined && Number.isFinite(side)) {
