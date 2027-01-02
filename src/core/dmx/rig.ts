@@ -19,6 +19,56 @@ export interface RigProfile {
   hasLeft: boolean;
   /** Vrai si au moins une tête est franchement à droite. */
   hasRight: boolean;
+  /**
+   * Rang latéral normalisé -1 (gauche), 0 (centre), +1 (droite) de chaque
+   * wash mobile du trio, indexé par identifiant d'appareil. Présent seulement
+   * quand le prédicat canonique `trioProfileFor` est vrai.
+   */
+  lateralRanks?: Readonly<Record<string, number>>;
+  /** Vrai quand le patch complet forme exactement trois washes mobiles. */
+  trio?: boolean;
+}
+
+/** Rangs latéraux du trio, prêts à être lus par appareil. */
+export interface TrioProfile {
+  /** Rang normalisé par identifiant de wash mobile, -1 à gauche, +1 à droite. */
+  ranks: Readonly<Record<string, number>>;
+}
+
+/**
+ * Prédicat canonique du trio : exactement trois têtes mobiles dans le patch
+ * complet, scanners compris, et toutes de catégorie `wash-mobile`. Les washes
+ * fixes ne comptent pas parmi les mobiles et ne bloquent donc pas le trio.
+ */
+export function trioProfileFor(patch: Patch): TrioProfile | null {
+  const byId = new Map(patch.fixtures.map((fixture) => [fixture.id, fixture]));
+  const mobiles = spatialRoom(patch).fixtures.filter((entry) => {
+    const fixture = byId.get(entry.fixtureId);
+    return fixture !== undefined && isMobile(fixture);
+  });
+  if (mobiles.length !== 3) return null;
+  const allWash = mobiles.every(
+    (entry) => byId.get(entry.fixtureId)?.category === "wash-mobile",
+  );
+  if (!allWash) return null;
+  const ranks: Record<string, number> = {};
+  mobiles.forEach((entry, index) => {
+    ranks[entry.fixtureId] = lateralRankFor(index, 3);
+  });
+  return { ranks };
+}
+
+/**
+ * Rang latéral normalisé d'un mobile, -1 à gauche, 0 au centre, +1 à droite.
+ *
+ * Le rang dérive uniquement de l'ordre spatial des mobiles, déjà triés de
+ * gauche à droite par la salle : il reste donc net et symétrique même si la
+ * géométrie réelle est décalée ou ambiguë près du centre.
+ */
+export function lateralRankFor(index: number, count: number): number {
+  if (count <= 1) return 0;
+  const clampedIndex = clamp(Math.round(index), 0, count - 1);
+  return (clampedIndex / (count - 1)) * 2 - 1;
 }
 
 /**
@@ -47,13 +97,19 @@ export function rigProfile(patch: Patch): RigProfile {
   const hasRight = mobile.some((entry) => entry.side === "droite");
   const count = mobile.length;
   const total = selected.length;
+  const trio = trioProfileFor(patch);
 
-  return {
+  const profile: RigProfile = {
     mode: rigMode(count, total),
     mobileCount: count,
     hasLeft,
     hasRight,
   };
+  if (trio !== null) {
+    profile.lateralRanks = trio.ranks;
+    profile.trio = true;
+  }
+  return profile;
 }
 
 /**
@@ -77,4 +133,9 @@ export function isMobile(fixture: Fixture): boolean {
     fixture.category === "wash-mobile" ||
     fixture.category === "scanner"
   );
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
 }

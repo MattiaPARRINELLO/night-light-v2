@@ -20,11 +20,17 @@ import {
   planMobileTrajectory,
   stableBoundaryAnchor,
 } from "./mobilePlan";
+import { clampToRoom } from "./placement";
 import { spatialTargetPoint } from "./primitives";
 import { aimReach, solveAimPose } from "./reach";
-import type { AimPoint, AimPointKind, Fixture, Patch } from "./types";
+import { lateralRankFor, rigProfile, trioProfileFor } from "./rig";
+import { clampToScreenQuad, screenQuadPoint } from "./screen";
+import type { AimPoint, AimPointKind, AimZone, Fixture, Patch, Room } from "./types";
 import { TUNING } from "./tuning";
-import { zoneCenterPoint } from "./zone";
+import { pushOutOfDead, zoneCenterPoint } from "./zone";
+
+/** Marge intérieure de la salle pour les cibles composées du trio, en mètres. */
+const TRIO_ROOM_MARGIN_M = 0.1;
 
 /** Figure jouée par une tête mobile sur la bibliothèque de points. */
 export type MobileFigure = "traversee" | "vague" | "croisement" | "orbite" | "plafond" | "saut";
@@ -52,6 +58,10 @@ export interface MobileAimInput {
   deviceCount: number;
   /** Position latérale réelle dans la salle, -1 à gauche, 1 à droite. */
   lateral?: number;
+  /** Profil trio explicite issu du patch complet (faux par défaut). */
+  trio?: boolean;
+  /** Rang latéral normalisé du trio pour cette tête, -1 à gauche, +1 à droite. */
+  trioRank?: number;
   /** Couche de mouvement compilée du cue : cibles, phase, poids, équipe. */
   layer?: CueMovementLayer | null;
   /** Couche de la figure précédente pendant un fondu de look. */
@@ -157,11 +167,13 @@ export function solveMobilePose(fixture: Fixture, point: Point3): MobilePose {
 /** Cible 3D et pose moteur d'une tête pour la frame courante. */
 export function mobileAim(input: MobileAimInput): MobilePose {
   const target = mobileAimTarget(input);
-  return applyAngularSweep(
-    solveMobilePose(input.fixture, target),
-    input.fixture,
-    angularSweepForInput(input, musicalGrid(input.frame)),
-  );
+  const base = solveMobilePose(input.fixture, target);
+  const grid = musicalGrid(input.frame);
+  let sweep = angularSweepForInput(input, grid);
+  if (isTrioInput(input) && input.patch.zone.dead !== null) {
+    sweep = limitTrioSweepToDead(input.fixture, base, sweep, input.patch.zone);
+  }
+  return applyAngularSweep(base, input.fixture, sweep);
 }
 
 /** Demi-amplitudes pan et tilt du balayage angulaire, en degrés. */
@@ -203,9 +215,12 @@ function angularSweep(
 ): AngularOffset {
   const figure = mobileFigure(kind, input.frame, input.fixture.role === "accent");
   if (figure === "saut") return { panDeg: 0, tiltDeg: 0 };
-  // Une zone morte est une consigne de sécurité : on garde alors la figure
-  // repliée d'origine, qui ne quitte jamais la zone utile.
-  if (input.patch.zone.dead !== null) return { panDeg: 0, tiltDeg: 0 };
+  // Hors trio, une zone morte est une consigne de sécurité : on garde la
+  // figure repliée d'origine, qui ne quitte jamais la zone utile. Au trio, le
+  // balayage reste actif et n'est réduit que si son arc entre dans le disque.
+  if (input.patch.zone.dead !== null && !isTrioInput(input)) {
+    return { panDeg: 0, tiltDeg: 0 };
+  }
   const frame = input.frame;
   const beatSec = beatPeriodSecOf(frame);
   const cycleBeats = Math.max(1, grid.meter * angularCycleBars(frame));
@@ -221,16 +236,27 @@ function angularSweep(
     intensity *= clamp01(
       duoLeadWeight(input.deviceIndex, grid.beats, { meterBeats: grid.meter }),
     );
+  } else if (isTrioInput(input) && input.fixture.role !== "accent") {
+    // Au trio, la main tourne sur les trois rangs : seule la tête de service
+    // balaie, les deux autres tiennent leur cible jusqu'à leur passage.
+    intensity *= clamp01(
+      rotationLeadWeight(trioSlotOf(input), 3, grid.beats, { meterBeats: grid.meter }),
+    );
   }
   if (intensity <= 1e-6) return { panDeg: 0, tiltDeg: 0 };
   const panAmp = Math.min(TUNING.mobileAngularPanAmplitudeDeg, panCap) * intensity;
   const tiltAmp = Math.min(TUNING.mobileAngularTiltAmplitudeDeg, tiltCap) * intensity;
 
-  const side = physicalSide(input);
   let phase = (2 * Math.PI * grid.beats) / cycleBeats;
-  if (side > 0) phase += Math.PI * 0.5;
-  if (input.deviceCount >= 3) {
-    phase += (input.deviceIndex / input.deviceCount) * Math.PI * 2;
+  if (isTrioInput(input)) {
+    // Trois phases symétriques : -2/3 tour, centre, +2/3 tour.
+    phase += trioPhaseOffset(trioRankOf(input));
+  } else {
+    const side = physicalSide(input);
+    if (side > 0) phase += Math.PI * 0.5;
+    if (input.deviceCount >= 3) {
+      phase += (input.deviceIndex / input.deviceCount) * Math.PI * 2;
+    }
   }
   const wave = Math.sin(phase);
   return {
@@ -286,8 +312,57 @@ function angularIntensity(input: MobileAimInput): number {
   return clamp01(intensity);
 }
 
+/**
+ * Profil trio : même prédicat canonique que le patch complet. Le drapeau
+ * explicite fourni par le directeur évite de relire la salle à chaque appel.
+ */
+function isTrioInput(input: MobileAimInput): boolean {
+  if (input.deviceCount !== 3) return false;
+  if (input.trio === false) return false;
+  // Le drapeau explicite ne peut qu'activer un trio déjà valide : le patch
+  // complet reste la source de vérité (trois washes mobiles, scanners comptés).
+  return trioProfileFor(input.patch) !== null;
+}
+
+/**
+ * Décalage angulaire d'un rang du trio, en radians.
+ *
+ * Trois rangs -1, 0, +1 reçoivent trois phases régulièrement espacées à 120°,
+ * symétriques autour de la phase du centre. L'écart minimal sur le cercle vaut
+ * 2π/3, toujours au-dessus du seuil de collision π/3.
+ */
+export function trioPhaseOffset(rank: number): number {
+  return clamp(rank, -1, 1) * ((2 * Math.PI) / 3);
+}
+
+/** Rang 0..2 (gauche, centre, droite) de la tête dans la rotation trio. */
+function trioSlotOf(input: MobileAimInput): number {
+  return Math.round(clamp(trioRankOf(input), -1, 1)) + 1;
+}
+
+/** Rang latéral du trio : rang du profil, puis repli déterministe sur l'ordre. */
+function trioRankOf(input: MobileAimInput): number {
+  if (
+    input.trioRank !== undefined &&
+    Number.isFinite(input.trioRank)
+  ) {
+    return input.trioRank;
+  }
+  if (isTrioInput(input)) {
+    const rank = rigProfile(input.patch).lateralRanks?.[input.fixture.id];
+    if (rank !== undefined && Number.isFinite(rank)) return rank;
+  }
+  return lateralRankFor(input.deviceIndex, 3);
+}
+
 /** Côté physique de l'appareil, indépendant de la couche et de ses équipes. */
-function physicalSide(input: MobileAimInput): -1 | 1 {
+function physicalSide(input: MobileAimInput): -1 | 0 | 1 {
+  if (isTrioInput(input)) {
+    const rank = trioRankOf(input);
+    if (rank < -1e-9) return -1;
+    if (rank > 1e-9) return 1;
+    return 0;
+  }
   const lateral = input.lateral;
   if (lateral !== undefined && Number.isFinite(lateral) && Math.abs(lateral) > 0.1) {
     return lateral < 0 ? -1 : 1;
@@ -340,6 +415,81 @@ function applyAngularSweep(
       tiltBounds.maxDeg - marginTilt,
     ),
   };
+}
+
+/**
+ * Réduit le balayage angulaire d'un trio pour que son arc reste hors du disque
+ * mort.
+ *
+ * Le point balayé est suivi sur le rayon de la cible de base, à facteur
+ * d'amplitude croissant. Dès que l'arc entre dans le disque élargi de la marge
+ * de sécurité, l'amplitude est ramenée par dichotomie au dernier facteur sûr,
+ * puis adoucie : la cible retombe en douceur vers la pose non balayée au lieu
+ * de sauter d'un côté du disque à l'autre. Un disque décalé loin de l'arc ne
+ * change donc rien au balayage.
+ */
+function limitTrioSweepToDead(
+  fixture: Fixture,
+  base: MobilePose,
+  sweep: AngularOffset,
+  zone: AimZone,
+): AngularOffset {
+  const dead = zone.dead;
+  if (
+    dead === null ||
+    (Math.abs(sweep.panDeg) < 1e-9 && Math.abs(sweep.tiltDeg) < 1e-9)
+  ) {
+    return sweep;
+  }
+  const origin = fixture.placement.position;
+  const distance = Math.max(
+    0.4,
+    Math.hypot(
+      base.target.x - origin.x,
+      base.target.y - origin.y,
+      base.target.z - origin.z,
+    ),
+  );
+  const safeRadius = dead.radius + TUNING.zoneDeadMarginM;
+  const pointAt = (factor: number): { x: number; z: number } => {
+    const pose = applyAngularSweep(base, fixture, {
+      panDeg: sweep.panDeg * factor,
+      tiltDeg: sweep.tiltDeg * factor,
+    });
+    const pan = (pose.panMotorDeg * Math.PI) / 180;
+    const tilt = (pose.tiltMotorDeg * Math.PI) / 180;
+    const horizontal = Math.cos(tilt) * distance;
+    return {
+      x: origin.x + Math.sin(pan) * horizontal,
+      z: origin.z + Math.cos(pan) * horizontal,
+    };
+  };
+  // Une cible déjà repoussée au bord exact du disque élargi peut osciller de
+  // quelques ulps autour de ce rayon : la tolérance évite de la déclarer
+  // dangereuse par erreur et de couper le balayage sur un arc tangent.
+  const safe = (point: { x: number; z: number }): boolean =>
+    Math.hypot(point.x - dead.center.x, point.z - dead.center.z) >= safeRadius - 1e-6;
+  if (!safe(pointAt(0))) return { panDeg: 0, tiltDeg: 0 };
+  const samples = 24;
+  let previous = 0;
+  for (let index = 1; index <= samples; index += 1) {
+    const factor = index / samples;
+    if (safe(pointAt(factor))) {
+      previous = factor;
+      continue;
+    }
+    let low = previous;
+    let high = factor;
+    for (let iteration = 0; iteration < 20; iteration += 1) {
+      const mid = (low + high) / 2;
+      if (safe(pointAt(mid))) low = mid;
+      else high = mid;
+    }
+    const scale = smootherstep(clamp01(low));
+    if (scale <= 1e-9) return { panDeg: 0, tiltDeg: 0 };
+    return { panDeg: sweep.panDeg * scale, tiltDeg: sweep.tiltDeg * scale };
+  }
+  return sweep;
 }
 
 /** Plan cinématique d'une figure pour la tête évaluée. */
@@ -403,15 +553,39 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
       : normal;
   // Un scanner reste sur le plan de la zone au sol : même une figure de
   // plafond ou une hélice ne doit pas lever son faisceau vers les murs.
-  const target =
+  const scannerTarget =
     input.fixture.category === "scanner"
       ? { ...rawTarget, y: input.patch.zone.height }
       : rawTarget;
-  return fitPointToReach(
+  const target = isTrioInput(input)
+    ? constrainTrioTarget(scannerTarget, input.patch)
+    : scannerTarget;
+  const fitted = fitPointToReach(
     input.fixture,
     target,
     anchorPoint(input),
     TUNING.mobilePointMarginDeg,
+  );
+  // Le repli de portée peut rapprocher la cible de l'ancre : on remet la
+  // cible finale du trio hors de la zone morte et dans la salle.
+  return isTrioInput(input) ? constrainTrioTarget(fitted, input.patch) : fitted;
+}
+
+/**
+ * Contraint une cible composée du trio : dans la salle avec marge, puis hors
+ * du disque mort élargi, puis de nouveau dans la salle.
+ *
+ * La zone morte est testée après le bornage de salle pour que le bord d'un mur
+ * ne renvoie jamais la cible dans le disque ; les points d'écran, de mur et de
+ * plafond restent libres, seule la salle les borne.
+ */
+function constrainTrioTarget(point: Point3, patch: Patch): Point3 {
+  const bounded = clampToRoom(point, patch.room, TRIO_ROOM_MARGIN_M);
+  const pushed = pushOutOfDead({ x: bounded.x, z: bounded.z }, patch.zone);
+  return clampToRoom(
+    { x: pushed.x, y: bounded.y, z: pushed.z },
+    patch.room,
+    TRIO_ROOM_MARGIN_M,
   );
 }
 
@@ -661,14 +835,16 @@ function composeTarget(
     target = lerpPoint(responder, target, lead);
   }
   if (input.deviceCount >= 3 && !accent && figure !== "saut") {
-    target = troupeTarget(input, pool, kind, figure, target, layer);
+    target = troupeTarget(input, pool, kind, figure, target, layer, grid);
   }
   if (
     patchHasScreen(input) &&
     figure !== "saut" &&
     (prefersScreen(input) || chorus >= 0.999)
   ) {
-    target = clampToScreen(target, input.patch);
+    target = isTrioInput(input)
+      ? clampToScreenQuad(target, input.patch.screen)
+      : clampToScreen(target, input.patch);
   }
   if (figure !== "saut") target = applyLayer(target, input, layer);
   target = shapeTarget(target, input, figure, grid);
@@ -852,6 +1028,13 @@ function arcScreenWeight(input: MobileAimInput, arc: LightArc): number {
 function screenFocusPoint(input: MobileAimInput): Point3 {
   const screen = input.patch.screen;
   const count = Math.max(1, input.deviceCount);
+  if (isTrioInput(input)) {
+    // Trois couloirs gauche, centre, droite lus sur le quadrilatère réel : la
+    // marge du helper garantit qu'ils restent dans l'écran même tourné,
+    // décalé ou réduit.
+    const lane = clamp(trioRankOf(input), -1, 1);
+    return screenQuadPoint(screen, lane * TUNING.showSpreadRatio, 0);
+  }
   const lane = count === 1 ? 0 : (input.deviceIndex / (count - 1)) * 2 - 1;
   const yaw = (screen.yawDeg * Math.PI) / 180;
   const offset = (lane * screen.width * TUNING.showSpreadRatio) / 2;
@@ -968,7 +1151,10 @@ function figureAimRaw(
     layer,
     extraStretch,
   );
-  return forceScreen ? clampToScreen(point, input.patch) : point;
+  if (!forceScreen) return point;
+  return isTrioInput(input)
+    ? clampToScreenQuad(point, input.patch.screen)
+    : clampToScreen(point, input.patch);
 }
 
 function scaleToPlan(point: Point3, plan: FigurePlan | undefined): Point3 {
@@ -988,18 +1174,24 @@ export interface DuoLeadGrid {
 }
 
 /**
- * Poids de meneur d'une tête dans un duo, avec passage de main progressif.
+ * Poids de meneur périodique d'un créneau parmi `slotCount`, avec passage de
+ * main progressif.
  *
- * Chaque meneur tient deux mesures (8 temps en 4/4, 6 en 3/4, une demi-phrase
- * dans les deux cas) puis la main passe en fondu sur le dernier quart de la
- * durée tenue, pour arriver sur la frontière de mesure suivante. Les échanges
- * tombent donc sur la grille réelle, jamais sur un cycle fixe de 16 temps.
+ * Chaque meneur tient deux mesures (8 temps en 4/4, 6 en 3/4) puis la main
+ * passe en fondu sur le dernier quart de la durée tenue, pour arriver sur la
+ * frontière de mesure suivante. Les échanges tombent donc sur la grille réelle,
+ * jamais sur un cycle fixe de 16 temps. Le poids des créneaux voisins est
+ * complémentaire pendant la transition et la somme des poids vaut toujours 1.
  */
-export function duoLeadWeight(
-  deviceIndex: number,
+export function rotationLeadWeight(
+  slotIndex: number,
+  slotCount: number,
   beats: number,
   grid?: DuoLeadGrid,
 ): number {
+  const count = Math.max(1, Math.round(slotCount));
+  if (count <= 1) return 1;
+  const slot = modulo(Math.round(slotIndex), count);
   const meter =
     grid?.meterBeats !== undefined &&
     Number.isFinite(grid.meterBeats) &&
@@ -1007,15 +1199,42 @@ export function duoLeadWeight(
       ? Math.max(1, Math.round(grid.meterBeats))
       : 4;
   const unit = 2 * meter;
-  const span = 2 * unit;
+  const span = count * unit;
   const transition = Math.min(meter, Math.max(1, unit * 0.25));
+  if (count === 2) {
+    // Le duo garde ses opérations d'origine au bit près : la formule générique
+    // ci-dessous dérive d'un ulp sur les fractions non entières.
+    const phase = modulo(beats, span);
+    let first: number;
+    if (phase < unit - transition) first = 1;
+    else if (phase < unit) {
+      first = 1 - smootherstep((phase - (unit - transition)) / transition);
+    } else if (phase < span - transition) first = 0;
+    else first = smootherstep((phase - (span - transition)) / transition);
+    return slot === 0 ? first : 1 - first;
+  }
   const phase = modulo(beats, span);
-  let first: number;
-  if (phase < unit - transition) first = 1;
-  else if (phase < unit) first = 1 - smootherstep((phase - (unit - transition)) / transition);
-  else if (phase < span - transition) first = 0;
-  else first = smootherstep((phase - (span - transition)) / transition);
-  return deviceIndex % 2 === 0 ? first : 1 - first;
+  const local = modulo(phase - slot * unit, span);
+  if (local < unit - transition) return 1;
+  if (local < unit) {
+    return 1 - smootherstep((local - (unit - transition)) / transition);
+  }
+  if (local < span - transition) return 0;
+  return smootherstep((local - (span - transition)) / transition);
+}
+
+/**
+ * Poids de meneur d'une tête dans un duo, avec passage de main progressif.
+ *
+ * À deux têtes, le duo garde exactement sa cadence historique : deux mesures
+ * par meneur, échange en fondu sur la fin de la durée tenue.
+ */
+export function duoLeadWeight(
+  deviceIndex: number,
+  beats: number,
+  grid?: DuoLeadGrid,
+): number {
+  return rotationLeadWeight(deviceIndex, 2, beats, grid);
 }
 
 function duoResponderTarget(
@@ -1098,7 +1317,8 @@ function troupeTarget(
   kind: MovementKind,
   figure: MobileFigure,
   target: Point3,
-  layerOverride?: CueMovementLayer | null,
+  layerOverride: CueMovementLayer | null | undefined,
+  grid: MusicalGrid,
 ): Point3 {
   const layer = activeLayer(input, layerOverride);
   const group = pickGroup(pool, preferredKinds(input, kind, figure, false));
@@ -1106,13 +1326,22 @@ function troupeTarget(
   const sorted = [...group].sort(
     (a, b) => a.point.position.x - b.point.position.x || compareId(a.point.id, b.point.id),
   );
+  if (isTrioInput(input)) {
+    return trioTroupeTarget(input, sorted, target, layer, grid);
+  }
   const physical = sideOf(input, layerOverride);
   const teamSide =
-    layer === null
-      ? physical
-      : layer.team === 1
-        ? (layer.mirrored ? -1 : 1)
-        : (layer.mirrored ? 1 : -1);
+    isTrioInput(input) && layer !== null
+      ? (layer.team - 1) * (layer.mirrored ? -1 : 1)
+      : layer === null
+        ? physical
+        : layer.team === 1
+          ? (layer.mirrored ? -1 : 1)
+          : (layer.mirrored ? 1 : -1);
+  if (teamSide === 0) {
+    // L'arche centrale garde la figure complète au lieu de se replier sur une aile.
+    return target;
+  }
   const pole = teamSide < 0 ? sorted[sorted.length - 1]!.point.position : sorted[0]!.point.position;
   const leader = layer === null ? input.deviceIndex === 0 : layer.leader;
   // Le repli vers le pôle reste une teinte de troupe, pas un frein : à 0,38
@@ -1123,6 +1352,113 @@ function troupeTarget(
     layer !== null && leader
       ? followerPull - (followerPull - 0.06) * leaderPulse(layer)
       : followerPull;
+  return lerpPoint(target, pole, pull);
+}
+
+/** Trois pôles de troupe : aile gauche, centre réel, aile droite. */
+interface TrioPoles {
+  left: Point3;
+  center: Point3;
+  right: Point3;
+}
+
+/**
+ * Pôles de troupe du trio, lus sur le groupe trié spatialement.
+ *
+ * Les ailes sont les extrêmes en x ; le centre est le point du groupe le plus
+ * proche du milieu des ailes, jamais confondu avec une aile tant que le groupe
+ * offre au moins trois points. Un groupe dégénéré à deux points reçoit le
+ * milieu géométrique des deux ailes comme pôle central.
+ */
+function trioPoles(sorted: readonly ReachablePoint[]): TrioPoles {
+  const first = sorted[0]!;
+  const last = sorted[sorted.length - 1]!;
+  const left = first.point.position;
+  const right = last.point.position;
+  const midX = (left.x + right.x) / 2;
+  const midY = (left.y + right.y) / 2;
+  if (sorted.length < 3) {
+    return {
+      left,
+      center: { x: midX, y: midY, z: (left.z + right.z) / 2 },
+      right,
+    };
+  }
+  let bestEntry: ReachablePoint | null = null;
+  let bestScore = Infinity;
+  for (const entry of sorted) {
+    if (entry === first || entry === last) continue;
+    const position = entry.point.position;
+    const score =
+      Math.abs(position.x - midX) +
+      Math.abs(position.y - midY) * 0.01 +
+      Math.abs(position.z) * 0.001;
+    if (
+      score < bestScore - 1e-9 ||
+      (Math.abs(score - bestScore) <= 1e-9 &&
+        bestEntry !== null &&
+        compareId(entry.point.id, bestEntry.point.id) < 0)
+    ) {
+      bestEntry = entry;
+      bestScore = score;
+    }
+  }
+  const center = bestEntry?.point.position ?? { x: midX, y: midY, z: 0 };
+  return { left, center, right };
+}
+
+/**
+ * Rang effectif de troupe au trio : le rang du profil, ou l'équipe compilée
+ * quand une couche existe, miroir compris. Jamais `lateral` seul ni
+ * `deviceIndex % 2`, qui confondent ailes et centre.
+ */
+function troupeTrioRank(input: MobileAimInput, layer: CueMovementLayer | null): -1 | 0 | 1 {
+  let rank: number;
+  if (layer !== null && Number.isFinite(layer.team)) {
+    rank = clamp(Math.round(layer.team) - 1, -1, 1);
+    if (layer.mirrored) rank = -rank;
+  } else {
+    rank = clamp(trioRankOf(input), -1, 1);
+  }
+  if (rank < -0.5) return -1;
+  if (rank > 0.5) return 1;
+  return 0;
+}
+
+/**
+ * Cible de troupe du trio : chaque rang occupe son propre pôle et le meneur
+ * tourne entre les trois têtes sur la grille musicale, au lieu de rester la
+ * première tête du patch.
+ */
+function trioTroupeTarget(
+  input: MobileAimInput,
+  sorted: readonly ReachablePoint[],
+  target: Point3,
+  layer: CueMovementLayer | null,
+  grid: MusicalGrid,
+): Point3 {
+  const rank = troupeTrioRank(input, layer);
+  const poles = trioPoles(sorted);
+  const slot = rank + 1;
+  const rotation = rotationLeadWeight(slot, 3, grid.beats, {
+    meterBeats: grid.meter,
+  });
+  // La couche compilée nuance le rôle sans reprendre la main : une tête
+  // marquée suiveuse reste plus près de son pôle, mais la rotation des rangs
+  // décide toujours qui mène à un instant donné. Le facteur passe par
+  // `leaderPulse`, nul aux bascules de primitive, pour rester continu quand
+  // `layer.leader` change de valeur en cours de figure.
+  const layerFactor =
+    layer === null
+      ? 1
+      : layer.leader
+        ? lerp(0.25, 1, leaderPulse(layer))
+        : 0.25;
+  const lead = clamp01(rotation * layerFactor);
+  const followerPull = 0.24;
+  const leaderPull = 0.06;
+  const pull = lerp(followerPull, leaderPull, lead);
+  const pole = rank < 0 ? poles.left : rank > 0 ? poles.right : poles.center;
   return lerpPoint(target, pole, pull);
 }
 
@@ -1275,19 +1611,47 @@ function traversePoint(
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const evolution = figureEvolution(input, grid);
-  const rows = rowsByHeight(group);
-  const rowIndex = Math.floor(
-    hash01(stableDeviceKey(input), 71, input.deviceIndex) * rows.length,
-  );
-  const row = rows[Math.min(rows.length - 1, rowIndex)] ?? group;
-  const pair = widestPair(row);
+  const rows = rowsByHeight(group, isTrioInput(input));
+  let pair: { first: ReachablePoint; second: ReachablePoint };
+  if (isTrioInput(input)) {
+    const rank = clamp(trioRankOf(input), -1, 1);
+    if (rows.length >= 3) {
+      // Chaque rang occupe sa propre ligne de hauteur : l'aile gauche prend la
+      // ligne basse, le centre la médiane, l'aile droite la ligne haute.
+      const rowIndex = clamp(
+        Math.round(((rank + 1) / 2) * (rows.length - 1)),
+        0,
+        rows.length - 1,
+      );
+      pair = widestPair(rows[rowIndex] ?? group);
+    } else {
+      // Une seule ligne (zone, murs, plafond) : chaque rang reçoit son propre
+      // couloir, choisi par proximité au tiers latéral qui lui revient.
+      pair = trioLanePair(group, rank);
+    }
+  } else {
+    const rowIndex = Math.floor(
+      hash01(stableDeviceKey(input), 71, input.deviceIndex) * rows.length,
+    );
+    const row = rows[Math.min(rows.length - 1, rowIndex)] ?? group;
+    pair = widestPair(row);
+  }
   const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * (cycle + evolution.drift));
   const layer = activeLayer(input, layerOverride);
-  const oddSide = layer !== null ? layer.team === 1 : sideOf(input, layer) > 0;
-  const raw = input.deviceCount > 1 && oddSide ? 1 - wave : wave;
+  let raw: number;
+  if (isTrioInput(input)) {
+    const side = sideOf(input, layerOverride);
+    if (side < 0) raw = wave;
+    else if (side > 0) raw = 1 - wave;
+    else raw = 0.5 + 0.5 * Math.sin(2 * Math.PI * (cycle + evolution.drift));
+  } else {
+    const oddSide =
+      layer !== null ? layer.team === 1 : sideOf(input, layer) > 0;
+    raw = input.deviceCount > 1 && oddSide ? 1 - wave : wave;
+  }
   const direction = clamp01(0.5 + (raw - 0.5) * evolution.amplitude);
   const path = lerpPoint(pair.first.point.position, pair.second.point.position, direction);
-  return liftLane(path, input, group);
+  return liftLane(path, input, group, layerOverride);
 }
 
 function wavePoint(
@@ -1298,16 +1662,21 @@ function wavePoint(
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const evolution = figureEvolution(input, grid);
-  const box = boundsOf(group);
+  const trio = isTrioInput(input);
+  const box = trio ? boundsOf(group, input.patch.room) : boundsOf(group);
   const phase = 2 * Math.PI * (cycle + evolution.drift) + spreadPhase(input, layerOverride);
   const xNorm = Math.sin(phase) * evolution.amplitude;
   const yNorm = Math.sin(2 * phase + 0.4) * evolution.amplitude;
   const zNorm = Math.sin(phase + 1.1) * evolution.amplitude;
-  const x = box.center.x + (box.halfX || 0.8) * xNorm;
+  const fallbackX = trio ? boundedFallback(input.patch.room.width, 0.8) : 0.8;
+  const fallbackZ = trio ? boundedFallback(input.patch.room.depth, 0.8) : 0.8;
+  const x = box.center.x + (box.halfX || fallbackX) * xNorm;
   const minY = Math.min(box.minY, box.center.y);
   const halfY = Math.max(box.halfY, input.patch.room.height * 0.22);
-  const y = clamp(minY + (box.maxY - minY) * 0.5 + halfY * yNorm, 0.2, input.patch.room.height - 0.1);
-  const z = box.center.z + (box.halfZ || 0.8) * zNorm;
+  const yMin = trio ? TRIO_ROOM_MARGIN_M : 0.2;
+  const yMax = trio ? Math.max(yMin, input.patch.room.height - TRIO_ROOM_MARGIN_M) : input.patch.room.height - 0.1;
+  const y = clamp(minY + (box.maxY - minY) * 0.5 + halfY * yNorm, yMin, yMax);
+  const z = box.center.z + (box.halfZ || fallbackZ) * zNorm;
   return { x, y, z };
 }
 
@@ -1319,17 +1688,38 @@ function crossPoint(
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const evolution = figureEvolution(input, grid);
+  if (isTrioInput(input)) {
+    const rank = clamp(trioRankOf(input), -1, 1);
+    const pair = trioLanePair(group, rank);
+    // Trois phases effectives dans le sens de parcours du couloir, symétriques
+    // autour du centre : {-π/3, 0, +π/3}. On ne retourne pas le sens du
+    // couloir de l'aile droite, sinon le parcours inverse la phase.
+    const raw = 0.5 - 0.5 * Math.cos(2 * Math.PI * (cycle + evolution.drift + rank / 6));
+    const wave = clamp01(0.5 + (raw - 0.5) * evolution.amplitude);
+    const arc =
+      Math.sin(Math.PI * wave) * input.patch.room.height * 0.18 * evolution.amplitude;
+    const base = lerpPoint(
+      pair.first.point.position,
+      pair.second.point.position,
+      wave,
+    );
+    return {
+      x: base.x,
+      y: clamp(base.y + arc, 0.2, input.patch.room.height - 0.1),
+      z: base.z,
+    };
+  }
   const pair = widestPair(group);
   const first = pair.first.point.position;
   const second = pair.second.point.position;
   const side = sideOf(input, layerOverride);
   const raw = 0.5 - 0.5 * Math.cos(2 * Math.PI * (cycle + evolution.drift));
   const wave = clamp01(0.5 + (raw - 0.5) * evolution.amplitude);
+  const arc =
+    Math.sin(Math.PI * wave) * input.patch.room.height * 0.18 * evolution.amplitude;
   const from = side < 0 ? first : second;
   const to = side < 0 ? second : first;
   const base = lerpPoint(from, to, wave);
-  const arc =
-    Math.sin(Math.PI * wave) * input.patch.room.height * 0.18 * evolution.amplitude;
   return {
     x: base.x,
     y: clamp(base.y + arc, 0.2, input.patch.room.height - 0.1),
@@ -1345,20 +1735,35 @@ function orbitPoint(
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const evolution = figureEvolution(input, grid);
-  const box = boundsOf(group);
+  const trio = isTrioInput(input);
+  const room = input.patch.room;
+  const box = trio ? boundsOf(group, room) : boundsOf(group);
   const offset = input.deviceCount <= 1 ? 0 : sideOf(input, layerOverride) * Math.PI * 0.5;
   const phase = 2 * Math.PI * (cycle + evolution.drift) + offset;
-  const halfY = Math.max(box.halfY, input.patch.room.height * 0.25);
-  const centerY = clamp(
-    (box.minY + box.maxY) / 2,
-    halfY + 0.2,
-    input.patch.room.height - halfY - 0.1,
-  );
-  const x = box.center.x + (box.halfX || 0.8) * Math.cos(phase) * evolution.amplitude;
-  const y = centerY + halfY * Math.sin(phase) * evolution.amplitude;
-  const z =
-    box.center.z -
-    (box.halfZ || 0.5) * Math.cos(phase) * 0.7 * evolution.amplitude;
+  const rawHalfY = Math.max(box.halfY, room.height * 0.25);
+  const halfY = trio
+    ? Math.min(rawHalfY, Math.max(0.05, room.height / 2 - TRIO_ROOM_MARGIN_M))
+    : rawHalfY;
+  const centerY = trio
+    ? boundedCenterY(
+        (box.minY + box.maxY) / 2,
+        halfY + 0.2,
+        room.height - halfY - TRIO_ROOM_MARGIN_M,
+        room.height,
+      )
+    : clamp((box.minY + box.maxY) / 2, halfY + 0.2, room.height - halfY - 0.1);
+  const fallbackX = trio ? boundedFallback(room.width, 0.8) : 0.8;
+  const fallbackZ = trio ? boundedFallback(room.depth, 0.5) : 0.5;
+  const x = box.center.x + (box.halfX || fallbackX) * Math.cos(phase) * evolution.amplitude;
+  const rawY = centerY + halfY * Math.sin(phase) * evolution.amplitude;
+  const y = trio
+    ? clamp(
+        rawY,
+        TRIO_ROOM_MARGIN_M,
+        Math.max(TRIO_ROOM_MARGIN_M, room.height - TRIO_ROOM_MARGIN_M),
+      )
+    : rawY;
+  const z = box.center.z - (box.halfZ || fallbackZ) * Math.cos(phase) * 0.7 * evolution.amplitude;
   return { x, y, z };
 }
 
@@ -1370,16 +1775,22 @@ function ceilingPoint(
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const evolution = figureEvolution(input, grid);
-  const box = boundsOf(group);
+  const trio = isTrioInput(input);
+  const room = input.patch.room;
+  const box = trio ? boundsOf(group, room) : boundsOf(group);
   const phase = 2 * Math.PI * (cycle + evolution.drift) + spreadPhase(input, layerOverride);
-  const x = box.center.x + (box.halfX || 0.8) * Math.sin(phase) * evolution.amplitude;
+  const fallbackX = trio ? boundedFallback(room.width, 0.8) : 0.8;
+  const fallbackZ = trio ? boundedFallback(room.depth, 0.8) : 0.8;
+  const x = box.center.x + (box.halfX || fallbackX) * Math.sin(phase) * evolution.amplitude;
   const z =
-    box.center.z + (box.halfZ || 0.8) * Math.sin(2 * phase + 0.6) * 0.55 * evolution.amplitude;
-  const top = Math.max(box.maxY, input.patch.room.height * 0.7);
+    box.center.z + (box.halfZ || fallbackZ) * Math.sin(2 * phase + 0.6) * 0.55 * evolution.amplitude;
+  const top = Math.max(box.maxY, room.height * 0.7);
+  const yMin = trio ? TRIO_ROOM_MARGIN_M : 0.2;
+  const yMax = trio ? Math.max(yMin, room.height - TRIO_ROOM_MARGIN_M) : room.height - 0.1;
   const y = clamp(
     top - 0.25 + 0.3 * Math.sin(phase + 0.8) * evolution.amplitude,
-    0.2,
-    input.patch.room.height - 0.1,
+    yMin,
+    yMax,
   );
   return { x, y, z };
 }
@@ -1439,6 +1850,7 @@ function snapSequence(
       a.point.position.y - b.point.position.y ||
       compareId(a.point.id, b.point.id),
   );
+  if (isTrioInput(input)) return trioSnapSequence(sorted, input);
   const length = Math.min(sorted.length, 6);
   if (length <= 1) return sorted;
   const stride = sorted.length / length;
@@ -1454,8 +1866,69 @@ function snapSequence(
   return sequence;
 }
 
+/**
+ * Séquence de saut propre à un rang du trio.
+ *
+ * Le pool trié est partagé en trois tiers contigus : chaque tête saute dans
+ * son propre tiers, sans jamais viser le point d'une autre tête quand les
+ * pools sont identiques. Le départ est donc distinct par rang, et le sens
+ * alterne d'un rang au suivant (le centre inverse le parcours). La séquence
+ * ne dépend ni de la phrase, ni du cue, ni de l'énergie : le saut reste stable
+ * pendant tout le drop et d'un appel à l'autre.
+ */
+function trioSnapSequence(
+  sorted: readonly ReachablePoint[],
+  input: MobileAimInput,
+): ReachablePoint[] {
+  const rankIndex = Math.round(clamp(trioRankOf(input), -1, 1)) + 1;
+  return trioSnapOrder(sorted, rankIndex);
+}
+
+/**
+ * Ordre de saut d'un rang du trio sur un pool trié.
+ *
+ * Exporté pour les tests : avec au moins trois points, chaque rang reçoit un
+ * tiers disjoint. Avec seulement deux points, les rangs 1 et 2 parcourent la
+ * paire à l'envers pour se distinguer du rang 0 ; avec un seul point, tous les
+ * rangs partagent forcément ce point.
+ */
+export function trioSnapOrder<T>(sorted: readonly T[], rankIndex: number): T[] {
+  const slot = modulo(Math.round(rankIndex), 3);
+  const total = sorted.length;
+  if (total <= 1) return sorted.slice();
+  if (total < 3) {
+    const fallback = sorted.slice(0, Math.min(total, 6));
+    return slot === 0 ? fallback : fallback.reverse();
+  }
+  const start = Math.floor((slot * total) / 3);
+  const end = Math.max(start + 1, Math.floor(((slot + 1) * total) / 3));
+  const slice = sorted.slice(start, Math.min(total, end));
+  const sequence = pickEvenly(slice, Math.min(6, slice.length));
+  if (slot % 2 === 1) sequence.reverse();
+  return sequence;
+}
+
+/** Sous-échantillonne régulièrement une liste, bornes comprises. */
+function pickEvenly<T>(items: readonly T[], count: number): T[] {
+  if (count <= 0 || items.length === 0) return [];
+  if (items.length <= count) return [...items];
+  if (count === 1) return [items[Math.floor(items.length / 2)]!];
+  const result: T[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const position = Math.round((index * (items.length - 1)) / (count - 1));
+    result.push(items[position]!);
+  }
+  return result;
+}
+
 /** Clé stable d'un appareil dans la salle, indépendante du morceau et du cue. */
 function stableDeviceKey(input: MobileAimInput): number {
+  if (isTrioInput(input)) {
+    // Les deux ailes partagent la même évolution lente pour rester symétriques
+    // autour du centre ; le rang seul distingue le pivot central.
+    const rank = Math.round(Math.abs(clamp(trioRankOf(input), -1, 1)) * 100);
+    return rank + 17;
+  }
   const lateral =
     input.lateral !== undefined && Number.isFinite(input.lateral)
       ? Math.round(input.lateral * 100)
@@ -1668,15 +2141,86 @@ function anchorPoint(input: MobileAimInput): Point3 {
   return zoneCenterPoint(input.patch.zone);
 }
 
-function liftLane(point: Point3, input: MobileAimInput, _group: readonly ReachablePoint[]): Point3 {
+/**
+ * Couloir de profondeur distinct par rang : le trio déplie ses trois rangs en
+ * trois couloirs au lieu de les superposer sur la même ligne.
+ */
+function liftLane(
+  point: Point3,
+  input: MobileAimInput,
+  _group: readonly ReachablePoint[],
+  layerOverride?: CueMovementLayer | null,
+): Point3 {
   if (input.deviceCount <= 1) return point;
-  const lateral =
-    input.lateral !== undefined && Number.isFinite(input.lateral)
+  const lateral = isTrioInput(input)
+    ? clamp(
+        effectiveLateral(input, layerOverride) ?? trioRankOf(input),
+        -1,
+        1,
+      )
+    : input.lateral !== undefined && Number.isFinite(input.lateral)
       ? clamp(input.lateral, -1, 1)
       : (input.deviceIndex / Math.max(1, input.deviceCount - 1)) * 2 - 1;
   const halfDepth = input.patch.room.depth / 2 - 0.1;
   const z = clamp(point.z + lateral * 0.3, -halfDepth, halfDepth);
   return { x: point.x, y: point.y, z };
+}
+
+/**
+ * Couloir de traversée propre à un rang du trio.
+ *
+ * Parmi toutes les paires du groupe, on retient celle dont le milieu latéral
+ * est le plus proche du tiers de salle du rang, en privilégiant les paires
+ * larges. Le choix ne dépend que de la géométrie du groupe et du rang : les
+ * ailes gauche et droite reçoivent des couloirs miroir, le centre un couloir
+ * réellement central, jamais la paire d'une aile.
+ */
+function trioLanePair(
+  group: readonly ReachablePoint[],
+  rank: number,
+): { first: ReachablePoint; second: ReachablePoint } {
+  if (group.length === 1) return { first: group[0]!, second: group[0]! };
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const entry of group) {
+    const position = entry.point.position;
+    if (position.x < minX) minX = position.x;
+    if (position.x > maxX) maxX = position.x;
+    if (position.z < minZ) minZ = position.z;
+    if (position.z > maxZ) maxZ = position.z;
+  }
+  const useZ = maxX - minX < 0.25;
+  const span = useZ ? maxZ - minZ : maxX - minX;
+  const middle = useZ ? (minZ + maxZ) / 2 : (minX + maxX) / 2;
+  const target = middle + clamp(rank, -1, 1) * span * 0.35;
+  let best: { first: ReachablePoint; second: ReachablePoint; score: number; key: string } | null =
+    null;
+  for (let i = 0; i < group.length; i += 1) {
+    for (let j = i + 1; j < group.length; j += 1) {
+      const first = group[i]!;
+      const second = group[j]!;
+      const a = first.point.position;
+      const b = second.point.position;
+      const midpoint = useZ ? (a.z + b.z) / 2 : (a.x + b.x) / 2;
+      const separation = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      const score = separation - 4 * Math.abs(midpoint - target);
+      const key =
+        compareId(first.point.id, second.point.id) <= 0
+          ? `${first.point.id}|${second.point.id}`
+          : `${second.point.id}|${first.point.id}`;
+      if (
+        best === null ||
+        score > best.score + 1e-9 ||
+        (Math.abs(score - best.score) <= 1e-9 && key < best.key)
+      ) {
+        best = { first, second, score, key };
+      }
+    }
+  }
+  if (best === null) return { first: group[0]!, second: group[0]! };
+  return { first: best.first, second: best.second };
 }
 
 /**
@@ -1706,7 +2250,7 @@ function widestPair(group: readonly ReachablePoint[]): {
   return best.spread >= 0 ? { first: best.first, second: best.second } : { first: group[0]!, second: group[0]! };
 }
 
-function rowsByHeight(group: readonly ReachablePoint[]): ReachablePoint[][] {
+function rowsByHeight(group: readonly ReachablePoint[], sorted = false): ReachablePoint[][] {
   const rows = new Map<string, ReachablePoint[]>();
   for (const entry of group) {
     const key = (Math.round(entry.point.position.y * 10) / 10).toFixed(1);
@@ -1714,10 +2258,20 @@ function rowsByHeight(group: readonly ReachablePoint[]): ReachablePoint[][] {
     row.push(entry);
     rows.set(key, row);
   }
-  return [...rows.entries()]
+  const ordered = [...rows.entries()]
     .sort((a, b) => Number(a[0]) - Number(b[0]) || a[0].localeCompare(b[0]))
     .map((entry) => entry[1]!)
     .filter((row) => new Set(row.map((entry) => entry.point.id)).size >= 2);
+  if (!sorted) return ordered;
+  return ordered.map((row) =>
+    [...row].sort(
+      (a, b) =>
+        a.point.position.x - b.point.position.x ||
+        a.point.position.z - b.point.position.z ||
+        a.point.position.y - b.point.position.y ||
+        compareId(a.point.id, b.point.id),
+    ),
+  );
 }
 
 interface Box {
@@ -1729,7 +2283,7 @@ interface Box {
   halfZ: number;
 }
 
-function boundsOf(group: readonly ReachablePoint[]): Box {
+function boundsOf(group: readonly ReachablePoint[], room?: Room): Box {
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -1746,22 +2300,80 @@ function boundsOf(group: readonly ReachablePoint[]): Box {
     if (z > maxZ) maxZ = z;
   }
   if (!Number.isFinite(minX)) {
-    return { center: { x: 0, y: 1.5, z: 0 }, minY: 1.5, maxY: 1.5, halfX: 1, halfY: 1, halfZ: 1 };
+    if (room === undefined) {
+      return {
+        center: { x: 0, y: 1.5, z: 0 },
+        minY: 1.5,
+        maxY: 1.5,
+        halfX: 1,
+        halfY: 1,
+        halfZ: 1,
+      };
+    }
+    const halfX = boundedFallback(room.width, 1);
+    const halfY = boundedFallback(room.height, 1);
+    const halfZ = boundedFallback(room.depth, 1);
+    const centerY = boundedCenterY(
+      room.height / 2,
+      0,
+      room.height,
+      room.height,
+      TRIO_ROOM_MARGIN_M,
+    );
+    return {
+      center: { x: 0, y: centerY, z: 0 },
+      minY: centerY,
+      maxY: centerY,
+      halfX,
+      halfY,
+      halfZ,
+    };
   }
+  const minHalfX =
+    room === undefined
+      ? 0.4
+      : Math.min(0.4, boundedFallback(room.width, 0.4, TRIO_ROOM_MARGIN_M));
   return {
     center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 },
     minY,
     maxY,
-    halfX: Math.max((maxX - minX) / 2, 0.4),
+    halfX: Math.max((maxX - minX) / 2, minHalfX),
     halfY: Math.max((maxY - minY) / 2, 0),
     halfZ: Math.max((maxZ - minZ) / 2, 0),
   };
 }
 
+/** Repli de demi-dimension borné par la géométrie réelle de la salle. */
+function boundedFallback(roomDimension: number, fallback: number, margin = TRIO_ROOM_MARGIN_M): number {
+  if (!Number.isFinite(roomDimension)) return fallback;
+  const available = roomDimension / 2 - margin;
+  if (available <= 0) return 0;
+  return Math.min(fallback, available);
+}
+
+/** Centre vertical borné avec des bornes cohérentes même dans une salle basse. */
+function boundedCenterY(
+  value: number,
+  low: number,
+  high: number,
+  roomHeight: number,
+  margin = TRIO_ROOM_MARGIN_M,
+): number {
+  const floor = Math.min(low, roomHeight / 2);
+  const ceiling = Math.max(floor, Math.min(high, roomHeight - margin));
+  return clamp(value, floor, ceiling);
+}
+
 function sideOf(
   input: MobileAimInput,
   layerOverride?: CueMovementLayer | null,
-): -1 | 1 {
+): -1 | 0 | 1 {
+  if (isTrioInput(input)) {
+    const rank = effectiveLateral(input, layerOverride) ?? 0;
+    if (rank < -1e-9) return -1;
+    if (rank > 1e-9) return 1;
+    return 0;
+  }
   const lateral = effectiveLateral(input, layerOverride);
   if (lateral !== undefined && Number.isFinite(lateral) && Math.abs(lateral) > 0.1) {
     return lateral < 0 ? -1 : 1;
@@ -1770,11 +2382,17 @@ function sideOf(
   return -1;
 }
 
-function spreadPhase(
+/** Phase de dispersion des figures, exposée pour les tests de symétrie trio. */
+export function spreadPhase(
   input: MobileAimInput,
   layerOverride?: CueMovementLayer | null,
 ): number {
   if (input.deviceCount <= 1) return 0;
+  if (isTrioInput(input)) {
+    // Trois phases distinctes et symétriques à 120° : -2π/3, 0, +2π/3.
+    const rank = effectiveLateral(input, layerOverride) ?? trioRankOf(input);
+    return trioPhaseOffset(rank);
+  }
   const lateral = effectiveLateral(input, layerOverride);
   const layer = activeLayer(input, layerOverride);
   const teamShift = layer === null ? 0 : layer.team === 1 ? Math.PI * 0.25 : -Math.PI * 0.25;
@@ -1793,6 +2411,12 @@ function effectiveLateral(
   layerOverride?: CueMovementLayer | null,
 ): number | undefined {
   const layer = activeLayer(input, layerOverride);
+  if (isTrioInput(input)) {
+    // Rang normalisé -1, 0, +1 : le centre n'hérite jamais du côté gauche.
+    const rank = trioRankOf(input);
+    if (layer === null) return rank;
+    return layer.mirrored ? -rank : rank;
+  }
   if (layer === null) return input.lateral;
   const side = input.lateral;
   if (side !== undefined && Number.isFinite(side)) {

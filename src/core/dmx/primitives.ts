@@ -19,6 +19,9 @@ import type { SpatialFixture, SpatialRoom, SpatialSide } from "./spatial";
 import { TUNING } from "./tuning";
 import type { Fixture, Patch } from "./types";
 
+/** Équipe d'appareil : deux équipes historiques, troisième équipe du trio. */
+export type SpatialTeam = 0 | 1 | 2;
+
 /** Primitive spatiale applicable à un groupe d'appareils. */
 export type SpatialPrimitive =
   | "vague"
@@ -69,8 +72,8 @@ export interface SpatialDirective {
   mirrored: boolean;
   /** Cible normalisée dans le disque utile, x vers la droite, z vers le public. */
   target: { x: number; z: number };
-  /** Équipe de l'appareil pour les primitives à deux groupes. */
-  team: 0 | 1;
+  /** Équipe de l'appareil : deux groupes historiques, trois au trio. */
+  team: SpatialTeam;
 }
 
 /** Entrée d'évaluation d'une primitive. */
@@ -84,6 +87,13 @@ export interface SpatialPrimitiveInput {
   beatPhase: number;
   /** Durée d'un cycle de la primitive, en temps forts. */
   cycleBeats?: number;
+  /**
+   * Profil trio explicite, issu du patch complet. Faux par défaut pour les
+   * appels externes : le trio n'est jamais déduit de la seule liste `devices`.
+   */
+  trio?: boolean;
+  /** Rangs latéraux normalisés du trio, indexés par identifiant d'appareil. */
+  lateralRanks?: Readonly<Record<string, number>>;
 }
 
 /** Directive neutre, partagée par tous les patches à un seul appareil. */
@@ -113,11 +123,20 @@ export function spatialDirectives(
   const cycleBeats = positiveOr(input.cycleBeats, TUNING.movementCycleBeats);
   const beats = finiteOr(input.beatIndex, 0) + clamp01(input.beatPhase);
   const cycle = wrap01(beats / cycleBeats);
+  const trio = input.trio === true;
+  const lateralRanks = input.lateralRanks;
 
   for (const device of devices) {
     directives.set(
       device.fixtureId,
-      evaluatePrimitive(input.primitive, devices, device, cycle),
+      evaluatePrimitive(
+        input.primitive,
+        devices,
+        device,
+        cycle,
+        trio,
+        lateralRanks,
+      ),
     );
   }
   return directives;
@@ -235,6 +254,8 @@ function evaluatePrimitive(
   devices: readonly SpatialFixture[],
   device: SpatialFixture,
   cycle: number,
+  trio: boolean,
+  lateralRanks?: Readonly<Record<string, number>>,
 ): SpatialDirective {
   if (devices.length <= 1) return neutralDirective(cycle);
 
@@ -243,7 +264,8 @@ function evaluatePrimitive(
   const position = devicePosition(devices, index);
   const sideSign = sideSignOf(device.side);
   const floor = clamp01(TUNING.chaseFloor);
-  const team = teamFor(devices, device, index);
+  const team = teamFor(devices, device, index, trio, lateralRanks);
+  const applyTrio = trio && trioRankFor(device, lateralRanks) !== undefined;
 
   switch (primitive) {
     case "tous":
@@ -263,15 +285,15 @@ function evaluatePrimitive(
     case "ping-pong":
       return pingPong(cycle, position, count, team, floor);
     case "symetrie":
-      return symetrie(cycle, device, sideSign, team);
+      return symetrie(cycle, device, sideSign, team, trio, lateralRanks);
     case "opposition":
-      return opposition(cycle, team, sideSign, floor);
+      return opposition(cycle, team, sideSign, floor, applyTrio);
     case "poursuite":
       return poursuite(cycle, index, count, position, team, floor);
     case "call-response":
-      return callResponse(cycle, team, sideSign, floor);
+      return callResponse(cycle, team, sideSign, floor, applyTrio);
     case "split":
-      return split(cycle, index, floor);
+      return split(cycle, index, floor, team, applyTrio);
     default:
       return { ...neutralDirective(cycle), team };
   }
@@ -281,7 +303,7 @@ function vague(
   cycle: number,
   position: number,
   sideSign: -1 | 0 | 1,
-  team: 0 | 1,
+  team: SpatialTeam,
   floor: number,
 ): SpatialDirective {
   const phase = wrap01(cycle - position * 0.5);
@@ -304,7 +326,7 @@ function chenillard(
   count: number,
   position: number,
   sideSign: -1 | 0 | 1,
-  team: 0 | 1,
+  team: SpatialTeam,
   floor: number,
 ): SpatialDirective {
   const stride = Math.max(1, count);
@@ -325,7 +347,7 @@ function pingPong(
   cycle: number,
   position: number,
   count: number,
-  team: 0 | 1,
+  team: SpatialTeam,
   floor: number,
 ): SpatialDirective {
   const outbound = cycle < 0.5;
@@ -348,9 +370,16 @@ function symetrie(
   cycle: number,
   device: SpatialFixture,
   sideSign: -1 | 0 | 1,
-  team: 0 | 1,
+  team: SpatialTeam,
+  trio: boolean,
+  lateralRanks?: Readonly<Record<string, number>>,
 ): SpatialDirective {
-  const phase = wrap01(cycle + Math.abs(device.lateral) * 0.25);
+  // Au trio, seuls les washes mobiles portent un rang normalisé ; un fixe
+  // garde sa magnitude historique au lieu de recevoir un rang fabriqué.
+  const trioRank = trio ? trioRankFor(device, lateralRanks) : undefined;
+  const magnitude =
+    trioRank !== undefined ? Math.abs(trioRank) : Math.abs(device.lateral);
+  const phase = wrap01(cycle + magnitude * 0.25);
   const sweep = Math.sin(2 * Math.PI * phase) * 0.8;
   return {
     phase,
@@ -365,13 +394,24 @@ function symetrie(
 
 function opposition(
   cycle: number,
-  team: 0 | 1,
+  team: SpatialTeam,
   sideSign: -1 | 0 | 1,
   floor: number,
+  trio: boolean,
 ): SpatialDirective {
-  const phase = wrap01(cycle + (team === 1 ? 0.5 : 0));
+  const phase = trio
+    ? wrap01(cycle + team / 3)
+    : wrap01(cycle + (team === 1 ? 0.5 : 0));
   const wave = 0.5 + 0.5 * Math.cos(2 * Math.PI * phase);
-  const direction: -1 | 1 = team === 0 ? 1 : -1;
+  const direction: -1 | 0 | 1 = trio
+    ? team === 0
+      ? 1
+      : team === 2
+        ? -1
+        : 0
+    : team === 0
+      ? 1
+      : -1;
   return {
     phase,
     weight: floor + (1 - floor) * wave,
@@ -388,7 +428,7 @@ function poursuite(
   index: number,
   count: number,
   position: number,
-  team: 0 | 1,
+  team: SpatialTeam,
   floor: number,
 ): SpatialDirective {
   const active = Math.floor(cycle * count) % count;
@@ -406,10 +446,35 @@ function poursuite(
 
 function callResponse(
   cycle: number,
-  team: 0 | 1,
+  team: SpatialTeam,
   sideSign: -1 | 0 | 1,
   floor: number,
+  trio: boolean,
 ): SpatialDirective {
+  if (trio) {
+    // Trois équipes se répondent tour à tour : gauche, centre, droite.
+    const activeTeam = (Math.floor(wrap01(cycle) * 3 + 1e-9) % 3) as SpatialTeam;
+    const local = wrap01(cycle * 3);
+    const isLeader = team === activeTeam;
+    const weight = isLeader ? floor + (1 - floor) * (1 - local) : floor;
+    const direction: -1 | 0 | 1 = isLeader
+      ? team === 0
+        ? -1
+        : team === 2
+          ? 1
+          : 0
+      : 0;
+    const leaderTarget = team === 0 ? -0.8 : team === 2 ? 0.8 : 0;
+    return {
+      phase: local,
+      weight,
+      direction,
+      leader: isLeader,
+      mirrored: false,
+      target: { x: isLeader ? leaderTarget : sideSign * 0.1, z: 0 },
+      team,
+    };
+  }
   const activeTeam: 0 | 1 = cycle < 0.5 ? 0 : 1;
   const local = wrap01(cycle * 2);
   const isLeader = team === activeTeam;
@@ -426,10 +491,31 @@ function callResponse(
   };
 }
 
-function split(cycle: number, index: number, floor: number): SpatialDirective {
-  const team: 0 | 1 = index % 2 === 0 ? 0 : 1;
+function split(
+  cycle: number,
+  index: number,
+  floor: number,
+  team: SpatialTeam,
+  trio: boolean,
+): SpatialDirective {
+  if (trio) {
+    const activeTeam = (Math.floor(wrap01(cycle) * 3 + 1e-9) % 3) as SpatialTeam;
+    const active = team === activeTeam;
+    const direction: -1 | 0 | 1 =
+      activeTeam === 0 ? -1 : activeTeam === 2 ? 1 : 0;
+    return {
+      phase: cycle,
+      weight: active ? 1 : floor,
+      direction,
+      leader: active,
+      mirrored: false,
+      target: { x: direction * 0.6, z: 0 },
+      team,
+    };
+  }
+  const historicalTeam: 0 | 1 = index % 2 === 0 ? 0 : 1;
   const activeTeam: 0 | 1 = cycle < 0.5 ? 0 : 1;
-  const active = team === activeTeam;
+  const active = historicalTeam === activeTeam;
   return {
     phase: cycle,
     weight: active ? 1 : floor,
@@ -437,7 +523,7 @@ function split(cycle: number, index: number, floor: number): SpatialDirective {
     leader: active,
     mirrored: false,
     target: { x: activeTeam === 0 ? -0.6 : 0.6, z: 0 },
-    team,
+    team: historicalTeam,
   };
 }
 
@@ -464,12 +550,37 @@ function devicePosition(devices: readonly SpatialFixture[], index: number): numb
   return clamp01(index / (devices.length - 1));
 }
 
-/** Deux équipes : côtés réels s'ils existent, sinon parité spatiale. */
+/**
+ * Rang trio d'un wash mobile effectivement présent dans le profil, sinon
+ * `undefined` : un appareil hors trio (fixe, scanner, autre) n'en reçoit pas.
+ */
+function trioRankFor(
+  device: SpatialFixture,
+  lateralRanks?: Readonly<Record<string, number>>,
+): number | undefined {
+  if (device.category !== "wash-mobile") return undefined;
+  const rank = lateralRanks?.[device.fixtureId];
+  return rank !== undefined && Number.isFinite(rank) ? rank : undefined;
+}
+
+/**
+ * Équipes historiques à deux groupes, ou trois équipes au trio explicite.
+ *
+ * Trois têtes du profil trio forment trois équipes distinctes (gauche 0,
+ * centre 1, droite 2) au lieu de regrouper le centre avec la gauche. Hors
+ * profil trio, la répartition historique est conservée à l'identique.
+ */
 function teamFor(
   devices: readonly SpatialFixture[],
   device: SpatialFixture,
   index: number,
-): 0 | 1 {
+  trio: boolean,
+  lateralRanks?: Readonly<Record<string, number>>,
+): SpatialTeam {
+  const trioRank = trio ? trioRankFor(device, lateralRanks) : undefined;
+  if (trioRank !== undefined) {
+    return (Math.round(trioRank) + 1) as SpatialTeam;
+  }
   const hasLeft = devices.some((entry) => entry.side === "gauche");
   const hasRight = devices.some((entry) => entry.side === "droite");
   if (hasLeft && hasRight && device.side !== "centre") {

@@ -81,6 +81,114 @@ export function screenCorners(screen: ProjectionScreen): ScreenCorners {
   };
 }
 
+/** Marge intérieure du quadrilatère de l'écran, en fraction de demi-dimension. */
+export const SCREEN_QUAD_MARGIN_SHARE = 0.05;
+
+interface ScreenFrame {
+  center: { x: number; y: number; z: number };
+  halfWidth: { x: number; y: number; z: number };
+  halfHeight: { x: number; y: number; z: number };
+}
+
+/** Repère réel du quadrilatère de l'écran, déduit de ses quatre coins. */
+function screenFrame(screen: ProjectionScreen): ScreenFrame {
+  const corners = screenCorners(screen);
+  const center = {
+    x:
+      (corners.topLeft.x + corners.topRight.x + corners.bottomRight.x + corners.bottomLeft.x) / 4,
+    y:
+      (corners.topLeft.y + corners.topRight.y + corners.bottomRight.y + corners.bottomLeft.y) / 4,
+    z:
+      (corners.topLeft.z + corners.topRight.z + corners.bottomRight.z + corners.bottomLeft.z) / 4,
+  };
+  return {
+    center,
+    halfWidth: {
+      x: (corners.topRight.x - corners.topLeft.x) / 2,
+      y: (corners.topRight.y - corners.topLeft.y) / 2,
+      z: (corners.topRight.z - corners.topLeft.z) / 2,
+    },
+    halfHeight: {
+      x: (corners.topLeft.x - corners.bottomLeft.x) / 2,
+      y: (corners.topLeft.y - corners.bottomLeft.y) / 2,
+      z: (corners.topLeft.z - corners.bottomLeft.z) / 2,
+    },
+  };
+}
+
+/**
+ * Point du quadrilatère réel de l'écran.
+ *
+ * `lateral` et `vertical` sont normalisés entre -1 et +1 (bords du
+ * quadrilatère) ; `margin` réduit la plage utile de chaque côté. Les coins
+ * `topLeft` et `topRight` portent l'orientation, le décalage et la taille
+ * réels de l'écran.
+ */
+export function screenQuadPoint(
+  screen: ProjectionScreen,
+  lateral: number,
+  vertical = 0,
+  margin: number = SCREEN_QUAD_MARGIN_SHARE,
+): { x: number; y: number; z: number } {
+  const frame = screenFrame(screen);
+  const usable = Math.max(0, 1 - Math.min(0.5, Math.max(0, finiteOr(margin, 0))));
+  const u = clamp(finiteOr(lateral, 0), -usable, usable);
+  const v = clamp(finiteOr(vertical, 0), -usable, usable);
+  return {
+    x: frame.center.x + frame.halfWidth.x * u + frame.halfHeight.x * v,
+    y: frame.center.y + frame.halfWidth.y * u + frame.halfHeight.y * v,
+    z: frame.center.z + frame.halfWidth.z * u + frame.halfHeight.z * v,
+  };
+}
+
+/**
+ * Projette un point sur le quadrilatère réel de l'écran, borné à l'intérieur
+ * avec la marge demandée sur les quatre côtés.
+ */
+export function clampToScreenQuad(
+  point: { x: number; y: number; z: number },
+  screen: ProjectionScreen,
+  margin: number = SCREEN_QUAD_MARGIN_SHARE,
+): { x: number; y: number; z: number } {
+  const frame = screenFrame(screen);
+  const rel = {
+    x: finiteOr(point.x, 0) - frame.center.x,
+    y: finiteOr(point.y, 0) - frame.center.y,
+    z: finiteOr(point.z, 0) - frame.center.z,
+  };
+  const widthSquared =
+    frame.halfWidth.x * frame.halfWidth.x +
+    frame.halfWidth.y * frame.halfWidth.y +
+    frame.halfWidth.z * frame.halfWidth.z;
+  const heightSquared =
+    frame.halfHeight.x * frame.halfHeight.x +
+    frame.halfHeight.y * frame.halfHeight.y +
+    frame.halfHeight.z * frame.halfHeight.z;
+  const lateral =
+    widthSquared > 1e-12
+      ? (rel.x * frame.halfWidth.x +
+          rel.y * frame.halfWidth.y +
+          rel.z * frame.halfWidth.z) /
+        widthSquared
+      : 0;
+  const vertical =
+    heightSquared > 1e-12
+      ? (rel.x * frame.halfHeight.x +
+          rel.y * frame.halfHeight.y +
+          rel.z * frame.halfHeight.z) /
+        heightSquared
+      : 0;
+  return screenQuadPoint(screen, lateral, vertical, margin);
+}
+
+function finiteOr(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
 /**
  * Projette les coins de l'écran sur la toile.
  *

@@ -79,6 +79,67 @@ export function kickApplies(kick: KickFlash, side: -1 | 0 | 1): boolean {
   return kick.active && (side === 0 || side === kick.side);
 }
 
+/** Rôle d'un wash mobile dans la rotation du trio. */
+export type TrioRole = "meneur" | "repondant" | "relais";
+
+/** Ordre fixe des rôles du trio, de gauche à droite au premier pas. */
+export const TRIO_ROLES: readonly TrioRole[] = ["meneur", "repondant", "relais"];
+
+/** Pas de rotation des rôles du trio, aligné sur les frontières musicales. */
+export function trioRoleStep(beatIndex: number): number {
+  const beat = Number.isFinite(beatIndex) ? Math.max(0, beatIndex) : 0;
+  return Math.floor(beat / TUNING.trioRoleBeats);
+}
+
+/** Rang 0..2 (gauche, centre, droite) d'un rang latéral normalisé -1..1. */
+export function trioSlotForRank(rank: number): 0 | 1 | 2 {
+  if (!Number.isFinite(rank)) return 0;
+  return Math.max(0, Math.min(2, Math.round(rank) + 1)) as 0 | 1 | 2;
+}
+
+/**
+ * Rôle d'un rang du trio à un temps donné.
+ *
+ * La rotation est cyclique sur les trois rangs : chacun est meneur, répondant
+ * puis relais une fois par cycle de trois pas, sans privilège du centre. Le
+ * relais est la tête qui s'efface du couple actif et prépare le pas suivant.
+ */
+export function trioRoleAtRank(rank: number, beatIndex: number): TrioRole {
+  const slot = trioSlotForRank(rank);
+  const step = trioRoleStep(beatIndex);
+  const index = (((slot - step) % 3) + 3) % 3;
+  return TRIO_ROLES[index]!;
+}
+
+/** Poids d'un rôle du trio, 0..1. */
+export function trioRoleWeight(role: TrioRole): number {
+  if (role === "meneur") return TUNING.trioRoleLeaderWeight;
+  if (role === "repondant") return TUNING.trioRoleResponderWeight;
+  return TUNING.trioRoleRelayWeight;
+}
+
+/**
+ * Poids de participation ordinaire d'un rôle, 0 pour le relais.
+ *
+ * Par défaut seuls le meneur et le répondant portent l'accent ou le strobe ;
+ * le relais ne participe que lorsqu'un wash fixe d'accent le prend en relais.
+ */
+export function trioParticipationWeight(role: TrioRole): number {
+  return role === "relais" ? 0 : trioRoleWeight(role);
+}
+
+/** Côté (-1 gauche, 0 centre, +1 droite) du meneur du trio sur ce pas. */
+export function trioActiveSide(beatIndex: number): -1 | 0 | 1 {
+  const step = trioRoleStep(beatIndex);
+  return (((step % 3) + 3) % 3 - 1) as -1 | 0 | 1;
+}
+
+/** Côté numérique (-1, 0, +1) d'un rang latéral normalisé. */
+export function trioRankSide(rank: number): -1 | 0 | 1 {
+  const slot = trioSlotForRank(rank);
+  return (slot - 1) as -1 | 0 | 1;
+}
+
 function nonNegative(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 }
