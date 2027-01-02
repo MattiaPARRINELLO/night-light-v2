@@ -105,15 +105,25 @@ function initialPosition(
   }
 }
 
-/** Ramène une position dans les murs et sous le plafond. */
-export function clampToRoom(position: Point3, room: Room): Point3 {
-  const halfWidth = Math.max(0, finiteOr(room.width, 10) / 2);
-  const halfDepth = Math.max(0, finiteOr(room.depth, 8) / 2);
+/**
+ * Ramène une position dans les murs et sous le plafond.
+ *
+ * La marge optionnelle garde la cible à distance des parois, du sol et du
+ * plafond : une cible posée sur une arête disparaîtrait derrière le mur une
+ * fois le faisceau incliné. Elle est bornée par la moitié de la pièce pour
+ * qu'une marge plus grande que la salle ne rende jamais les bornes croisées.
+ */
+export function clampToRoom(position: Point3, room: Room, marginM = 0): Point3 {
+  const margin = Math.max(0, finiteOr(marginM, 0));
+  const halfWidth = Math.max(0, finiteOr(room.width, 10) / 2 - margin);
+  const halfDepth = Math.max(0, finiteOr(room.depth, 8) / 2 - margin);
   const height = Math.max(0, finiteOr(room.height, 4));
+  const floor = Math.min(margin, height);
+  const ceiling = Math.max(floor, height - margin);
 
   return {
     x: clamp(finiteOr(position.x, 0), -halfWidth, halfWidth),
-    y: clamp(finiteOr(position.y, 0), 0, height),
+    y: clamp(finiteOr(position.y, 0), floor, ceiling),
     z: clamp(finiteOr(position.z, 0), -halfDepth, halfDepth),
   };
 }

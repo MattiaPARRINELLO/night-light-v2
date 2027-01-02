@@ -20,12 +20,17 @@ import {
   planMobileTrajectory,
   stableBoundaryAnchor,
 } from "./mobilePlan";
+import { clampToRoom } from "./placement";
 import { spatialTargetPoint } from "./primitives";
 import { aimReach, solveAimPose } from "./reach";
 import { lateralRankFor, rigProfile, trioProfileFor } from "./rig";
-import type { AimPoint, AimPointKind, Fixture, Patch } from "./types";
+import { clampToScreenQuad, screenQuadPoint } from "./screen";
+import type { AimPoint, AimPointKind, AimZone, Fixture, Patch, Room } from "./types";
 import { TUNING } from "./tuning";
-import { zoneCenterPoint } from "./zone";
+import { pushOutOfDead, zoneCenterPoint } from "./zone";
+
+/** Marge intérieure de la salle pour les cibles composées du trio, en mètres. */
+const TRIO_ROOM_MARGIN_M = 0.1;
 
 /** Figure jouée par une tête mobile sur la bibliothèque de points. */
 export type MobileFigure = "traversee" | "vague" | "croisement" | "orbite" | "plafond" | "saut";
@@ -162,11 +167,13 @@ export function solveMobilePose(fixture: Fixture, point: Point3): MobilePose {
 /** Cible 3D et pose moteur d'une tête pour la frame courante. */
 export function mobileAim(input: MobileAimInput): MobilePose {
   const target = mobileAimTarget(input);
-  return applyAngularSweep(
-    solveMobilePose(input.fixture, target),
-    input.fixture,
-    angularSweepForInput(input, musicalGrid(input.frame)),
-  );
+  const base = solveMobilePose(input.fixture, target);
+  const grid = musicalGrid(input.frame);
+  let sweep = angularSweepForInput(input, grid);
+  if (isTrioInput(input) && input.patch.zone.dead !== null) {
+    sweep = limitTrioSweepToDead(input.fixture, base, sweep, input.patch.zone);
+  }
+  return applyAngularSweep(base, input.fixture, sweep);
 }
 
 /** Demi-amplitudes pan et tilt du balayage angulaire, en degrés. */
@@ -208,9 +215,12 @@ function angularSweep(
 ): AngularOffset {
   const figure = mobileFigure(kind, input.frame, input.fixture.role === "accent");
   if (figure === "saut") return { panDeg: 0, tiltDeg: 0 };
-  // Une zone morte est une consigne de sécurité : on garde alors la figure
-  // repliée d'origine, qui ne quitte jamais la zone utile.
-  if (input.patch.zone.dead !== null) return { panDeg: 0, tiltDeg: 0 };
+  // Hors trio, une zone morte est une consigne de sécurité : on garde la
+  // figure repliée d'origine, qui ne quitte jamais la zone utile. Au trio, le
+  // balayage reste actif et n'est réduit que si son arc entre dans le disque.
+  if (input.patch.zone.dead !== null && !isTrioInput(input)) {
+    return { panDeg: 0, tiltDeg: 0 };
+  }
   const frame = input.frame;
   const beatSec = beatPeriodSecOf(frame);
   const cycleBeats = Math.max(1, grid.meter * angularCycleBars(frame));
@@ -407,6 +417,81 @@ function applyAngularSweep(
   };
 }
 
+/**
+ * Réduit le balayage angulaire d'un trio pour que son arc reste hors du disque
+ * mort.
+ *
+ * Le point balayé est suivi sur le rayon de la cible de base, à facteur
+ * d'amplitude croissant. Dès que l'arc entre dans le disque élargi de la marge
+ * de sécurité, l'amplitude est ramenée par dichotomie au dernier facteur sûr,
+ * puis adoucie : la cible retombe en douceur vers la pose non balayée au lieu
+ * de sauter d'un côté du disque à l'autre. Un disque décalé loin de l'arc ne
+ * change donc rien au balayage.
+ */
+function limitTrioSweepToDead(
+  fixture: Fixture,
+  base: MobilePose,
+  sweep: AngularOffset,
+  zone: AimZone,
+): AngularOffset {
+  const dead = zone.dead;
+  if (
+    dead === null ||
+    (Math.abs(sweep.panDeg) < 1e-9 && Math.abs(sweep.tiltDeg) < 1e-9)
+  ) {
+    return sweep;
+  }
+  const origin = fixture.placement.position;
+  const distance = Math.max(
+    0.4,
+    Math.hypot(
+      base.target.x - origin.x,
+      base.target.y - origin.y,
+      base.target.z - origin.z,
+    ),
+  );
+  const safeRadius = dead.radius + TUNING.zoneDeadMarginM;
+  const pointAt = (factor: number): { x: number; z: number } => {
+    const pose = applyAngularSweep(base, fixture, {
+      panDeg: sweep.panDeg * factor,
+      tiltDeg: sweep.tiltDeg * factor,
+    });
+    const pan = (pose.panMotorDeg * Math.PI) / 180;
+    const tilt = (pose.tiltMotorDeg * Math.PI) / 180;
+    const horizontal = Math.cos(tilt) * distance;
+    return {
+      x: origin.x + Math.sin(pan) * horizontal,
+      z: origin.z + Math.cos(pan) * horizontal,
+    };
+  };
+  // Une cible déjà repoussée au bord exact du disque élargi peut osciller de
+  // quelques ulps autour de ce rayon : la tolérance évite de la déclarer
+  // dangereuse par erreur et de couper le balayage sur un arc tangent.
+  const safe = (point: { x: number; z: number }): boolean =>
+    Math.hypot(point.x - dead.center.x, point.z - dead.center.z) >= safeRadius - 1e-6;
+  if (!safe(pointAt(0))) return { panDeg: 0, tiltDeg: 0 };
+  const samples = 24;
+  let previous = 0;
+  for (let index = 1; index <= samples; index += 1) {
+    const factor = index / samples;
+    if (safe(pointAt(factor))) {
+      previous = factor;
+      continue;
+    }
+    let low = previous;
+    let high = factor;
+    for (let iteration = 0; iteration < 20; iteration += 1) {
+      const mid = (low + high) / 2;
+      if (safe(pointAt(mid))) low = mid;
+      else high = mid;
+    }
+    const scale = smootherstep(clamp01(low));
+    if (scale <= 1e-9) return { panDeg: 0, tiltDeg: 0 };
+    return { panDeg: sweep.panDeg * scale, tiltDeg: sweep.tiltDeg * scale };
+  }
+  return sweep;
+}
+
 /** Plan cinématique d'une figure pour la tête évaluée. */
 interface FigurePlan {
   amplitudeScale: number;
@@ -462,15 +547,37 @@ export function mobileAimTarget(input: MobileAimInput): Point3 {
     const attack = dropSnapAttackWeight(input);
     snapTarget = lerpPoint(boundaryAnchor, snapTarget, attack);
   }
-  const target =
+  let target =
     current.snapWeight > 0
       ? lerpPoint(normal, snapTarget, smootherstep(clamp01(current.snapWeight)))
       : normal;
-  return fitPointToReach(
+  if (isTrioInput(input)) target = constrainTrioTarget(target, input.patch);
+  const fitted = fitPointToReach(
     input.fixture,
     target,
     anchorPoint(input),
     TUNING.mobilePointMarginDeg,
+  );
+  // Le repli de portée peut rapprocher la cible de l'ancre : on remet la
+  // cible finale du trio hors de la zone morte et dans la salle.
+  return isTrioInput(input) ? constrainTrioTarget(fitted, input.patch) : fitted;
+}
+
+/**
+ * Contraint une cible composée du trio : dans la salle avec marge, puis hors
+ * du disque mort élargi, puis de nouveau dans la salle.
+ *
+ * La zone morte est testée après le bornage de salle pour que le bord d'un mur
+ * ne renvoie jamais la cible dans le disque ; les points d'écran, de mur et de
+ * plafond restent libres, seule la salle les borne.
+ */
+function constrainTrioTarget(point: Point3, patch: Patch): Point3 {
+  const bounded = clampToRoom(point, patch.room, TRIO_ROOM_MARGIN_M);
+  const pushed = pushOutOfDead({ x: bounded.x, z: bounded.z }, patch.zone);
+  return clampToRoom(
+    { x: pushed.x, y: bounded.y, z: pushed.z },
+    patch.room,
+    TRIO_ROOM_MARGIN_M,
   );
 }
 
@@ -727,7 +834,9 @@ function composeTarget(
     figure !== "saut" &&
     (prefersScreen(input) || chorus >= 0.999)
   ) {
-    target = clampToScreen(target, input.patch);
+    target = isTrioInput(input)
+      ? clampToScreenQuad(target, input.patch.screen)
+      : clampToScreen(target, input.patch);
   }
   if (figure !== "saut") target = applyLayer(target, input, layer);
   target = shapeTarget(target, input, figure, grid);
@@ -911,12 +1020,14 @@ function arcScreenWeight(input: MobileAimInput, arc: LightArc): number {
 function screenFocusPoint(input: MobileAimInput): Point3 {
   const screen = input.patch.screen;
   const count = Math.max(1, input.deviceCount);
-  const lane =
-    count === 1
-      ? 0
-      : isTrioInput(input)
-        ? clamp(trioRankOf(input), -1, 1)
-        : (input.deviceIndex / (count - 1)) * 2 - 1;
+  if (isTrioInput(input)) {
+    // Trois couloirs gauche, centre, droite lus sur le quadrilatère réel : la
+    // marge du helper garantit qu'ils restent dans l'écran même tourné,
+    // décalé ou réduit.
+    const lane = clamp(trioRankOf(input), -1, 1);
+    return screenQuadPoint(screen, lane * TUNING.showSpreadRatio, 0);
+  }
+  const lane = count === 1 ? 0 : (input.deviceIndex / (count - 1)) * 2 - 1;
   const yaw = (screen.yawDeg * Math.PI) / 180;
   const offset = (lane * screen.width * TUNING.showSpreadRatio) / 2;
   return {
@@ -1032,7 +1143,10 @@ function figureAimRaw(
     layer,
     extraStretch,
   );
-  return forceScreen ? clampToScreen(point, input.patch) : point;
+  if (!forceScreen) return point;
+  return isTrioInput(input)
+    ? clampToScreenQuad(point, input.patch.screen)
+    : clampToScreen(point, input.patch);
 }
 
 function scaleToPlan(point: Point3, plan: FigurePlan | undefined): Point3 {
@@ -1540,16 +1654,21 @@ function wavePoint(
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const evolution = figureEvolution(input, grid);
-  const box = boundsOf(group);
+  const trio = isTrioInput(input);
+  const box = trio ? boundsOf(group, input.patch.room) : boundsOf(group);
   const phase = 2 * Math.PI * (cycle + evolution.drift) + spreadPhase(input, layerOverride);
   const xNorm = Math.sin(phase) * evolution.amplitude;
   const yNorm = Math.sin(2 * phase + 0.4) * evolution.amplitude;
   const zNorm = Math.sin(phase + 1.1) * evolution.amplitude;
-  const x = box.center.x + (box.halfX || 0.8) * xNorm;
+  const fallbackX = trio ? boundedFallback(input.patch.room.width, 0.8) : 0.8;
+  const fallbackZ = trio ? boundedFallback(input.patch.room.depth, 0.8) : 0.8;
+  const x = box.center.x + (box.halfX || fallbackX) * xNorm;
   const minY = Math.min(box.minY, box.center.y);
   const halfY = Math.max(box.halfY, input.patch.room.height * 0.22);
-  const y = clamp(minY + (box.maxY - minY) * 0.5 + halfY * yNorm, 0.2, input.patch.room.height - 0.1);
-  const z = box.center.z + (box.halfZ || 0.8) * zNorm;
+  const yMin = trio ? TRIO_ROOM_MARGIN_M : 0.2;
+  const yMax = trio ? Math.max(yMin, input.patch.room.height - TRIO_ROOM_MARGIN_M) : input.patch.room.height - 0.1;
+  const y = clamp(minY + (box.maxY - minY) * 0.5 + halfY * yNorm, yMin, yMax);
+  const z = box.center.z + (box.halfZ || fallbackZ) * zNorm;
   return { x, y, z };
 }
 
@@ -1608,20 +1727,35 @@ function orbitPoint(
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const evolution = figureEvolution(input, grid);
-  const box = boundsOf(group);
+  const trio = isTrioInput(input);
+  const room = input.patch.room;
+  const box = trio ? boundsOf(group, room) : boundsOf(group);
   const offset = input.deviceCount <= 1 ? 0 : sideOf(input, layerOverride) * Math.PI * 0.5;
   const phase = 2 * Math.PI * (cycle + evolution.drift) + offset;
-  const halfY = Math.max(box.halfY, input.patch.room.height * 0.25);
-  const centerY = clamp(
-    (box.minY + box.maxY) / 2,
-    halfY + 0.2,
-    input.patch.room.height - halfY - 0.1,
-  );
-  const x = box.center.x + (box.halfX || 0.8) * Math.cos(phase) * evolution.amplitude;
-  const y = centerY + halfY * Math.sin(phase) * evolution.amplitude;
-  const z =
-    box.center.z -
-    (box.halfZ || 0.5) * Math.cos(phase) * 0.7 * evolution.amplitude;
+  const rawHalfY = Math.max(box.halfY, room.height * 0.25);
+  const halfY = trio
+    ? Math.min(rawHalfY, Math.max(0.05, room.height / 2 - TRIO_ROOM_MARGIN_M))
+    : rawHalfY;
+  const centerY = trio
+    ? boundedCenterY(
+        (box.minY + box.maxY) / 2,
+        halfY + 0.2,
+        room.height - halfY - TRIO_ROOM_MARGIN_M,
+        room.height,
+      )
+    : clamp((box.minY + box.maxY) / 2, halfY + 0.2, room.height - halfY - 0.1);
+  const fallbackX = trio ? boundedFallback(room.width, 0.8) : 0.8;
+  const fallbackZ = trio ? boundedFallback(room.depth, 0.5) : 0.5;
+  const x = box.center.x + (box.halfX || fallbackX) * Math.cos(phase) * evolution.amplitude;
+  const rawY = centerY + halfY * Math.sin(phase) * evolution.amplitude;
+  const y = trio
+    ? clamp(
+        rawY,
+        TRIO_ROOM_MARGIN_M,
+        Math.max(TRIO_ROOM_MARGIN_M, room.height - TRIO_ROOM_MARGIN_M),
+      )
+    : rawY;
+  const z = box.center.z - (box.halfZ || fallbackZ) * Math.cos(phase) * 0.7 * evolution.amplitude;
   return { x, y, z };
 }
 
@@ -1633,16 +1767,22 @@ function ceilingPoint(
   layerOverride?: CueMovementLayer | null,
 ): Point3 {
   const evolution = figureEvolution(input, grid);
-  const box = boundsOf(group);
+  const trio = isTrioInput(input);
+  const room = input.patch.room;
+  const box = trio ? boundsOf(group, room) : boundsOf(group);
   const phase = 2 * Math.PI * (cycle + evolution.drift) + spreadPhase(input, layerOverride);
-  const x = box.center.x + (box.halfX || 0.8) * Math.sin(phase) * evolution.amplitude;
+  const fallbackX = trio ? boundedFallback(room.width, 0.8) : 0.8;
+  const fallbackZ = trio ? boundedFallback(room.depth, 0.8) : 0.8;
+  const x = box.center.x + (box.halfX || fallbackX) * Math.sin(phase) * evolution.amplitude;
   const z =
-    box.center.z + (box.halfZ || 0.8) * Math.sin(2 * phase + 0.6) * 0.55 * evolution.amplitude;
-  const top = Math.max(box.maxY, input.patch.room.height * 0.7);
+    box.center.z + (box.halfZ || fallbackZ) * Math.sin(2 * phase + 0.6) * 0.55 * evolution.amplitude;
+  const top = Math.max(box.maxY, room.height * 0.7);
+  const yMin = trio ? TRIO_ROOM_MARGIN_M : 0.2;
+  const yMax = trio ? Math.max(yMin, room.height - TRIO_ROOM_MARGIN_M) : room.height - 0.1;
   const y = clamp(
     top - 0.25 + 0.3 * Math.sin(phase + 0.8) * evolution.amplitude,
-    0.2,
-    input.patch.room.height - 0.1,
+    yMin,
+    yMax,
   );
   return { x, y, z };
 }
@@ -2135,7 +2275,7 @@ interface Box {
   halfZ: number;
 }
 
-function boundsOf(group: readonly ReachablePoint[]): Box {
+function boundsOf(group: readonly ReachablePoint[], room?: Room): Box {
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -2152,16 +2292,68 @@ function boundsOf(group: readonly ReachablePoint[]): Box {
     if (z > maxZ) maxZ = z;
   }
   if (!Number.isFinite(minX)) {
-    return { center: { x: 0, y: 1.5, z: 0 }, minY: 1.5, maxY: 1.5, halfX: 1, halfY: 1, halfZ: 1 };
+    if (room === undefined) {
+      return {
+        center: { x: 0, y: 1.5, z: 0 },
+        minY: 1.5,
+        maxY: 1.5,
+        halfX: 1,
+        halfY: 1,
+        halfZ: 1,
+      };
+    }
+    const halfX = boundedFallback(room.width, 1);
+    const halfY = boundedFallback(room.height, 1);
+    const halfZ = boundedFallback(room.depth, 1);
+    const centerY = boundedCenterY(
+      room.height / 2,
+      0,
+      room.height,
+      room.height,
+      TRIO_ROOM_MARGIN_M,
+    );
+    return {
+      center: { x: 0, y: centerY, z: 0 },
+      minY: centerY,
+      maxY: centerY,
+      halfX,
+      halfY,
+      halfZ,
+    };
   }
+  const minHalfX =
+    room === undefined
+      ? 0.4
+      : Math.min(0.4, boundedFallback(room.width, 0.4, TRIO_ROOM_MARGIN_M));
   return {
     center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 },
     minY,
     maxY,
-    halfX: Math.max((maxX - minX) / 2, 0.4),
+    halfX: Math.max((maxX - minX) / 2, minHalfX),
     halfY: Math.max((maxY - minY) / 2, 0),
     halfZ: Math.max((maxZ - minZ) / 2, 0),
   };
+}
+
+/** Repli de demi-dimension borné par la géométrie réelle de la salle. */
+function boundedFallback(roomDimension: number, fallback: number, margin = TRIO_ROOM_MARGIN_M): number {
+  if (!Number.isFinite(roomDimension)) return fallback;
+  const available = roomDimension / 2 - margin;
+  if (available <= 0) return 0;
+  return Math.min(fallback, available);
+}
+
+/** Centre vertical borné avec des bornes cohérentes même dans une salle basse. */
+function boundedCenterY(
+  value: number,
+  low: number,
+  high: number,
+  roomHeight: number,
+  margin = TRIO_ROOM_MARGIN_M,
+): number {
+  const floor = Math.min(low, roomHeight / 2);
+  const ceiling = Math.max(floor, Math.min(high, roomHeight - margin));
+  return clamp(value, floor, ceiling);
 }
 
 function sideOf(
