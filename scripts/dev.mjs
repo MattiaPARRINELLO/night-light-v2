@@ -18,7 +18,7 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { pythonCommand, venvExecutable } from "./python.mjs";
+import { pythonCommand, venvExecutable, venvPython } from "./python.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const apiPort = process.env.API_PORT ?? "8787";
@@ -82,6 +82,24 @@ function portlessAvailable() {
 
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+
+// Garantit que le venv contient les dépendances de base (dont pyserial), même
+// si le venv a été créé avant leur ajout. Sans ça, un venv ancien garderait
+// pyserial absent et le DMX resterait déconnecté à chaque lancement.
+const venvPythonPath = venvPython(root);
+if (venvPythonPath !== null) {
+  const probe = spawnSync(venvPythonPath, ["-c", "import serial"], {
+    cwd: root,
+    stdio: "ignore",
+  });
+  if (probe.status !== 0) {
+    console.log("[dev] pyserial absent du venv : synchronisation des dépendances...");
+    const sync = spawnSync("uv", ["sync"], { cwd: root, stdio: "inherit" });
+    if (sync.status !== 0) {
+      console.error("[dev] uv sync a échoué, le DMX restera peut-être indisponible.");
+    }
+  }
+}
 
 const uvicorn = venvExecutable(root, "uvicorn");
 const apiCommand = uvicorn !== null ? uvicorn : "uv";
