@@ -10,7 +10,7 @@
 
 import type { Point3 } from "./aim";
 import { TUNING } from "./tuning";
-import type { AimPoint, AimPointKind, Patch, ProjectionScreen, Room } from "./types";
+import type { AimPoint, AimPointKind, Fixture, Patch, ProjectionScreen, Room } from "./types";
 import { pushOutOfDead } from "./zone";
 
 /** Patch réduit à ce dont la bibliothèque de points a besoin. */
@@ -64,6 +64,23 @@ export function aimPointById(
   id: string,
 ): AimPoint | null {
   return allAimPoints(patch).find((entry) => entry.id === id) ?? null;
+}
+
+/**
+ * Points autorisés pour un appareil.
+ *
+ * Un scanner à miroir se cale et se pilote uniquement sur la zone au sol :
+ * les points écran, murs et plafond lui sont retirés. Les autres têtes gardent
+ * toute la bibliothèque.
+ */
+export function aimPointsForFixture(
+  patch: PointGeometry & Pick<Patch, "points">,
+  fixture: Pick<Fixture, "category">,
+): AimPoint[] {
+  const points = allAimPoints(patch);
+  if (fixture.category !== "scanner") return points;
+  const floor = points.filter((entry) => entry.kind === "zone");
+  return floor.length > 0 ? floor : points;
 }
 
 function zonePoints(zone: PointGeometry["zone"], room: Room): AimPoint[] {

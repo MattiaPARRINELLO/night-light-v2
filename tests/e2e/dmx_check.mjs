@@ -69,6 +69,20 @@ try {
   const context = await browser.newContext({ acceptDownloads: true });
   const page = await context.newPage();
   page.setViewportSize({ width: 1280, height: 1000 });
+  // Compte les trames DMX binaires émises par la page, pour vérifier que le
+  // calibrage continue d'alimenter le serveur au-delà du délai d'extinction.
+  await page.addInitScript(() => {
+    const NativeWebSocket = window.WebSocket;
+    window.__dmxFrames = [];
+    window.WebSocket = class extends NativeWebSocket {
+      send(data) {
+        if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+          window.__dmxFrames.push(performance.now());
+        }
+        super.send(data);
+      }
+    };
+  });
 
   const erreurs = [];
   page.on("pageerror", (error) => erreurs.push(`page : ${String(error).slice(0, 200)}`));
@@ -89,7 +103,8 @@ try {
   // la page vient bien de dist/, pas d'un serveur de développement.
   const scriptSrc = (await page.getAttribute("script[type='module']", "src")) ?? "";
   console.log(`page servie : ${scriptSrc}`);
-  if (!scriptSrc.startsWith("/assets/")) failures.push(`page non servie depuis dist (${scriptSrc})`);
+  const assetPath = scriptSrc.startsWith("./") ? scriptSrc.slice(1) : scriptSrc;
+  if (!assetPath.startsWith("/assets/")) failures.push(`page non servie depuis dist (${scriptSrc})`);
 
   if ((await page.textContent("#dmx-status"))?.trim() !== "déconnecté") {
     failures.push("le statut initial n'est pas « déconnecté »");
@@ -192,6 +207,59 @@ try {
   await page.waitForTimeout(250);
   const eteintApres = await monitorPixel(page, 5);
   if (eteintApres.b > eteint.b + 50) failures.push("le reset ne remet pas le canal à zéro");
+
+  // ---- mode calibrage : la trame de test continue après le délai d'extinction
+  await page.selectOption("#fixture-template", "wash-rgbw-11ch");
+  await page.click("#fixture-add");
+  await page.click("#dmx-connect");
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    window.__dmxFrames = [];
+  });
+  await page.click("#calibration-toggle");
+  await page.waitForTimeout(2300);
+  const tramesCalibrage = await page.evaluate(() => window.__dmxFrames.length);
+  console.log(`trames envoyées en 2,3 s de calibrage : ${tramesCalibrage}`);
+  if (tramesCalibrage < 5) {
+    failures.push(
+      `le calibrage n'entretient pas la trame (${tramesCalibrage} trame(s) en 2,3 s)`,
+    );
+  }
+  const setRange = (id, value) =>
+    page.evaluate(
+      ({ id: targetId, value: targetValue }) => {
+        const input = document.getElementById(targetId);
+        input.value = String(targetValue);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      { id, value },
+    );
+  await page.selectOption("#calibration-point", "auto-zone-centre");
+  await setRange("calibration-pan", 0);
+  await setRange("calibration-tilt", 128);
+  await page.click("#calibration-point-record");
+  await page.selectOption("#calibration-point", "auto-zone-droite");
+  await setRange("calibration-pan", 255);
+  await setRange("calibration-tilt", 128);
+  await page.click("#calibration-point-record");
+  const releves = await page.evaluate(() => {
+    const patch = JSON.parse(localStorage.getItem("night-light-dmx-patch"));
+    return patch.fixtures.find((fixture) => fixture.category === "wash-mobile")?.calibrationSamples ?? [];
+  });
+  if (releves.length !== 2) {
+    failures.push(`un relevé incohérent a été refusé (${releves.length} relevé(s) conservé(s))`);
+  }
+  await page.click("#calibration-toggle");
+
+  // ---- un scanner ne propose que les points de la zone au sol au calibrage
+  await page.selectOption("#fixture-template", "dymano-scan-led-9ch");
+  await page.click("#fixture-add");
+  await page.click("#calibration-toggle");
+  const pointsScanner = await page.locator("#calibration-point option").allTextContents();
+  if (pointsScanner.length !== 5 || pointsScanner.some((name) => !name.startsWith("Zone"))) {
+    failures.push(`points de calibrage scanner inattendus : ${pointsScanner.join(", ")}`);
+  }
+  await page.click("#calibration-toggle");
 
   // ---- panneau show : vrai rendu dans une iframe muette et masquable
   const showSrc = await page.getAttribute("#show-frame", "src");

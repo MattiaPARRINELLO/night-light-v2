@@ -461,7 +461,10 @@ export function direct(input: DirectorInput): Uint8Array {
     // répondeur à l'accent avant le voyage (branches strobe et ambiance).
     const pairDropTheme = isPair && dropChoreo.phase === "accent";
 
-    const gestureMobile = gesture !== null && isMobile(fixture);
+    // Les gestes de transition lèvent le faisceau vers le plafond ou les murs :
+    // un scanner reste au sol et garde sa figure de zone.
+    const gestureMobile =
+      gesture !== null && isMobile(fixture) && fixture.category !== "scanner";
     if (veilleuseActive) {
       // Mode veilleuse : lumière fixe dans la teinte affichée, sans flash, sans
       // accent et sans hachage de strobe logiciel. Le canal strobe matériel est

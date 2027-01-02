@@ -445,6 +445,6 @@ describe("hors trio : références figées", () => {
       ],
     };
     expect(rigProfile(patch).trio).toBeUndefined();
-    expect(referenceUniverse(patch)).toBe("e411cd76");
+    expect(referenceUniverse(patch)).toBe("ea403318");
   });
 });
